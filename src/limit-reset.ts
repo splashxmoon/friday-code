@@ -29,6 +29,15 @@ export function signedOut(error: string | undefined): boolean {
   return !!error && /isn't (signed|logged) in on the computer it runs on|login has expired|not logged in|please run \/login|not authenticated/i.test(error);
 }
 
+/**
+ * A turn its model's provider stopped on its usage policy ("API Error: Opus 5.5's safeguards flagged this session … Details:
+ * [cyber]"). The flag is on the conversation, so every later message in it is stopped too, whatever it asks (Arun, 2026-11-28).
+ * Not a limit and not a sign-in: the conversation is dropped and the task goes to an agent that doesn't run on that provider.
+ */
+export function policyFlagged(error: string | undefined): boolean {
+  return !!error && /safeguards flagged this (?:session|conversation|request)|anthropic\.com\/legal\/aup|violat\w* (?:our|the) usage polic|usage policy violation/i.test(error);
+}
+
 type RunLike = { status: string; sinceSeq: number; error?: string };
 /**
  * A lane that ran out of usage (or isn't signed in) whose task another agent here carried on (the hand-off out of usage makes by itself): one at work
@@ -42,7 +51,14 @@ export function carriedOn(state: { run: RunLike; laneRuns: Record<string, RunLik
   return [MAIN_LANE, ...state.lanes.map((l) => l.id)].some((id) => id !== lane && (runOf(id)?.status === "running" || (state.finished?.[id] ?? 0) > run.sinceSeq));
 }
 
-export const LIMIT = /usage limit|session limit|weekly limit|5-hour limit|rate limit|quota|too many requests|hit your limit|\b429\b/i;
+/**
+ * A run that ended on a limit that comes back by itself, in any coding tool's words. Besides the plan tools' own ("5-hour limit
+ * reached"), the providers' as the tools on your own key pass them on (Arun, 2026-11-27: "fix uneven across tools"): litellm's
+ * `RateLimitError` and Anthropic's `rate_limit_error` (Aider, Goose), "insufficient_quota", and Gemini's `RESOURCE_EXHAUSTED`
+ * (Qwen Code, Goose, Crush on a Google key). Running out of paid credits isn't one: nothing resets it, so the person tops up, and
+ * the run stays Stopped in Needs you (board.ts) rather than "Out of usage" waiting for a reset that never comes.
+ */
+export const LIMIT = /usage limit|session limit|weekly limit|5-hour limit|rate[ _]?limit|quota|too many requests|hit your limit|out of usage|resource[ _]exhausted|\b429\b/i;
 
 export interface LimitHit {
   /** When the allowance comes back, as a time; null when the message didn't say. */

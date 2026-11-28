@@ -4,8 +4,11 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 import type { Bus } from "./bus.js";
 import { CUT_OFF_CHECK, resolveTarget, type Resolved } from "./handoff.js";
-import { limitHit, planLimitHit, signedOut } from "./limit-reset.js";
+import { limitHit, planLimitHit, policyFlagged, signedOut } from "./limit-reset.js";
 /** Other sessions an agent can reach (peers.ts on the hosted service; none on someone's own computer). */
+/** The longest a timed wake waits: a day. */
+export const WAKE_MAX_MINUTES = 1440;
+
 export interface Peers {
   list(sid: string, lane: string): Promise<string>;
   read(sid: string, lane: string, to: string): Promise<{ ok: true; text: string } | { ok: false; error: string }>;
@@ -13,7 +16,7 @@ export interface Peers {
   nearby?(sid: string, lane: string): Promise<{ s: SessionState; at: number }[]>;
   send(sid: string, lane: string, req: { to: string; agent?: string; text: string; /** A question its agent waits on (ask_session): the id its answer comes back with. */ ask?: string }): Promise<{ ok: true; sid: string; title: string; lane: string; name: string; held: boolean; text: string; /** That agent is on hold as a person said: the message waits for it. */ onHold?: boolean } | { ok: false; error: string }>;
 }
-import { limitedLanes, limitedTask, limitTargets, personBehind, type Limited } from "./limit-handoff.js";
+import { limitedLanes, limitedTask, limitTargets, offProvider, personBehind, type Limited } from "./limit-handoff.js";
 import { commandFailed, TEST_CMD } from "./receipt.js";
 import { compare, failingTests, onlyPre, type Baseline } from "./baseline.js";
 import { heldByPerson } from "./held.js";
@@ -227,7 +230,7 @@ export const MESH_TOOLS: MeshToolDef[] = [
       {
         agent: { type: "string", description: "The agent you're waiting on: wakes you when its current turn ends." },
         task: { type: "string", description: "A board task's id: wakes you when it is done or stuck." },
-        minutes: { type: "number", description: "Wake you after this many minutes (1 to 240) whatever else: to check on something running." },
+        minutes: { type: "number", description: "Wake you after this many minutes (1 to 1440, a day) whatever else: to check on something running, or to come back to it tomorrow (a deploy settling, a review you asked for)." },
         then: { type: "string", description: "What you'll do when woken, in a sentence: it comes back to you with the wake." },
       },
       ["then"],
@@ -1209,7 +1212,9 @@ export class AgentMesh {
       if (!t) return { output: `There's no board task "${req.task}". list_tasks has their ids.`, isError: true };
       on.task = t.id;
     }
-    if (req.minutes) on.at = Date.now() + Math.round(Math.min(240, Math.max(1, req.minutes)) * 60_000);
+    // Up to a day (Arun, 2026-11-27, agents that start themselves): "look again tomorrow morning" is a wake too. Kept in Redis and the
+    // session, so it outlasts a restart; while Friday is closed it goes off once it runs again.
+    if (req.minutes) on.at = Date.now() + Math.round(Math.min(WAKE_MAX_MINUTES, Math.max(1, req.minutes)) * 60_000);
     if (!on.lane && !on.task && !on.at) return { output: "Say what to wake you on: agent, task or minutes.", isError: true };
     const then = clip(req.then.trim() || "Carry on with the task.", 600);
     await this.store.append(sid, agentActor(laneName(state, lane)), { type: "wake.set", id: randomBytes(5).toString("hex"), on, then }, { lane });
@@ -2992,11 +2997,15 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
     const [state, events] = await Promise.all([this.store.state(sid), this.store.events(sid)]);
     const end = events.findLast((e) => e.body.type === "run.ended" && (e.lane ?? MAIN_LANE) === lane);
     if (end?.body.type !== "run.ended" || end.body.outcome !== "error" || !state.engines[lane]?.tool) return;
-    const hit = limitHit(end.body.error, end.ts);
+    // Stopped by its provider's safeguards: the flag stays on that conversation (the runner starts a new one), so the task goes to
+    // an agent here that doesn't run on that provider, the person's own model first (Arun, 2026-11-28: "you will give it out to
+    // qwen"). Never back to the same provider, and never retried there: what was flagged isn't sent again.
+    const flagged = policyFlagged(end.body.error);
+    const hit = flagged ? null : limitHit(end.body.error, end.ts);
     // Not signed in on its computer: handed on the same way, when another agent here can take it, since nothing brings it back
     // by itself; the room says how to sign in (Arun, 2026-10-28: "iron everything and ensure we are good… any logic errors and fixes").
-    const out = !hit && signedOut(end.body.error);
-    if (!hit && !out) return;
+    const out = !hit && !flagged && signedOut(end.body.error);
+    if (!hit && !out && !flagged) return;
     const after = events.filter((e) => e.seq > end.seq);
     if (after.some((e) => (e.body.type === "instruction" && e.body.handoff?.fromLane === lane) || (e.body.type === "resume.scheduled" && (e.lane ?? MAIN_LANE) === lane))) return;
     const start = events.findLast((e) => e.seq < end.seq && e.body.type === "run.started" && (e.lane ?? MAIN_LANE) === lane);
@@ -3033,9 +3042,10 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
     if (!task) return;
     const fromName = laneName(state, lane);
     const back = hit?.resetsAt ? ` (its limit lifts ${untilText(hit.resetsAt - now)})` : "";
-    const why = hit ? `ran out of usage partway through${back}` : "isn't signed in on the computer it runs on";
+    const why = flagged ? "was stopped by its provider's safeguards" : hit ? `ran out of usage partway through${back}` : "isn't signed in on the computer it runs on";
     if (this.handOff) {
-      const targets = limitTargets(state, events, lane, now);
+      const all = limitTargets(state, events, lane, now);
+      const targets = flagged ? offProvider(state, all) : all;
       for (const t of this.roomFirst(sid, targets.map((x) => x.id)).map((id) => targets.find((x) => x.id === id)!)) {
         const toName = laneName(state, t.id);
         const r = await this.handOff(sid, lane, {
@@ -3043,7 +3053,7 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
           to: t.id,
           reason: `${fromName} ${why}, so Friday handed it to ${toName}: ${t.why}.`,
           carried: [],
-          task: `Carry on with this task, which ${fromName} ${hit ? "was partway through when it ran out of usage" : "couldn't do because it isn't signed in"}. Don't start over: what it already did is in the record with this, so build on it, then finish the task.
+          task: `Carry on with this task, which ${fromName} ${flagged ? "couldn't go on with: its provider's safeguards stopped it" : hit ? "was partway through when it ran out of usage" : "couldn't do because it isn't signed in"}. Don't start over: what it already did is in the record with this, so build on it, then finish the task.
 
 ${CUT_OFF_CHECK}
 

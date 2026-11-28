@@ -1,5 +1,6 @@
 import { ownPlan, taskOwner } from "./own-plan.js";
 import { limitHit } from "./limit-reset.js";
+import { laneOwnModel } from "./model-lane.js";
 import { limitedLanes, outOfUsageAnywhere, stillLimited } from "./limited.js";
 import { laneName } from "./session/core.js";
 import { driverOf, laneOf, runOf, type SessionState } from "./session/projection.js";
@@ -60,6 +61,20 @@ export function limitTargets(state: SessionState, events: SessionEvent[], lane: 
     out.push({ id, why, score });
   }
   return out.sort((a, b) => b.score - a.score).map(({ id, why }) => ({ id, why }));
+}
+
+/**
+ * For a task Claude's safeguards stopped: only agents here that don't run on Claude, the person's own models first (Arun,
+ * 2026-11-28: "you will give it out to qwen"). Another Claude Code, or Friday Code on a Claude model, would be the same provider.
+ */
+export function offProvider(state: SessionState, targets: { id: string; why: string }[]): { id: string; why: string }[] {
+  const own = (id: string) => !!laneOwnModel(state, id);
+  const onClaude = (id: string) => {
+    const e = state.engines[id];
+    if (e?.tool) return e.tool === "claude";
+    return !own(id) && !/^(?:gpt|o\d|codex|gemini)/i.test(state.options.model ?? "");
+  };
+  return targets.filter((t) => !onClaude(t.id)).sort((a, b) => Number(own(b.id)) - Number(own(a.id)));
 }
 
 export { limitedLanes, stillLimited, type Limited } from "./limited.js";

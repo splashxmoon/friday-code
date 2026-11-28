@@ -1,4 +1,4 @@
-import { carriedOn, limitHit, planLimitHit, signedOut } from "./limit-reset.js";
+import { carriedOn, limitHit, planLimitHit, policyFlagged, signedOut } from "./limit-reset.js";
 import { driverOf, roleOf, runOf, type SessionState } from "./session/projection.js";
 import { liveMachine, MAIN_LANE } from "./types.js";
 
@@ -126,11 +126,14 @@ const RESTARTED = /^The server restarted in the middle of /;
 export function plainError(raw: string | undefined | null): string {
   const e = (raw ?? "").trim();
   if (!e) return "it stopped without saying why";
+  // First: a flagged message's ids can hold "429" by chance.
+  if (policyFlagged(e)) return "its model's safeguards stopped this conversation";
   if (planLimitHit(e)) return "out of usage";
   if (limitHit(e)) return "too many requests, try again in a minute";
   if (signedOut(e)) return "not signed in on its computer";
   if (/cannot find module|MODULE_NOT_FOUND|\bspawn\s+\S+\s+(?:ENOENT|EACCES)\b|command not found|didn't start|failed to start/i.test(e)) return "its tool didn't start";
   if (/\btests? (?:failed|failing)\b|\b\d+ failing\b|\bfailed tests?\b/i.test(e)) return "tests failed";
+  if (/^Out of room:/.test(e)) return "it ran out of room in its window";
   if (/context (?:length|window)|too many tokens|prompt is too long|maximum context/i.test(e)) return "the conversation got too long for its model";
   if (/\b(?:401|403)\b|invalid (?:api )?key|unauthori[sz]ed|forbidden|permission denied/i.test(e)) return "its key or sign-in was refused";
   if (RESTARTED.test(e)) return "the server restarted mid-turn";
