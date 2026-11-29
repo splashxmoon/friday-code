@@ -20,3 +20,46 @@ button.subs-head:hover { background: var(--hover); }
 .subs[data-crew] > .subs-head { padding-right: 44px; }
 .subs-view.in-card { position: absolute; top: 10px; right: 10px; margin: 0; }
 .subs > .subs-crew { padding: 4px 12px 12px; }
+
+/* In a reply, the crew view uses the card's width: the lead across it, each subagent across it under the line (Arun, 2026-11-28:
+   "fix this layout please"), so a subagent's errand isn't cut at 230px; and no coding tool mark under the lead's line, its tile
+   already shows it ("get rid of that coding tool icon at the bottom"). */
+.subs-crew .viz-crew-tree[data-narrow] .viz-crew-card { width: auto; max-width: none; align-self: stretch; }
+.subs-crew .viz-crew-tree[data-narrow] .viz-crew-sub { padding-left: 36px; }
+.subs-crew .viz-crew-foot:not(:has(.viz-handed)) { display: none; }
+.subs-crew .viz-crew-foot .viz-tools { display: none; }
+.subs-crew .viz-crew-tree[data-narrow] { padding-left: 2px; padding-right: 2px; overflow: visible; }
+.subs-crew .viz-crew-tree[data-narrow] .viz-crew-item.col { width: auto; flex: 1 1 auto; }
+
+/* The tray as a modal (Arun, 2026-11-28: "like a modal or something with nicely designed and organized"): centred over a soft scrim,
+   agents down the left, the picked one's subagents stacked full width on the right, its own scroll; on a phone the agents run across
+   the top. */
+.subs-modal-scrim { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / .5); animation: subs-scrim-in .16s ease-out both; }
+html:not(.dark) .subs-modal-scrim { background: rgb(0 0 0 / .24); }
+@keyframes subs-scrim-in { from { opacity: 0; } }
+.subs-pop.subs-modal { position: relative; inset: auto; width: min(760px, calc(100vw - 48px)); height: min(640px, calc(100vh - 96px)); max-height: none; border-radius: 14px; animation: subs-modal-in .22s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes subs-modal-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+.subs-modal .subs-pop-head { gap: 8px; padding: 10px 10px 10px 14px; }
+.subs-modal .subs-pop-head .subs-view { position: static; }
+.subs-modal-body { display: grid; grid-template-columns: 196px minmax(0, 1fr); flex: 1; min-height: 0; }
+.subs-modal-body[data-one] { grid-template-columns: minmax(0, 1fr); }
+.subs-modal-rail { display: flex; flex-direction: column; gap: 2px; padding: 8px; overflow-y: auto; border-right: 1px solid var(--border); }
+.subs-modal-agent { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--text-muted); font: 500 13px/1 var(--font); text-align: left; cursor: pointer; }
+.subs-modal-agent:hover { background: var(--hover); color: var(--ink); }
+.subs-modal-agent[aria-current] { background: var(--hover); color: var(--ink); }
+.subs-modal-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.subs-modal-n { min-width: 20px; height: 18px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 6%, transparent); font-size: 11px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.subs-modal-n.live { background: color-mix(in srgb, var(--live) 15%, transparent); color: var(--live); }
+.subs-modal-pane { min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 14px 16px; }
+.subs-modal-pane > .subs-crew { padding: 0; }
+.subs-modal-pane .viz-crew-tree { overflow: visible; }
+@media (max-width: 640px) {
+  .subs-modal-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .subs-modal-rail { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  .subs-modal-agent { flex: none; }
+}
+@media (prefers-reduced-motion: reduce) { .subs-modal-scrim, .subs-pop.subs-modal { animation: none; } }
+.subs-modal .subs-pop-head .subs-view { margin: 0; }
+.subs-modal .subs-pop-head > span { margin-left: 0; }
+.subs-modal .subs-pop-head > b + span { margin-left: auto; }
+.subs-pop.subs-modal { height: auto; min-height: 260px; max-height: min(640px, calc(100vh - 96px)); }

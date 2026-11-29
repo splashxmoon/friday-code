@@ -80,7 +80,11 @@ html .automations-page .auto-cards > .auto-row {
 }
 html .automations-page .auto-cards > .auto-row:hover { background: var(--card); box-shadow: var(--at-card-hover); }
 html .automations-page .auto-cards > .auto-row + .auto-row { border-top: 0 !important; border-radius: 10px !important; }
-html .automations-page .auto-cards .auto-row-mark { width: 28px; min-width: 28px; height: 28px; border-radius: 7px; background: var(--card); box-shadow: var(--at-btn); }
+html .automations-page .auto-cards .auto-row-mark { width: 28px; min-width: 28px; height: 28px; overflow: hidden; border-radius: 7px; background: var(--card); box-shadow: var(--at-btn); }
+/* A crew workflow's tile holds its first face only: the whole chain wrapped into a column and spilled over the card (Arun, 2026-11-28).
+   Its line under the name says the whole crew. */
+html .automations-page .auto-cards [data-kind="crew"] .auto-row-mark { padding: 0; }
+html .automations-page .auto-cards [data-kind="crew"] :is(.wf-faces-col:not(:first-child), .wf-faces-stack > :not(:first-child)) { display: none; }
 html .automations-page .auto-cards .auto-row-text > span:first-child > span:first-child { font-size: 13px; line-height: 20px; font-weight: 500; }
 html .automations-page .auto-cards .auto-row-text > span + span { font-size: 12px; line-height: 16px; }
 /* The last run: the card's 40px foot over a hairline, out to its edges. */

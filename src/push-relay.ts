@@ -2,6 +2,7 @@ import { createHash, createSign } from "node:crypto";
 import http from "node:http";
 import http2 from "node:http2";
 import type { ReachRelay } from "./reach-relay.js";
+import type { ShareDrops } from "./share-drop.js";
 
 /**
  * Friday's push service for the open-source edition, open itself (Arun, 2026-11-12: "this is for the open source build").
@@ -180,12 +181,14 @@ export function apns(c: PushConfig, d: Device, jwt: string, payload: Record<stri
  * reads the same either way), and GET /healthz. Behind a proxy, the sender's address is the last X-Forwarded-For entry (the proxy's
  * own) when TRUST_PROXY is set.
  */
-export function relayServer(relay: PushRelay, o: { trustProxy?: boolean; reach?: ReachRelay } = {}): http.Server {
+export function relayServer(relay: PushRelay, o: { trustProxy?: boolean; reach?: ReachRelay; drops?: ShareDrops } = {}): http.Server {
   // The last entry is the one the proxy added; the first is whatever the sender wrote, and a new one each time passed the limits.
   const fromOf = (req: http.IncomingMessage) => (o.trustProxy ? String(req.headers["x-forwarded-for"] ?? "").split(",").pop()!.trim() : "") || req.socket.remoteAddress || "";
   const server = http.createServer((req, res) => {
     const send = (status: number, body: object) => (res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }), res.end(JSON.stringify(body)));
     if (req.method === "GET" && req.url === "/healthz") return send(200, { ok: true, push: relay.on, ...(o.reach ? { linked: o.reach.linked } : {}) });
+    // Share links (share-drop.ts): ciphertext kept for a few days, and the page a link lands on.
+    if (o.drops?.handles(req)) return o.drops.answer(req, res, fromOf(req));
     if (req.method !== "POST" || req.url !== "/api/push/relay") return send(404, { error: "Not found" });
     let size = 0;
     const chunks: Buffer[] = [];

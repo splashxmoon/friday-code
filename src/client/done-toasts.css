@@ -65,3 +65,7 @@ html .done-corner .ui-nsc.star-ask { width: 100%; }
   .done-toasts, .done-toast, .done-toast-main, .done-toast-x { transition: none; }
   .done-toast, .done-toast-icon svg, .done-toast-tick { animation: none; }
 }
+
+/* The kit's toaster (kit experiment, 2026-11-28): its inline stack drawn up from this box's foot, at the corner's right edge. */
+.done-kit-toasts { position: relative; width: 100%; height: 0; }
+.done-kit-toasts .ui-tsc[data-inline] { right: 0; bottom: 0; width: 100%; }

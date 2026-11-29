@@ -353,7 +353,9 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
   const fold = () => (write(FOLD_KEY, !folded), setFolded(!folded));
   const may = me.role === "owner" || me.role === "editor";
   // What the agents used, counted as a reply's count is (fresh input and output, run-budget.ts): it opens the thread's waterfall.
-  const used = events.reduce((n, e) => (e.body.type === "agent.usage" ? n + e.body.input + e.body.output : n), 0);
+  // Only the agents it has now, as the waterfall it opens counts them (Arun, 2026-11-28: "only for the agents in the session").
+  const laneSet = new Set(agents.map((a) => a.lane));
+  const used = events.reduce((n, e) => (e.body.type === "agent.usage" && laneSet.has(e.lane ?? MAIN_LANE) ? n + e.body.input + e.body.output : n), 0);
   const [fall, setFall] = useState(false);
   const tok = useRef<HTMLButtonElement>(null);
   /**
@@ -429,15 +431,16 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
               {/* The number and its bars only: the card is narrow, and "tokens" beside it pushed the agents' own words out. */}
               {shortTokens(used)}
             </button>
-            {/* Centred in the window over everything else, dimmed, so it is the one thing to look at; a press on the dimmed rest or
+            {/* Focus goes into it when it opens, so Esc reaches it (it stayed on the button, and Esc went to the app instead).
+                Centred in the window over everything else, dimmed, so it is the one thing to look at; a press on the dimmed rest or
                 Esc closes it (Arun, 2026-11-27: "make sure everything is dimmed around like this should be the main focus when
                 clicked", then "MAKE SURE THIS IS CENTERED"). It hung beside the card as a popover, off to one side and undimmed. */}
             {fall &&
               createPortal(
                 <div className="cwf-scrim" onMouseDown={(e) => e.target === e.currentTarget && (setFall(false), tok.current?.focus())}>
-                  <div className="cwf-pop cwf-modal" role="dialog" aria-modal="true" aria-label="Where this thread's tokens went" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setFall(false), tok.current?.focus())}>
+                  <div className="cwf-pop cwf-modal" role="dialog" aria-modal="true" aria-label="Where this thread's tokens went" tabIndex={-1} ref={(el) => void (el && !el.contains(document.activeElement) && el.focus())} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setFall(false), tok.current?.focus())}>
                     <Suspense fallback={<div className="cwf-wait" />}>
-                      <ThreadFall state={state} events={events} subs={subTasksIn(events)} who={(lane) => ({ name: agentNameFor(state, lane), mark: agentLook(state, lane, 12).mark })} go={(seq) => (setFall(false), jumpTo(seq))} onClose={() => (setFall(false), tok.current?.focus())} />
+                      <ThreadFall state={state} events={events} lanes={agents.map((a) => a.lane)} subs={subTasksIn(events)} who={(lane) => ({ name: agentNameFor(state, lane), mark: agentLook(state, lane, 12).mark })} go={(seq) => (setFall(false), jumpTo(seq))} onClose={() => (setFall(false), tok.current?.focus())} />
                     </Suspense>
                   </div>
                 </div>,
@@ -497,7 +500,7 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
                   onClick={focus}
                   onContextMenu={may ? (e) => (e.preventDefault(), agentMenu(e.clientX, e.clientY, a.lane)) : undefined}
                   {...dragAgent(a.lane)}
-                  title={`${sub}${time ? ` · ${time}` : ""}\n${on ? "Back to every agent's work" : `Only ${name}'s work · drag onto the chat to see it side by side`}`}
+                  // No hover tooltip on an agent's card (Arun, 2026-11-28: "get rid of the tool tip hover for these"); its label stays for screen readers.
                   aria-label={`${name}${state.lead === a.lane ? ", leads the others" : ""}: ${sub}${time ? `, ${time}` : ""}`}
                 >
                   <Suspense

@@ -10,7 +10,13 @@
 export interface CrewFolder {
   id: string;
   name: string;
+  /** Its colour, one of TEAM_COLORS (Arun, 2026-11-28, the crew sidebar's teams: "organizing different like crew teams"). */
+  color?: TeamColor;
+  /** Its lead, a crew mate's key ("mate:3f…"): first in the team, with a crown. */
+  lead?: string;
 }
+export const TEAM_COLORS = ["blue", "violet", "teal", "amber", "pink", "red", "green"] as const;
+export type TeamColor = (typeof TEAM_COLORS)[number];
 export interface CrewFolders {
   folders: CrewFolder[];
   /** Where each crew mate and room is: its key to its folder's id. In no folder, it isn't here. */
@@ -37,7 +43,9 @@ export function cleanFolders(raw: unknown): CrewFolders | string {
     if (!FOLDER_ID.test(id) || seen.has(id)) return "Each group needs an id of its own.";
     if (!name) return "A group needs a name.";
     seen.add(id);
-    folders.push({ id, name });
+    const color = (f as CrewFolder).color;
+    const lead = (f as CrewFolder).lead;
+    folders.push({ id, name, ...(typeof color === "string" && (TEAM_COLORS as readonly string[]).includes(color) ? { color } : {}), ...(typeof lead === "string" && KEY.test(lead) ? { lead } : {}) });
   }
   const place: Record<string, string> = {};
   const p = o.place && typeof o.place === "object" ? (o.place as Record<string, unknown>) : {};

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { NO_FOLDERS, type CrewFolders } from "../crew-folders.js";
+import { NO_FOLDERS, TEAM_COLORS, type CrewFolders } from "../crew-folders.js";
+import { nextColor } from "./crew-teams.js";
 import { api } from "./api.js";
 import type { Identity } from "./storage.js";
 import type { Confirmation, MenuItem } from "./ui.js";
@@ -66,17 +67,16 @@ const newId = () => Math.random().toString(36).slice(2, 10);
 /** A new folder, named in the app's own dialog; `then` places something in it once it is made. */
 export function askNewFolder(ask: (c: Confirmation) => void, f: CrewFolders, save: (n: CrewFolders) => Promise<void>, then?: string): void {
   ask({
-    title: "New group",
-    body: "A group for a project: put crew mates and rooms in it from their right-click, or drag them onto it.",
-    action: "Make group",
+    title: "New team",
+    action: "Make team",
     danger: false,
     icon: "list",
-    input: { label: "Group name", value: "", maxLength: 40 },
+    input: { label: "Team name", value: "", maxLength: 40 },
     onConfirm: (name) => {
       const n = name.replace(/\s+/g, " ").trim();
       if (!n) return Promise.reject(new Error("Give it a name."));
       const id = newId();
-      return save({ folders: [...f.folders, { id, name: n }], place: then ? { ...f.place, [then]: id } : f.place });
+      return save({ folders: [...f.folders, { id, name: n, color: nextColor(f) }], place: then ? { ...f.place, [then]: id } : f.place });
     },
   });
 }
@@ -91,10 +91,9 @@ export function moveItems(key: string, f: CrewFolders, save: (n: CrewFolders) =>
     void save({ ...f, place });
   };
   return [
-    { heading: "Move to group" },
+    { heading: "Move to team" },
     ...f.folders.map((x): MenuItem => ({ label: x.name, icon: "list", checked: now === x.id, onSelect: () => to(x.id) })),
-    now ? { label: "Out of its group", icon: "x", onSelect: () => to(null) } : null,
-    { label: "New group…", icon: "plus", onSelect: () => askNewFolder(ask, f, save, key) },
+    now ? { label: "Out of its team", icon: "x", onSelect: () => to(null) } : null,
   ];
 }
 
@@ -109,11 +108,11 @@ export function folderItems(id: string, f: CrewFolders, save: (n: CrewFolders) =
       icon: "pencil",
       onSelect: () =>
         ask({
-          title: "Rename group",
+          title: "Rename team",
           action: "Rename",
           danger: false,
           icon: "pencil",
-          input: { label: "Group name", value: folder.name, maxLength: 40 },
+          input: { label: "Team name", value: folder.name, maxLength: 40 },
           onConfirm: (name) => {
             const n = name.replace(/\s+/g, " ").trim();
             if (!n) return Promise.reject(new Error("Give it a name."));
@@ -121,15 +120,17 @@ export function folderItems(id: string, f: CrewFolders, save: (n: CrewFolders) =
           },
         }),
     },
+    { heading: "Colour" },
+    ...TEAM_COLORS.map((c): MenuItem => ({ label: c[0]!.toUpperCase() + c.slice(1), mark: <span className="crew-team-swatch" data-color={c} />, checked: (folder.color ?? null) === c, onSelect: () => void save({ ...f, folders: f.folders.map((x) => (x.id === id ? { ...x, color: c } : x)) }) })),
     {
-      label: "Remove group…",
+      label: "Remove team…",
       icon: "trash",
       danger: true,
       onSelect: () =>
         ask({
           title: `Remove ${folder.name}?`,
-          body: inIt ? `The group goes. ${inIt === 1 ? "What's in it stays" : `The ${inIt} in it stay`} in your crew, under Not in a group.` : "It's empty. Nothing else changes.",
-          action: "Remove group",
+          body: inIt ? `The team goes. ${inIt === 1 ? "Who's in it stays" : `The ${inIt} in it stay`} in your crew, under No team.` : "It's empty. Nothing else changes.",
+          action: "Remove team",
           onConfirm: () => save({ folders: f.folders.filter((x) => x.id !== id), place: Object.fromEntries(Object.entries(f.place).filter(([, v]) => v !== id)) }),
         }),
     },

@@ -62,7 +62,7 @@ export function ComputerSection({ identity, part = "this" }: { identity: Identit
           // What always holds is a row of the group, not a loose line under it (Arun, 2026-11-16: "design better tooo").
           <SettingsGroup title="On this computer">
             <ComputerUseRow identity={identity} flush />
-            <SettingsRow label="Where agents work" hint="Only in the folders you give them. What each session may do without asking is chosen in the box you start it from." />
+            <SettingsRow label="Where agents work" hint="Only in the folders you give them" />
           </SettingsGroup>
         ) : (
           <>

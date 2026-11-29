@@ -60,6 +60,8 @@ interface Known {
   ratio: number;
   /** Where the window came from: its server, or an overflow error (believed over the server, which may have reloaded). */
   from: "server" | "error" | null;
+  /** The figure its server last said: a window an overflow taught stays while the server keeps saying the same bigger one. */
+  said?: number;
   at: number;
   prefs: WindowPrefs;
 }
@@ -93,7 +95,13 @@ export class WindowBook {
     }
     const got = await p;
     this.asking.delete(model);
-    if (got?.window && got.window > 0) Object.assign(k, { window: got.window, from: "server" });
+    // The server's figure, unless an overflow taught a smaller one since and the server still says what it said then (LM Studio's
+    // max_context_length with the model unloaded, llama.cpp's total over its per-slot n_ctx): taken back every few minutes, the next
+    // step overflowed again. A figure that changed is a reload (Apply and reload): believed.
+    if (got?.window && got.window > 0) {
+      if (!(k.from === "error" && k.window && k.window < got.window && k.said === got.window)) Object.assign(k, { window: got.window, from: "server" });
+      k.said = got.window;
+    }
     if (got) k.prefs = { whenFull: got.whenFull ?? k.prefs.whenFull, reply: got.reply ?? k.prefs.reply, summarizer: got.summarizer ?? k.prefs.summarizer };
     k.at = Date.now();
     return k.window;
@@ -115,9 +123,12 @@ export class WindowBook {
   overflowed(model: string, o: { window: number | null; asked: number | null }, chars: number): void {
     const k = this.of(model);
     if (o.window) Object.assign(k, { window: o.window, from: "error" });
+    // No window in the error but the tokens it was asked for: the window is less than that, so the retry is fitted under it (with
+    // no window known it was sent again as it was, and overflowed again).
+    else if (o.asked && (!k.window || k.window >= o.asked)) Object.assign(k, { window: Math.floor(o.asked * 0.9), from: "error" });
     if (o.asked && chars > 0) k.ratio = clampRatio(chars / o.asked);
     // Asked again on the next turn: the server's own figure is the one to keep once it's back to answering.
-    k.at = o.window ? Date.now() : 0;
+    k.at = o.window || o.asked ? Date.now() : 0;
   }
 
   /** What the server counted a request of `chars` characters as: the ratio from now on, eased so one odd request can't swing it. */
@@ -144,7 +155,8 @@ export class WindowBook {
   budget(model: string, window: number | null, fixedChars: number, reply = REPLY_ROOM, tighter = 1): number | null {
     if (!window) return null;
     const ratio = this.of(model).ratio;
-    const room = Math.floor((window - reply) * ratio * tighter) - fixedChars;
+    // A reply's room never the whole window: a 4096 one less 4096 left nothing for history, and every other turn compacted.
+    const room = Math.floor((window - Math.min(reply, Math.floor(window / 4))) * ratio * tighter) - fixedChars;
     return Math.max(MIN_HISTORY, room);
   }
 }

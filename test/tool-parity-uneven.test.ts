@@ -26,7 +26,8 @@ test("a mode a tool can't be held to is refused in one place, with why, and the 
     assert.deepEqual(ADAPTERS[t].modes, declared, `${t}: the runner and the pickers read the same modes`);
   }
   assert.match(modeRefusal("amp", "plan")!, /only in Auto/);
-  assert.match(modeRefusal("aider", "edits")!, /Auto, or in Plan/);
+  // "Auto, where your go-ahead list can't hold it, or in Plan" since the R7 sweep fix (2026-11-28).
+  assert.match(modeRefusal("aider", "edits")!, /Auto\b.*, or in Plan/);
   assert.match(modeRefusal("crush", "edits")!, /Plan/);
   assert.equal(modeRefusal("crush", "plan"), null);
   assert.equal(modeRefusal("aider", "plan"), null);

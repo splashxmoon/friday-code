@@ -411,10 +411,16 @@ export type EngineMode = "plan" | "edits" | "full";
  *   so it can read and answer but not change anything.
  */
 export const TOOL_MODES: Partial<Record<EngineTool, { modes: EngineMode[]; why: string }>> = {
-  amp: { modes: ["full"], why: "Amp can't ask before it acts and has no plan mode, so it runs only in Auto." },
-  aider: { modes: ["full", "plan"], why: "Aider can't ask before each change, so it runs in Auto, or in Plan (its ask mode, which changes nothing)." },
-  crush: { modes: ["full", "plan"], why: "Crush can't ask before each change, so it runs in Auto, or in Plan (its editing and shell tools hidden)." },
+  amp: { modes: ["full"], why: "Amp can't ask before it acts and has no plan mode, so it runs only in Auto, where your go-ahead list can't hold it." },
+  aider: { modes: ["full", "plan"], why: "Aider can't ask before each change, so it runs in Auto, where your go-ahead list can't hold it, or in Plan (its ask mode, which changes nothing)." },
+  crush: { modes: ["full", "plan"], why: "Crush can't ask before each change, so it runs in Auto, where your go-ahead list can't hold it, or in Plan (its editing and shell tools hidden)." },
 };
+
+/**
+ * The tools Auto's go-ahead list can't hold (they act without asking): a crew mate's Auto is always held to it, so a crew mate
+ * doesn't run one of these in Auto (Arun, 2026-11-28: OK to the sweep's "block them for crew mates, and tell the person").
+ */
+export const UNGUARDED_IN_AUTO: readonly EngineTool[] = Object.keys(TOOL_MODES) as EngineTool[];
 
 /** Why `tool` can't run in `mode`, said plainly; null when it can. */
 export function modeRefusal(tool: EngineTool | undefined, mode: EngineMode): string | null {

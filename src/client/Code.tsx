@@ -34,7 +34,10 @@ import type { ResumeLink } from "./resume-link.js";
 import { issueBranch, parseIssueUrl, parsePrLink, withIssue, withPr, type Issue, type Pr } from "../github-issue.js";
 import { isTeamSid } from "./Teammates.js";
 import { CircleDotIcon, GitPullRequestIcon } from "lucide-react";
-import { DailyBriefCard, openBrief } from "./DailyBrief.js";
+// The brief loads after the first screen (test/client-bundle.test.ts budget, 2026-11-28); "/brief" only sends the event its
+// host listens for (DailyBrief.tsx openBrief).
+const DailyBriefCard = lazy(() => import("./DailyBrief.js").then((m) => ({ default: m.DailyBriefCard })));
+const openBrief = () => dispatchEvent(new CustomEvent("friday:brief", { detail: {} }));
 import { markOwnFolder } from "./gs-marks.js";
 import { useVoice, VoiceBar, VoiceButton, VoiceLive } from "./VoiceMic.js";
 // Only Code's column shows it: loaded when it is drawn, not with the first screen (test/client-bundle.test.ts).
@@ -1409,7 +1412,9 @@ export function Code({
         <GettingStarted recents={recents} onPickFolder={() => setTimeout(() => document.querySelector<HTMLButtonElement>(".cw-drop")?.click(), 0)} />
       </Suspense>
       {/* The morning brief or evening wrap-up across everything, then what happened in each session while you were away. */}
-      <DailyBriefCard />
+      <Suspense fallback={null}>
+        <DailyBriefCard />
+      </Suspense>
       {/* Every goal you set, at risk first (goals.ts). */}
       {/* Every agent's finished work, proven first, one press from shipped (ready.ts). */}
       <Suspense fallback={null}>

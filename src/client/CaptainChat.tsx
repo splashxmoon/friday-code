@@ -4,8 +4,10 @@
  * takes it) that you start or edit, then posts a short line as each of its agents starts, finishes, fails or needs you. What needs
  * you sits on top. The box at the foot, with how far it may go on its own.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+// The kit's Decision Card (affectUI Pro, rebuilt; components/affect-pro), for its questions (kit experiment).
+const KitDecision = lazy(() => import("@/components/affect-pro/decision-card").then((x) => ({ default: x.DecisionCard })));
 import { ArrowUpIcon } from "lucide-react";
 import { PromptInput, PromptInputBody, PromptInputFooter, PromptInputSubmit, PromptInputTextarea } from "@/components/ai-elements/prompt-input";
 import type { ChatLine } from "../managers.js";
@@ -362,13 +364,23 @@ export function CaptainChat({
 function NeedsYou({ m, a, open, inChat = false, onMerge }: { m: V2; a: ManagersApi; open: (sid: string) => void; inChat?: boolean; onMerge?: (pid: string) => void }) {
   type Ask = ReturnType<typeof forYouOf>[number] & { options?: string[]; hold?: { pid: string; kind: string } };
   const asks = forYouOf(m) as Ask[];
-  const oks = [
-    ...(m.agents ?? []).filter((x) => x.status === "needs" && x.sid && !asks.some((q) => q.lane && q.lane === (x as { lane?: string }).lane)).map((x) => ({ key: x.id, who: x.name, what: "is waiting on your go-ahead", sid: x.sid! })),
+  const oks: { key: string; who: string; what: string; sid: string; agent?: string; goAhead?: string }[] = [
+    // An agent's go-ahead is answered here: its lane runs in the Captain's own session, not a thread of yours, so Open went nowhere.
+    ...(m.agents ?? [])
+      .filter((x) => x.status === "needs" && x.sid && !asks.some((q) => q.lane && q.lane === (x as { lane?: string }).lane))
+      .map((x) => ((ga) => ({ key: x.id, who: x.name, what: ga ? "wants to run" : "is waiting on your go-ahead", sid: x.sid!, agent: x.id, ...(ga ? { goAhead: ga } : {}) }))((x as { goAhead?: string }).goAhead)),
     ...(m.threads ?? [])
       .filter((t) => t.state === "needs" && !(m.agents ?? []).some((x) => x.sid === t.sid))
       .map((t) => ({ key: t.sid, who: t.title || "A thread", what: t.ask ? `wants to run ${t.ask}` : (t as { question?: string }).question ? `asks: ${(t as { question?: string }).question}` : "is waiting on your go-ahead", sid: t.sid })),
   ];
   const [answering, setAnswering] = useState<number | null>(null);
+  // An agent's go-ahead being answered: its buttons held until the answer lands.
+  const [okBusy, setOkBusy] = useState<string | null>(null);
+  const allow = async (agent: string, approve: boolean) => {
+    setOkBusy(agent);
+    await a.answerAgent(m.id, agent, approve);
+    setOkBusy(null);
+  };
   const [text, setText] = useState("");
   const [all, setAll] = useState(false);
   // The Recap's Review on a question opens its answer here (captain-places.tsx dispatches friday:captain-answer with its `at`).
@@ -377,7 +389,9 @@ function NeedsYou({ m, a, open, inChat = false, onMerge }: { m: V2; a: ManagersA
       // Its `at`, given bare or as { at } (the Recap sends the second).
       const d = (e as CustomEvent<number | { at?: number }>).detail;
       const at = Number(typeof d === "object" && d ? d.at : d);
-      if (Number.isFinite(at)) (setAll(true), setAnswering(at), setText(""));
+      // Handed to the decision card once (it unfolds and focuses that question), then let go: kept, it held the focus there and
+      // took Esc from the page's own Esc (kit experiment).
+      if (Number.isFinite(at)) (setAll(true), setAnswering(at), setText(""), setTimeout(() => setAnswering(null), 400));
     };
     addEventListener("friday:captain-answer", on);
     return () => removeEventListener("friday:captain-answer", on);
@@ -396,66 +410,68 @@ function NeedsYou({ m, a, open, inChat = false, onMerge }: { m: V2; a: ManagersA
           <Icon name="flag" size={13} />
           <span className="cch-need-t">
             <b>{o.who}</b> {o.what}
+            {o.goAhead ? (
+              <>
+                {" "}
+                <code>{o.goAhead}</code>
+              </>
+            ) : null}
           </span>
-          <button type="button" className="cch-btn" onClick={() => open(o.sid)}>
-            Open
-          </button>
+          {o.agent ? (
+            <>
+              <button type="button" className="cch-btn" disabled={okBusy === o.agent} onClick={() => void allow(o.agent!, false)}>
+                Deny
+              </button>
+              <button type="button" className="cch-btn primary" disabled={okBusy === o.agent} onClick={() => void allow(o.agent!, true)}>
+                Allow
+              </button>
+            </>
+          ) : (
+            <button type="button" className="cch-btn" onClick={() => open(o.sid)}>
+              Open
+            </button>
+          )}
         </div>
       ))}
-      {shownAsks.map((x) =>
-        x.hold?.kind === "merge" && onMerge ? (
+      {/* A hold: its own row, Look first and Bring it together. */}
+      {shownAsks
+        .filter((x) => x.hold?.kind === "merge" && onMerge)
+        .map((x) => (
           <div key={x.at} className="cch-need">
             <Icon name="gitMerge" size={13} />
             <span className="cch-need-t">{x.text}</span>
             <button type="button" className="cch-btn" onClick={() => window.dispatchEvent(new CustomEvent("friday:captain-panel", { detail: "changes" }))}>
               Look first
             </button>
-            <button type="button" className="cch-btn primary" onClick={() => onMerge(x.hold!.pid)}>
+            <button type="button" className="cch-btn primary" onClick={() => onMerge!(x.hold!.pid)}>
               Bring it together
             </button>
           </div>
-        ) : answering === x.at ? (
-          <form
-            key={x.at}
-            className="cch-need ans"
-            onSubmit={(e) => (e.preventDefault(), text.trim() && void a.answer(m.id, x.at, text.trim()).then(() => (setAnswering(null), setText(""))))}
-          >
-            <span className="cch-need-t full">{x.text}</span>
-            <input
-              autoFocus
-              value={text}
-              onChange={(e) => setText(e.currentTarget.value)}
-              onKeyDown={(e) => e.key === "Escape" && setAnswering(null)}
-              placeholder="Your answer"
-              aria-label={`Answer: ${x.text}`}
+        ))}
+      {/* Its questions as the kit's Decision Card (affectUI Pro, rebuilt; kit experiment 2026-11-28): numbered choices, the one it
+          recommends first, a row for your own words, 1-9 to answer; one at a time with a pager when more wait. */}
+      {(() => {
+        const qs = asks.filter((x) => !(x.hold?.kind === "merge" && onMerge));
+        if (!qs.length) return null;
+        return (
+          <Suspense fallback={null}>
+            <KitDecision
+              decisions={qs.map((x) => ({
+                id: String(x.at),
+                question: x.text,
+                ...(x.options?.length ? { options: x.options.map((o, k) => ({ id: String(k), title: o, ...((x as { recommended?: number }).recommended === k ? { recommended: true } : {}) })) } : {}),
+              }))}
+              onDecide={(id, ans) => {
+                const x = qs.find((q) => String(q.at) === id);
+                if (!x) return;
+                const said = typeof ans === "object" ? ("option" in ans ? x.options?.[Number(ans.option)] : ans.text) : ans === "approve" ? "Yes" : "No";
+                if (said) void a.answer(m.id, x.at, said);
+              }}
+              {...(answering !== null ? { reveal: answering } : {})}
             />
-            <button type="submit" className="cch-btn primary" disabled={!text.trim()}>
-              Send
-            </button>
-          </form>
-        ) : (
-          <div key={x.at} className="cch-need ask">
-            <Icon name="message" size={13} />
-            {/* The whole question, three lines until a press opens the rest; the sidebar keeps the short form. */}
-            <button type="button" className={`cch-need-t q${opened === x.at ? " open" : ""}`} title={x.text} onClick={() => setOpened(opened === x.at ? null : x.at)}>
-              {x.text}
-            </button>
-            <span className="cch-need-acts">
-              {(x.options ?? []).slice(0, 3).map((o, k) => (
-                <button key={o} type="button" className={`cch-btn${k === 0 ? " primary" : ""}`} onClick={() => void a.answer(m.id, x.at, o)}>
-                  {o}
-                </button>
-              ))}
-              <button type="button" className="cch-btn" onClick={() => void a.answer(m.id, x.at, null)}>
-                Dismiss
-              </button>
-              <button type="button" className={`cch-btn${(x.options ?? []).length ? "" : " primary"}`} onClick={() => (setAnswering(x.at), setText(""))}>
-                {(x.options ?? []).length ? "Reply" : "Answer"}
-              </button>
-            </span>
-          </div>
-        ),
-      )}
+          </Suspense>
+        );
+      })()}
       {hidden > 0 && (
         <button type="button" className="cch-need-more" onClick={() => setAll(true)}>
           {hidden} more waiting on you
@@ -603,7 +619,8 @@ function PlanCard({
   const ended = plan.status === "done" || plan.status === "cancelled";
   // Each agent once (one that took two steps was counted twice).
   const usd = [...new Set(plan.tasks.flatMap((t) => (t.agent ? [t.agent] : [])))].reduce((n, id) => n + (((m.agents ?? []).find((x) => x.id === id) as (CaptainAgent & { usd?: number }) | undefined)?.usd ?? 0), plan.captainUsd ?? 0);
-  const start = () => onStart(plan.id, editing ? draft.filter((t) => t.text.trim()) : undefined);
+  // Started: out of editing too, or the running plan kept the stale draft's boxes with no Done editing to leave them.
+  const start = () => (onStart(plan.id, editing ? draft.filter((t) => t.text.trim()) : undefined), setEditing(false));
   const toggle = (id: string) => setOpened((o) => toggled(o, id));
   const head = (
     <div className="plc-head">

@@ -90,7 +90,7 @@ export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, 
           Check it
         </button>
       )}
-      <span className="rsp-check-note">No test ran in this run</span>
+      {/* No grey note beside it (kit experiment, "less secondary text"): the badge's own title says no test ran. */}
     </span>
   );
 }

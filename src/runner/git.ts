@@ -262,7 +262,9 @@ export async function trackBranch(cwd: string, name: string): Promise<void> {
  */
 // With what the coding tools and the Mac leave behind, which is nobody's work either: Claude Code's lock while its scheduled
 // tasks run, and Finder's .DS_Store (Arun, 2026-11-03: a teammate's changes listed `.claude/scheduled_tasks.lock`).
-const OURS = /^(friday-runner\.mjs|runner\.log|\.friday\/(?!rules\.md$)|\.claude\/scheduled_tasks\.lock$)|(^|\/)\.DS_Store$/;
+// And Aider's repo map cache, which it writes at the repository's root (with --no-gitignore it no longer ignores it itself): a binary
+// sqlite folder that showed in the Diff panel and went into commits and copies (sweep, 2026-11-28).
+const OURS = /^(friday-runner\.mjs|runner\.log|\.friday\/(?!rules\.md$)|\.claude\/scheduled_tasks\.lock$|\.aider\.tags\.cache\.v\d+\/)|(^|\/)\.DS_Store$/;
 /**
  * The pathspecs that leave Friday's own .friday/ out of a commit or a copy's patch: everything in it but rules.md, which is the repo's
  * (a rule saved in a chat travels with the team's commits; Arun, 2026-11-19: "correct the agent once ... it becomes a rule every tool
@@ -270,7 +272,7 @@ const OURS = /^(friday-runner\.mjs|runner\.log|\.friday\/(?!rules\.md$)|\.claude
  */
 async function fridayExcludes(root: string): Promise<string[]> {
   const names = await readdir(path.join(root, ".friday")).catch(() => [] as string[]);
-  return names.filter((n) => n !== "rules.md").map((n) => `:(exclude,literal).friday/${n}`);
+  return [...names.filter((n) => n !== "rules.md").map((n) => `:(exclude,literal).friday/${n}`), ":(exclude,glob).aider.tags.cache.v*/**"];
 }
 
 /**
@@ -1255,8 +1257,12 @@ async function snapshotExcludes(root: string, env: Record<string, string>, file:
 
 /** Snapshots being built ahead of time (see warmSnapshot), by repository: one wanted meanwhile waits and starts from it. */
 const building = new Map<string, Promise<unknown>>();
-/** How long a snapshot waits for one being built ahead of it: longer than a big repository takes, shorter than never. */
-const WARM_WAIT_MS = 60_000;
+/**
+ * How long a snapshot waits for one being built ahead of it before it builds its own. Short: one built ahead that is stuck or
+ * starved held a turn's checkpoint, and so its tool, for the whole wait (Arun, 2026-11-29: C2 on "Getting started" for 76s,
+ * 60 of them here), while its own costs a few hundred ms in a repository of a thousand files and starts from the kept index.
+ */
+const WARM_WAIT_MS = 1_500;
 /**
  * The HEAD each repository's kept index was saved against, by this process. ponytail: two snapshots finishing together
  * across a HEAD move can leave this naming the other's HEAD; the cost is a file tracked by one HEAD but ignored being
@@ -1620,7 +1626,12 @@ export async function applyCopy(copy: string, base: string, into: string): Promi
       if (at?.isSymbolicLink()) await rm(target, { force: true });
       if (mode?.to === "120000") {
         await rm(target, { force: true });
-        await symlink(String(data), target);
+        // Windows without Developer Mode or admin may not make links (EPERM): the link's target as a plain file, as git itself
+        // does with core.symlinks off, rather than failing the whole copy and undoing every file.
+        await symlink(String(data), target).catch(async (e: NodeJS.ErrnoException) => {
+          if (process.platform !== "win32" || (e.code !== "EPERM" && e.code !== "EACCES")) throw e;
+          await writeFile(target, String(data));
+        });
       } else await writeFile(target, data);
     };
     if (same(ours, before)) {

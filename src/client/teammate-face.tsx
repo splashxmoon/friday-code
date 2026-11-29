@@ -13,7 +13,7 @@
  * size), and not at all with reduced motion. It replaces the Avatar Lab mascots (AGPL), so no face is anyone else's drawing.
  *
  */
-import { memo, type CSSProperties } from "react";
+import { memo, useEffect, useRef } from "react";
 import { isV2, shapeSeed, teamColour } from "./teammate-block.js";
 import { reducedMotion } from "./presence.js";
 
@@ -257,11 +257,35 @@ function EyesOf({ look, eyes, size }: { look: Look; eyes: Eyes; size: number }) 
  * A teammate's face at `size` px: its blob in its hue and its eyes, or (`letters`) its initials on the same blob. `breathing`
  * lets a working face drift; it holds still with reduced motion.
  */
-/** Each face's own rhythm, from its seed: when in its cycle it blinks, so a sidebar of faces never blinks as one. */
-function lifeOf(seed: string): CSSProperties {
+/**
+ * Each face blinks now and then on its own rhythm, from its seed (every 5.5 to 8.5 s, never all at once), as it did, but the blink
+ * is a class put on for its 270 ms and taken off again, not an animation running between blinks: an infinite CSS blink (a clip on an
+ * svg, which the compositor can't run) kept the window drawing and rastering 60 frames a second on any page with a face on it, idle
+ * or not (2026-11-28 perf pass: Settings with three faces drew 180 frames in 3 s; with no blink running, none). One timer for all.
+ */
+const blinkers = new Map<SVGSVGElement, { every: number; next: number }>();
+let blinkTimer: ReturnType<typeof setInterval> | null = null;
+const BLINK_MS = 270;
+function blinkTick() {
+  if (document.visibilityState === "hidden") return;
+  const now = performance.now();
+  for (const [el, b] of blinkers) {
+    if (now < b.next) continue;
+    b.next = now + b.every;
+    el.classList.add("tm-blinking");
+    setTimeout(() => el.classList.remove("tm-blinking"), BLINK_MS + 30);
+  }
+}
+function watchBlink(el: SVGSVGElement, seed: string): () => void {
   let h = 0;
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
-  return { "--blink-d": `${-(h % 70) / 10}s`, "--blink-t": `${5.5 + (h % 30) / 10}s` } as CSSProperties;
+  const every = 5500 + (h % 30) * 100;
+  blinkers.set(el, { every, next: performance.now() + ((h % 70) * 100) % every });
+  blinkTimer ??= setInterval(blinkTick, 250);
+  return () => {
+    blinkers.delete(el);
+    if (!blinkers.size && blinkTimer) (clearInterval(blinkTimer), (blinkTimer = null));
+  };
 }
 
 export const BlobFace = memo(function BlobFace({ seed, size, eyes = "open", breathing = false, letters, crowned = false, dozing = false, hat = false }: { seed: string; size: number; eyes?: Eyes; breathing?: boolean; letters?: string; /** The lead: its crown is on its head, so nothing else is. */ crowned?: boolean; /** Asleep at rest: eyes shut until hovered (Teammates.tsx useDozing). */ dozing?: boolean; /** A project Manager: its captain's hat, sat on its head (Managers.tsx). */ hat?: boolean }) {
@@ -276,9 +300,11 @@ export const BlobFace = memo(function BlobFace({ seed, size, eyes = "open", brea
   const extra = letters || ((crowned || hat) && onTop(look.extra)) ? "none" : look.extra;
   // Something on its head: the body a little smaller and lower, so all of it stays in the face's circle and its ring.
   const top = onTop(extra) || hat;
+  const svg = useRef<SVGSVGElement>(null);
+  useEffect(() => (svg.current ? watchBlink(svg.current, seed) : undefined), [seed]);
   return (
     // Its size inline: the places a face sits size their own icons' svgs (".rsp-avatar svg" and the like), never a face's.
-    <svg className={`tm-face tm-blob${moving && !morph ? " tm-breathe" : ""}${dozing ? " tm-dozing" : ""}`} width={size} height={size} style={{ width: size, height: size, ...lifeOf(seed) }} viewBox="-50 -50 100 100" aria-hidden="true" focusable="false">
+    <svg ref={svg} className={`tm-face tm-blob${moving && !morph ? " tm-breathe" : ""}${dozing ? " tm-dozing" : ""}`} width={size} height={size} style={{ width: size, height: size }} viewBox="-50 -50 100 100" aria-hidden="true" focusable="false">
       {extra === "antenna" && (
         // In a deeper shade of its own colour, so it reads on either ground and grows out of its head rather than floating.
         <g>

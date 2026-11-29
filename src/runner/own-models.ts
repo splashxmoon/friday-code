@@ -345,6 +345,11 @@ export async function windowOf(m: OwnModel | undefined): Promise<{ window: numbe
       const w = n(j?.loaded_context_length) ?? n(j?.max_context_length);
       if (w) return { window: w, server: "lmstudio" };
     } else {
+      // Loaded, it runs at the context Ollama gave it, OLLAMA_CONTEXT_LENGTH included, which /api/show can't see (Friday's own advice
+      // is to set it, and it kept assuming 4096 after): /api/ps says it.
+      const ps = await get(`${origin}/api/ps`);
+      const loaded = (Array.isArray(ps?.models) ? (ps.models as Record<string, unknown>[]) : []).find((x) => x.name === m.model || x.model === m.model || String(x.name ?? "").replace(/:latest$/, "") === m.model.replace(/:latest$/, ""));
+      if (loaded && n(loaded.context_length)) return { window: n(loaded.context_length)!, server: "ollama" };
       const j = await get(`${origin}/api/show`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: m.model }) });
       if (!j) continue;
       const set = /\bnum_ctx\s+(\d+)/.exec(typeof j.parameters === "string" ? j.parameters : "");

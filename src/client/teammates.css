@@ -1963,14 +1963,17 @@ button.mt-tab { padding: 0 10px; border: 0; background: none; cursor: pointer; }
 .tt-thread-panel.in-bench > header { display: none; }
 
 /* The mascots alive (Arun, 2026-11-15: "make the mascots feel alive and have some movement over hover or something... make it
-   dynamic and fun"; teammate-face.tsx). At rest each blinks now and then on its own rhythm (--blink-t, --blink-d from its seed). A
+   dynamic and fun"; teammate-face.tsx). At rest each blinks now and then on its own rhythm (from its seed, teammate-face.tsx). A
    row, card or button with a face in it, hovered: the face hops, squashing as it lands, and glances up. The face itself hovered:
    a little wiggle. All of it still under reduced motion. */
 /* The blink shuts the eyes from above and below (a clip), not by squashing them (a transform): a transform on a shape inside an
    svg lays the page out again on every frame it runs, and with three faces in the sidebar an idle Home was laid out twice a second
    for it (spec 13). The same thin line at its shut moment. */
-.tm-face .tm-eyes { transform-box: fill-box; transform-origin: 50% 50%; animation: tm-blink var(--blink-t, 6s) var(--blink-d, 0s) infinite; }
-@keyframes tm-blink { 0%, 95.5%, 100% { clip-path: inset(0); } 97% { clip-path: inset(44% 0 44% 0); } }
+/* Only while it blinks (teammate-face.tsx puts .tm-blinking on for 270 ms on its own rhythm): nothing runs between blinks, so an idle
+   page with faces on it draws nothing (2026-11-28 perf pass; the infinite blink had it drawing 60 frames a second). Same shut. */
+.tm-face .tm-eyes { transform-box: fill-box; transform-origin: 50% 50%; }
+.tm-face.tm-blinking .tm-eyes { animation: tm-blink 270ms linear 1; }
+@keyframes tm-blink { 0%, 100% { clip-path: inset(0); } 33% { clip-path: inset(44% 0 44% 0); } }
 .tm-face-in { transform-origin: 50% 100%; }
 :is(button, a, [role="button"], [role="tab"], .oss-crew-item, .aw-door, .rp-member, .msd-row):hover .tm-face-in { animation: tm-hop 560ms cubic-bezier(.3, .7, .4, 1) 1; }
 :is(button, a, [role="button"], [role="tab"], .oss-crew-item, .aw-door, .rp-member, .msd-row):hover .tm-face .tm-eyes { animation: tm-glance 560ms ease-out 1 both; }

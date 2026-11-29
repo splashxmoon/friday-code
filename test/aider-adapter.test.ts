@@ -76,3 +76,16 @@ test("Aider is offered by name with its install lines", () => {
   assert.equal(installStep("aider", "mac").command, TOOL_INFO.aider.install.unix);
   assert.equal(installStep("aider", "windows").command, TOOL_INFO.aider.install.windows);
 });
+
+test("Aider: a turn too long for one argument (the first turn's standing note) goes in a file it reads, --message-file (sweep, 2026-11-28)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const long = "Rules. ".repeat(30_000);
+  const args = ADAPTERS.aider.args({ prompt: "Fix the cart", system: long, mode: "full" } as TurnSpec);
+  assert.ok(!args.includes("--message"), "not on the command line");
+  const at = args.indexOf("--message-file");
+  assert.ok(at >= 0, "in a file");
+  const text = readFileSync(args[at + 1]!, "utf8");
+  assert.ok(text.includes("Fix the cart") && text.includes("Rules."), "the whole turn, note and ask");
+  const short = ADAPTERS.aider.args({ prompt: "Fix the cart", system: "", mode: "full" } as TurnSpec);
+  assert.ok(short.indexOf("--message") >= 0 && short[short.indexOf("--message") + 1]!.endsWith("Fix the cart") && !short.includes("--message-file"), "a short one stays on the command line");
+});

@@ -49,8 +49,9 @@ const DAY = 24 * 3600_000;
 /** A Captain's question in a few words, without the thread's quoted name: "what to try?" for the ones that end on that. */
 export const askShort = (q: string) => (/what to try/i.test(q) ? "what to try?" : (q.replace(/"[^"]*"\s*/, "").split(/(?<=[.?!]) /)[0] ?? q));
 
-/** Its "For you" questions from the last day: the person's to decide. */
-export const forYouOf = (m: ManagerView, now = Date.now()) => m.log.filter((a) => a.kind === "for-you" && !a.answered && !a.dismissed && now - a.at < DAY);
+/** Its "For you" questions from the last day, or older while a plan still waits on them (`keep`), as the server's openAsks: the
+ *  person's to decide. A kept ask older than a day dropped off every list while the plan hung on it. */
+export const forYouOf = (m: ManagerView, now = Date.now()) => m.log.filter((a) => a.kind === "for-you" && !a.answered && !a.dismissed && (a.keep || now - a.at < DAY));
 
 /** The project a Captain minds, by its folder or its name. */
 export function managerFor(managers: readonly ManagerView[], project: { name: string; folder?: string }): ManagerView | null {
@@ -71,9 +72,13 @@ export function useManagers(identity: Identity, enabled = true) {
     if (seen.current && [...now].some((sid) => !seen.current!.has(sid))) dispatchEvent(new Event(MANAGER_STARTED));
     seen.current = now;
   };
+  // Each change's answer bumps this: a poll that began before it lands after it and would bring back what was just answered.
+  const wrote = useRef(0);
   const read = useCallback(async () => {
+    const asOf = wrote.current;
     const got = await api<{ managers?: ManagerView[] }>(identity, "/api/managers").catch(() => null);
-    if (got?.managers) (await v2Ready(got.managers)?.catch(() => {}), told(got.managers), setManagers(got.managers), setLoaded(true));
+    if (got?.managers) await v2Ready(got.managers)?.catch(() => {});
+    if (got?.managers && asOf === wrote.current) (told(got.managers), setManagers(got.managers), setLoaded(true));
   }, [identity]);
   useEffect(() => {
     if (!enabled) return;
@@ -87,6 +92,7 @@ export function useManagers(identity: Identity, enabled = true) {
       try {
         const got = await api<{ managers?: ManagerView[]; error?: string }>(identity, path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
         if (got.error) return (setError(got.error), false);
+        wrote.current++;
         if (got.managers) (await v2Ready(got.managers)?.catch(() => {}), told(got.managers), setManagers(got.managers));
         return true;
       } catch (e) {
@@ -124,6 +130,8 @@ export function useManagers(identity: Identity, enabled = true) {
     stopMission: (id: string, goal: string) => send(`/api/managers/${id}/missions/${goal}`, "DELETE"),
     dismissSuggest: (key: string) => send("/api/managers/suggest/dismiss", "POST", { key }),
     answer: (id: string, at: number, text: string | null) => send(`/api/managers/${id}/answer`, "POST", text === null ? { at, dismiss: true } : { at, text }),
+    /** An agent's go-ahead answered on the Captain's page (its lane is in the Captain's own session, not a thread of yours). */
+    answerAgent: (id: string, agent: string, approve: boolean) => send(`/api/managers/${id}/agents/${agent}/answer`, "POST", { approve }),
   };
 }
 export type ManagersApi = ReturnType<typeof useManagers>;
@@ -326,7 +334,8 @@ export function ManagersBar({ api: m, projects, open, setOpen, onAdd }: { api: M
         <button type="button" className="mgr-bar-fold" onClick={fold} aria-expanded={unfolded} aria-label={unfolded ? "Fold the Captains" : "Unfold the Captains"}>
           <Icon name="chevronRight" size={12} className="sb-fold-chev mgr-bar-chev" />
           <b>Captains</b>
-          {!m.managers.length && <span>{projects.size ? "One per project" : "Pick a project folder first"}</span>}
+          {/* Only what to do, not a caption (kit experiment, "less secondary text"). */}
+          {!m.managers.length && !projects.size && <span>Pick a project folder first</span>}
         </button>
         {!unfolded && (working > 0 || needs > 0 || failed > 0) && (
           <button type="button" className="mgr-rn" aria-expanded={running} aria-label="Running now" title={[working && `${working} working`, needs && `${needs} needs you`, failed && `${failed} failed`].filter(Boolean).join(" · ")} onClick={() => setRunning(!running)}>

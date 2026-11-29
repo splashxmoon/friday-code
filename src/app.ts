@@ -192,7 +192,11 @@ import type { TeamBrief } from "./types.js";
 import { execFile as execFileCb, spawn as spawnChild } from "node:child_process";
 import { homedir as osHome, hostname, tmpdir as osTmp } from "node:os";
 import { TeamWorkflows } from "./team-workflows.js";
-import { localSkills, skillsHttp, type SkillsScope } from "./team-skills.js";
+import { cleanSkill, localSkills, skillsHttp, type SkillsScope } from "./team-skills.js";
+import { flowBody, makeBundle, mateBody, planImport, readBundle, skillBody } from "./crew-bundle.js";
+import { bundleTextFrom } from "./crew-bundle-source.js";
+import { checkPickUp, isDir, keepPatch, makeHandoff, pickUpText, readHandoff } from "./session-handoff.js";
+import { makeLink, openLink } from "./drop-link.js";
 import { cleanWorkflow, draftFromAnswer, draftPrompt, type Workflow } from "./team-workflow-model.js";
 import { validateSchedule } from "./agents.js";
 import { localEdition } from "./local-edition.js";
@@ -206,6 +210,9 @@ import { ManagerStore, NEAR_LIMIT, recordText, askLane, askOfLane, cleanManager,
 import { managersRun, newSid } from "./managers-run.js";
 import { folderKey } from "./folder-key.js";
 import { cutOff } from "./ide-restore.js";
+
+/** Projects a Captain is being made for right now (POST /api/managers): a second press at the same moment is turned away. */
+const captainsMaking = new Set<string>();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Resolved once: the traversal guard in serveStatic compares against this with
@@ -4501,6 +4508,7 @@ export async function createApp(o: AppOptions) {
           return spendOf([{ sid, lanes: Object.keys(st.engines), events: await store.events(sid), engines: Object.fromEntries(Object.entries(st.engines).map(([l, e]) => [l, { tool: e.tool, model: e.model }])) }], 0).usd;
         },
         stop: (sid, me, lane) => stopOnMachine(sid, me, lane),
+        answerApproval: async (sid, me, lane, id, approve) => void (await core.handle(sid, { id: me.id, name: me.name }, { type: "approval.answer", lane, id, approve })),
         me: () => localNamed(),
         sessions: async (me) => (await store.mine(me.id, 60).catch(() => [])).map((x) => x.sid),
         toolFor: async (me, task) => {
@@ -7718,6 +7726,64 @@ export async function createApp(o: AppOptions) {
      * this browser, so nothing else could tell them from Agents' sessions, and the phone listed every one (Arun, 2026-11-21: "ensure
      * we arent showing IDE session chats"). The whole list each time: a chat sent back to Agents leaves it.
      */
+    // A crew or a handoff as a link (drop-link.ts): encrypted here, the ciphertext left on the share relay, the key in the link.
+    if (o.local && req.method === "POST" && (url.pathname === "/api/drop-link" || url.pathname === "/api/drop-link/open")) {
+      const me = await identity(req);
+      if (!me) return json(res, 401, { error: "Not signed in." });
+      const body = (await readJson(req).catch(() => ({}))) as Record<string, unknown>;
+      if (url.pathname === "/api/drop-link/open") {
+        const got = await openLink(String(body.url ?? ""));
+        return typeof got === "string" ? json(res, 400, { error: got }) : json(res, 200, got);
+      }
+      const kind = body.kind === "crew" || body.kind === "handoff" ? body.kind : null;
+      const text = typeof body.text === "string" ? body.text : "";
+      // Only what Add a crew or Pick up would open: a link is no place for anything else.
+      if (!kind || (kind === "crew" ? typeof readBundle(text) === "string" : typeof readHandoff(text) === "string")) return json(res, 400, { error: "That isn't a crew or a handoff." });
+      const made = await makeLink(text, kind, { once: body.once === true });
+      return typeof made === "string" ? json(res, 502, { error: made }) : json(res, 200, made);
+    }
+    // A session handed to another person as a file, and picked up from one (session-handoff.ts). The open-source edition's: the
+    // other person's Friday is on their own computer, with their own tools.
+    if (o.local && req.method === "POST" && (/^\/api\/sessions\/[\w-]{4,40}\/handoff$/.test(url.pathname) || url.pathname === "/api/handoff/check" || url.pathname === "/api/handoff/pick-up")) {
+      const me = await identity(req);
+      if (!me) return json(res, 401, { error: "Not signed in." });
+      const body = (await readJson(req).catch(() => ({}))) as Record<string, unknown>;
+      if (url.pathname.endsWith("/handoff")) {
+        const sid = url.pathname.split("/")[3]!;
+        const s = await store.state(sid).catch(() => null);
+        if (!s || s.ownerId !== me.id) return json(res, 404, { error: "There's no session like that here." });
+        const made = await makeHandoff(s, await store.events(sid), { from: me.name, note: typeof body.note === "string" ? body.note : "" });
+        return typeof made === "string" ? json(res, 400, { error: made }) : json(res, 200, { bundle: made });
+      }
+      const b = readHandoff(body.bundle);
+      if (typeof b === "string") return json(res, 400, { error: b });
+      const folder = String(body.folder ?? "").replace(/^~(?=$|[\\/])/, process.env.HOME || process.env.USERPROFILE || "~");
+      if (!folder || !path.isAbsolute(folder) || !(await isDir(folder))) return json(res, 400, { error: "Pick the folder of your clone of the project." });
+      const check = await checkPickUp(b, folder);
+      if (url.pathname === "/api/handoff/check") return json(res, 200, { check });
+      if (!check.repo) return json(res, 400, { error: check.lines[0] });
+      const asked = String(body.tool ?? "");
+      const tool = (ENGINE_TOOLS as string[]).includes(asked) ? (asked as EngineTool) : null;
+      if (!tool) return json(res, 400, { error: "Pick a coding tool to carry on with." });
+      // As an outside agent's start_session starts one (outside-agents.ts): the tool's lane reserved, its first message, then the
+      // tool in a fresh copy of the clone, so nothing in the folder they picked is touched.
+      const sid = randomBytes(6).toString("base64url");
+      const owner = { id: me.id, name: me.name, role: "owner" as const };
+      const title = `${b.title} (from ${b.from})`.slice(0, 120);
+      await store.create(sid, title, owner, { controlMode: "ask" }, LOCAL_WORKSPACE.id);
+      await store.append(sid, { id: me.id, name: me.name, kind: "human" }, { type: "engine.expected", tool, hostId: me.id, hostName: me.name });
+      // The way in, for the page to open it on (as the session list gives it, /api/sessions/mine).
+      const inviteOf = async () => linkToken(sid, await store.state(sid), "owner");
+      const patchFile = b.patch ? await keepPatch(o.dataDir ?? path.join(process.cwd(), "data", "uploads"), sid, b.patch) : null;
+      const sent = await core.handle(sid, { id: me.id, name: me.name }, { type: "instruct", text: pickUpText(b, patchFile) });
+      if (!sent.ok) return json(res, 500, { error: sent.error ?? "Couldn't start it." });
+      try {
+        await startTool(sid, me, { tool, cwd: folder, mode: "edits", copy: true, project: b.title });
+      } catch (e) {
+        return json(res, 200, { sid, invite: await inviteOf(), warning: `Made the session, but ${ENGINE_NAMES[tool]} didn't start there: ${(e as Error).message}` });
+      }
+      return json(res, 200, { sid, invite: await inviteOf() });
+    }
     if (req.method === "POST" && url.pathname === "/api/sessions/code-chats") {
       const me = await identity(req);
       if (!me) return json(res, 401, { error: "Not signed in." });
@@ -8378,7 +8444,9 @@ export async function createApp(o: AppOptions) {
     if (managers && managerRun && (url.pathname === "/api/managers" || url.pathname.startsWith("/api/managers/"))) {
       const ctx = await context(req);
       if (!ctx) return json(res, 401, { error: "Sign in first." });
-      const view = (m: Manager) => ({ ...m, log: m.log.slice(0, 30) });
+      // The newest 30 lines, and every question still open past them (a busy plan logged more than 30 lines after a hold, and the
+      // ask the plan waited on never reached the page).
+      const view = (m: Manager) => ({ ...m, log: m.log.filter((a, i) => i < 30 || (a.kind === "for-you" && !a.answered && !a.dismissed)) });
       // Each with its threads (managerRun.threadsOf): the project's own, newest first, for the Captain's window.
       const all = async (extra: Record<string, unknown> = {}) => {
         const list = await managers.list();
@@ -8406,12 +8474,19 @@ export async function createApp(o: AppOptions) {
           // A new Captain asks before bringing work together unless another autonomy was chosen (the UX review, 2026-11-27).
           const made = cleanManager({ autonomy: "merge", ...body }, null, (f) => folderKey(f));
           if (typeof made === "string") return json(res, 400, { error: made });
-          if (await managers.forProject(made.project.key)) return json(res, 409, { error: `${made.project.name} has a Captain already.` });
-          await managers.put(logged(made, { at: Date.now(), kind: "on", text: made.on ? "Turned on" : "Set up, off" }));
+          // Claimed before the check, and held until it's saved: two presses at once both found none and made two Captains.
+          if (captainsMaking.has(made.project.key)) return json(res, 409, { error: `${made.project.name} has a Captain already.` });
+          captainsMaking.add(made.project.key);
+          try {
+            if (await managers.forProject(made.project.key)) return json(res, 409, { error: `${made.project.name} has a Captain already.` });
+            await managers.put(logged(made, { at: Date.now(), kind: "on", text: made.on ? "Turned on" : "Set up, off" }));
+          } finally {
+            captainsMaking.delete(made.project.key);
+          }
           if (made.on) void managerRun.ensure(made).catch((e: Error) => console.error(`[managers] ${made.project.name}: ${e.message}`));
           return all();
         }
-        const m = url.pathname.match(/^\/api\/managers\/([\w-]+)(?:\/(queue|answer|next|ready|away|say|goals|chat|missions|plans|agents|clips)(?:\/([\w-]+))?(?:\/(start|cancel|save|merge|seen|proof|record))?(?:\/tasks\/([\w-]+)\/(retry|skip))?)?$/);
+        const m = url.pathname.match(/^\/api\/managers\/([\w-]+)(?:\/(queue|answer|next|ready|away|say|goals|chat|missions|plans|agents|clips)(?:\/([\w-]+))?(?:\/(start|cancel|save|merge|seen|proof|record|answer))?(?:\/tasks\/([\w-]+)\/(retry|skip))?)?$/);
         if (!m) return json(res, 404, { error: "Not found." });
         const had = await managers.get(m[1]!);
         if (!had) return json(res, 404, { error: "That Captain isn't there any more." });
@@ -8520,6 +8595,13 @@ export async function createApp(o: AppOptions) {
           if (!(await managerRun.seenPlan(had, m[3]))) return json(res, 404, { error: "That plan isn't there any more." });
           return all();
         }
+        // An agent's go-ahead answered on the Captain's page: {approve: boolean}.
+        if (m[2] === "agents" && m[3] && m[4] === "answer" && req.method === "POST") {
+          const body = (await readJson(req)) as { approve?: unknown };
+          if (typeof body.approve !== "boolean") return json(res, 400, { error: "Say approve: true or false." });
+          if (!(await managerRun.answerAgent(had, m[3], body.approve))) return json(res, 409, { error: "That agent isn't waiting on a go-ahead now." });
+          return all();
+        }
         if (m[2] === "agents" && m[3] && m[4] === "save" && req.method === "POST") {
           if (!(await managerRun.keepAgent(had, m[3]))) return json(res, 404, { error: "That agent is gone or saved already." });
           return all();
@@ -8596,11 +8678,17 @@ export async function createApp(o: AppOptions) {
             return turned ? logged(merged, { at: Date.now(), kind: merged.on ? "on" : "off", text: merged.on ? "Turned on" : "Turned off" }) : merged;
           });
           if (saved && turned) void (saved.on ? managerRun.ensure(saved) : managerRun.stop(saved)).catch((e: Error) => console.error(`[managers] ${saved.project.name}: ${e.message}`));
+          // Back on: its running plans pick up where they stood while it was off (a step that ended then is read now: the next one
+          // starts, or the plan finishes).
+          if (saved?.on && turned) for (const p of saved.plans ?? []) if (p.status === "running") void managerRun.settle(saved.id, p.id).catch((e: Error) => console.error(`[managers] ${saved.project.name}: ${e.message}`));
           // A new coding tool or model: started on it (managers-run.ts retool).
           if (saved && !turned && (saved.tool !== had.tool || saved.model !== had.model)) await managerRun.retool(had, saved).catch((e: Error) => console.error(`[managers] ${saved.project.name}: ${e.message}`));
           return all();
         }
         if (req.method === "DELETE") {
+          // Its live plans stopped first, their agents with them (finished work kept in its copies, as Stop does): removed, they
+          // went on running with nothing minding them.
+          for (const p of had.plans ?? []) if (p.status === "running" || p.status === "draft") await managerRun.cancelPlan(had, p.id).catch(() => {});
           await managerRun.stop(had).catch(() => {});
           await managers.remove(had.id);
           return all();
@@ -8702,6 +8790,69 @@ export async function createApp(o: AppOptions) {
         }
         // Every teammate's running turn stopped everywhere, their queues kept.
         if (req.method === "POST" && url.pathname === "/api/teammates/stop-all") return json(res, 200, { stopped: await stopAll(owner) });
+        // A crew in one file to hand to someone (crew-bundle.ts): made from what was picked, looked at before adding, then added.
+        if (req.method === "POST" && url.pathname.startsWith("/api/teammates/bundle")) {
+          const body = (await readJson(req)) as Record<string, unknown>;
+          const scope = localSkillScope?.(owner) ?? null;
+          const have = { teammates: await teammates.list(), workflows: (await workflows?.list()) ?? [], skills: scope ? (await scope.store.list()).filter((s) => !s.proposed) : [] };
+          if (url.pathname === "/api/teammates/bundle") {
+            const ids = (k: string) => (Array.isArray(body[k]) ? (body[k] as unknown[]).filter((x): x is string => typeof x === "string") : []);
+            return json(res, 200, { bundle: makeBundle(have, { teammates: ids("teammates"), workflows: ids("workflows"), skills: ids("skills") }, { name: typeof body.name === "string" ? body.name : "" }) });
+          }
+          // From a project's .friday/ folder, here or on GitHub (crew-bundle-source.ts): the text only, for Add a crew to look at.
+          if (url.pathname === "/api/teammates/bundle/fetch") {
+            const got = await bundleTextFrom(String(body.from ?? ""));
+            return typeof got === "string" ? json(res, 400, { error: got }) : json(res, 200, got);
+          }
+          const b = readBundle(body.bundle);
+          if (typeof b === "string") return json(res, 400, { error: b });
+          const plan = planImport(b, { ...have, tools: ENGINE_TOOLS });
+          if (url.pathname === "/api/teammates/bundle/preview") return json(res, 200, { plan });
+          if (url.pathname !== "/api/teammates/bundle/add") return json(res, 404, { error: "Not found." });
+          // Added in order: teammates first (their ids are what the workflows and skills point at), then workflows, then skills.
+          const failed: { name: string; error: string }[] = [];
+          const mateIds = new Map<string, string>();
+          for (const t of b.teammates) {
+            const same = have.teammates.find((x) => x.name.toLowerCase() === t.name.toLowerCase());
+            if (same) { mateIds.set(t.ref, same.id); continue; }
+            if (plan.lines.find((l) => l.kind === "teammate" && l.name === t.name)?.does !== "add") continue;
+            // A face one of yours already has is left for Friday to pick one none of them has.
+            const mb = mateBody(t);
+            if (have.teammates.some((x) => (x.look ?? x.name) === mb.look)) delete mb.look;
+            const made = await addTeammate(sid, owner, mb);
+            if (typeof made === "string") failed.push({ name: t.name, error: made });
+            else mateIds.set(t.ref, made.id);
+          }
+          const mateId = (ref: string) => mateIds.get(ref) ?? "";
+          const flowIds = new Map<string, string>();
+          const later: [Workflow, string][] = [];
+          for (const w of b.workflows) {
+            if (!workflows || have.workflows.some((x) => x.name.toLowerCase() === w.name.toLowerCase())) continue;
+            try {
+              // `then` points at another workflow that may not be made yet: saved without it, set once all are made.
+              const made = await workflows.save(flowBody({ ...w, outcomes: { ...w.outcomes, then: "" } }, mateId, () => ""), null);
+              flowIds.set(w.ref, made.id);
+              if (w.outcomes.then) later.push([made, w.outcomes.then]);
+            } catch (e) {
+              failed.push({ name: w.name, error: (e as Error).message });
+            }
+          }
+          for (const [made, then] of later) if (flowIds.has(then)) await workflows!.save({ ...made, outcomes: { ...made.outcomes, then: flowIds.get(then)! } }, made).catch(() => {});
+          let skillsAdded = 0;
+          if (scope) {
+            const known = await scope.mateIds();
+            for (const s of b.skills) {
+              if (have.skills.some((x) => x.name.toLowerCase() === s.name.toLowerCase())) continue;
+              try {
+                await scope.store.add(cleanSkill(skillBody(s, mateId), known), { id: owner.id, name: owner.name, kind: "person" });
+                skillsAdded++;
+              } catch (e) {
+                failed.push({ name: s.name, error: (e as Error).message });
+              }
+            }
+          }
+          return team({ added: { teammates: [...mateIds.values()].filter((id) => !have.teammates.some((x) => x.id === id)).length, workflows: flowIds.size, skills: skillsAdded }, failed });
+        }
         // The whole team held, or let go on: queues, check-ins and wakes.
         if (req.method === "POST" && url.pathname === "/api/teammates/pause") {
           const b = (await readJson(req)) as { paused?: unknown };

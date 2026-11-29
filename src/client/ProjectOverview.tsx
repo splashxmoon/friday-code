@@ -162,7 +162,9 @@ export default function ProjectOverview({ identity, sid, recents, projects, onBa
     const list = sids ? sids.split(",") : [];
     const read = () =>
       api<{ threads: Thread[] }>(identity, "/api/overview", { method: "POST", body: JSON.stringify({ sids: list }) })
-        .then((r) => live && setThreads(r.threads))
+        // Only the subagents out now (Arun, 2026-11-28: "same here too", after the tray's "only shows the current ones not past
+        // ones"): those back are in each reply's own card.
+        .then((r) => live && setThreads(r.threads.map((t) => ({ ...t, subs: t.subs.filter((x) => x.status === "running") }))))
         .catch(() => live && setThreads((was) => was ?? []));
     void read();
     const t = setInterval(() => document.visibilityState === "visible" && void read(), 3000);

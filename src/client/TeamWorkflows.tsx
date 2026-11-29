@@ -12,6 +12,8 @@
  *
  */
 import { holdLeave } from "./leave-guard.js";
+import { useCrewFolders } from "./crew-folders.js";
+import { colorOf, TeamMark } from "./crew-teams.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowLeftIcon,
@@ -314,7 +316,7 @@ export function useCrewWorkflows(identity: Identity, on = true) {
       {asking && <RunAsk name={asking.name} ask={asking.ask ?? ""} onClose={() => setAsking(null)} onRun={(input) => (setAsking(null), void runNow(asking, input))} />}
     </>
   );
-  return { team, names, list, failed, busy, load, runNow, setOn, ask, dialogs };
+  return { identity, team, names, list, failed, busy, load, runNow, setOn, ask, dialogs };
 }
 export type CrewWorkflows = ReturnType<typeof useCrewWorkflows>;
 
@@ -393,6 +395,8 @@ export function TeamWorkflowsPage({ identity, open, onList }: { identity: Identi
  * plan, 2026-11-13: each item says who runs it). A run under way says where it is instead. The row opens it in the builder.
  */
 export function CrewWorkflowRow({ w, wf, onEdit }: { w: WorkflowView; wf: CrewWorkflows; onEdit: () => void }) {
+  const [folders] = useCrewFolders(wf.identity);
+  const team = w.team ? folders.folders.find((f) => f.id === w.team) : undefined;
   const last = w.runs[0];
   const live = underWay(last) ? last : null;
   const Icon = TRIGGER_ICON[w.trigger.kind];
@@ -405,6 +409,12 @@ export function CrewWorkflowRow({ w, wf, onEdit }: { w: WorkflowView; wf: CrewWo
       </span>
       <button type="button" className={cn("auto-row-text min-w-0 flex-1 text-left focus-visible:outline-none", !w.on && "opacity-70")} onClick={onEdit} aria-label={`Edit ${w.name}`}>
         <span className="flex min-w-0 items-center gap-2">
+          {/* The team it is for, as its mark (Arun, 2026-11-28). */}
+          {team && (
+            <span title={team.name} className="inline-flex flex-none">
+              <TeamMark name={team.name} color={colorOf(folders, team.id)} size={16} />
+            </span>
+          )}
           <span className="truncate text-[14px] font-medium">{w.name}</span>
           <span className="auto-when" style={{ "--tone": `var(${w.trigger.kind === "schedule" ? "--st-queued" : w.trigger.kind === "webhook" ? "--st-working" : w.trigger.kind === "manual" ? "--text-muted" : "--st-review"})` } as CSSProperties}>
             <Icon className="size-3" />
@@ -1992,7 +2002,7 @@ function Inspector({
         </Button>
       </div>
       <div className="wf-insp-body">
-        {sel === "trigger" && <TriggerForm d={d} names={names} hookUrl={hookUrl} set={set} />}
+        {sel === "trigger" && <TriggerForm identity={identity} d={d} names={names} hookUrl={hookUrl} set={set} />}
         {sel === "outcomes" && <OutcomesForm d={d} others={others} set={set} />}
         {s && <StepForm identity={identity} s={s} n={steps.indexOf(s) + 1} steps={steps} d={d} names={names} setStep={setStep} moveStep={moveStep} removeStep={removeStep} addFix={addFix} />}
       </div>
@@ -2029,6 +2039,10 @@ const roleLine = (role: string) => {
 /** Who does a step, or checks: the lead, or a teammate in the room. */
 function MatePick({ identity, s, d, names, lead, setStep }: { identity: Identity; s: WorkflowStep; d: Draft; names: Names; lead: TeammateView | null; setStep: (id: string, c: Partial<WorkflowStep>) => void }) {
   const tools = useToolMates(identity, d.room, names);
+  // For a team, its mates (and the one already picked, so a step never loses who it has).
+  const [folders] = useCrewFolders(identity);
+  const team = d.team && folders.folders.some((f) => f.id === d.team) ? d.team : "";
+  const shown = team ? names.mates.filter((m) => folders.place[`mate:${m.id}`] === team || m.id === s.mate) : names.mates;
   return (
     <>
     <Select value={s.mate || undefined} onValueChange={(v) => (isToolPick(v) ? void tools.make(v).then((id) => id && setStep(s.id, { mate: id })) : setStep(s.id, { mate: v }))}>
@@ -2039,7 +2053,7 @@ function MatePick({ identity, s, d, names, lead, setStep }: { identity: Identity
           2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL"). */}
       <SelectContent position="popper" align="start" collisionPadding={8} className="max-w-[calc(100vw-16px)]">
         <SelectItem value={LEAD}>The lead{lead ? ` (${lead.name} now)` : ""}</SelectItem>
-        {names.mates.map((m) => (
+        {shown.map((m) => (
           <SelectItem key={m.id} value={m.id} disabled={!names.inRoom(d.room, m.id)}>
             <Face seed={m.look ?? m.name} size={16} /> {m.name}
             {names.inRoom(d.room, m.id) && names.keeperOf(m.id) ? <span className="wf-pick-role">· {names.keeperOf(m.id)}'s, asked of them</span> : null}
@@ -2344,7 +2358,8 @@ function StepForm({ identity, s, n, steps, d, names, setStep, moveStep, removeSt
   );
 }
 
-function TriggerForm({ d, names, hookUrl, set }: { d: Draft; names: Names; hookUrl?: string; set: (c: Partial<Draft>) => void }) {
+function TriggerForm({ identity, d, names, hookUrl, set }: { identity: Identity; d: Draft; names: Names; hookUrl?: string; set: (c: Partial<Draft>) => void }) {
+  const [folders] = useCrewFolders(identity);
   const [copied, setCopied] = useState(false);
   const t = d.trigger;
   const sched = t.kind === "schedule" ? t.schedule : null;
@@ -2459,6 +2474,24 @@ function TriggerForm({ d, names, hookUrl, set }: { d: Draft; names: Names; hookU
         <Input value={d.ask ?? ""} onChange={(e) => set({ ask: e.target.value })} placeholder="Which feature is launching?" aria-label="Ask when you run it" maxLength={200} className="h-9 text-[13px] md:text-[13px]" />
       </Field>
       <div className="wf-insp-rule" />
+      {/* Which crew team it is for (Arun, 2026-11-28: "the workflow to be selected for what teams"): its steps pick from that team. */}
+      {folders.folders.length > 0 && (
+        <Field label="Team">
+          <Select value={d.team || "__any"} onValueChange={(v) => set({ team: v === "__any" ? "" : v })}>
+            <SelectTrigger size="sm" aria-label="Team" className="h-9 w-full text-[13px]">
+              <SelectValue placeholder="Any of the crew" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__any">Any of the crew</SelectItem>
+              {folders.folders.map((f) => (
+                <SelectItem key={f.id} value={f.id}>
+                  <TeamMark name={f.name} color={colorOf(folders, f.id)} size={16} /> {f.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      )}
       <Field label="Where it runs" hint="Its board is posted there, from the room's lead.">
         <RoomSelect value={d.room} names={names} onChange={(room) => set({ room })} label="Where it runs" />
       </Field>

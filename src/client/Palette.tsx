@@ -138,7 +138,6 @@ export function baseActions(p: {
     { id: "new", label: isLocal() ? "New thread" : "New session", hint: "↵", icon: "plus", group: "Session", run: p.newSession },
     ...(p.search ? [{ id: "search", label: "Search sessions and what was said", hint: shortcut("⌘⇧F"), icon: "search" as const, group: "Session", run: p.search }] : []),
     ...(p.newAgent ? [{ id: "new-agent", label: "New agent", icon: "agent" as const, group: "Create", run: p.newAgent }] : []),
-    ...(p.invite && p.team !== false ? [{ id: "invite", label: "Invite someone by email", icon: "mail" as const, group: "Create", run: p.invite }] : []),
     { id: "board", label: "Agent Board", icon: "board", group: "Go to", run: () => p.goto("board") },
     { id: "review", label: "Code Review", icon: "gitPullRequest", group: "Go to", run: () => p.goto("review") },
     // No Needs you page in the open-source edition (Arun, 2026-11-20); Customize holds MCP servers and Skills, found by any of the names.
@@ -335,14 +334,7 @@ export function Palette({ actions, onClose, onNew }: { actions: Action[]; onClos
           )}
           </div>
         </div>
-        <div className="srch-foot" aria-hidden>
-          <span>
-            <Keys keys={["Tab"]} /> to jump between sections
-          </span>
-          <span className="pal-foot-end">
-            <Keys keys={[keyLabel("⌘"), "K"]} /> to open
-          </span>
-        </div>
+        {/* No helper line at its foot (the kit's Command Menu without hints; kit experiment, "less secondary text"). */}
       </div>
     </div>
   );

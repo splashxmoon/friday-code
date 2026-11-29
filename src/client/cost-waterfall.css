@@ -141,3 +141,6 @@ html:not(.dark) .cwf-scrim { background: color-mix(in srgb, #000 26%, transparen
   .cwf-stats { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); row-gap: 10px; }
   .cwf-stat:nth-child(3) { grid-column: 1 / -1; border-left: 0; padding-top: 10px; border-top: 1px solid var(--border); }
 }
+
+/* Focused when it opens (ThreadCard.tsx), so Esc reaches it: no ring on the dialog itself. */
+.cwf-modal:focus { outline: none; }

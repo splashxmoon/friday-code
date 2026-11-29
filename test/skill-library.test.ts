@@ -13,9 +13,14 @@ async function home(t: { after: (f: () => Promise<void>) => void }) {
   const h = await mkdtemp(path.join(tmpdir(), "friday-skills-"));
   const was = process.env.FRIDAY_HOME;
   process.env.FRIDAY_HOME = path.join(h, ".friday");
+  // The tools' own homes, when the shell running the tests sets them (a Claude Code with CLAUDE_CONFIG_DIR read that folder's real
+  // plugins into the fixture's list): each in the temporary home instead.
+  const tools = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"].map((k) => [k, process.env[k]] as const);
+  for (const [k] of tools) delete process.env[k];
   t.after(async () => {
     if (was === undefined) delete process.env.FRIDAY_HOME;
     else process.env.FRIDAY_HOME = was;
+    for (const [k, v] of tools) if (v !== undefined) process.env[k] = v;
     await rm(h, { recursive: true, force: true });
   });
   return h;

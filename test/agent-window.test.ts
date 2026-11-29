@@ -73,3 +73,24 @@ test("what the thread says when it still doesn't fit names both sizes, never the
   assert.match(roomError({ window: 32768, asked: 36664 }, null, 0), /^Out of room: 36,664 tokens asked, and its window is 32,768\./);
   assert.match(roomError({ window: null, asked: null }, 16_384, 20_000), /^Out of room: 20,000 tokens asked, and its window is 16,384\./);
 });
+
+test("a window: an overflow with no window but its tokens fits the retry under them; a learned window stays while the server says the same bigger one, a changed one is a reload; a reply's room never takes the whole window (sweep, 2026-11-28)", async () => {
+  // No window in the error, only what it was asked for: the window is under that.
+  const a = new WindowBook(async () => null);
+  assert.equal(await a.window("m"), null);
+  a.overflowed("m", { window: null, asked: 40_000 }, 140_000);
+  assert.equal(await a.window("m"), 36_000);
+  // The server says 65k (llama.cpp's total), an overflow says 16k per slot: kept when it's asked again and says 65k still.
+  let says = 65_536;
+  const b = new WindowBook(async () => ({ window: says }));
+  assert.equal(await b.window("m"), 65_536);
+  b.overflowed("m", { window: 16_384, asked: null }, 0);
+  (b as unknown as { known: Map<string, { at: number }> }).known.get("m")!.at = 0;
+  assert.equal(await b.window("m"), 16_384, "the server saying the same bigger figure doesn't undo it");
+  says = 131_072;
+  (b as unknown as { known: Map<string, { at: number }> }).known.get("m")!.at = 0;
+  assert.equal(await b.window("m"), 131_072, "a changed figure is a reload, believed");
+  // A 4096 window with the default reply room still leaves history room above the floor's share.
+  const c = new WindowBook(async () => ({ window: 4096 }));
+  assert.ok(c.budget("m", 4096, 0)! > 4096, `room at 4096: ${c.budget("m", 4096, 0)}`);
+});

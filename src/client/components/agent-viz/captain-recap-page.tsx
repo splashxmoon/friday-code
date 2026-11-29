@@ -110,6 +110,7 @@ export default function CaptainRecapPage({ identity, m, a, open, onBack }: { ide
         : (STATUS[plan.status] ?? [plan.status, ""])
     : ["", ""];
   const sid = clips?.sid ?? m.sid ?? "";
+  const noticed = (m.notices ?? []).filter((n) => n.kind === "risky" || n.kind === "overlap");
   return (
     <div className="crp" data-testid="captain-recap-page">
       <header className="crp-head">
@@ -371,6 +372,30 @@ export default function CaptainRecapPage({ identity, m, a, open, onBack }: { ide
             <p className="crp-empty-t">No plan yet</p>
             <p className="crp-empty-s">Give the Captain a goal in the chat. Once its crew is on it, what they did and the proof show up here.</p>
           </div>
+        )}
+        {/* What it noticed as it looked over the project: risky work, or two threads about to change the same files (managers-run.ts,
+            the old popover's list). Read fresh each look, so they go by themselves once dealt with. */}
+        {noticed.length > 0 && (
+          <section className="crp-sec" aria-label="Noticed">
+            <div className="crp-sec-head">
+              <h2>Noticed</h2>
+              <span className="crp-count">{noticed.length}</span>
+            </div>
+            <ul className="crp-assume">
+              {noticed.map((n) => (
+                <li key={n.id}>
+                  <p>{n.text.replace(/"/g, "")}</p>
+                  {n.sid && (
+                    <span className="crp-assume-acts">
+                      <button type="button" className="cch-btn" onClick={() => open(n.sid!)}>
+                        Open
+                      </button>
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
         <section className="crp-sec crp-what" aria-label="What happened">
           <CaptainRecap m={m} api={a} open={open} close={onBack} />

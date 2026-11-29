@@ -17,13 +17,13 @@ export interface WhatsNewNotes {
 }
 
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.5",
-  summary: "Captains that run a crew until the job is done, a new look across the app, automations that start on GitHub, and four more coding tools.",
+  version: "0.4.6",
+  summary: "Faster starts and a quiet idle window, teams for your crew, a code map you can read, and a cleaner look across the app.",
   items: [
-    { icon: "crown", title: "Captains with a crew", line: "Tell a project's Captain what you want: it plans the steps, runs a crew of agents, checks each one and keeps going until done." },
-    { icon: "star", title: "A new look", line: "Every page redrawn on one set of parts: calmer cards, clearer states, the same menus and buttons everywhere." },
-    { icon: "zap", title: "Starts itself on GitHub", line: "Automations can run when an issue is opened, someone opens a pull request, or a check fails on main." },
-    { icon: "plug", title: "Four more coding tools", line: "Aider, Crush, Auggie and Goose, added by contributors: 22 tools side by side in one app." },
+    { icon: "zap", title: "Faster and quieter", line: "A turn no longer waits on a stalled snapshot, Claude Code switches model without restarting, and an idle window stops redrawing." },
+    { icon: "users", title: "Teams for your crew", line: "Pin your leads as tiles that glow with what they're doing, and group the crew into teams with a colour and a lead." },
+    { icon: "diagram", title: "A code map you can read", line: "Deep Dive maps the repo as tiles by where they sit. Pick one to see what it uses and what uses it." },
+    { icon: "star", title: "A cleaner look", line: "New go-ahead cards, menus, toasts and working line, one line per thread in the sidebar, and fewer words everywhere." },
   ],
 };
 

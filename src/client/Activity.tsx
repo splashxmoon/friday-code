@@ -185,7 +185,7 @@ import { carried, carriedFrom } from "./carried.js";
 import { reviewText, type LineComment } from "./review.js";
 import { savedCommands, shortcut, useSavedCommands, useShortcuts } from "./Shortcuts.js";
 import { CommandsDialog } from "./CommandsDialog.js";
-import { HandoffBar, HandoffCard, HandoffComposer, type HandoffMore, type HandoffTarget, RunMeta, StepGroup, Thinking as ThinkingView, Working, stepFor, tookFor, type FileChange, type Step } from "./Response.js";
+import { HandoffBar, HandoffCard, HandoffComposer, type HandoffMore, type HandoffTarget, RunMeta, Working, stepFor, tookFor, type FileChange, type Step } from "./Response.js";
 import { DiffView, type DiffLine, type DiffMode } from "./DiffView.js";
 import { PinBar } from "./PinBar.js";
 import { commandFailed, receiptOf } from "../receipt.js";
@@ -214,6 +214,9 @@ import { laneOwnModel } from "../model-lane.js";
 import { groupAt, laneAt } from "./lane-at.js";
 import { askWheel, handStraight, KeepGoingAction, mentionCrew, openKeepGoing, useCrewTargets } from "./crew-at.js";
 import { lazy, Suspense } from "react";
+// The kit's Approval Card (affectUI Pro, rebuilt by hand; components/affect-pro), loaded with the first go-ahead (kit experiment).
+// The kit's Collaboration Stream row for a message between threads (affectUI Pro, rebuilt; components/affect-pro), kit experiment.
+const KitApprovalCard = lazy(() => import("@/components/affect-pro/approval-card").then((m) => ({ default: m.ApprovalCard })));
 // Cards an agent draws, loaded with the first one a chat has: most chats have none (GenUI.tsx).
 const GenCard = lazy(() => import("./GenUI.js").then((m) => ({ default: m.GenCard })));
 // A hand-off's line, and its styles, load with the first one shown (crew-carry.tsx).
@@ -250,7 +253,7 @@ const RaceColumn = lazy(() => import("./ide/race-column.js").then((m) => ({ defa
 // The card a session ends on once its pull request has merged (MergedCard.tsx): loaded when one has.
 const MergedCard = lazy(() => import("./MergedCard.js").then((m) => ({ default: m.MergedCard })));
 import { isCodeChat } from "./ide/code-chats.js";
-import { IdeChatContext, ideHint } from "./ide/mode.js";
+import { getMode, IdeChatContext, ideHint } from "./ide/mode.js";
 import { agentNameFor, laneNamesFrom } from "./agent-name.js";
 import { keyOf as commandKey } from "../test-proof.js";
 import { recordProofClip, testWork, useClipMode } from "./proof-clips.js";
@@ -1384,9 +1387,13 @@ export function Activity({
   /** The agent tab menu, and which agent it is for: the one in view, or the tab right-clicked. */
   const [kindMenu, setKindMenu] = useState<{ x: number; y: number; lane?: string } | null>(null);
   // An agent's menu asked for from the thread card (ThreadCard.tsx): this chat's own, where it was pressed.
+  // Kept out of sight in Code's column while Agents shows: the menus and messages the window sends without naming a session are the
+  // one in view's (the hidden chat opened a second menu, reconnected its own lane, took a message meant for Agents).
+  const inColumn0 = useContext(IdeChatContext) !== null;
+  const offstage = () => inColumn0 && getMode() !== "code";
   useEffect(() => {
     if (pin) return;
-    const on = (e: Event) => setKindMenu((e as CustomEvent<{ x: number; y: number; lane?: string }>).detail);
+    const on = (e: Event) => !offstage() && setKindMenu((e as CustomEvent<{ x: number; y: number; lane?: string }>).detail);
     addEventListener("friday:agent-menu", on);
     return () => removeEventListener("friday:agent-menu", on);
   }, [pin]);
@@ -1916,6 +1923,7 @@ export function Activity({
       const lane = d?.lane;
       // Meant for one session (the IDE's restore bar): the others on the page let it go by.
       if (d?.sid && d.sid !== ctxRef.current.sid) return;
+      if (!d?.sid && offstage()) return;
       if (!lane) return;
       if (d?.sid) d.handled = true;
       void reconnectLane(ctxRef.current, lane).then(() => d?.reply?.({ ok: true }));
@@ -1935,17 +1943,21 @@ export function Activity({
       if (!d?.text) return;
       // Meant for one session (a card's own, the header's button): the others on the page let it go by, unhandled.
       if (d.sid && d.sid !== ctxRef.current.sid) return;
+      if (!d.sid && offstage()) return;
       d.handled = true;
       // `whenIdle`: held until the lane's run is over (a plan card's Go ahead, pressed while the plan is still being written: sent
       // at once it queued, and ran in whatever mode the plan run was in). Up to ten minutes, then it goes anyway.
+      // This view gone meanwhile (another session or page opened): its state no longer moves, so the wait ends and it's sent then,
+      // not ten minutes later from what the view last saw.
       const go = async () => {
-        for (let i = 0; i < 2000 && d.whenIdle && runOf(ctxRef.current.state, d.lane).status === "running"; i++) await new Promise((r) => setTimeout(r, 300));
+        for (let i = 0; i < 2000 && d.whenIdle && alive && runOf(ctxRef.current.state, d.lane).status === "running"; i++) await new Promise((r) => setTimeout(r, 300));
         return askLane(ctxRef.current, d.lane, d.text);
       };
       void go().then(d.reply);
     };
+    let alive = true;
     window.addEventListener("friday:ask-lane", on);
-    return () => window.removeEventListener("friday:ask-lane", on);
+    return () => ((alive = false), window.removeEventListener("friday:ask-lane", on));
   }, [pin]);
   // "Leave it" on the IDE's restore bar (RestoreBar.tsx): the lane's cut run is ended for good, its queue cleared, so the tool is not
   // handed the turn again when it is next brought back. (Review, 2026-11-19.)
@@ -3310,19 +3322,62 @@ function PeerCard({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"peer.sent"> | Ev<"p
       }
     }
   }
-  const I = icon;
+  void icon;
+  void head;
+  // As the kit's Collaboration Stream row (affectUI Pro, rebuilt; kit experiment 2026-11-28): who it's from and its thread, who it's
+  // for, the words; under it, only what's worth a word (queued, waiting, its answer) and the thread to open.
+  const here = agentNameFor(state, lane);
+  const thread = b.type === "peer.sent" ? b.to : null;
+  const from = b.type === "peer.sent" ? null : b.type === "peer.held" ? b.from : b.peer!;
+  const short = (t: string) => (t.length > 34 ? `${t.slice(0, 33)}…` : t);
+  const them = { id: "them", name: b.type === "peer.sent" ? short(thread!.title) : `${from!.fromName} · ${short(from!.fromTitle)}` };
+  const us = { id: "here", name: here };
+  const at = new Date(ev.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const msg = b.type === "peer.sent" ? { id: `p${ev.seq}`, from: "here", to: "them", kind: (b.ask ? "ask" : "share") as "ask" | "share", text: b.text, at } : { id: `p${ev.seq}`, from: "them", to: "here", kind: "share" as const, text: b.text, at };
+  const quiet = note && note !== `${from?.by.name}'s agent · read` && !note.endsWith(" · read") ? note.replace(/^[^·]*'s agent · /, "") : "";
+  const openSid = b.type === "peer.sent" ? b.to.sid : from!.fromSid;
+  const canOpen = loadRecents().some((r) => r.sid === openSid);
+  // As one quiet line (Arun, 2026-11-29: of the thread-to-thread mockups, "pick the most clean ... possible", option 3, inline
+  // rows): its sender's tool, who and which thread, the first words, the time; pressed, it opens in place with the whole message,
+  // what's worth a word (waiting, its answer) and the thread to open.
+  const who = b.type === "peer.sent" ? here : from!.fromName;
+  const where = b.type === "peer.sent" ? `to ${short(thread!.title)}` : short(from!.fromTitle);
+  const tool = b.type === "peer.sent" ? state.engines[lane]?.tool : (Object.entries(ENGINE_NAMES).find(([, n]) => from!.fromName.replace(/^[^']+'s /, "").startsWith(n))?.[0] as EngineTool | undefined);
+  const first = b.text.split("\n").find((l) => l.trim())?.trim() ?? "";
+  const waiting = b.type === "peer.held" && !note.startsWith("Let") && !note.startsWith("Turned");
+  return <PeerRow open={waiting} tool={tool} who={who} where={where} first={first} at={at} text={b.text} note={quiet ? quiet.charAt(0).toUpperCase() + quiet.slice(1) : ""} waiting={waiting} actions={b.type === "peer.held" ? actions : null} openSid={canOpen ? openSid : null} />;
+}
+
+/** One message between threads as a line; pressed, the whole of it in place. Waiting on someone here, it starts open. */
+function PeerRow({ open: startOpen, tool, who, where, first, at, text, note, waiting, actions, openSid }: { open: boolean; tool?: EngineTool | undefined; who: string; where: string; first: string; at: string; text: string; note: string; waiting: boolean; actions: ReactNode; openSid: string | null }) {
+  const [open, setOpen] = useState(startOpen);
+  const mark = tool ? <EngineMark tool={tool} size={14} /> : <span className="peer-row-letter">{(who.replace(/^[^']+'s /, "")[0] ?? "·").toUpperCase()}</span>;
+  const row = (
+    <button type="button" className="peer-row-line" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span className="peer-row-mark" aria-hidden="true">{mark}</span>
+      <span className="peer-row-src">
+        {who.replace(/^[^']+'s /, "")} <i>· {where}</i>
+      </span>
+      <span className="peer-row-first">{open ? "" : first}</span>
+      {waiting && !open && <span className="peer-row-wait">Waiting</span>}
+      <span className="peer-row-time">{at}</span>
+    </button>
+  );
+  if (!open) return <div className="peer-row">{row}</div>;
   return (
-    <div className={cn("peer-card", b.type === "peer.held" && !note.startsWith("Let") && !note.startsWith("Turned") && "waiting")}>
-      <div className="peer-head">
-        <I className="size-3.5 shrink-0" />
-        <span className="peer-title">{head}</span>
-        <Stamp ev={ev} />
-      </div>
-      <p className="peer-text">{b.text}</p>
-      {(note || actions) && (
-        <div className="peer-foot">
-          {note && <span className="peer-note">{note}</span>}
-          {actions && <span className="peer-actions">{actions}</span>}
+    <div className="peer-row opened">
+      {row}
+      <p className="peer-row-text">{text}</p>
+      {(note || actions || openSid) && (
+        <div className="peer-row-acts">
+          {note && <span className={cn("peer-row-note", waiting && "waiting")}>{note}</span>}
+          <span className="peer-row-gap" />
+          {actions}
+          {openSid && (
+            <button type="button" className="btn ghost small" onClick={() => window.dispatchEvent(new CustomEvent("friday:open-session", { detail: { sid: openSid } }))}>
+              Open thread
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -4147,31 +4202,15 @@ const CHECK = /\b(test|tests|pytest|jest|vitest|mocha|tsc|lint|eslint|ruff|mypy|
  * What one lane's agent is writing right now. The only part of the feed that redraws for each word: it listens to its own
  * lane's stream, so neither the run block around it, nor any other row or lane, redraws while the words arrive.
  */
-export function LiveStream({ sid, lane, since }: { sid: string; lane: string; /** When the turn started, for the thinking line to time; absent when the line under the reply already times it. */ since?: number }) {
+export function LiveStream({ sid, lane }: { sid: string; lane: string; /** When the turn started, for the thinking line to time; absent when the line under the reply already times it. */ since?: number }) {
   // Ten times a second at most: the thinking's one line and the answer's last piece, not sixty Markdown passes a second.
   const s = useLaneStream(sid, lane, 100);
-  const key = `${sid}|${lane}`;
-  const [open, setOpen] = useState(() => thinkingOpen.has(key));
-  if (s?.reasoning && !s.text) {
-    const toggle = () => {
-      if (open) thinkingOpen.delete(key);
-      else thinkingOpen.add(key);
-      setOpen(!open);
-    };
-    return <ThinkingView text={s.reasoning} {...(since !== undefined ? { since } : {})} open={open} onToggle={toggle} />;
-  }
+  // Its thinking doesn't stream as a second "Thinking" line under the working one (Arun, 2026-11-28: "sometimes there is another
+  // like thinking streaming thing apart from the main thinking/working thing"): the working line says it, the answer streams here.
   if (!s?.text) return null;
-  // Thinking and answer in one message (a tool that logs them together): the thinking folds as the answer starts.
-  return (
-    <>
-      {s.reasoning.trim() && <StepGroup steps={[]} thought={s.reasoning.trim()} live={false} />}
-      <LiveAnswer text={s.text} />
-    </>
-  );
+  return <LiveAnswer text={s.text} />;
 }
 
-/** The lanes whose live thinking the person opened, by session: the next stretch of thinking there opens too. */
-const thinkingOpen = new Set<string>();
 
 /**
  * When each lane's last instruction was sent from this page, by session: its reply is timed from the press, so the clock in the
@@ -5048,7 +5087,7 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, fol
           its head instead. */}
       {/* Timed from the press that sent it ("Thinking · 3s"), so it is moving from the first moment (Arun, 2026-11-04: "there
           should be something there instantly from the coding agent"). Its thinking, as it streams, takes this line's place. */}
-      {active && !mate && !runLog && (!typing || typing === "waiting") && !waitsOnPerson(ctx.state, lane) && (
+      {active && !mate && !runLog && typing !== "answering" && !waitsOnPerson(ctx.state, lane) && (
         <div className="rsp-live">
           <Working label={item.carryOn ? (doingNow(ctx.events, lane)?.text ?? LIVE_WORDS.thinking) : blocks.length ? LIVE_WORDS.thinking : LIVE_WORDS.starting} {...(since !== undefined ? { since } : {})} />
           {forecast && !item.carryOn && <span className="rsp-live-fc">{forecast}</span>}
@@ -5757,6 +5796,8 @@ function ErrorLine({ error, name }: { error: string; /** Whose error: the line r
   return (
     <div className="rsp-err" ref={wrap}>
       <button type="button" className="rsp-err-line" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((o) => !o)} data-tip="What it said when it stopped">
+        {/* The kit's Response Stream failed state (kit experiment): the red Failed badge first. */}
+        <span className="kit-fail">Failed</span>
         {name} hit an error · {plainError(error)}
         <span className="rsp-err-more">Details</span>
         <InfoIcon className="size-3.5" aria-hidden />
@@ -7030,14 +7071,16 @@ function PermissionCard({ ev, ctx }: { ev: Ev<"engine.approval">; ctx: Ctx }) {
   // Run it, with what was ticked first: the command is let through only once the allow list (or the project) has taken it, so a
   // refusal of the list never runs it unasked. Nothing is said over the chat after it (Arun, 2026-11-18: "i dont want this too
   // appear after approving the command"): the allow list is in Session settings.
-  const run = async () => {
+  // `alwaysNow`/`projectNow`: the kit card's checkbox, said with its Approve (state set in the same press isn't read yet).
+  const run = async (alwaysNow = always, projectNow = inProject) => {
     if (busy) return;
-    if (always) {
-      if (!entries) return;
-      const r = await send({ type: "settings.update", allow: [...new Set([...(state.options.allow ?? []), ...entries])] });
+    if (alwaysNow) {
+      const ent = rules ? b.items.map(rules.alwaysAllowEntry) : null;
+      if (!ent) return;
+      const r = await send({ type: "settings.update", allow: [...new Set([...(state.options.allow ?? []), ...ent])] });
       if (!r.ok) return ctx.notify(r.error ?? "Couldn't add that to the allow list.");
     }
-    if (inProject && offerProject) {
+    if (projectNow && offerProject) {
       const okay = await api(ctx.identity, "/api/project-allow", { method: "POST", body: JSON.stringify({ sid: ctx.sid, lane, items: b.items }) }).then(
         () => true,
         (e: Error) => (ctx.notify(e.message || "Couldn't allow that for the project."), false),
@@ -7054,6 +7097,32 @@ function PermissionCard({ ev, ctx }: { ev: Ev<"engine.approval">; ctx: Ctx }) {
   // not a sentence that says the kind again), else what a careful command means for you ("can't be brought back from here").
   const plain = b.scope === "commands" && !b.guard ? plainRisk(b.items) : null;
   const note = b.why && !(b.scope === "commands" && !b.guard && restatesKind(b.why, b.items)) ? (b.guard ? b.why.replace(/^[^:]+:\s*/, "") : b.why) : plain?.careful ? plain.risk : "";
+  // A go-ahead you can answer, as the kit's Approval Card (affectUI Pro, rebuilt; kit experiment 2026-11-28): who and what, the
+  // risk in its colour, the command, Always allow as its box, Don't and Run it with their keys. The keys from the feed (⌘J, an
+  // empty box) still reach it through the wrapper. Read-only, someone else's computer in Manual, or answered: the card below.
+  if (waiting && may && !hostWait && b.scope !== "turn") {
+    const kitRisk = b.guard ? (b.guard === "delete" || b.guard === "keys" || b.guard === "money" ? "high" : "medium") : risk ? (risk.tone === "bad" ? "high" : risk.tone === "warn" ? "medium" : "low") : undefined;
+    const title = b.guard ? `${who} asks first` : `${who} ${b.items.length === 1 ? "wants to run a command" : `wants to run ${b.items.length} commands`}`;
+    return (
+      <div ref={cardEl} className="apv-kit" data-needs={lane} tabIndex={-1}>
+        <Suspense fallback={null}>
+          <KitApprovalCard
+            title={title}
+            {...(kitRisk ? { risk: kitRisk, riskLabel: b.guard ? (GO_AHEAD_WORDS[b.guard] ?? "Asks first") : (risk?.label ?? "") } : {})}
+            {...(note ? { description: note } : {})}
+            preview={<pre>{b.items.map((i) => `$ ${i}`).join("\n")}</pre>}
+            allowAlways={offerAlways && !!rules}
+            alwaysLabel={offerProject ? "Always in this project" : `Always allow${allowName ? ` ${allowName}` : ""}`}
+            approveLabel="Run it"
+            denyLabel="Don't"
+            actions="card"
+            onApprove={({ always: a }) => run(a && !offerProject, a && offerProject)}
+            onDeny={() => void answer(false)}
+          />
+        </Suspense>
+      </div>
+    );
+  }
   return (
     <div
       ref={cardEl}
@@ -7725,13 +7794,9 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
         </Notice>
       );
     }
+    // Not said (kit experiment, "less secondary text"): the thread opens on its first message, not a line about who started it.
     case "session.created":
-      return (
-        <Notice ev={ev} icon={SparklesIcon} tone="cp-started">
-          Session started by {b.ownerName}
-          {b.options?.agent ? ` with ${b.options.agent.name}` : ""}
-        </Notice>
-      );
+      return null;
     case "session.updated": {
       const o = b.options;
       const changes = [
@@ -7940,6 +8005,8 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
               "node:internal/modules/cjs/loader:1…"; agent-state.ts plainError). */}
           {/* Its own name, "hit an error" (never "stopped", which is what a person pressing Stop does) and what it means, the
               provider's own words one press away, the same line for everyone (audit B-18, B-19). */}
+          {/* The kit's Response Stream failed state (kit experiment): a red Failed badge first, then what it means. */}
+          <span className="kit-fail">Failed</span>
           {b.error && !saysItAll(b.error) ? (
             <details className="stop-detail">
               <summary>{agentNameFor(state, lane)} hit an error · {plainError(b.error)}</summary>
@@ -8461,11 +8528,12 @@ function QueuedInstructions({ ctx, events, lane = MAIN_LANE }: { ctx: Ctx; event
           <ClockIcon className="size-4" />
           <span className="qi-title">
             {/* Offline, there is no next step to wait for: the hint beside it says what it waits for instead. */}
-            {pending.length} instruction{many ? "s" : ""} waiting{away || why || !running ? "" : lane === MAIN_LANE ? " for the next step" : ` for ${agentNameFor(state, lane)}'s next step`}
+            {/* As the kit's Run Controls says it (kit experiment, "less secondary text"): the count, what it waits for in the hint. */}
+            {pending.length} queued
           </span>
           <Icon name="chevronDown" size={14} className="qi-caret" />
         </button>
-        <span className="qi-hint">
+        <span className="qi-hint" data-everyday={(!away && !state.approvals?.[lane] && !why && !(state.openQuestions?.[lane]) && status !== "waiting_for_human" && running) || undefined}>
           {away
             ? // One still being brought in (no folder yet) has never connected, so it doesn't "re"connect.
               `Waits until ${away.hostId === me.id ? "your" : `${away.hostName.split(/\s+/)[0]}'s`} ${ENGINE_NAMES[away.tool!]} ${away.cwd ? "reconnects" : "connects"}`
@@ -8501,7 +8569,7 @@ function QueuedInstructions({ ctx, events, lane = MAIN_LANE }: { ctx: Ctx; event
         )}
         {/* What it waits for, a press away: the Reconnect in the feed had scrolled out of view behind this card. */}
         {away && away.hostId === me.id && away.cwd && (
-          <button type="button" className="btn small qi-reconnect" onClick={() => window.dispatchEvent(new CustomEvent("friday:reconnect-lane", { detail: { lane } }))}>
+          <button type="button" className="btn small qi-reconnect" onClick={() => window.dispatchEvent(new CustomEvent("friday:reconnect-lane", { detail: { lane, sid: ctx.sid } }))}>
             Reconnect
           </button>
         )}
@@ -8545,14 +8613,13 @@ function QueuedInstructions({ ctx, events, lane = MAIN_LANE }: { ctx: Ctx; event
             );
           return (
             <li key={ev.seq} className="qi-item">
-              {many && <span className="qi-pos">{i + 1}</span>}
-              <div className="qi-body">
+              {/* The kit's queued row (Run Controls, kit experiment): its words on one line, the first marked Next; who queued it,
+                  when and its files on hover, not a grey line under it. */}
+              <Icon name="clock" size={13} className="qi-ico" />
+              <div className="qi-body" title={`${queuedBy(ev.body.text, ev.actor.name)} · queued ${asked(ev.ts)}${files ? ` · ${files} file${files === 1 ? "" : "s"}` : ""}`}>
                 <div className="qi-text">{queuedText(ev.body.text) || "(attachments)"}</div>
-                <div className="qi-meta">
-                  {queuedBy(ev.body.text, ev.actor.name)} · queued {asked(ev.ts)}
-                  {files ? ` · ${files} file${files === 1 ? "" : "s"}` : ""}
-                </div>
               </div>
+              {i === 0 && many && <span className="qi-next">Next</span>}
               {mayChange && (
                 <span className="qi-tools">
                   {ev.body.text && (

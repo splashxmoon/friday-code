@@ -8,7 +8,8 @@ import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import { CaptainChat, type ChatPanel } from "./CaptainChat.js";
 import { CaptainSettings } from "./ManagerWindow.js";
-import { useManagers } from "./Managers.js";
+import { askShort, forYouOf, useManagers } from "./Managers.js";
+import { api as callApi } from "./api.js";
 import { Icon } from "./icons.js";
 import type { Identity } from "./storage.js";
 import { onBand } from "./ui.js";
@@ -19,6 +20,7 @@ const CaptainTree = lazy(() => places().then((x) => ({ default: x.CaptainTree })
 // The Recap as a page in the crew's pane, with its proof clips (Arun, 2026-11-28: "make the recap modal into an page").
 const CaptainRecapPage = lazy(() => import("./components/agent-viz/captain-recap-page.js"));
 const CrewPanel = lazy(() => places().then((x) => ({ default: x.CrewPanel })));
+const AwaySummary = lazy(() => import("@/components/affect-pro/away-summary").then((x) => ({ default: x.AwaySummary })));
 
 /** Where the chat panel was left, per computer (Arun, 2026-11-27: "a side panel that can be collapsed and closed"). */
 const PANEL_KEY = "friday.captain.chat";
@@ -96,6 +98,33 @@ export default function CaptainPage({
     return () => removeEventListener("keydown", esc);
   }, [recap]);
   const m = api.managers.find((x) => x.id === id);
+  // Back from Away: the kit's Away Summary card over the crew (affectUI Pro, rebuilt; kit experiment 2026-11-28), how long you were
+  // gone and what needs you, failed or finished, one action each; Got it marks the Away seen. (It opened the Recap page before.)
+  const backAt = m?.away?.back && !m.away.seen ? m.away.back : 0;
+  type V2 = { plans?: { id: string; status: string; tasks: { id: string; text: string; status: string; ended?: number; started?: number; result?: string }[] }[] };
+  const awayItems = (() => {
+    if (!m || !backAt || !m.away) return [];
+    const since = m.away.since;
+    const items: { id: string; title: string; kind: "needs-you" | "failed" | "done"; detail?: string; action?: string | false }[] = [];
+    for (const x of forYouOf(m)) items.push({ id: `ask:${x.at}`, title: askShort(x.text), kind: "needs-you", action: "Decide" });
+    for (const t of m.threads ?? []) if (t.state === "needs") items.push({ id: `ok:${t.sid}`, title: t.title || "A thread", kind: "needs-you", action: "Open" });
+    for (const p of (m as unknown as V2).plans ?? [])
+      for (const t of p.tasks) {
+        const at = t.ended ?? t.started ?? 0;
+        if (at < since) continue;
+        if (t.status === "failed") items.push({ id: `task:${p.id}:${t.id}`, title: t.text.split(":")[0]!.slice(0, 70), kind: "failed", ...(t.result ? { detail: t.result.slice(0, 120) } : {}), action: "Retry" });
+        else if (t.status === "done") items.push({ id: `done:${p.id}:${t.id}`, title: t.text.split(":")[0]!.slice(0, 70), kind: "done", action: false });
+      }
+    return items;
+  })();
+  const onAway = async (key: string) => {
+    const [kind, a, b] = key.split(":");
+    if (kind === "ask") {
+      dispatchEvent(new CustomEvent("friday:captain-chat", { detail: "open" }));
+      setTimeout(() => dispatchEvent(new CustomEvent("friday:captain-answer", { detail: { at: Number(a) } })), 120);
+    } else if (kind === "ok") onOpen(a!);
+    else if (kind === "task") await callApi(identity, `/api/managers/${id}/plans/${a}/tasks/${b}/retry`, { method: "POST" }).then(() => api.read());
+  };
   // In the desktop app its header and tabs are the window's own band, laid out as a session's header is, so the conversation
   // starts under the same line as the sidebar (Arun, 2026-11-27: "this has to be lined up"); in a browser, a bar of its own.
   const [band, setBand] = useState<{ left: HTMLElement; right: HTMLElement } | null>(null);
@@ -174,6 +203,11 @@ export default function CaptainPage({
                 <CaptainRecapPage identity={identity} m={m} a={api} open={(sid) => (setRecap(false), onOpen(sid))} onBack={() => setRecap(false)} />
               ) : (
               <div className="cpt-crew">
+                {backAt > 0 && m.away && awayItems.length > 0 && (
+                  <div className="cpt-away">
+                    <AwaySummary since={m.away.since} items={awayItems} onAction={(key) => onAway(key)} onDismiss={() => void api.awaySeen(id)} />
+                  </div>
+                )}
                 <div className="cpt-crew-tree">
                   <CaptainTree identity={identity} m={m} a={api} open={onOpen} onRecap={() => setRecap(true)} selected={sel} onSelect={(x, how) => (setSel(x), how === "pick" && setBottom(true))} onClear={() => setSel(null)} onLater={(at) => void api.answer(m.id, at, null)} />
                 </div>

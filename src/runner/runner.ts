@@ -11,7 +11,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
 import { clock, closingSaid, keepAlive } from "../heartbeat.js";
-import { CLI_ID, ENGINE_NAMES, isEngineEffort, modeRefusal, type Attachment, type EngineMode, type EngineTool, type ToolCommand, type DiffFile } from "../types.js";
+import { UNGUARDED_IN_AUTO, TOOL_MODES, CLI_ID, ENGINE_NAMES, isEngineEffort, modeRefusal, type Attachment, type EngineMode, type EngineTool, type ToolCommand, type DiffFile } from "../types.js";
 import { ADAPTERS, DECIDE_YOURSELF, PLAN_REFUSES, askedItem, childEnv, claudeMcpServers, claudePictures, imageType, codexExec, findBin, launcher, loginStatusCached, loginStatusQuick, tooLongForArgv, withDirs, type Adapter, type AdapterOut, type Launch, type TurnSpec } from "./adapters.js";
 import { folderVars } from "./environment.js";
 import { applyCopy, baseAfterCommit, checkpoint, diffSince, diffTrees, dropShadow, reposInside, fetchBranch, repoInfo, sameTree, sessionBase, setSessionBase, shadowSnapshot, switchBranch, trackBranch, warmSnapshot, type RepoInfo, type Shadow } from "./git.js";
@@ -165,6 +165,12 @@ type ServerMsg =
 
 /** Questions about the folder that change nothing in it, so they needn't wait for the snapshot. */
 /** What Runner.start asks before connecting, as one object so a test can watch the order the questions are asked in. */
+/**
+ * The longest a turn waits for its checkpoint before its tool hears the instruction (Arun, 2026-11-29: "getting started takes
+ * forever in some cases"; C2 waited 76s on one). A checkpoint takes a few hundred ms in a repository of a thousand files.
+ */
+const turnCheckpointWait = () => Number(process.env.FRIDAY_TURN_CHECKPOINT_WAIT_MS) || 4_000;
+
 export const startChecks = { findBin, loginStatusQuick, loginStatusCached, launcher, repoInfo, warmSnapshot };
 
 const READ_ONLY = new Set<string>(["tree", "read", "search", "remote", "branches", "prcomments", "prstatus", "prdetail", "commands", "context", "status", "log", "show", "gitdiff", "compare"]);
@@ -182,6 +188,11 @@ export const OUT_OF_USAGE = /usage limit|session limit|weekly limit|5-hour limit
  * access (Arun, 2026-11-18: "i want my auto mode to follow their guidlines", as OpenBot, DuskBot, OpenClaw and Claude Code do).
  */
 export const autoGuarded = (o: { keepAs?: string; fullAccess?: boolean }): boolean => !!o.keepAs || !o.fullAccess;
+/** Why a crew mate's lane can't run `tool` in `mode` (Aider, Crush, Amp in Auto: the go-ahead list can't hold them), or null. */
+export function crewAutoRefusal(o: { keepAs?: string }, tool: EngineTool, mode: EngineMode, label: string): string | null {
+  if (mode !== "full" || !o.keepAs || !UNGUARDED_IN_AUTO.includes(tool)) return null;
+  return `${label} can't ask before it acts, and a crew mate's Auto is held to the go-ahead list, so a crew mate can't run ${label} in Auto. ${TOOL_MODES[tool]?.modes.includes("plan") ? "Switch this lane to Plan, or give" : "Give"} this crew mate another coding tool.`;
+}
 
 export const MODEL_UNPAID = /requires (?:usage )?credits|switch to another model|(?:isn't|is not|not) (?:available|included) (?:on|in|with) your (?:plan|subscription)/i;
 const MODEL_FALLBACK: Partial<Record<EngineTool, string>> = { claude: "sonnet" };
@@ -1030,7 +1041,7 @@ export class Runner {
             resolve(yes);
           },
         };
-        if (this.live.size) this.waitingAsks.push(ask);
+        if (this.holding) this.waitingAsks.push(ask);
         else this.putAsk(ask);
       });
       const asked = this.computerAsking;
@@ -1124,7 +1135,7 @@ export class Runner {
       reply: (yes: boolean) => void this.answerMcp(hashes, yes),
     };
     const id = this.live.size ? null : this.putAsk(ask);
-    if (id) this.mcpAsked.set(id, hashes);
+    if (id) (this.mcpAsked.set(id, hashes), (this.mcpCard = id));
     // Behind another card: asked at the next turn instead, rather than held in a queue the turn's end empties.
   }
 
@@ -1743,9 +1754,17 @@ export class Runner {
       this.send({ kind: "turn.end", id: m.id, outcome: "error", error: `${why} Switch this lane to ${adapter.modes.includes("plan") ? "Auto or Plan" : "Auto"} to use it.` });
       return;
     }
+    // A crew mate's Auto is held to the go-ahead list, which Aider, Crush and Amp can't be held to: not run, rather than act
+    // unchecked as the crew mate (sweep, 2026-11-28; Arun's OK). Plan runs.
+    const crewNo = crewAutoRefusal(this.opts, adapter.tool, mode, this.label);
+    if (crewNo) {
+      this.send({ kind: "turn.end", id: m.id, outcome: "error", error: crewNo });
+      return;
+    }
     // The run's checkpoint, taken while the turn gets ready (its command, its files, its MCP servers, its note's file) and in
     // hand before the tool hears anything. The folder's starting point follows it: the first one is that checkpoint (ensureBase).
-    const based = (m.checkpoint && !retry ? this.turnCheckpoint(m.id) : Promise.resolve()).then(() => this.ensureBase());
+    const late = { over: false };
+    const based = (m.checkpoint && !retry ? this.turnCheckpoint(m.id, late) : Promise.resolve()).then(() => this.ensureBase());
     await this.loadSkills();
     const notedNow = this.noted(m.system);
     const systemFiling = this.systemFileFor(notedNow);
@@ -1786,7 +1805,12 @@ export class Runner {
       prompt = `[Friday] Before you started on the instruction below, ${this.stopReason || "it was stopped"}, so none of it was done. Only do it if the new instruction still wants it:\n${this.unrun}\n\n[Friday] Now:\n${prompt}`;
       this.unrun = null;
     }
-    await based;
+    // Not held back for long by it: past turnCheckpointWait() the tool is started, and a checkpoint that comes after is let go
+    // (see turnCheckpoint), so the run has no undo point rather than one that may already hold the agent's first edits.
+    let waited: ReturnType<typeof setTimeout> | undefined;
+    const wait = turnCheckpointWait();
+    await Promise.race([based, new Promise<void>((r) => (waited = setTimeout(() => ((late.over = true), this.log(`turn ${m.id}: its checkpoint took over ${wait / 1000}s, so the tool starts without it`), r()), wait)))]);
+    clearTimeout(waited);
     // Stopped while the checkpoint and the folder's starting point were being taken: nothing is started that nobody will stop.
     // Nor a run's first turn on a link that went meanwhile: the session may never have heard its checkpoint and asks for it
     // again when this machine is back, and a tool already editing then would put its edits inside that one.
@@ -1939,7 +1963,7 @@ ${prompt}`;
     const firstWord = setTimeout(
       () =>
         void (async () => {
-          if (spoke || done || this.live.size > 0 || this.meshWaits.size > 0) return;
+          if (spoke || done || this.holding > 0 || this.meshWaits.size > 0) return;
           const cpu = await treeCpu(child.pid);
           if (spoke || child.exitCode !== null || child.signalCode !== null) return;
           if (neverStarted(began.quiet(), startCpu, cpu)) end(`${this.label} said nothing and ran nothing for ${minutes(firstWordMs())} after it was handed the turn; ending it so the turn can go again`, firstWordMs());
@@ -1952,7 +1976,7 @@ ${prompt}`;
         () =>
           void (async () => {
             // Waiting on a person's answer, or another agent's, is not being stuck.
-            const waiting = this.live.size > 0 || this.meshWaits.size > 0;
+            const waiting = this.holding > 0 || this.meshWaits.size > 0;
             const cpu = waiting || done ? null : await treeCpu(child.pid);
             if (child.exitCode !== null || child.signalCode !== null) return;
             if (hung) return;
@@ -1962,7 +1986,7 @@ ${prompt}`;
               return;
             }
             cpuMark = cpu;
-            if (!this.live.size) this.send({ kind: "delta", channel: "reasoning", text: `\n${this.label} hasn't said anything for ${minutes(quietMs())}. It may still be busy with a long command; Stop it if it's stuck.\n` });
+            if (!this.holding) this.send({ kind: "delta", channel: "reasoning", text: `\n${this.label} hasn't said anything for ${minutes(quietMs())}. It may still be busy with a long command; Stop it if it's stuck.\n` });
             listen();
           })(),
         quietMs(),
@@ -2229,6 +2253,15 @@ ${prompt}`;
   private asked: { id: string; scope: "commands" | "turn"; items: string[] } | null = null;
   /** What the tool is waiting on a person for in the turn now running, by the id of the question put to them. */
   private readonly live = new Map<string, { requestId: string; input: Record<string, unknown>; reply?: (allow: boolean) => void }>();
+  /** The .mcp.json card's id while it's up: answered for the next turn, it holds nothing up in this one. */
+  private mcpCard: string | null = null;
+  /**
+   * The cards the turn is held on: the live ones but the .mcp.json card. Counted as one, it put every ask of the tool's first turn
+   * in the queue behind a card only the computer's owner may answer, and turned the hang watchdog off with it (sweep, 2026-11-28).
+   */
+  private get holding(): number {
+    return this.live.size - (this.mcpCard && this.live.has(this.mcpCard) ? 1 : 0);
+  }
   /**
    * Asks that came while another was open (two subagents, or two fetches at once). The session shows one request per agent
    * at a time, so a second card replaced the first, and the first could then never be answered: these wait their turn and
@@ -2326,7 +2359,7 @@ ${prompt}`;
           if (v.kind === "ask") {
             const { scope, item } = askedItem(out.tool, out.input);
             const ask = { scope, item: item || out.tool, why: `${GO_AHEAD_WORDS[v.tag]}: ${v.why}`, guard: v.tag, requestId: out.requestId, input: out.input, ...(out.reply ? { reply: out.reply } : {}) };
-            if (this.live.size) this.waitingAsks.push(ask);
+            if (this.holding) this.waitingAsks.push(ask);
             else this.putAsk(ask);
             break;
           }
@@ -2349,7 +2382,7 @@ ${prompt}`;
           break;
         }
         const ask = { scope, item, ...(out.why ? { why: out.why } : {}), requestId: out.requestId, input: out.input, ...(out.reply ? { reply: out.reply } : {}) };
-        if (this.live.size) this.waitingAsks.push(ask);
+        if (this.holding) this.waitingAsks.push(ask);
         else this.putAsk(ask);
         break;
       }
@@ -2457,8 +2490,10 @@ ${prompt}`;
    * the tool does: the session logs it as the run's. In this machine's own mode, as the session's asking was, whatever the
    * turn is capped to; plan mode and a folder outside git answer with no id, and that run has no undo.
    */
-  private async turnCheckpoint(id: string): Promise<void> {
+  private async turnCheckpoint(id: string, late?: { over: boolean }): Promise<void> {
     const sha = await this.checkpoint(readRepo(this.opts.cwd, { op: "checkpoint", query: "run", mode: this.opts.mode ?? "full" })).catch(() => "");
+    // Taken after the tool was started (see turn): it may hold the tool's first edits, so it is no undo point for this run.
+    if (late?.over) return;
     if (/^[0-9a-f]{40}$/.test(sha)) {
       this.before = { sha, at: Date.now() };
       this.send({ kind: "checkpoint", id, sha });

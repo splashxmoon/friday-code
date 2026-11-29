@@ -189,7 +189,8 @@ export function SettingsPage({
           ref={menu}
         >
           <h1 className="page-top m-0 px-2 pt-1 text-[15px] font-semibold tracking-[-0.01em] text-[var(--ink)]">Settings</h1>
-          <InputGroup className="h-8 rounded-lg border-[var(--border-strong)] bg-[var(--bg)] shadow-[var(--shadow-xs)]">
+          {/* Inside its column: it was wider than the 220px, its right edge cut by the menu's scroll (Arun, 2026-11-28). */}
+          <InputGroup className="h-8 w-auto min-w-0 rounded-lg border-[var(--border-strong)] bg-[var(--bg)] shadow-[var(--shadow-xs)]">
             <InputGroupAddon>
               <SearchIcon className="size-3.5" />
             </InputGroupAddon>
@@ -198,7 +199,7 @@ export function SettingsPage({
               ref={search}
               placeholder="Search settings"
               aria-label="Search settings"
-              className="text-[13px]"
+              className="min-w-0 text-[13px]"
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && matches[0]) onSection(matches[0].id);

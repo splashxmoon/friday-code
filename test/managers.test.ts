@@ -242,7 +242,7 @@ function rig(opts: { runs?: (cmd: string) => { ok: boolean; out: string } | null
   let clock = opts.now ?? at(14);
   const s = new ManagerStore(fakeRedis(), "t:");
   const sessions = new Map<string, { title: string; lanes: Lane[]; events: SessionEvent[]; extra?: Record<string, unknown>; asks?: Record<string, { seq: number; questions: { question: string; options: { label: string }[] }[] }> }>();
-  const calls = { create: [] as string[], hide: [] as string[], instruct: [] as [string, string][], tell: [] as [string, string, string][], start: [] as { sid: string; tool: string; cwd: string; model?: string; lane?: string; newLane?: string; copy?: true }[], stop: [] as [string, string][], check: [] as [string, string][], learn: [] as string[][], notify: [] as unknown[], split: [] as string[], retire: [] as [string, string, string | null][], apply: [] as [string, string][], revive: [] as [string, string][], run: [] as [string, string, string][] };
+  const calls = { create: [] as string[], hide: [] as string[], instruct: [] as [string, string][], tell: [] as [string, string, string][], start: [] as { sid: string; tool: string; cwd: string; model?: string; lane?: string; newLane?: string; copy?: true }[], stop: [] as [string, string][], check: [] as [string, string][], learn: [] as string[][], notify: [] as unknown[], split: [] as string[], retire: [] as [string, string, string | null][], apply: [] as [string, string][], revive: [] as [string, string][], run: [] as [string, string, string][], answered: [] as [string, string, string, boolean][] };
   const state = (sid: string) => {
     const x = sessions.get(sid);
     if (!x) return null;
@@ -293,6 +293,7 @@ function rig(opts: { runs?: (cmd: string) => { ok: boolean; out: string } | null
       return { lane: p.lane ?? "main" };
     },
     stop: async (sid, _me, lane) => void calls.stop.push([sid, lane]),
+    answerApproval: async (sid, _me, lane, id, approve) => void calls.answered.push([sid, lane, id, approve]),
     me: async () => ({ id: "u", name: "Ada" }),
     sessions: async () => [...sessions.keys()].reverse(),
     toolFor: async () => (opts.tool === null ? null : ((opts.tool ?? "codex") as never)),
@@ -2257,6 +2258,8 @@ test("Captain v2: a task that errors is tried once more with the error; a second
   await captainReplies(r, "Reply: Then its tests.\nPlan: Migrate\n1. [Coder] Write the migration\n2. [Tester] Test the migration (after 1)");
   const a = (await r.s.get(m.id))!.agents![0]!.name;
   await taskTurn(r, "A1", "Running it", { type: "run.ended", outcome: "error", error: "tsc: 3 errors" });
+  // The retry reads the plan once more before it tells the lane (a plan cancelled meanwhile isn't retried): a moment for it.
+  await new Promise((ok) => setTimeout(ok, 20));
   assert.deepEqual(r.calls.tell.at(-1)!.slice(0, 2), ["N1", "A1"]);
   assert.match(r.calls.tell.at(-1)![2], /stopped on an error \(tsc: 3 errors\)\. Try again/);
   let cur = (await r.s.get(m.id))!;
@@ -3117,4 +3120,89 @@ test("its chat words leave out its own Said: lines wherever they fall, unless th
   assert.equal(readReply("All 3 done, ready for you.\nSaid: told the thread to go on.\nThe tests pass.").prose, "All 3 done, ready for you.\nThe tests pass.");
   assert.equal(readReply("Said: told Codex to go on.").prose, "told Codex to go on.");
   assert.equal(readReply("**Said:** looked at the thread\nReply: On it.").prose, "looked at the thread");
+});
+
+test("Captain v2 turned off: an agent's run ending starts nothing next and ships nothing; turned back on, the plan goes on from there (sweep, 2026-11-28)", async () => {
+  const r = rig();
+  const m = made({ autonomy: "run" });
+  await r.s.put(m);
+  await r.run.sayTo(m, "Migrate the db");
+  await captainReplies(r, "Reply: Two steps.\nPlan: Migrate\n1. [Coder] Write the migration\n2. [Tester] Test the migration (after 1)");
+  assert.equal((await r.s.get(m.id))!.plans![0]!.tasks[0]!.status, "running");
+  await r.s.update(m.id, (c) => ({ ...c, on: false }));
+  const starts = r.calls.start.length;
+  await taskTurn(r, "A1", "Wrote it.\n\nDone: wrote the migration");
+  const off = (await r.s.get(m.id))!.plans![0]!;
+  assert.equal(off.status, "running", "still where it stood");
+  assert.notEqual(off.tasks[1]!.status, "running", "the next step didn't start while it was off");
+  assert.equal(r.calls.start.length, starts, "no tool started while it was off");
+  await r.s.update(m.id, (c) => ({ ...c, on: true }));
+  await r.run.settle(m.id, off.id);
+  await new Promise((ok) => setTimeout(ok, 20));
+  const on = (await r.s.get(m.id))!.plans![0]!;
+  assert.ok(on.tasks[0]!.status === "done" || on.tasks[0]!.status === "checking" || on.tasks[1]!.status === "running", `back on, it goes on: ${on.tasks.map((t) => t.status).join(",")}`);
+});
+
+test("Captain v2: a Captain turn that ends with nothing said lets go of the agent's question it was asked: it's yours, and the next question can wake it (sweep, 2026-11-28)", async () => {
+  const r = rig();
+  const m = made({ autonomy: "run" });
+  await r.s.put(m);
+  await r.run.sayTo(m, "Fix the login bug");
+  await captainReplies(r, "Reply: One agent.\nPlan: Login\n1. [Coder] Fix the login bug");
+  const a = (await r.s.get(m.id))!.agents![0]!.name;
+  const n = r.sessions.get("N1")!.events.length + 10;
+  await r.say("N1", ev({ type: "agent.question", callId: "c", question: "Keep the old session cookie?", to: "u", toName: "Ada" }, "A1", undefined, n));
+  assert.deepEqual(r.calls.tell.at(-1)!.slice(0, 2), ["N1", "main"], "the Captain was woken for it");
+  // Its turn ends on an error with nothing said (a usage limit overnight).
+  const n1 = r.sessions.get("N1")!;
+  const seq = (n1.events.at(-1)?.seq ?? 0) + 1;
+  const told = n1.events.findLast((e) => e.body.type === "instruction")!.seq;
+  n1.events.push(ev({ type: "run.started", causedBy: told } as SessionEvent["body"], "main", { id: "a", name: "Agent", kind: "agent" }, seq));
+  await r.say("N1", ev({ type: "run.ended", outcome: "error", error: "usage limit" }, "main", { id: "a", name: "Captain", kind: "agent" }, seq + 1));
+  const cur = (await r.s.get(m.id))!;
+  const ask = cur.log.find((x) => x.kind === "for-you" && !x.answered);
+  assert.ok(ask, "brought to the person");
+  assert.match(ask!.text, new RegExp(`${a} asks: Keep the old session cookie\\?`));
+  // The next question wakes the Captain again, not "on another question".
+  const tells = r.calls.tell.length;
+  await r.say("N1", ev({ type: "agent.question", callId: "c2", question: "Which provider?", to: "u", toName: "Ada" }, "A1", undefined, seq + 10));
+  assert.ok(r.calls.tell.slice(tells).some((t) => t[1] === "main"), "woken for the next one");
+});
+
+test("Captain v2: a hold answered yes from the phone brings the work in, as the page's Go does; the plan goes on (sweep, 2026-11-28)", async () => {
+  const r = rig();
+  const m = made({ autonomy: "merge" });
+  await r.s.put(m);
+  await r.run.sayTo(m, "Refunds");
+  await captainReplies(r, "Reply: x\nPlan: Refunds\n1. [Coder] Route\n2. [Writer] Docs\n3. [Tester] Test (after 1, 2)");
+  r.sessions.get("N1")!.lanes.find((l) => l.id === "main")!.branch = "feature/refunds";
+  await taskTurn(r, "A1", "Done: route");
+  await taskTurn(r, "A2", "Done: docs");
+  let cur = (await r.s.get(m.id))!;
+  const hold = cur.log.find((a) => a.hold)!;
+  assert.ok(cur.plans![0]!.hold, "held for your go");
+  assert.equal(await r.run.answer(cur, hold.at, "go"), "told");
+  cur = (await r.s.get(m.id))!;
+  assert.equal(cur.plans![0]!.hold, undefined, "the hold is lifted");
+  assert.deepEqual(cur.plans![0]!.tasks.slice(0, 2).map((t) => t.applied), [true, true], "both copies brought in");
+  assert.equal(openAsks(cur, r.now()).length, 0);
+});
+
+test("Captain v2: an agent waiting on a go-ahead shows what it wants to run, and Allow or Deny on the page answers its lane's card (Arun's OK, 2026-11-28)", async () => {
+  const r = rig();
+  const m = made({ autonomy: "run" });
+  await r.s.put(m);
+  await r.run.sayTo(m, "Add payments");
+  await captainReplies(r, "Reply: One agent.\nPlan: Payments\n1. [Coder] Add Stripe");
+  const cur = (await r.s.get(m.id))!;
+  const ag = cur.agents![0]!;
+  assert.equal(ag.lane, "A1");
+  // Nothing waiting: nothing answered.
+  assert.equal(await r.run.answerAgent(cur, ag.id, true), false);
+  r.sessions.get("N1")!.extra = { approvals: { A1: { id: "ap1", seq: 9, scope: "commands", items: ["npm install stripe"] } } };
+  const live = (await r.run.liveOf([cur])).get(m.id)!.agents.find((a) => a.id === ag.id)!;
+  assert.equal(live.goAhead, "npm install stripe", "the page shows what it waits on");
+  assert.equal(await r.run.answerAgent(cur, ag.id, true), true);
+  assert.deepEqual(r.calls.answered, [["N1", "A1", "ap1", true]], "its own lane's card, answered yes as the person");
+  assert.equal(await r.run.answerAgent(cur, "nobody", false), false);
 });

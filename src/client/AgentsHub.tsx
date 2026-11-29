@@ -236,7 +236,7 @@ function AgentCard({ a, state, me, send, now, limit, mayDrive }: { a: HubAgent; 
     ...(mayDrive && a.status === "working" ? [{ label: "Stop this task", icon: "pause" as const, onSelect: () => void send({ type: "run.pause", ...laneArg(a.lane) }) }] : []),
     ...(mayDrive && a.status === "paused" ? [{ label: "Resume", icon: "play" as const, onSelect: () => void send({ type: "run.resume", ...laneArg(a.lane) }) }] : []),
     ...(mayDrive && (a.status === "working" || a.status === "paused" || a.status === "waiting") ? [{ label: "Stop this run", icon: "stop" as const, onSelect: () => void send({ type: "run.cancel", ...laneArg(a.lane) }) }] : []),
-    ...(a.status === "offline" && state.engines[a.lane]?.hostId === me.id ? [{ label: "Reconnect", icon: "refresh" as const, onSelect: () => window.dispatchEvent(new CustomEvent("friday:reconnect-lane", { detail: { lane: a.lane } })) }] : []),
+    ...(a.status === "offline" && state.engines[a.lane]?.hostId === me.id ? [{ label: "Reconnect", icon: "refresh" as const, onSelect: () => window.dispatchEvent(new CustomEvent("friday:reconnect-lane", { detail: { lane: a.lane, sid: state.id } })) }] : []),
     ...(me.role === "owner" || me.role === "editor"
       ? [
           {

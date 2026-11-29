@@ -100,6 +100,7 @@ import { Setup } from "./Setup.js";
 import { WhatsNew } from "./WhatsNew.js";
 import { LinkOffers } from "./NearbyLink.js";
 import { KeepGoingHost } from "./crew-carry-open.js";
+import { HandoffHost } from "./SessionHandoff.js";
 import { QuickPrompt } from "./QuickPrompt.js";
 import { quickText, sendQuickTo, startQuick } from "./quick-send.js";
 import { ShortcutList } from "./Shortcuts.js";
@@ -126,7 +127,8 @@ import {
 import type { RepoUse } from "./storage.js";
 import { inBand, isTyping, onBand, PageSkeleton, SessionSkeleton, useConfirm, useDismiss, type MenuItem } from "./ui.js";
 import { WaitingOnYou, askToNotify, useAttention } from "./Attention.js";
-import { DailyBriefHost } from "./DailyBrief.js";
+// After the first screen, as Code.tsx loads its card (test/client-bundle.test.ts budget, 2026-11-28).
+const DailyBriefHost = lazy(() => import("./DailyBrief.js").then((m) => ({ default: m.DailyBriefHost })));
 import { clearUnread, markUnread, useUnread, workingChanges } from "./unread.js";
 import { DoneToasts } from "./DoneToasts.js";
 import { NEW_THREAD, ThreadsCtx } from "./threads-data.js";
@@ -207,6 +209,8 @@ function parseRoute(search: string): Route {
   if (p.get("view") === "skills") return { kind: "skills" };
   if (p.get("view") === "review") return { kind: "review" };
   if (p.get("view") === "needs") return needsPage();
+  // Settings' Usage row is the Usage page (audit REST-21): a link straight to its section lands there too, not on an empty heading.
+  if (p.get("view") === "settings" && p.get("section") === "usage-limits") return { kind: "usage" };
   if (p.get("view") === "settings") return { kind: "settings", section: settingsSection(p.get("section")) };
   if (p.get("view") === "usage") return { kind: "usage" };
   if (p.get("view") === "new-teammate") return { kind: "new-teammate" };
@@ -1163,7 +1167,8 @@ export function App() {
         e.preventDefault();
         const ask = new CustomEvent(NEW_THREAD, { detail: { handled: false } });
         if (here) dispatchEvent(ask);
-        if (!ask.detail.handled) navigate({ kind: "home" });
+        // In Code, nothing to start here isn't a reason to leave Code for Agents' home (it took the person out of Code).
+        if (!ask.detail.handled && getMode() !== "code") navigate({ kind: "home" });
         return;
       }
       // ⌘⇧Y: everything waiting on you, in one queue (NeedsYou.tsx).
@@ -1199,7 +1204,8 @@ export function App() {
       } else if (mod && e.shiftKey && k === "f") {
         e.preventDefault();
         setSearch((v) => !v);
-      } else if (mod && k === "b") {
+      } else if (mod && !e.altKey && k === "b") {
+        // Not ⌘⌥B: that's Code's chat column (VsCodeView), and it flipped Agents' sidebar too, saved, each time.
         e.preventDefault();
         setLayout({ sidebarCollapsed: !layoutRef.current.sidebarCollapsed });
       } else if (mod && e.key === ".") {
@@ -1397,7 +1403,9 @@ export function App() {
       const why = (e as Error).message || "Try again in a moment.";
       return `Couldn't delete ${row?.alias || row?.title ? `“${row.alias || row.title}”` : "that session"}. ${why}`;
     }
-    deleting.current.delete(sid);
+    // Kept as being deleted a while longer: a read of the list begun before the server deleted it can answer after this, and its
+    // row came back.
+    setTimeout(() => deleting.current.delete(sid), 30_000);
     dropRecents([sid]);
   };
   const writeProjects = (fn: (p: Project[]) => Project[]) =>
@@ -1942,6 +1950,8 @@ export function App() {
         {identity.id && <WhatsNew userId={identity.id} />}
         {/* "Keep this going" (crew-carry-open.tsx): the hand-off sheet, the wheel's question and Bring it in, from anywhere. */}
         {identity.id && isLocal() && <KeepGoingHost />}
+        {/* A session handed to someone as a file, or picked up from one (SessionHandoff.tsx). */}
+        {identity.id && isLocal() && <HandoffHost identity={identity} />}
         {/* Another of your computers asking to link this one (local/nearby.ts): Allow or not, with its check number. */}
         {identity.id && isLocal() && <LinkOffers />}
         {/* A new account's workspace on no paid plan: the plans, in front of everything but a shared session, which stays free to watch. */}
@@ -2052,6 +2062,8 @@ export function App() {
           />
         ) : route.kind === "captain" ? (
           <CaptainPage
+            // One page per Captain: going from one to another kept the first's Recap, picked agent and unsent words (sent to the second).
+            key={route.id}
             identity={identity}
             id={route.id}
             onBack={() => navigate({ kind: "home" })}
@@ -2095,7 +2107,11 @@ export function App() {
         {/* Not over the queue itself, which lists the same waits with their answers. */}
         {identity.id && route.kind !== "needs" && <WaitingOnYou identity={identity} items={attention.items} recents={recents} viewing={route.kind === "session" ? route.sid : undefined} onOpen={(r) => navigate({ kind: "session", sid: r.sid, invite: r.invite })} />}
         {/* The daily brief: its notification, /brief's panel, and the brief after a long gap (DailyBrief.tsx). */}
-        {identity.id && <DailyBriefHost identity={identity} />}
+        {identity.id && (
+          <Suspense fallback={null}>
+            <DailyBriefHost identity={identity} />
+          </Suspense>
+        )}
       {editing && selAgent && (
         <AgentForm
           identity={identity}

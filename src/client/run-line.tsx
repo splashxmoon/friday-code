@@ -19,6 +19,9 @@ const thinkKit = import("@/components/affect/thinking-loader");
 const ToolCallGroup = lazy(() => toolsKit.then((m) => ({ default: m.ToolCallGroup })));
 const ToolCallCard = lazy(() => toolsKit.then((m) => ({ default: m.ToolCallCard })));
 const ThinkingLoader = lazy(() => thinkKit.then((m) => ({ default: m.ThinkingLoader })));
+// The kit's Thinking State (affectUI Pro, rebuilt; components/affect-pro): the working line's head, its pixel mark, the step under
+// way shining and its clock (kit experiment, 2026-11-28).
+const ThinkingState = lazy(() => import("@/components/affect-pro/thinking-state").then((m) => ({ default: m.ThinkingState })));
 
 /** One kind of step in the tool group: the group reads its status and icon for its own line (Tool Call Group), the row is ours. */
 function KindRow({ children }: { status: ToolCallStatus; icon: ReactNode; startedAt?: number | undefined; children: ReactNode }) {
@@ -271,10 +274,9 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
           <div className="rl-think">
             <span className="rl-now" {...(full !== words ? { title: full } : {})}>
               <Suspense fallback={<Shine on className="rl-now">{words}</Shine>}>
-                <ThinkingLoader phases={[words]} phase={0} variant="pill" size="sm" />
+                <ThinkingState steps={[]} live headOnly title={words} {...(since !== undefined ? { since } : {})} />
               </Suspense>
             </span>
-            {since !== undefined && <Clock since={since} />}
             {forecast && <span className="rl-clock">{forecast}</span>}
           </div>
         )}

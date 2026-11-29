@@ -7,6 +7,24 @@ import { openOutside } from "./openOutside.js";
 import { REPO_URL } from "./whats-new.js";
 import "./done-toasts.css";
 
+// The kit's Toaster (affectUI Pro, rebuilt; kit experiment 2026-11-28): the stack that fans out on hover, swipe to dismiss, the
+// time left as a hairline, F8 to reach it. Loaded on its own, out of the first screen's download.
+const kit = () => import("@/components/affect-pro/toaster");
+const KitToaster = lazy(() => kit().then((m) => ({ default: m.Toaster })));
+/** A finished run as a kit toast: pressing it opens the session (or Needs you), as the old toast did. */
+function kitToast(d: { sid: string; title: string; what: string; plain?: boolean }) {
+  void kit().then((m) =>
+    m.toast.success(d.title, {
+      id: `done:${d.sid || d.title}`,
+      description: d.plain ? d.what : `Finished${d.what && d.what !== "Main" ? ` · ${d.what}` : ""}`,
+      duration: 7000,
+      toaster: "done",
+      // Pressed, it opens what finished and goes, as the old toast did.
+      onClick: () => (window.dispatchEvent(d.sid ? new CustomEvent("friday:open-session", { detail: { sid: d.sid } }) : new Event("friday:open-needs")), m.toast.dismiss(`done:${d.sid || d.title}`)),
+    }),
+  );
+}
+
 const Notices = lazy(() => import("./components/affect/notification-stack.js").then((m) => ({ default: m.NotificationStack })));
 
 /**
@@ -92,20 +110,14 @@ export function DoneToasts({ activeSid }: { activeSid: string | null }) {
       if (looking && d.sid === active.current) return;
       if (doneChimeOn()) doneChime();
       if (document.visibilityState !== "visible") return;
-      const id = ++n;
-      setShown((s) => [...s.filter((x) => x.sid !== d.sid), { ...d, id }].slice(-MAX));
-      const t = setTimeout(() => (timers.delete(t), drop(id)), SHOWN_MS);
-      timers.add(t);
+      kitToast(d);
     };
     // What was held while you typed (ide/quiet.ts), as one toast: pressing it opens the one session, or Needs you when several.
     const onHeld = (e: Event) => {
       const d = (e as CustomEvent<{ title: string; what: string; sid: string | null }>).detail;
       if (doneChimeOn()) doneChime();
       if (document.visibilityState !== "visible") return;
-      const id = ++n;
-      setShown((s) => [...s.filter((x) => x.sid !== (d.sid ?? "")), { sid: d.sid ?? "", title: d.title, what: d.what, plain: true, id }].slice(-MAX));
-      const t = setTimeout(() => (timers.delete(t), drop(id)), SHOWN_MS);
-      timers.add(t);
+      kitToast({ sid: d.sid ?? "", title: d.title, what: d.what, plain: true });
     };
     addEventListener("friday:done", on);
     addEventListener("friday:held", onHeld);
@@ -126,40 +138,44 @@ export function DoneToasts({ activeSid }: { activeSid: string | null }) {
     return () => clearTimeout(t);
   }, []);
   // Opened from elsewhere (the sidebar): its toast has said what it had to.
-  useEffect(() => setShown((s) => s.filter((x) => x.sid !== activeSid)), [activeSid]);
-  // None left (the last one clicked, which took the list away under the pointer, so it never heard the pointer leave): nothing is
-  // being read, or every toast after it stayed until hovered and left (2026-11-02 review).
-  if (!shown.length) held.current = false;
-  if (!shown.length && !star) return null;
-  // Newest in front at the foot of the stack; the ones behind it step back and peek out above it, and the pointer on the stack
-  // (or the keyboard in it) fans them out into a list (the kit's toaster).
-  const n = shown.length;
+  useEffect(() => void (activeSid && kit().then((m) => m.toast.dismiss(`done:${activeSid}`))), [activeSid]);
+  // Never over the message box: where the corner would sit on the box docked at the window's foot (a narrow window, or a wide one
+  // whose box reaches the right edge), it rises to just above it, and follows the box as it grows (2026-11-28: the star covered Send at 420px).
+  const corner = useRef<HTMLDivElement>(null);
+  const up = true;
+  useEffect(() => {
+    if (!up) return;
+    const boxes = () =>
+      [...document.querySelectorAll<HTMLElement>("textarea, [contenteditable='true']")]
+        .map((el) => (el.closest("form") as HTMLElement | null) ?? el.parentElement ?? el)
+        .filter((el) => !el.closest(".done-corner"));
+    const lift = () => {
+      const c = corner.current;
+      if (!c) return;
+      const left = innerWidth - 16 - c.offsetWidth;
+      let bottom = 16;
+      for (const el of boxes()) {
+        const r = el.getBoundingClientRect();
+        if (!r.width || r.bottom < innerHeight - 160 || r.right <= left) continue;
+        bottom = Math.max(bottom, Math.ceil(innerHeight - r.top + 8));
+      }
+      c.style.bottom = `${bottom}px`;
+    };
+    const ro = new ResizeObserver(lift);
+    for (const el of boxes()) ro.observe(el);
+    lift();
+    addEventListener("resize", lift);
+    return () => (ro.disconnect(), removeEventListener("resize", lift));
+  }, [up, activeSid]);
   return (
-    <div className="done-corner">
-      {n > 0 && (
-        <section className="done-toasts" aria-label="Finished" aria-live="polite" style={{ "--n": n } as CSSProperties} onPointerEnter={() => (held.current = true)} onPointerLeave={() => (held.current = false)}>
-          {shown.map((d, at) => (
-            <div key={d.id} className="done-toast" data-front={at === n - 1 || undefined} style={{ "--i": n - 1 - at } as CSSProperties}>
-              <button type="button" className="done-toast-main" onClick={() => (window.dispatchEvent(d.sid ? new CustomEvent("friday:open-session", { detail: { sid: d.sid } }) : new Event("friday:open-needs")), setShown((s) => s.filter((x) => x.id !== d.id)))}>
-                <span className="done-toast-icon" aria-hidden="true">
-                  <svg viewBox="0 0 16 16" fill="none">
-                    <circle cx="8" cy="8" r="6.2" />
-                    <path className="done-toast-tick" d="M5.4 8.2l1.8 1.8 3.4-3.6" pathLength={1} />
-                  </svg>
-                </span>
-                <span className="done-toast-text">
-                  <span className="done-toast-title">{d.title}</span>
-                  {/* A lane by its name; the session's own agent ("Main") goes without saying. */}
-                  <span className="done-toast-what">{d.plain ? d.what : `Finished${d.what && d.what !== "Main" ? ` · ${d.what}` : ""}`}</span>
-                </span>
-              </button>
-              <button type="button" className="done-toast-x" aria-label={`Dismiss ${d.title}`} title="Dismiss" onClick={() => setShown((s) => s.filter((x) => x.id !== d.id))}>
-                <Icon name="x" size={10} />
-              </button>
-            </div>
-          ))}
-        </section>
-      )}
+    <div className="done-corner" ref={corner}>
+      {/* A box of no height above the star: the kit's inline toaster draws up from its foot, so toasts stack over the page above the
+          star's card, never on it. */}
+      <div className="done-kit-toasts">
+        <Suspense fallback={null}>
+          <KitToaster id="done" inline position="bottom-right" offset={0} visibleToasts={3} label="Finished" />
+        </Suspense>
+      </div>
       {/* The star, asked once: the kit's notice card (its line art, the ask, Star), loaded only when it is asked. */}
       {star && (
         <Suspense fallback={null}>

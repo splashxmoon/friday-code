@@ -9,6 +9,8 @@ import { openKeepGoing } from "./crew-carry-open.js";
 import { plainLine } from "./team-room.js";
 import { mateItems, roomItems } from "./mate-menu.js";
 import { askNewFolder, DRAG_TYPE as CREW_DRAG, folderItems, moveItems, useCrewFolders, useShutFolders } from "./crew-folders.js";
+import { colorOf, TeamMark } from "./crew-teams.js";
+import "./crew-teams.css";
 import { dragEnds } from "./drag-end.js";
 import { leftFor, markDragging, springCancel, springHover } from "./sidebar-drag.js";
 import { SessionPrBadge } from "./SessionPrs.js";
@@ -57,7 +59,7 @@ import { useSettledOrder } from "./sidebar-order.js";
 import { shortcut } from "./Shortcuts.js";
 import { choosePlace, CodeCrewToggle, isWorkSid, useWorkSessions } from "./WorkMode.js";
 import { BlobFace } from "./teammate-face.js";
-import { Face, isTeamSid, MateRing, mateStatus, newTeammate, openRoom, openTeammate, ownOf, RoomDialog, roomNow, roomsOf, RoomFaces, SidebarTeammates, useTeam, useTeamTab, type RoomView } from "./Teammates.js";
+import { Face, isTeamSid, MateRing, mateStatus, newTeammate, openRoom, openTeammate, ownOf, refreshTeam, RoomDialog, roomNow, roomsOf, RoomFaces, SidebarTeammates, useTeam, useTeamTab, type RoomView } from "./Teammates.js";
 import { roleWord, rowState } from "./team-status.js";
 import { ALL as ALL_AGENTS, useFocusedAgent } from "./agentFocus.js";
 import { byState, DoneRing, LiveClock, reducedMotion, StateRing, useFlip, useNow, type Presence } from "./presence.js";
@@ -367,11 +369,6 @@ const CREW_PRESENCE: Record<CrewState, Presence> = { needs: "needs", waiting: "q
 /** A session whose agent stopped short of its plan, waiting on the person to carry it on, with nothing of it still running. */
 const stoppedShort = (crew: Crew | null | undefined, working: unknown): boolean => !working && !!crew?.agents.some((x) => x.state === "short");
 
-/** Which agent a stopped run was, by the name its row uses ("Claude Code", not the lane's "Main"). */
-const stopper = (crew: Crew | null | undefined, needs: Attention): string => {
-  const x = crew?.agents.find((c) => c.lane === needs.lane) ?? crew?.agents.find((c) => c.state === "failed");
-  return x ? agentWord(x.name.replace(/^[^']+'s /, ""), x.tool) : (needs.agent ?? "The agent");
-};
 
 /** Every agent that stopped did so on its usage limit: waiting on the clock, never the red of an error. */
 const onlyLimited = (a: Crew["agents"]) => a.some((x) => x.state === "limited") && !a.some((x) => x.state === "failed");
@@ -959,6 +956,8 @@ function OssList({ p }: { p: SidebarProps }) {
  */
 // Loaded once something is at work, not with the first screen (test/client-bundle.test.ts).
 const Orb = lazy(() => import("@/components/aicss/Orb").then((m) => ({ default: m.Orb })));
+// The New team sheet, loaded when it opens (test/client-bundle.test.ts).
+const NewTeamDialog = lazy(() => import("./crew-team-dialog.js").then((m) => ({ default: m.NewTeamDialog })));
 function WorkingOrb({ who }: { who: string }) {
   return (
     <span className="crew-working-orb" title={`${who} is working`}>
@@ -983,6 +982,8 @@ function CrewList({ p }: { p: SidebarProps }) {
   const [dropOn, setDropOn] = useState<string | null>(null);
   // A crew mate or room being dragged: while it is, a New group target shows at the foot, so it can go into a group not made yet.
   const [dragKey, setDragKey] = useState<string | null>(null);
+  // The New team sheet: closed, open, or open with a crew mate already in it ("New team with Juno").
+  const [teaming, setTeaming] = useState<false | { first?: string }>(false);
   useEffect(() => {
     const end = () => (setDragKey(null), setDropOn(null));
     addEventListener("dragend", end);
@@ -998,7 +999,9 @@ function CrewList({ p }: { p: SidebarProps }) {
   const sorted = [...ownOf(t)].sort((a, b) => (view.sort === "name" ? a.name.localeCompare(b.name) : rank(a.status) - rank(b.status) || (b.lastAt ?? 0) - (a.lastAt ?? 0)));
   // Pinned ones sit as faces at the top, out of the list below; a search looks through all of them.
   const pinned = q.trim() ? [] : sorted.filter((m) => pins.has(m.id));
-  const mates = sorted.filter((m) => has(m.name, m.role) && !pinned.includes(m));
+  // A pinned lead stays in its team too, crowned at its head (the org tree mockup); in one list it is only up top.
+  const teamsShown = folders.folders.length > 0 && !view.flat;
+  const mates = sorted.filter((m) => has(m.name, m.role) && (teamsShown || !pinned.includes(m)));
   const pin = (id: string, on: boolean) => {
     const next = new Set(pins);
     if (on) next.add(id);
@@ -1018,13 +1021,22 @@ function CrewList({ p }: { p: SidebarProps }) {
       return [
         { label: "New agent", icon: "agent", onSelect: newTeammate },
         { label: "New room for a project", icon: "users", onSelect: () => setRooming(true) },
-        { label: "New group", icon: "folder", onSelect: () => askNewFolder(ask, folders, saveFolders) },
+        { label: "New team", icon: "users", onSelect: () => setTeaming({}) },
         { label: "All agents", icon: "user", onSelect: () => (p.onNew(), choosePlace("team")) },
       ];
     const move = moveItems(id, folders, saveFolders, ask);
     const m = id.startsWith("mate:") ? t.teammates.find((x) => `mate:${x.id}` === id) : null;
-    const pinItem = m ? { label: pins.has(m.id) ? "Unpin" : "Pin to the top", icon: "pin" as const, onSelect: () => pin(m.id, !pins.has(m.id)) } : null;
-    if (m) return [pinItem!, ...mateItems({ identity: p.identityForApi, team: t, mate: m, ask }).slice(0, -1), ...move, mateItems({ identity: p.identityForApi, team: t, mate: m, ask }).at(-1)];
+    const pinItem = m ? { label: pins.has(m.id) ? "Unpin" : "Pin as a lead", icon: "pin" as const, onSelect: () => pin(m.id, !pins.has(m.id)) } : null;
+    if (m) {
+      // Its team's lead, and a new team with it (Arun, 2026-11-28, the crew's teams).
+      const team = folders.folders.find((f) => f.id === folders.place[id]);
+      const teamItems: MenuItem[] = [
+        team && team.lead !== id ? { label: `Make ${team.name}'s lead`, icon: "crown", onSelect: () => void saveFolders({ ...folders, folders: folders.folders.map((f) => (f.id === team.id ? { ...f, lead: id } : f)) }) } : null,
+        { label: `New team with ${m.name}`, icon: "users", onSelect: () => setTeaming({ first: id }) },
+      ];
+      const own = mateItems({ identity: p.identityForApi, team: t, mate: m, ask });
+      return [pinItem!, ...teamItems, ...own.slice(0, -1), ...move, own.at(-1)];
+    }
     // A room's own (the Crew room has no other): open, edit, remove, with the folders between.
     const r = (t.rooms ?? []).find((x) => `room:${x.id}` === id);
     if (!r) return [{ label: "Open", icon: "users", onSelect: () => openTeammate(t, null, p.onOpen) }, ...move];
@@ -1050,6 +1062,18 @@ function CrewList({ p }: { p: SidebarProps }) {
         <button type="button" className="oss-crew-title mr-auto" data-active={onPage || undefined} onClick={() => (p.onNew(), choosePlace("team"))} title="All your agents, what needs you and what finished today">
           Agents
         </button>
+        {/* Teams or everyone in one list, in the head beside the ⋯ (Arun, 2026-11-28: "move this toggle thing to the header part
+            next to the three dot button"), once there is a team. */}
+        {folders.folders.length > 0 && (
+          <div className="crew-seg in-head" role="radiogroup" aria-label="Show">
+            <button type="button" role="radio" aria-checked={!view.flat} onClick={() => setView({ ...view, flat: false })}>
+              Teams
+            </button>
+            <button type="button" role="radio" aria-checked={!!view.flat} onClick={() => setView({ ...view, flat: true })}>
+              All
+            </button>
+          </div>
+        )}
         {/* How the list looks: density, order, and unpinning every agent at once. */}
         {/* The app's own menu, as every other ⋯ in it (Arun, 2026-11-18: "follow my app design language and consistency"). */}
         <MenuButton
@@ -1072,12 +1096,12 @@ function CrewList({ p }: { p: SidebarProps }) {
           <Tooltip>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
-                <button type="button" className="oss-agents-add" aria-label="New agent, room or group">
+                <button type="button" className="oss-agents-add" aria-label="New agent, room or team">
                   <PlusIcon aria-hidden="true" />
                 </button>
               </DropdownMenuTrigger>
             </TooltipTrigger>
-            <TooltipContent side="right">New agent, room or group</TooltipContent>
+            <TooltipContent side="right">New agent, room or team</TooltipContent>
           </Tooltip>
           <DropdownMenuContent side="bottom" align="end" className="w-52">
             <DropdownMenuItem onSelect={newTeammate}>
@@ -1086,9 +1110,10 @@ function CrewList({ p }: { p: SidebarProps }) {
             <DropdownMenuItem onSelect={() => setRooming(true)}>
               <Icon name="users" size={14} /> New room for a project
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => askNewFolder(ask, folders, saveFolders)}>
-              <Icon name="plus" size={14} /> New group
+            <DropdownMenuItem onSelect={() => setTeaming({})}>
+              <Icon name="users" size={14} /> New team
             </DropdownMenuItem>
+            {/* No sharing of crews (Arun, 2026-11-28: "get rid of all of the sharing stuff like agents, crews sessions etc"). */}
           </DropdownMenuContent>
         </DropdownMenu>
         {/* In a browser, the sidebar's own fold, as the Sessions side has it; the desktop app's window bar has its own. */}
@@ -1109,31 +1134,32 @@ function CrewList({ p }: { p: SidebarProps }) {
         <SearchIcon aria-hidden="true" />
         <input type="search" placeholder="Search" aria-label="Search agents and rooms" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setQ("")} />
       </label>
-      {/* Pinned agents as faces, a press away whatever the list below is doing. */}
+      {/* Pinned agents as leads: a tile each, three across, that glows from its foot with what it is doing, blue at work and amber
+          when it needs you (the kit's Gradient Floor; Arun, 2026-11-28, the crew sidebar's org tree). No ring round a face. */}
       {pinned.length > 0 && (
-        <div className="crew-pins" role="list" aria-label="Pinned agents">
+        <div className="crew-leads" role="list" aria-label="Leads">
           {pinned.map((m) => {
             const st = rowState(m, mateStatus(m));
             const on = p.activeSid === t.sid && focused === m.lane;
             return (
-              <button
-                key={m.id}
-                type="button"
-                role="listitem"
-                className="crew-pin"
-                data-active={on || undefined}
-                title={`${m.name}: ${st.word}${st.line ? ` · ${st.line}` : ""}`}
-                aria-label={`${m.name}, ${st.word}`}
-                onClick={() => openTeammate(t, m.lane, p.onOpen)}
-                onContextMenu={(e) => (e.preventDefault(), e.stopPropagation(), setMenuAt({ id: `mate:${m.id}`, x: e.clientX, y: e.clientY }))}
-              >
-                <Face seed={m.look ?? m.name} size={34} status={m.status} lead={t.lead === m.lane} />
-                {/* Its ring just after its name (Arun, 2026-11-18: "actrually put it next to their names to the right"). */}
-                <span className="crew-pin-name">
-                  {m.name}
-                  <MateRing status={m.status} title={st.word} />
-                </span>
-              </button>
+              <div key={m.id} role="listitem" className="crew-lead" data-s={m.status} data-active={on || undefined}>
+                <button
+                  type="button"
+                  className="crew-lead-btn"
+                  title={st.line ? `${m.name}: ${st.line}` : m.name}
+                  aria-label={`${m.name}, ${st.word}`}
+                  onClick={() => openTeammate(t, m.lane, p.onOpen)}
+                  onContextMenu={(e) => (e.preventDefault(), e.stopPropagation(), setMenuAt({ id: `mate:${m.id}`, x: e.clientX, y: e.clientY }))}
+                >
+                  <Face seed={m.look ?? m.name} size={32} status={m.status} lead />
+                  <span className="crew-lead-name">{m.name}</span>
+                </button>
+                {m.status === "waiting" && <span className="crew-lead-ask" aria-hidden="true" />}
+                {m.status === "working" && <WorkingOrb who={m.name} />}
+                <button type="button" className="crew-lead-unpin" aria-label={`Unpin ${m.name}`} onClick={() => pin(m.id, false)}>
+                  <Icon name="pin" size={11} />
+                </button>
+              </div>
             );
           })}
         </div>
@@ -1159,12 +1185,11 @@ function CrewList({ p }: { p: SidebarProps }) {
                   <span className="oss-crew-top">
                     <b>{r.name}</b>
                     {r.ring && r.ring !== "working" && <MateRing status={r.ring} title={r.state?.word} />}
+                    {/* No time on the crew's rows (the org tree mockup, Arun 2026-11-28). */}
                     {r.state ? (
                       <span className="oss-crew-state" data-tone={r.state.tone}>
                         {r.state.word}
                       </span>
-                    ) : r.at ? (
-                      <span className="crew-when">{shortAgo(r.at)}</span>
                     ) : null}
                   </span>
                   {/* A room's last words as plain text: the lead's Markdown ("**Notes**", `code`, its lists) as words on one line. */}
@@ -1174,28 +1199,33 @@ function CrewList({ p }: { p: SidebarProps }) {
               {r.ring === "working" && <WorkingOrb who={r.name} />}
             </div>
           );
-          const mateRow = (m: (typeof mates)[number]) => {
-            // One clean line (Arun, 2026-11-18: "clean and not so much info"): its face, its name with the small ring of how it stands,
-            // what it is on under it (amber when it needs you), and when; on hover, Message and Pin in place of when.
+          const mateRow = (m: (typeof mates)[number], teamLead = false) => {
+            // One line (Arun, 2026-11-28, the org tree): its face with its coding tool on its corner, its name, and only what matters
+            // after it: the question when it needs you (amber), the step under way (shining), a failure (red). At rest, its name alone.
             const st = rowState(m, mateStatus(m));
+            const tone = m.status === "waiting" ? "amber" : m.status === "working" ? "live" : m.status === "stopped" ? "red" : null;
+            const on = pins.has(m.id);
             return (
-              <div key={m.id} className="oss-crew-item crew-mate" {...dragOf(`mate:${m.id}`)} onContextMenu={(e) => (e.preventDefault(), setMenuAt({ id: `mate:${m.id}`, x: e.clientX, y: e.clientY }))}>
+              <div key={m.id} className="oss-crew-item crew-mate crew-tree-row" data-lead={teamLead || undefined} {...dragOf(`mate:${m.id}`)} onContextMenu={(e) => (e.preventDefault(), setMenuAt({ id: `mate:${m.id}`, x: e.clientX, y: e.clientY }))}>
                 <button type="button" className="oss-crew-row" data-active={(p.activeSid === t.sid && focused === m.lane) || undefined} onClick={() => openTeammate(t, m.lane, p.onOpen)} aria-label={`${m.name}: ${st.word}${st.line ? `, ${st.line}` : ""}`}>
-                  <Face seed={m.look ?? m.name} size={view.density === "compact" ? 22 : 34} status={m.status} lead={t.lead === m.lane} />
-                  <span className="oss-crew-text">
-                    <span className="oss-crew-top">
-                      <b>{m.name}</b>
-                      {m.status !== "working" && <MateRing status={m.status} title={st.word} />}
-                      {m.lastAt ? <span className="crew-when">{shortAgo(m.lastAt)}</span> : null}
+                  <span className="crew-face">
+                    <Face seed={m.look ?? m.name} size={view.density === "compact" ? 22 : 26} status={m.status} lead={teamLead || t.lead === m.lane} />
+                    <span className="crew-face-tool" aria-hidden="true">
+                      {m.tool === "friday" ? <FridayMark size={9} /> : <EngineMark tool={m.tool} size={9} />}
                     </span>
-                    {st.line && view.density !== "compact" && <span className={`oss-crew-line s-${st.tone}`} title={st.line}>{st.line}</span>}
+                  </span>
+                  <span className="crew-one">
+                    <b>{m.name}</b>
+                    {tone && st.line && view.density !== "compact" && (
+                      <span className={`crew-one-line s-${tone}`} title={st.line}>
+                        {tone === "live" ? <Shine on>{st.line}</Shine> : st.line}
+                      </span>
+                    )}
                   </span>
                 </button>
                 {m.status === "working" && <WorkingOrb who={m.name} />}
-                {/* On hover, the pin and the ⋯ the session rows have, in the time's place on the name line (Arun, 2026-11-18: "use the
-                    same svg icon design found for the coding tabs too, because theses are overlapping with the text behind it"). */}
                 <span className="crew-acts">
-                  <button type="button" className="icon-btn tiny sb-row-pin" aria-label={`Pin ${m.name} to the top`} title="Pin to top" onClick={() => pin(m.id, true)}>
+                  <button type="button" className="icon-btn tiny sb-row-pin" aria-label={on ? `Unpin ${m.name}` : `Pin ${m.name} as a lead`} title={on ? "Unpin" : "Pin as a lead"} onClick={() => pin(m.id, !on)}>
                     <Icon name="pin" size={13} />
                   </button>
                   <MenuButton label={`Actions for ${m.name}`} items={() => itemsFor(`mate:${m.id}`)} />
@@ -1220,11 +1250,11 @@ function CrewList({ p }: { p: SidebarProps }) {
               }}
             >
               <Icon name="plus" size={13} />
-              <span>New group</span>
+              <span>New team</span>
             </div>
           );
           // No folders yet: rooms, then the crew, as before.
-          if (!folders.folders.length)
+          if (!folders.folders.length || (view.flat && !q.trim()))
             return (
               <>
                 {rooms.length > 0 && (
@@ -1237,7 +1267,7 @@ function CrewList({ p }: { p: SidebarProps }) {
                   <span>Your crew</span>
                   <MovingCount className="oss-crew-count" n={ownOf(t).length} />
                 </div>
-                {mates.map(mateRow)}
+                {mates.map((m) => mateRow(m))}
                 {newGroup}
               </>
             );
@@ -1246,7 +1276,9 @@ function CrewList({ p }: { p: SidebarProps }) {
           const where = (key: string) => (folders.folders.some((f) => f.id === folders.place[key]) ? folders.place[key]! : null);
           const group = (id: string | null, name: string) => {
             const rs = rooms.filter((r) => where(`room:${r.key}`) === id);
-            const ms = mates.filter((m) => where(`mate:${m.id}`) === id);
+            const team = id ? folders.folders.find((f) => f.id === id) : undefined;
+            // Its lead first, crowned; the rest as the list sorts them.
+            const ms = mates.filter((m) => where(`mate:${m.id}`) === id).sort((a, b) => Number(team?.lead === `mate:${b.id}`) - Number(team?.lead === `mate:${a.id}`));
             if (q.trim() && !rs.length && !ms.length) return null;
             const key = id ?? "none";
             const open = !shut.has(key);
@@ -1277,24 +1309,48 @@ function CrewList({ p }: { p: SidebarProps }) {
                   void saveFolders({ ...folders, place });
                 }}
               >
-                <button
-                  type="button"
-                  className="oss-folder-head"
-                  aria-expanded={open}
-                  onClick={() => flipShut(key)}
-                  onContextMenu={(e) => id && (e.preventDefault(), setFolderAt({ id, x: e.clientX, y: e.clientY }))}
-                >
-                  {/* Its name and chevron together, its count at the right edge (Arun, 2026-11-19: "move the numbers ... to the right"). */}
-                  <span className="oss-folder-name">{name}</span>
-                  <Icon name="chevronRight" size={12} className={`oss-folder-chev sb-fold-chev${open ? " rotate-90" : ""}`} />
-                  <span className="oss-folder-gap" />
-                  <MovingCount className="oss-crew-count" n={rs.length + ms.length} />
-                </button>
-                {/* Folds as a project's card does (sidebar-fold.tsx). */}
+                {id ? (
+                  // A team's head (Arun, 2026-11-28): its mark in its colour, its name, and how it stands at the right: Needs you when
+                  // one in it asks, the blue dots and how many work, else, folded, its faces.
+                  <button
+                    type="button"
+                    className="oss-folder-head crew-team-head"
+                    aria-expanded={open}
+                    onClick={() => flipShut(key)}
+                    onContextMenu={(e) => (e.preventDefault(), setFolderAt({ id, x: e.clientX, y: e.clientY }))}
+                  >
+                    <Icon name="chevronRight" size={12} className={`oss-folder-chev sb-fold-chev${open ? " rotate-90" : ""}`} />
+                    <TeamMark name={name} color={colorOf(folders, id)} />
+                    <span className="oss-folder-name">{name}</span>
+                    <span className="oss-folder-gap" />
+                    {(() => {
+                      const asks = ms.filter((m) => m.status === "waiting").length;
+                      const busy = ms.filter((m) => m.status === "working").length;
+                      if (asks) return <span className="crew-team-chip s-amber">Needs you</span>;
+                      if (busy)
+                        return (
+                          <span className="crew-team-busy">
+                            <WorkingOrb who={`${busy} in ${name}`} />
+                            <MovingCount className="oss-crew-count" n={busy} />
+                          </span>
+                        );
+                      if (!open && ms.length) return <RoomFaces seeds={ms.slice(0, 3).map((m) => m.look ?? m.name)} size={20} />;
+                      return <MovingCount className="oss-crew-count" n={rs.length + ms.length} />;
+                    })()}
+                  </button>
+                ) : (
+                  <button type="button" className="oss-folder-head" aria-expanded={open} onClick={() => flipShut(key)}>
+                    <span className="oss-folder-name">{name}</span>
+                    <Icon name="chevronRight" size={12} className={`oss-folder-chev sb-fold-chev${open ? " rotate-90" : ""}`} />
+                    <span className="oss-folder-gap" />
+                    <MovingCount className="oss-crew-count" n={rs.length + ms.length} />
+                  </button>
+                )}
+                {/* Folds as a project's card does (sidebar-fold.tsx); a team's rows hang off a line in its colour. */}
                 <Fold open={open}>
-                  <div className="oss-folder-body">
+                  <div className={`oss-folder-body${id ? " crew-tree" : ""}`} {...(id ? { "data-color": colorOf(folders, id) } : {})}>
+                    {ms.map((m) => mateRow(m, !!team && team.lead === `mate:${m.id}`))}
                     {rs.map(roomRow)}
-                    {ms.map(mateRow)}
                   </div>
                 </Fold>
               </div>
@@ -1303,7 +1359,7 @@ function CrewList({ p }: { p: SidebarProps }) {
           return (
             <>
               {folders.folders.map((f) => group(f.id, f.name))}
-              {group(null, "Not in a group")}
+              {group(null, "No team")}
               {newGroup}
             </>
           );
@@ -1331,6 +1387,11 @@ function CrewList({ p }: { p: SidebarProps }) {
         />
       )}
       {folderAt && <ContextMenu at={folderAt} items={() => folderItems(folderAt.id, folders, saveFolders, ask)} onClose={() => setFolderAt(null)} />}
+      {teaming && (
+        <Suspense fallback={null}>
+          <NewTeamDialog folders={folders} mates={ownOf(t)} {...(teaming.first ? { first: teaming.first } : {})} onSave={saveFolders} onClose={() => setTeaming(false)} />
+        </Suspense>
+      )}
       {confirmUI}
     </div>
   );
@@ -1362,13 +1423,13 @@ function useCrewPins(): [Set<string>, (s: Set<string>) => void] {
   return [pins, save];
 }
 /** How the Agents side's list looks: Cozy or Compact, who needs you first or by name. */
-type CrewView = { density: "cozy" | "compact"; sort: "attention" | "name" };
+type CrewView = { density: "cozy" | "compact"; sort: "attention" | "name"; /** Everyone in one list, teams aside. */ flat?: boolean };
 const CREW_VIEW = "friday.crew.view";
 function useCrewView(): [CrewView, (v: CrewView) => void] {
   const [v, set] = useState<CrewView>(() => {
     try {
       const got = JSON.parse(localStorage.getItem(CREW_VIEW) ?? "{}") as Partial<CrewView>;
-      return { density: got.density === "compact" ? "compact" : "cozy", sort: got.sort === "name" ? "name" : "attention" };
+      return { density: got.density === "compact" ? "compact" : "cozy", sort: got.sort === "name" ? "name" : "attention", flat: got.flat === true };
     } catch {
       return { density: "cozy", sort: "attention" };
     }
@@ -1405,15 +1466,6 @@ function useAgentsDot(mates: { status: string; halted?: true; line?: string | nu
   }, [looking, latest]);
   if (looking) return false;
   return mates.some((m) => m.status === "idle" && !m.halted && !!m.line && (m.lastAt ?? 0) > seen);
-}
-
-/** "now", "4m", "2h", "Tue": when, as a list row says it. */
-function shortAgo(ts: number, now = Date.now()): string {
-  const s = Math.max(0, (now - ts) / 1000);
-  if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  return new Date(ts).toLocaleDateString([], { weekday: "short" });
 }
 
 /** With the rail, the foot's notices sit at the list's foot: the usage question once, then the word about Friday Team. */
@@ -1544,13 +1596,9 @@ function ProjectFacts({ chats, facts, prs }: { chats: readonly RecentSession[]; 
   const n = chats.length;
   return (
     <>
-      <span>{n ? `${n} thread${n === 1 ? "" : "s"}` : "No threads yet"}</span>
-      {files > 0 && (
-        <span className="sb-card-fact sb-changes" title={`${files} file${files === 1 ? "" : "s"} changed across its threads: ${added.toLocaleString()} line${added === 1 ? "" : "s"} added, ${removed.toLocaleString()} removed`}>
-          {(added > 0 || !removed) && <span className="add">+{added.toLocaleString()}</span>}
-          {removed > 0 && <span className="del">−{removed.toLocaleString()}</span>}
-        </span>
-      )}
+      {/* The count is at the row's end already (kit experiment, "less secondary text"); an empty project still says so. */}
+      {!n && <span>No threads yet</span>}
+      {/* No lines added and removed under a project (Arun, 2026-11-28: "get rid of the diff thing under the project"). */}
       {open > 0 && (
         <span className="sb-card-fact" title={`${open} pull request${open === 1 ? "" : "s"} open from its threads`}>
           <Icon name="gitPullRequest" size={12} />
@@ -2534,33 +2582,7 @@ function MovingCount({ n, className }: { n: number; className: string }) {
 /** The sessions the sidebar has drawn a row for since it opened: a row not among them is new, and rises in (ChatRow `fresh`). */
 const seenRows = new Set<string>();
 
-/** "Asks: per API key or per IP?", "Asks: OK to run `rm -rf build`?": what a session waiting on you asks, in the row's one line. */
-function asksLine(needs: Attention): ReactNode {
-  const asks = (what: ReactNode) => (
-    <>
-      <b className="sb-asks-word">Asks:</b> {what}
-    </>
-  );
-  if (needs.kind === "approval") {
-    const cmd = needs.items?.[0];
-    const more = (needs.items?.length ?? 0) > 1 ? ` and ${needs.items!.length - 1} more` : "";
-    return asks(cmd ? <>OK to run {withCode(`\`${cmd.length > 60 ? `${cmd.slice(0, 59)}…` : cmd}\``)}{more}?</> : "OK to go on?");
-  }
-  if (needs.kind === "question" || needs.kind === "ask") return asks(isRawError(needs.text) ? "Needs you" : withCode(shortPaths(needs.text)));
-  return withCode(shortPaths(isRawError(needs.text) ? "Needs you" : needs.text));
-}
 
-/** A finished row's pull request: its number and where it stands, the checks' word from the PR watch when it has read it. */
-function prWords(url: string, merged: boolean, watched: ReturnType<typeof usePrs>["prs"]): { number: string; words: string; tone: string } {
-  const number = /\/pull\/(\d+)/.exec(url)?.[1] ?? url.split("/").pop() ?? "";
-  const seen = [...(watched?.mine ?? []), ...(watched?.merged ?? [])].find((p) => p.url === url);
-  if (merged || seen?.mergedAt) return { number, words: "merged", tone: "merged" };
-  const c = seen?.checks;
-  if (c === "passing") return { number, words: "checks pass", tone: "ok" };
-  if (c === "failing") return { number, words: "checks failing", tone: "bad" };
-  if (c === "pending") return { number, words: "checks running", tone: "" };
-  return { number, words: seen?.draft ? "draft" : "open", tone: "" };
-}
 
 /**
  * How a run that isn't working ended, for the row's time: stopped by someone, on an error, or out of usage are not "Finished" (spec 13
@@ -2656,9 +2678,6 @@ function ChatRow({
   // At work, and not stopped or quiet: the line under its name is its step, the time how long it has been at it, counting.
   const live = !!working && !needs && !quiet && !short;
   // Finished with a pull request: where that stands, from the PR watch's latest read (prWatch.ts), else open or merged.
-  const { prs: watched } = usePrs();
-  const prUrl = !live && !needs && !quiet ? (pr?.url ?? prs.at(-1)) : undefined;
-  const prLine = prUrl ? prWords(prUrl, pr?.merged ?? false, watched) : null;
   // A row new since the list was first drawn rises into place (tm-rise); the rows there at the start just are.
   const [fresh] = useState(() => seenRows.size > 0 && !seenRows.has(r.sid));
   useEffect(() => void seenRows.add(r.sid), [r.sid]);
@@ -2719,7 +2738,8 @@ function ChatRow({
         {/* How it stands, first and a size up, in a slot of its own so every name starts in one column (Arun, 2026-11-19: "the
             ring status too the placement of it ... make it slightly bigger"). */}
         <span className="sb-lead" aria-hidden={renaming || undefined}>
-          {!renaming && <SessionRing idleRing state={state} crew={crew} working={working} unread={unread} stopped={needs?.kind === "stopped"} quiet={quietRing} title={needs ? `${needs.kind === "stopped" ? "" : "Needs you: "}${shortPaths(needs.detail ?? needs.text)}` : working ? `Working now: ${working.what}` : undefined} />}
+          {/* With one line a row, what it is on is said on hover of its ring: the step, not the lane's name. */}
+          {!renaming && <SessionRing idleRing state={state} crew={crew} working={working} unread={unread} stopped={needs?.kind === "stopped"} quiet={quietRing} title={needs ? `${needs.kind === "stopped" ? "" : "Needs you: "}${shortPaths(needs.detail ?? needs.text)}` : working ? `Working now: ${((w) => (w ? shortPaths(liveWords(w)) : working.what))(crew?.agents.find((x) => x.state === "working"))}` : undefined} />}
         </span>
         {/* The whole title line up to the time, opened at the name's start with the caret at its end (audit CODE-25, Arun 2026-11-04:
             a 135px field in a 260px row, scrolled to "tor the pricing table"). */}
@@ -2735,13 +2755,9 @@ function ChatRow({
         <span className="sb-row-end">
           {/* At work: how long, counting up every second on the sidebar's one shared clock (presence.tsx LiveClock), where it said
               "now" for a minute and then moved a minute at a time (spec 13, "Where it sits still" 1). */}
-          {live ? (
-            <LiveClock className="dass-row-time sb-row-clock shrink-0 text-[12px] tabular-nums text-[var(--text-muted)]" since={working!.startedAt ?? since ?? r.openedAt} title={`Working since ${new Date(working!.startedAt ?? since ?? r.openedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`} />
-          ) : (
-          <span className="dass-row-time shrink-0 text-[12px] tabular-nums text-[var(--text-muted)]" title={since && !quiet ? stateFor(needs || short ? "needs" : working ? "working" : "done", relTime(since), endWord(crew)) : `Opened ${relTime(r.openedAt) === "now" ? "just now" : `${relTime(r.openedAt)} ago`}`}>
-            {relTime(since && !quiet ? since : r.openedAt)}
-          </span>
-          )}
+          {/* No time on the row (Arun, 2026-11-28: "get rid of the time stamp"): its coding tools in its place, up to four and +N; on
+              hover they give way to the pin and ⋯ in the same slot, as the time did (dass-row-time), never pushed aside. */}
+          {crew && crew.agents.length > 0 && <CrewTools className="dass-row-time sb-where-tools sb-end-tools" agents={crew.agents.map((x) => ({ key: x.lane, tool: x.tool, face: x.face }))} names={crew.agents.map((x) => agentWord(x.name.replace(/^[^']+'s /, ""), x.tool))} label={crew.agents.map((x) => `${agentWord(x.name.replace(/^[^']+'s /, ""), x.tool)}: ${x.state === "working" ? liveWords(x) : x.word}`).join(", ")} />}
           {!renaming && <span className="dass-row-act shrink-0">
             <button
               type="button"
@@ -2759,89 +2775,8 @@ function ChatRow({
         </span>
         )}
       </div>
-      {(
-        <div className="dass-row-sub" {...(working && !needs && !quiet ? { title: `Working now: ${working.what}` } : {})}>
-          {quiet ? (
-            <span className="truncate text-[var(--text-muted)]">{quiet}</span>
-          ) : needs ? (
-            needs.kind === "stopped" ? (
-              // A stopped run says who stopped and how, from what happened (audit CODE-4: "Claude Code stopped with an error"), in red.
-              <span className="truncate sb-row-asks sb-row-stopped">{withCode(shortPaths(`${stopper(crew, needs)} ${lowerWord(needs.text)}`))}</span>
-            ) : (
-              // Waiting on you: what it asks, after "Asks" in amber (working-clock audit, 2026-11-21).
-              <span className="truncate sb-row-asks">{asksLine(needs)}</span>
-            )
-          ) : compact && !short ? null : crew && (short || crew.agents.some((x) => x.state === "failed")) ? (
-            // An agent stopped on an error or short of its plan: that, in its own words, before where it works.
-            <CrewLine crew={crew} now={now} />
-          ) : live && crew ? (
-            // At work: the step under way, shining, in place of where it works (spec 13: only a row that's working or asking swaps
-            // the folder line; Arun chose folder · branch for the rest, 2026-11-19).
-            <CrewLine crew={crew} now={now} />
-          ) : prLine ? (
-            // Finished with a pull request: "PR #42 · checks pass", its agents' marks at the end.
-            <span className="sb-where sb-pr-line" title={prUrl}>
-              <Icon name="gitPullRequest" size={12} className="sb-where-icon" />
-              <span className="sb-where-name truncate">PR #{prLine.number}</span>
-              <span className={`sb-pr-state truncate${prLine.tone ? ` ${prLine.tone}` : ""}`}>
-                <span className="sb-row-dot">· </span>
-                {prLine.words}
-              </span>
-              {crew && crew.agents.length > 0 && (
-                <span className="sb-where-end">
-                  <CrewTools className="sb-where-tools" agents={crew.agents.map((x) => ({ key: x.lane, tool: x.tool, face: x.face }))} names={crew.agents.map((x) => agentWord(x.name.replace(/^[^']+'s /, ""), x.tool))} label={crew.agents.map((x) => `${agentWord(x.name.replace(/^[^']+'s /, ""), x.tool)}: ${x.word}`).join(", ")} />
-                </span>
-              )}
-            </span>
-          ) : place.folder || place.branch || facts?.files ? (
-            // Where it works and how big its change is, not the last thing said (Arun, 2026-11-19: "getting rid of the last
-            // message, and replacing with like the repo or folder"; "Changes on the row").
-            <span className="sb-where">
-              {place.folder && (
-                <>
-                  <Icon name="folder" size={12} className="sb-where-icon" />
-                  <span className="sb-where-name truncate">{place.folder}</span>
-                </>
-              )}
-              {/* Only a branch somebody named: Friday's own generated ones say nothing a person chose (audit CODE-15 A). */}
-              {place.branch && (
-                <span className="sb-where-branch truncate" title={`On branch ${place.branch}`}>
-                  {place.folder ? <span className="sb-row-dot">· </span> : <Icon name="gitBranch" size={12} className="sb-where-icon" />}
-                  {place.branch}
-                </span>
-              )}
-              {/* At the line's end: how big its change is, as plain numbers, then its agents' marks. */}
-              <span className="sb-where-end">
-                {facts && facts.files > 0 && (
-                  <span className="sb-changes" title={`${facts.files} file${facts.files === 1 ? "" : "s"} changed: ${facts.added} line${facts.added === 1 ? "" : "s"} added, ${facts.removed} removed`}>
-                    {/* Big changes said short, "+16k", so the agents' marks beside them keep their room (Arun, 2026-11-27: "work on
-                        the second line ... be able to handle to show like 3-4 coding tool icons"); the exact lines are in its tip. */}
-                    {(facts.added > 0 || !facts.removed) && <span className="add">+{lines(facts.added)}</span>}
-                    {facts.removed > 0 && <span className="del">−{lines(facts.removed)}</span>}
-                  </span>
-                )}
-                {crew && crew.agents.length > 0 && <CrewTools className="sb-where-tools" agents={crew.agents.map((x) => ({ key: x.lane, tool: x.tool, face: x.face }))} names={crew.agents.map((x) => agentWord(x.name.replace(/^[^']+'s /, ""), x.tool))} label={crew.agents.map((x) => `${agentWord(x.name.replace(/^[^']+'s /, ""), x.tool)}: ${x.word}`).join(", ")} />}
-              </span>
-            </span>
-          ) : crew ? (
-            <CrewLine crew={crew} now={now} />
-          ) : summary ? (
-            <span className={`truncate ${summary.column === "working" ? "text-[var(--ink-2)]" : ""}`}>
-              {[summary.agent.replace(/^[^']+'s /, ""), summary.running > 1 ? `${summary.running} working` : summary.status, (summary.detail ? shortPaths(summary.detail) : "") || (summary.pr ? `PR ${summary.pr.number ? `#${summary.pr.number}` : "open"}` : "")].filter(Boolean).join(" · ")}
-            </span>
-          ) : working ? (
-            <span className="flex min-w-0 items-center gap-1 text-[var(--ink-2)]">
-              <span className="shrink-0">Working</span>
-              {working.lanes > 1 ? <span className="truncate">· {working.lanes} agents</span> : working.what && (working.what !== "Main" || working.tool) ? <span className="truncate">· {working.what === "Main" && working.tool ? ENGINE_NAMES[working.tool] : working.what}</span> : null}
-            </span>
-          ) : null}
-          {r.role !== "owner" && (
-            <span className="ml-auto shrink-0 rounded-[6px] border border-sidebar-border px-1.5 text-[12px]" title={`You are ${r.role === "editor" ? "an editor" : "a viewer"} in this session`}>
-              {r.role}
-            </span>
-          )}
-        </div>
-      )}
+      {/* One line, always (Arun, 2026-11-28: "i dont want a secondary line for like the thread status or anything i just want on
+          line"): its ring says how it stands, its tools sit at the end; what it asks or is doing is in its ring's title. */}
     </div>
   );
 }

@@ -675,6 +675,11 @@ function MapView({ identity, repo, pages, onPage }: { identity: Identity; repo: 
     return () => void (gone = true);
   }, [identity, repo]);
   const mapPages = useMemo(() => pages.map((p) => ({ id: p.id, title: p.title, purpose: p.purpose, files: p.files })), [pages]);
+  // A file's top for the map's code at the side, read on the repo's computer as a citation's lines are.
+  const readCode = useCallback(
+    (file: string, start: number, end: number) => api<{ from: number; lines: string[]; total: number }>(identity, `/api/deepdive/code?key=${encodeURIComponent(repo)}&file=${encodeURIComponent(file)}&start=${start}&end=${end}`),
+    [identity, repo],
+  );
   if (error) return <p className="dd-error" role="alert">{error}</p>;
   const loading = (
     <div className="dd-loading">
@@ -684,7 +689,7 @@ function MapView({ identity, repo, pages, onPage }: { identity: Identity; repo: 
   if (!graph) return loading;
   return (
     <Suspense fallback={loading}>
-      <CodeMap graph={graph} pages={mapPages} onPage={onPage} />
+      <CodeMap graph={graph} pages={mapPages} onPage={onPage} readCode={readCode} />
     </Suspense>
   );
 }

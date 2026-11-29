@@ -114,13 +114,15 @@ export function SessionAgentMonitor({ a, state, events, me, send, may, head }: {
 }
 
 /** The session's subagents as crews, in the status bar's tray: an agent's subagents under it, the switcher moving between agents. */
-export function SessionCrew({ tasks, agentOf, onJump }: { tasks: SubTask[]; agentOf: (lane: string) => { name: string; tool?: EngineTool }; onJump: (seq: number) => void }) {
+export function SessionCrew({ tasks, agentOf, onJump, lane: picked }: { tasks: SubTask[]; agentOf: (lane: string) => { name: string; tool?: EngineTool }; onJump: (seq: number) => void; /** The agent picked beside it (the tray's modal): its crew alone, stacked full width, no picker of its own. */ lane?: string }) {
   const now = useTick(tasks.some((t) => t.status === "running"), 1000);
   const { lanes, crewOf } = sessionCrews(tasks, agentOf, { now, marks, names, jump: onJump });
   const [lane, setLane] = useState<string | null>(null);
-  const at = lane && lanes.includes(lane) ? lane : lanes[0];
+  const want = picked ?? lane;
+  const at = want && lanes.includes(want) ? want : lanes[0];
   if (!at) return null;
   const crew = crewOf(at);
+  if (picked !== undefined) return <AgentCrew {...crew} label="Each agent's subagents" className="viz-in-tray" bare stacked />;
   return (
     <AgentCrew
       {...crew}
@@ -159,5 +161,5 @@ export function ReplyCrew({ rows, lead }: { rows: { key: string; description: st
   const STATE = { working: "running", review: "running", done: "done", blocked: "error", open: "stopped" } as const;
   const tasks = rows.map((r) => ({ key: r.key, lane: "lead", description: r.description, ...(r.agentType ? { agentType: r.agentType } : {}), status: STATE[r.state], ...(r.summary ? { summary: r.summary } : {}), ...(r.doing ? { doing: r.doing } : {}), ...(r.steps ? { steps: r.steps } : {}), start: r.start ?? now, ...(r.end ? { end: r.end } : {}), seq: 0 }));
   const { crewOf } = sessionCrews(tasks, () => lead, { now, marks, names });
-  return <AgentCrew {...crewOf("lead")} titleIcon={<Icon name="gitFork" size={14} />} label={`${lead.name}'s subagents`} className="viz-in-tray" bare />;
+  return <AgentCrew {...crewOf("lead")} titleIcon={<Icon name="gitFork" size={14} />} label={`${lead.name}'s subagents`} className="viz-in-tray" bare stacked />;
 }

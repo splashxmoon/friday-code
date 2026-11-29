@@ -135,6 +135,31 @@ const IDLE_MS = 15 * 60_000;
 const UNUSED_MS = 3 * 60_000;
 
 /** How a turn is started, less the conversation it resumes: a kept process is in that conversation already. */
+/**
+ * The model to switch a kept Claude Code to, when that is all two of its keys (keyOf, with its account after a "|") differ in:
+ * "" for none named (its own default). Undefined when anything else differs, so it is started again.
+ */
+export function modelSwap(was: string, now: string): string | undefined {
+  const split = (k: string) => {
+    const at = k.lastIndexOf("|");
+    try {
+      return { argv: JSON.parse(k.slice(0, at)) as string[], account: k.slice(at + 1) };
+    } catch {
+      return null;
+    }
+  };
+  const a = split(was);
+  const b = split(now);
+  if (!a || !b || a.account !== b.account) return undefined;
+  const strip = (argv: string[]) => {
+    const i = argv.indexOf("--model");
+    return { model: i >= 0 ? (argv[i + 1] ?? "") : "", rest: i >= 0 ? [...argv.slice(0, i), ...argv.slice(i + 2)] : argv };
+  };
+  const x = strip(a.argv);
+  const y = strip(b.argv);
+  return x.model !== y.model && JSON.stringify(x.rest) === JSON.stringify(y.rest) ? y.model : undefined;
+}
+
 export function keyOf(command: string, args: string[], cwd = ""): string {
   const i = args.lastIndexOf("--resume");
   const rest = i >= 0 ? [...args.slice(0, i), ...args.slice(i + 2)] : args;
@@ -398,6 +423,23 @@ export class WarmClaude {
     // Which account it runs as is how it starts too (accounts.ts): a kept process signed in as one isn't used for another.
     const key = `${keyOf(command, args, opts.cwd)}|${opts.env?.CLAUDE_CONFIG_DIR ?? ""}`;
     if (this.proc && this.key === key) return this.proc;
+    // Only its model differs (Auto picked another for this turn): told to switch, as the Agent SDK's setModel does, rather than
+    // started again. Starting again cost every such turn Claude Code's whole start, its sign-in and MCP servers included (Arun,
+    // 2026-11-29: "there should basically be no delay"). One that refuses is started afresh on the turn after.
+    const model = this.proc && this.spoke ? modelSwap(this.key, key) : undefined;
+    if (model !== undefined && this.proc) {
+      const proc = this.proc;
+      const rid = `friday-model-${randomUUID().slice(0, 8)}`;
+      const timer = setTimeout(() => this.asks.delete(rid), 30_000);
+      timer.unref?.();
+      this.asks.set(rid, (r) => {
+        clearTimeout(timer);
+        if (r === null && this.proc === proc && this.key === key) this.key = "";
+      });
+      proc.stdin!.write(`${JSON.stringify({ type: "control_request", request_id: rid, request: { subtype: "set_model", ...(model ? { model } : {}) } })}\n`);
+      this.key = key;
+      return proc;
+    }
     this.drop();
     // Each message it reads is said back as it reads it (--replay-user-messages), for steer: when a message sent mid-turn was read.
     const proc = spawnCli(command, [...args, "--input-format", "stream-json", "--replay-user-messages"], opts);
@@ -439,7 +481,8 @@ export class WarmClaude {
         const answer = typeof r?.request_id === "string" ? this.asks.get(r.request_id) : undefined;
         if (answer) {
           this.asks.delete(r.request_id);
-          answer(r.subtype === "success" ? (r.response ?? null) : null);
+          // A success with nothing to say (set_model's) is still a success, not a refusal.
+          answer(r.subtype === "success" ? (r.response ?? {}) : null);
           return;
         }
       }

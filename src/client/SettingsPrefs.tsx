@@ -191,7 +191,7 @@ export function AppearanceTab() {
             ))}
           </div>
         </Row>
-        <Row label="Contrast" hint="More gives every line and grey a firmer step, for a bright room.">
+        <Row label="Contrast" hint="Firmer lines and greys">
           <Choice<Contrast>
             label="Contrast"
             value={firm}
@@ -202,7 +202,7 @@ export function AppearanceTab() {
             ]}
           />
         </Row>
-        <Row label="Interface size" hint="Scales everything, the way zooming a browser does.">
+        <Row label="Interface size" hint="Scales everything">
           <Choice<TextSize>
             label="Interface size"
             value={size}
@@ -215,11 +215,11 @@ export function AppearanceTab() {
             ]}
           />
         </Row>
-        <Row label="Interface font" hint="Installed here, or a Google Fonts name. Empty is Geist.">
+        <Row label="Interface font" hint="Empty is Geist">
           <Input value={fonts.ui ?? ""} placeholder="Geist" aria-label="Interface font" aria-invalid={!!fontMiss.ui || undefined} className="w-56" onChange={(e) => setFonts({ ...fonts, ui: e.target.value })} onBlur={(e) => setFont("ui", e.target.value)} onKeyDown={(e) => e.key === "Enter" && setFont("ui", (e.target as HTMLInputElement).value)} />
         </Row>
         {fontMiss.ui && <Note ok={false}>No font called “{fontMiss.ui}” on this computer or on Google Fonts, so Friday's own shows. Check the spelling, or install it.</Note>}
-        <Row label="Code font" hint="For code, diffs and the terminal. Empty is Geist Mono.">
+        <Row label="Code font" hint="Empty is Geist Mono">
           <Input value={fonts.code ?? ""} placeholder="Geist Mono" aria-label="Code font" aria-invalid={!!fontMiss.code || undefined} className="w-56 font-mono" onChange={(e) => setFonts({ ...fonts, code: e.target.value })} onBlur={(e) => setFont("code", e.target.value)} onKeyDown={(e) => e.key === "Enter" && setFont("code", (e.target as HTMLInputElement).value)} />
         </Row>
         {fontMiss.code && <Note ok={false}>No font called “{fontMiss.code}” on this computer or on Google Fonts, so Geist Mono shows. Check the spelling, or install it.</Note>}
@@ -227,7 +227,7 @@ export function AppearanceTab() {
       <SettingsGroup title="Motion and layout">
         <Row
           label="Session layout"
-          hint="Focus puts where the agent is working, its run and your changes in a bar along the foot of a session, and gives the chat more room. Classic is the earlier layout."
+          hint="Focus gives the chat more room"
         >
           <Choice<SessionLayout>
             label="Session layout"
@@ -239,7 +239,7 @@ export function AppearanceTab() {
             ]}
           />
         </Row>
-        <Row label="Reduce motion" hint="Cuts out sliding and fading, and holds the working ring still. Already on if your computer asks for less motion.">
+        <Row label="Reduce motion" hint="Less sliding and fading">
           <Switch aria-label="Reduce motion" checked={calm} onCheckedChange={(on) => (setCalm(on), chooseReduceMotion(on))} />
         </Row>
       </SettingsGroup>
@@ -257,7 +257,7 @@ export function AppearanceTab() {
       >
         {more ? (
           <>
-            <Row stack label="Colour themes" hint="Their editor colours colour the code and the diffs too.">
+            <Row stack label="Colour themes" hint="Colours code and diffs too">
               <div className="thm-grid" role="radiogroup" aria-label="Colour theme">
                 <ThemeCard name="Friday" on={!custom} onPick={() => use(null)} swatch={theme === "light" || (theme === "system" && matchMedia("(prefers-color-scheme: light)").matches) ? FRIDAY_PALETTES.light : FRIDAY_PALETTES.dark} />
                 {mine.map((t) => (
@@ -716,7 +716,7 @@ export function DataTab({ part = "backup" }: { part?: "backup" | "privacy" } = {
       <SettingsGroup title="Your settings file">
         <Row
           label="Export settings"
-          hint="A small file with your theme, size, notifications and layout, to import on another computer. No account details or sessions."
+          hint="Theme, size, notifications and layout"
         >
           <Button variant="outline" size="sm" onClick={download}>
             <DownloadIcon /> Export
@@ -724,7 +724,7 @@ export function DataTab({ part = "backup" }: { part?: "backup" | "privacy" } = {
         </Row>
         <Row
           label="Import settings"
-          hint="Choose a file you exported from Friday. Only known settings are read."
+          hint="A file you exported from Friday"
         >
           <Button variant="outline" size="sm" onClick={() => file.current?.click()}>
             <UploadIcon /> Import…
@@ -820,7 +820,7 @@ function ShareAnalytics() {
       <SettingsGroup title="Privacy">
         <Row
           label="Share usage analytics"
-          hint="Counts of what you do in Friday, like runs started and people joining, so we can see what helps. Never your code, files, paths, prompts or what agents write."
+          hint="Counts of what you do. Never your code, files or prompts"
         >
           <Switch
             aria-label="Share usage analytics"
@@ -887,7 +887,7 @@ function DiagnosticsGroup() {
   return (
     <>
       <SettingsGroup title="Diagnostics">
-        <Row label="Copy diagnostics" hint="Your version, system and Friday's recent log, to paste into a bug report. Keys, tokens and file contents are left out.">
+        <Row label="Copy diagnostics" hint="Version, system and recent log, without keys">
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void copy()}>
             {busy ? <span className="spinner" aria-hidden="true" /> : <Icon name="copy" size={13} />}
             Copy diagnostics
@@ -1074,7 +1074,7 @@ export function AboutTab({ onReplayTour, part = "updates" }: { onReplayTour?: ()
       </SettingsGroup>
       <SettingsGroup title="Feedback">
         {/* Both editions (Arun, 2026-11-04: the hosted service follows the open-source edition's design). */}
-        <Row label="Send feedback" hint="Something broken, or something you'd like: a GitHub issue, with this version and system filled in.">
+        <Row label="Send feedback" hint="Opens a GitHub issue">
           <Button variant="outline" size="sm" onClick={() => void sendFeedback()}>
             Send feedback <ExternalLinkIcon />
           </Button>

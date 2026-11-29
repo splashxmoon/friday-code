@@ -169,7 +169,8 @@ export function AgentMonitor(p: AgentMonitorProps) {
         <Tile size={26}>{p.avatar}</Tile>
         <span className="viz-nm">
           <span className="viz-name">{p.name}</span>
-          {p.subtitle && <span className="viz-model">{p.subtitle}</span>}
+          {/* Its second line only when it says something the name doesn't ("Claude Code" under "Claude Code" was said twice). */}
+          {p.subtitle && p.subtitle !== p.name && <span className="viz-model">{p.subtitle}</span>}
         </span>
         {p.cost != null && (
           <Shine on={p.status === "working"} className="viz-mon-cost">

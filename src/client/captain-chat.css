@@ -345,3 +345,8 @@ html.cpt-dragging-y, html.cpt-dragging-y * { cursor: row-resize !important; user
 .plc-chip.grn { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); }
 .plc-st.lost .plc-t, .plc-st.lost .plc-who, .plc-st.lost .plc-l2 { opacity: .55; }
 .plc-st.lost .plc-ring { opacity: .55; }
+
+/* The kit's Decision Card in the chat's needs card (kit experiment, 2026-11-28): as wide as the chat, never its widest line. */
+.cch-needs > * { min-width: 0; max-width: 100%; }
+.cch-needs .ui-dcc { width: 100%; }
+.cch-needs .ui-dcc__inner { box-sizing: border-box; max-width: 100%; }

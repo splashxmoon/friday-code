@@ -113,6 +113,9 @@ export interface Workflow {
   limits: WorkflowLimits;
   /** What Run now asks you for, handed to the first steps: "Which feature is launching?". "" (or missing) asks nothing. */
   ask?: string;
+  /** The crew team it is for (crew-folders.ts, a group's id): its steps pick from that team's mates (Arun, 2026-11-28: "the
+   *  workflow to be selected for what teams"). Missing: any of the crew. */
+  team?: string;
   /** Cards moved by hand on the canvas (TeamWorkflows.tsx Canvas). Drawing only: the columns are still the order. */
   layout?: WorkflowLayout;
   created: number;
@@ -603,6 +606,7 @@ export function cleanWorkflow(
     outcomes: { brief: o.brief !== false, notify: o.notify !== false, pr: o.pr === true, then: str(o.then, 40) },
     limits: { perDay: Number.isFinite(perDay) && perDay > 0 ? Math.min(48, Math.max(1, Math.round(perDay))) : BLANK_LIMITS.perDay, skipIfRunning: l.skipIfRunning !== false },
     ask: input.ask === undefined ? (prev?.ask ?? "") : str(input.ask, 200),
+    ...((input.team === undefined ? prev?.team : str(input.team, 40)) ? { team: input.team === undefined ? prev!.team! : str(input.team, 40) } : {}),
     ...(Object.keys(layout).length ? { layout } : {}),
   };
 }

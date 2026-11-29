@@ -191,7 +191,8 @@ export function Subagents({ rows, lead }: { rows: SubagentRow[]; /** The agent t
   const t = tallyOf(rows);
   const now = useNow(t.working > 0);
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [tree, setTree] = useState(false);
+  // The crew view first, the list a press away (Arun, 2026-11-28: "have this be the default view").
+  const [tree, setTree] = useState(true);
   const [shown, setShown] = useState<boolean | null>(null);
   const listId = useId();
   if (!rows.length) return null;
@@ -255,26 +256,28 @@ export function jumpTo(seq: number) {
  * off. Nothing is drawn while no agent has sent one. Background commands are the Tasks panel's.
  */
 export function SubagentsTray({ tasks, slot, agentOf }: { tasks: SubTask[]; slot: HTMLElement | null; /** The agent a lane is: its name and coding tool. */ agentOf: (lane: string) => { name: string; tool?: EngineTool } }) {
-  const subs = useMemo(() => tasks.filter((t) => t.opened && t.agentType !== "command"), [tasks]);
+  const all = useMemo(() => tasks.filter((t) => t.opened && t.agentType !== "command"), [tasks]);
+  // Only the ones out now (Arun, 2026-11-28: "make sure it only shows the current ones not past ones"): what came back is in each
+  // reply's own card.
+  const subs = useMemo(() => all.filter((t) => t.status === "running"), [all]);
   const rows = useMemo(() => subs.map(subagentRowOf), [subs]);
   const t = tallyOf(rows);
   const now = useNow(t.working > 0);
   const [open, setOpen] = useState(false);
   const [more, setMore] = useState<Record<string, boolean>>({});
-  const [tree, setTree] = useState(false);
-  const [pos, setPos] = useState<{ left: number; bottom: number; maxHeight?: number }>({ left: 16, bottom: 52 });
+  // The crew view first, the list a press away (Arun, 2026-11-28: "have this be the default view").
+  const [tree, setTree] = useState(true);
+  const [pick, setPick] = useState<string | null>(null);
   const at = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!open) return;
-    const away = (e: Event) => !at.current?.contains(e.target as Node) && setOpen(false);
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       setOpen(false);
       at.current?.querySelector<HTMLElement>(".subs-item")?.focus();
     };
-    addEventListener("pointerdown", away);
     addEventListener("keydown", esc);
-    return () => (removeEventListener("pointerdown", away), removeEventListener("keydown", esc));
+    return () => removeEventListener("keydown", esc);
   }, [open]);
   // Only while one is out (Arun, 2026-11-17: "make this disappear when all of the subagents are done", "done and some are
   // stopped then make it disappear as well"): once none is working the bar has nothing to track, and each reply's own card
@@ -296,60 +299,77 @@ export function SubagentsTray({ tasks, slot, agentOf }: { tasks: SubTask[]; slot
         aria-expanded={open}
         aria-label={label}
         title="Every agent's subagents"
-        onClick={(e) => {
-          // Right over the button, its right edge on the button's, kept on the screen (Arun, 2026-10-27: "make sure the sub agents
-          // card appears above the subagents button in the footer"); it used to sit over the message box, off to one side.
-          const r = e.currentTarget.getBoundingClientRect();
-          const w = Math.min(460, innerWidth - 32);
-          // Never taller than the room above the button, under the window's own row at the top (Arun, 2026-11-17: its head was
-          // off the top of the window).
-          setPos({ left: Math.max(16, Math.min(r.right - w, innerWidth - w - 16)), bottom: innerHeight - r.top + 8, maxHeight: Math.max(160, Math.min(580, r.top - 8 - 52)) });
-          setOpen(!open);
-        }}
+        onClick={() => setOpen(!open)}
       >
         <span className="ring-spin" aria-hidden="true" />
         {/* A phone's bar shows the count alone (style.css), so the run's state beside it keeps its word, not "W" (2026-10-28 QA). */}
         <span className="subs-label">{label}</span>
         <span className="subs-n" aria-hidden="true">{t.working}</span>
       </button>
-      {open && (
-        <div className="subs-pop" style={pos} role="dialog" aria-label="Every agent's subagents">
-          <header className="subs-pop-head">
-            <b>Subagents</b>
-            <span>{t.text}</span>
-            {rows.length > 1 && <TallyBar rows={rows} />}
-            <button type="button" className="subs-view" aria-pressed={tree} aria-label={tree ? "Show as a list" : "Show as a crew"} title={tree ? "As a list" : "As a crew: each agent over its subagents"} onClick={() => setTree(!tree)}>
-              <Icon name={tree ? "list" : "diagram"} size={13} />
-            </button>
-          </header>
-          {tree && (
-            <div className="subs-pop-body subs-crew">
-              <Suspense fallback={null}>
-                <SessionCrew tasks={subs} agentOf={agentOf} onJump={(seq) => (setOpen(false), jumpTo(seq))} />
-              </Suspense>
+      {/* A modal of its own (Arun, 2026-11-28: "design this better some how like it opens down or something or like a modal ... nicely
+          designed and organized"): each agent with work out down the left, its subagents stacked full width on the right, so nothing
+          scrolls sideways; the list a press away. */}
+      {open &&
+        createPortal(
+          <div className="subs-modal-scrim" onPointerDown={(e) => e.target === e.currentTarget && setOpen(false)}>
+            <div className="subs-pop subs-modal" role="dialog" aria-modal="true" aria-label="Every agent's subagents">
+              <header className="subs-pop-head">
+                <span className="subs-icon" aria-hidden="true">
+                  <Icon name="gitFork" size={14} />
+                </span>
+                <b>Subagents</b>
+                <span>{t.text}</span>
+                <button type="button" className="subs-view" aria-pressed={tree} aria-label={tree ? "Show as a list" : "Show as a crew"} title={tree ? "As a list" : "As a crew: each agent over its subagents"} onClick={() => setTree(!tree)}>
+                  <Icon name={tree ? "list" : "diagram"} size={13} />
+                </button>
+                <button type="button" className="subs-view" aria-label="Close" onClick={() => setOpen(false)}>
+                  <Icon name="x" size={13} />
+                </button>
+              </header>
+              {(() => {
+                const sel = pick && lanes.some((l) => l.lane === pick) ? pick : lanes[0]?.lane;
+                const shown = lanes.filter((l) => l.lane === sel);
+                return (
+                  <div className="subs-modal-body" data-one={lanes.length < 2 || undefined}>
+                    {lanes.length > 1 && (
+                      <nav className="subs-modal-rail" aria-label="Agents">
+                        {lanes.map(({ lane, list }) => {
+                          const a = agentOf(lane);
+                          const busy = list.filter((s) => s.status === "running").length;
+                          return (
+                            <button key={lane} type="button" className="subs-modal-agent" aria-current={lane === sel || undefined} onClick={() => setPick(lane)}>
+                              <EngineMark tool={a.tool ?? ""} size={14} />
+                              <span className="subs-modal-name">{a.name}</span>
+                              {busy > 0 ? <span className="subs-modal-n live">{busy}</span> : <span className="subs-modal-n">{list.length}</span>}
+                            </button>
+                          );
+                        })}
+                      </nav>
+                    )}
+                    <div className="subs-modal-pane">
+                      {tree ? (
+                        <div className="subs-crew">
+                          <Suspense fallback={null}>
+                            <SessionCrew tasks={subs} agentOf={agentOf} lane={sel ?? ""} onJump={(seq) => (setOpen(false), jumpTo(seq))} />
+                          </Suspense>
+                        </div>
+                      ) : (
+                        shown.map(({ lane, list }) => (
+                          <ol key={lane} className="subs-list">
+                            {list.map((s) => (
+                              <SubRow key={s.key} r={subagentRowOf(s)} now={now} open={!!more[s.key]} onToggle={() => setMore((o) => ({ ...o, [s.key]: !o[s.key] }))} onJump={() => (setOpen(false), jumpTo(s.seq))} />
+                            ))}
+                          </ol>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
-          )}
-          <div className="subs-pop-body" hidden={tree}>
-            {lanes.map(({ lane, list }) => {
-              const a = agentOf(lane);
-              return (
-                <section key={lane} className="subs-group">
-                  <h3 className="subs-group-head">
-                    <EngineMark tool={a.tool ?? ""} size={14} />
-                    {a.name}
-                    {lanes.length > 1 && <span>{tallyOf(list.map(subagentRowOf)).text}</span>}
-                  </h3>
-                  <ol className="subs-list">
-                    {list.map((s) => (
-                      <SubRow key={s.key} r={subagentRowOf(s)} now={now} open={!!more[s.key]} onToggle={() => setMore((o) => ({ ...o, [s.key]: !o[s.key] }))} onJump={() => (setOpen(false), jumpTo(s.seq))} />
-                    ))}
-                  </ol>
-                </section>
-              );
-            })}
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </span>,
     slot,
   );

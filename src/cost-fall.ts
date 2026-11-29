@@ -58,6 +58,14 @@ const line = (s: string, max = 160) => (s.split("\n").find((l) => l.trim()) ?? "
 
 /** Everything that went in (fresh, written to the cache, read back from it) and what came out. */
 export const inOf = (t: Tokens) => t.input + t.cacheWrite + t.cacheRead;
+/**
+ * Its tokens as the rest of the app counts them (a reply's "25k tokens", the thread card's total, run-budget.ts): what went in
+ * fresh or was written to the cache, and what came out. Cache reads, the conversation read back on every turn, are in the cost,
+ * not the count (Arun, 2026-11-28: the waterfall's 188M against the card's 7.8M, "the number of tokens and stuff are wrong").
+ */
+export const workedOf = (t: Tokens) => t.input + t.cacheWrite + t.output;
+/** What went in, without what was read back from the cache. */
+export const freshOf = (t: Tokens) => t.input + t.cacheWrite;
 
 /**
  * A turn's tokens by kind, its heaviest first: reasoning apart from the rest of the output (it is part of `output` in spend.ts,

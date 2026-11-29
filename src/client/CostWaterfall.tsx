@@ -6,7 +6,7 @@
  * the session screen's budget has no room for it (test/client-bundle.test.ts). Data shaping is cost-fall.ts.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { inOf, groupsOf, kindsOf, KIND_WORDS, modelWords, niceCeil, replyTurn, turnsOf, turnUsd, type Engines, type FallGroup, type FallKind, type FallTurn } from "../cost-fall.js";
+import { inOf, groupsOf, kindsOf, KIND_WORDS, modelWords, niceCeil, replyTurn, turnsOf, turnUsd, type Engines, type FallGroup, type FallKind, type FallTurn, freshOf, workedOf } from "../cost-fall.js";
 import { priceFor, tokensTotal, type Tokens } from "../spend-price.js";
 import type { SubTask } from "../sub-tasks.js";
 import { shortTokens } from "../tool-usage.js";
@@ -182,7 +182,7 @@ function TurnCard({ turn, innerRef, onKey }: { turn: FallTurn; innerRef?: React.
               cost first, tokens and most costly ... the switch is to change from tokens to price on the chart"). */}
           <div className="cwf-stats">
             <Stat k="Cost" v={price ? usd(costAll) : "Unpriced"} s={price ? "at API price · on your plan it's included" : `no list price for ${model || "its model"}`} />
-            <Stat k="Tokens" v={shortTokens(total)} s={turn.context && turn.window ? `${shortTokens(inOf(t))} in · ${shortTokens(t.output)} out · ${pct(turn.context / turn.window)} of context` : t.cacheRead ? `${shortTokens(total - t.cacheRead)} without cache reads` : `${shortTokens(inOf(t))} in · ${shortTokens(t.output)} out`} />
+            <Stat k="Tokens" v={shortTokens(workedOf(t))} s={[`${shortTokens(freshOf(t))} in`, `${shortTokens(t.output)} out`, t.cacheRead ? `${shortTokens(t.cacheRead)} from cache` : "", turn.context && turn.window ? `${pct(turn.context / turn.window)} of context` : ""].filter(Boolean).join(" · ")} />
             {dear && <Stat k="Most costly" v={KIND_WORDS[dear.kind]} s={price ? `${usd(dear.usd ?? 0)} · ${shortTokens(dear.tokens)} tokens` : `${shortTokens(dear.tokens)} tokens, ${GLOSS[dear.kind]}`} />}
           </div>
           <div className="cwf-cols k5" aria-hidden="true">
@@ -269,7 +269,7 @@ function GroupedFall({ title, task, col, groups, who, second, heaviestGroup = fa
   const unpriced = turns.filter((t) => t.tokens && usdOf(t) === null);
   const anyPrice = turns.some((t) => usdOf(t) !== null);
   const priced = mode === "usd" && anyPrice;
-  const val = (t: FallTurn) => (priced ? (usdOf(t) ?? 0) : t.tokens ? tokensTotal(t.tokens) : 0);
+  const val = (t: FallTurn) => (priced ? (usdOf(t) ?? 0) : t.tokens ? workedOf(t.tokens) : 0);
   const gval = (g: FallGroup) => g.turns.reduce((n, t) => n + val(t), 0);
   const total = groups.reduce((n, g) => n + gval(g), 0);
   const end = niceCeil(total);
@@ -345,7 +345,7 @@ function GroupedFall({ title, task, col, groups, who, second, heaviestGroup = fa
     for (const t of g.turns) (lefts.set(`t:${t.seq}`, run / end), (run += val(t)));
   }
   // The stats, whichever way the chart counts: the cost at list price, and what cost the most (else the most tokens).
-  const costOf = (t: FallTurn) => (anyPrice ? (usdOf(t) ?? 0) : t.tokens ? tokensTotal(t.tokens) : 0);
+  const costOf = (t: FallTurn) => (anyPrice ? (usdOf(t) ?? 0) : t.tokens ? workedOf(t.tokens) : 0);
   const costTotal = turns.reduce((n, t) => n + (usdOf(t) ?? 0), 0);
   const dearTurn = turns.reduce<FallTurn | null>((h, t) => (costOf(t) > (h ? costOf(h) : 0) ? t : h), null);
   const gcost = (g: FallGroup) => g.turns.reduce((n, t) => n + costOf(t), 0);
@@ -389,7 +389,7 @@ function GroupedFall({ title, task, col, groups, who, second, heaviestGroup = fa
               v={anyPrice ? usd(costTotal) : "Unpriced"}
               s={!anyPrice ? "no list price for these models" : unpriced.length ? `at API price · ${unpriced.length} turn${unpriced.length > 1 ? "s" : ""} unpriced, not in it` : "at API price · on your plan it's included"}
             />
-            <Stat k="Tokens" live={running} v={all ? shortTokens(tokensTotal(all)) : "–"} s={!all ? "none reported" : `${second.v} ${second.k.toLowerCase()} · ${shortTokens(inOf(all))} in · ${shortTokens(all.output)} out`} />
+            <Stat k="Tokens" live={running} v={all ? shortTokens(workedOf(all)) : "–"} s={!all ? "none reported" : `${second.v} ${second.k.toLowerCase()} · ${shortTokens(freshOf(all))} in · ${shortTokens(all.output)} out`} />
             <Stat k="Most costly" v={dearName} s={dearSub} />
           </div>
           <div className="cwf-cols" aria-hidden="true">
@@ -422,7 +422,7 @@ function GroupedFall({ title, task, col, groups, who, second, heaviestGroup = fa
                       {w.meta && <span className="cwf-m">{w.meta}</span>}
                     </span>
                     <span className="cwf-track">{bar(lefts.get(k) ?? 0, v / end, "")}</span>
-                    <span className="cwf-n">{g.counted ? shortTokens(inOf(g.tokens)) : "–"}</span>
+                    <span className="cwf-n">{g.counted ? shortTokens(freshOf(g.tokens)) : "–"}</span>
                     <span className="cwf-n">{g.counted ? shortTokens(g.tokens.output) : "–"}</span>
                     <span className={g.counted ? "cwf-n ink" : "cwf-n dash"}>{g.counted ? fmt(v) : "–"}</span>
                     <span className="cwf-n">{took(g.turns.reduce((n, t) => n + ms(t), 0))}</span>
@@ -452,7 +452,7 @@ function GroupedFall({ title, task, col, groups, who, second, heaviestGroup = fa
                     </span>
                     {/* A turn its tool counted no tokens for draws its time, thin, as a subagent does. */}
                     <span className="cwf-track">{t.tokens ? bar(left, Math.max(v / end, t.state === "running" ? 0.02 : 0), cls) : bar(left, 0.04, `cwf-time ${cls}`)}</span>
-                    <span className="cwf-n">{t.tokens ? shortTokens(inOf(t.tokens)) : "–"}</span>
+                    <span className="cwf-n">{t.tokens ? shortTokens(freshOf(t.tokens)) : "–"}</span>
                     <span className="cwf-n">{t.tokens ? shortTokens(t.tokens.output) : "–"}</span>
                     <span className={t.tokens ? "cwf-n ink" : "cwf-n dash"}>{t.tokens && (!priced || usdOf(t) !== null) ? fmt(v) : "–"}</span>
                     <span className="cwf-n">{took(ms(t))}</span>
@@ -538,8 +538,9 @@ function TurnDetail({ t, go }: { t: FallTurn; go?: (t: FallTurn) => void }) {
 
 /* ── The thread card's Agents header ──────────────────────────────────────────────────────────────────────────────────────── */
 
-export function ThreadFall({ state, events, subs: sent, who, go, onClose }: { state: SessionState; events: readonly SessionEvent[]; subs: readonly SubTask[]; /** Its name and mark, as the card shows the agent. */ who: (lane: string) => { name: string; mark: ReactNode }; go: (seq: number) => void; onClose: () => void }) {
-  const groups = useMemo(() => groupsOf(turnsOf(events, state.engines, sent, undefined, 0, Infinity, (lane) => runOf(state, lane).status === "running")), [events, state, sent]);
+export function ThreadFall({ state, events, subs: sent, who, go, onClose, lanes }: { state: SessionState; events: readonly SessionEvent[]; subs: readonly SubTask[]; /** The session's agents now, as its card lists them: only theirs (Arun, 2026-11-28: "it should only be for the agents in the session"), not lanes long gone. */ lanes?: readonly string[]; /** Its name and mark, as the card shows the agent. */ who: (lane: string) => { name: string; mark: ReactNode }; go: (seq: number) => void; onClose: () => void }) {
+  const lanesKey = lanes?.join("|");
+  const groups = useMemo(() => groupsOf(turnsOf(events, state.engines, sent, lanes, 0, Infinity, (lane) => runOf(state, lane).status === "running")), [events, state, sent, lanesKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const turns = groups.reduce((n, g) => n + g.turns.length, 0);
   const subs = groups.reduce((n, g) => n + g.turns.reduce((m, t) => m + t.subs.length, 0), 0);
   const whoOf = (lane: string): Who => {

@@ -1331,3 +1331,18 @@ html.glass .mgr-run-pop { background: var(--glass-float); -webkit-backdrop-filte
 .mgr-mpill { height: 24px !important; font-size: 12px !important; }
 .mgr-mbox-send { width: 26px; height: 26px; }
 .mgr-one-foot { padding: 8px 12px 12px; }
+
+/* A Captain's autonomy as the kit's Autonomy Dial (kit experiment, 2026-11-28): the card full width in the settings. */
+.mgr-s-dial { padding: 4px 0 8px; }
+.mgr-s-dial .ui-adlc { max-width: none; }
+
+/* Captain settings, compact (Arun, 2026-11-28: "this needs to be more compact cannot be so tall"): the dial without its own title
+   (the levels say it), no empty "Runs on its own" group, tighter rows; the sheet's rows 36px. */
+.mgr-settings .mgr-s-row { min-height: 36px; padding: 3px 0; }
+.mgr-s-dial .ui-adlc__head { display: none; }
+.mgr-s-dial .ui-adlc__levels { padding: 8px; }
+.mgr-s-dial .ui-adlc__segmented { gap: 4px; }
+.mgr-s-dial .ui-adlc__groups { gap: 6px; padding: 8px 6px 6px; }
+.mgr-s-dial .ui-adlc__group:has(.ui-adlc__empty) { display: none; }
+.mgr-s-dial .ui-adlc__row { min-height: 26px; }
+.mgr-s-dial .ui-adlc__name { padding: 2px 0; }

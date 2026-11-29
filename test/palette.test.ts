@@ -32,11 +32,12 @@ test("a word, or the first letters of words, beats letters scattered through a t
   assert.equal(paletteGroups(actions, "").length > 2, true, "empty: everything, grouped");
 });
 
-test("the library's first steps are in the palette: New agent, and Invite only with a team; the Skills page is gone", async () => {
+test("the library's first steps are in the palette: New agent, and no invites (Arun, 2026-11-29: \"get rid of session invites\"); the Skills page is gone", async () => {
   const { baseActions } = await import("../src/client/Palette.js");
   const make = (team: boolean) =>
     baseActions({ recents: [], open: () => {}, newSession: () => {}, goto: () => {}, toggleSidebar: () => {}, showShortcuts: () => {}, team, newAgent: () => {}, invite: () => {} }).map((a) => a.label);
-  for (const want of ["New agent", "Invite someone by email"]) assert.ok(make(true).includes(want), want);
+  assert.ok(make(true).includes("New agent"), "New agent");
+  assert.ok(!make(true).includes("Invite someone by email"), "no invite, even with a team");
   for (const gone of ["New skill", "Skills"]) assert.ok(!make(true).includes(gone), gone);
   assert.ok(!make(false).includes("Invite someone by email"));
 });

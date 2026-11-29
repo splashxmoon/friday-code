@@ -1055,7 +1055,11 @@ export class AgentRuntime {
       })
       .join("\n\n");
     const writer = summarizer || model;
-    const piece = Math.max(4_000, this.windows.budget(writer, window ?? (await this.windows.window(writer)) ?? 32_768, SUMMARY_SYSTEM.length + 4_000, 2_048) ?? 60_000);
+    // Pieces sized for the model that writes the summary: a smaller summariser picked in Settings got pieces sized for the main
+    // model's window, every one overflowed, and compaction quietly fell back to dropping turns. Its own window, else no bigger than
+    // the main one's or 32k.
+    const writerWindow = (writer === model ? window : null) ?? (await this.windows.window(writer)) ?? Math.min(window ?? 32_768, 32_768);
+    const piece = Math.max(4_000, this.windows.budget(writer, writerWindow, SUMMARY_SYSTEM.length + 4_000, 2_048) ?? 60_000);
     let summary = "";
     for (let at = 0; at < transcript.length; at += piece) {
       const part = transcript.slice(at, at + piece);

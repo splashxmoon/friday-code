@@ -46,6 +46,8 @@ export interface Deps {
   /** About what a session's agents have spent, in dollars (spend.ts prices): a mission's budget is counted from its threads. */
   spent?: (sid: string) => Promise<number>;
   stop: (sid: string, me: Me, lane: string) => Promise<void>;
+  /** Answers a lane's go-ahead card as the person (the thread view's approval.answer). */
+  answerApproval?: (sid: string, me: Me, lane: string, id: string, approve: boolean) => Promise<void>;
   me: () => Promise<Me>;
   /** The person's sessions, newest first. */
   sessions: (me: Me) => Promise<string[]>;
@@ -456,7 +458,22 @@ export function managersRun(d: Deps) {
     const evs = await d.events(sid);
     const start = evs.findLast((e) => e.body.type === "run.started" && (e.lane ?? MAIN_LANE) === lane)?.seq ?? 0;
     const said = evs.filter((e) => e.seq > start && (e.lane ?? MAIN_LANE) === lane && e.body.type === "agent.message" && e.actor.kind === "agent").map((e) => (e.body as { text?: string }).text ?? "").join("\n").trim();
-    if (!said) return;
+    if (!said) {
+      // A turn that ended with nothing said (its tool stopped on a usage limit or an error, often overnight): what that turn was
+      // asked about its plans is let go, not waited on for good (a revision sat at "Revising the plan" and every other plan heard
+      // "I'm revising another plan"). An agent's question goes to the person; a revision or a report is asked again by the
+      // minute's look (recoverPlans).
+      const gotIt = (told: string) => evs.some((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && (e.body as { text?: string }).text === told) && sawIt(evs, lane, told);
+      const q = agentAsks.get(m.id);
+      if (q && gotIt(q.told)) {
+        agentAsks.delete(m.id);
+        const task = planOf(m, q.pid)?.tasks.find((t) => t.id === q.tid);
+        if (task) await askYou(m.id, q.pid, q.tid, `${nameOfAgent(m, task)} asks: ${q.q} (the Captain's turn ended without an answer)`);
+      }
+      if (replanAsks.has(m.id) && gotIt(replanAsks.get(m.id)!.told)) replanAsks.delete(m.id);
+      if (reportAsks.has(m.id) && gotIt(reportAsks.get(m.id)!.told)) reportAsks.delete(m.id);
+      return;
+    }
     const r = readReply(said);
     const line = saidLine(said) || r.said;
     // Turns it was asked for about its plans (Captain v2): an agent's question, a revision, the summary.
@@ -464,7 +481,10 @@ export function managersRun(d: Deps) {
     let queued = false;
     // A mission's plan or judgement it was asked for (missions.ts): its Queue/After lines are the mission's, staged; its Done line ends
     // the mission or plans what's left.
-    const pending = missionAsk.get(m.id);
+    // Only the turn that was given the ask: a turn already under way when it was queued (a wake) ended first, its reply had no Queue
+    // lines, and the mission was marked stuck before its real plan came in.
+    const mAsk = missionAsk.get(m.id);
+    const pending = mAsk && (!mAsk.told || sawIt(evs, lane, mAsk.told)) ? mAsk : undefined;
     if (pending) missionAsk.delete(m.id);
     const plan = pending ? planLines(said) : [];
     /** A mission made from what the person asked, this reply (one way in). */
@@ -634,17 +654,25 @@ export function managersRun(d: Deps) {
     });
     // Waiting for its reply from now: a restart of its tool that fails is then said at once (revive).
     replying.set(m.id, { text: t, at: now(), ...(done ? { done } : {}), ...(opts.parallel ? { parallel: opts.parallel } : {}), ...(opts.budgetUsd ? { budgetUsd: opts.budgetUsd } : {}), ...(opts.prs ? { prs: true } : {}) });
-    let cur = await ensure(next ?? m);
-    // Work to plan on the new flow is planned on its step-up model (planTurnHard): a big goal is worth one stronger turn.
-    if (cur.autonomy && planTurnHard(t)) cur = await modelFor(cur, { hard: true } as Wake);
-    // An earlier message of theirs still queued (its turn cut off by a restart and put back): taken back, so its old turn doesn't
-    // run first and its answer isn't read as this one's. Its conversation, carried on, still has it.
-    const earlier = await superseded(cur);
-    if (earlier.length) say(`[managers] ${cur.project.name}: took back ${earlier.length} earlier message${earlier.length === 1 ? "" : "s"} cut off by a restart`);
-    // Its planning turn told which tools are ready and how they rank for this ask, so it can spread the work across them.
-    const tools = cur.autonomy && d.ranked ? await d.ranked(await d.me(), t).catch(() => [] as RankedTool[]) : [];
-    const ok = await d.tell(cur.sid!, cur.lane!, cur.autonomy ? planSayText(cur, t, tools) : sayText(cur, t, done));
-    return ok;
+    // Not sent (its tool couldn't start, the lane refused it): nothing is waiting for a reply, or the next turn of its lane, whatever
+    // it was, was read as the answer to this message (with every line since an older one).
+    try {
+      let cur = await ensure(next ?? m);
+      // Work to plan on the new flow is planned on its step-up model (planTurnHard): a big goal is worth one stronger turn.
+      if (cur.autonomy && planTurnHard(t)) cur = await modelFor(cur, { hard: true } as Wake);
+      // An earlier message of theirs still queued (its turn cut off by a restart and put back): taken back, so its old turn doesn't
+      // run first and its answer isn't read as this one's. Its conversation, carried on, still has it.
+      const earlier = await superseded(cur);
+      if (earlier.length) say(`[managers] ${cur.project.name}: took back ${earlier.length} earlier message${earlier.length === 1 ? "" : "s"} cut off by a restart`);
+      // Its planning turn told which tools are ready and how they rank for this ask, so it can spread the work across them.
+      const tools = cur.autonomy && d.ranked ? await d.ranked(await d.me(), t).catch(() => [] as RankedTool[]) : [];
+      const ok = await d.tell(cur.sid!, cur.lane!, cur.autonomy ? planSayText(cur, t, tools) : sayText(cur, t, done));
+      if (!ok) replying.delete(m.id);
+      return ok;
+    } catch (e) {
+      replying.delete(m.id);
+      throw e;
+    }
   };
   /**
    * Its lane hasn't started a run since the person's message at `at` (and hasn't replied): said in the chat once, and kept as its
@@ -875,7 +903,9 @@ export function managersRun(d: Deps) {
    */
   const advance = async (m: Manager, pid: string, byYou = false): Promise<number> => {
     if (!byYou && inQuiet(m, now())) return 0;
-    const had = planOf((await d.managers.get(m.id)) ?? m, pid);
+    const fresh = (await d.managers.get(m.id)) ?? m;
+    if (!fresh.on) return 0;
+    const had = planOf(fresh, pid);
     if (!had || had.status !== "running") return 0;
     const bring = toBring(withBlocked(had));
     const merged = bring.length ? await bringTogether(m.id, pid, bring, byYou) : false;
@@ -1508,6 +1538,20 @@ export function managersRun(d: Deps) {
    * began, its latest step, and what its lane spent (spend.ts prices). With the Captain's line from the same facts and each plan's
    * counts.
    */
+  /**
+   * An agent's lane waiting on your go-ahead, answered from the Captain's page: its lane runs in the Captain's own session, which
+   * isn't in your list, so the Open there went nowhere and the step sat waiting. Whether there was one to answer.
+   */
+  const answerAgent = async (m: Manager, agentId: string, approve: boolean): Promise<boolean> => {
+    const cur = (await d.managers.get(m.id)) ?? m;
+    const a = cur.agents?.find((x) => x.id === agentId);
+    if (!a?.sid || !a.lane || !d.answerApproval) return false;
+    const card = (await d.state(a.sid).catch(() => null))?.approvals?.[a.lane];
+    if (!card) return false;
+    await d.answerApproval(a.sid, await d.me(), a.lane, card.id, approve);
+    liveKept.delete(a.sid);
+    return true;
+  };
   const liveOf = async (list: readonly Manager[]) => {
     const out = new Map<string, { agents: (CaptainAgent & AgentLive)[]; now: ReturnType<typeof captainNow> & { modelLabel?: string }; plans: (Plan & { progress: ReturnType<typeof planProgress>; tasks: Awaited<ReturnType<typeof taskView>>[] })[]; captain?: CaptainWork }>();
     const read = async (sid: string) => {
@@ -1555,7 +1599,8 @@ export function managersRun(d: Deps) {
         // Its work is in the project folder (brought together, or it never left it), or only in its copy.
         const onTask = (m.plans ?? []).flatMap((p) => p.tasks).find((t) => t.agent === a.id && t.lane === lane);
         const applied = !onTask?.copy || !!onTask.applied;
-        agents.push({ ...a, applied, status: liveStatus(a, { state }), state, ...(since ? { since } : {}), ...(lastWords ? { activity: clip(lastWords.replace(/^done\s*:\s*/i, "Done: "), 200) } : {}), ...(mine.length ? { lastAt: mine.at(-1)!.ts } : {}), tokens: sp ? tokensTotal(sp.tokens) : 0, usd: sp ? Math.round(sp.usd * 10_000) / 10_000 : 0 });
+        const goAhead = st?.approvals?.[lane]?.items[0];
+        agents.push({ ...a, applied, status: liveStatus(a, { state }), state, ...(goAhead ? { goAhead: clip(goAhead, 300) } : {}), ...(since ? { since } : {}), ...(lastWords ? { activity: clip(lastWords.replace(/^done\s*:\s*/i, "Done: "), 200) } : {}), ...(mine.length ? { lastAt: mine.at(-1)!.ts } : {}), tokens: sp ? tokensTotal(sp.tokens) : 0, usd: sp ? Math.round(sp.usd * 10_000) / 10_000 : 0 });
       }
       // Its own lane's turn, worked out again only when its session has moved on (its last event), as the overview keeps its own.
       let captain: CaptainWork | undefined;
@@ -1624,7 +1669,15 @@ export function managersRun(d: Deps) {
       if (task.tries < TASK_TRIES) {
         // Once more, with the error: no Captain turn spent.
         await changeTask(m.id, plan.id, task.id, (cur, p, t, a) => update(withPlan(cur, withTask(p, t.id, { tries: t.tries + 1 })), `${a?.name ?? "An agent"} hit an error, trying again${err ? `: ${err}` : ""}`, { ...(a ? { agent: a.id } : {}), task: t.id, tone: "info" }));
-        setTimeoutFn(() => void tellLane(task.sid!, lane, `[Captain] Your last turn stopped on an error${err ? ` (${err})` : ""}. Try again, carrying on where you were. When you're finished, end with a line \`Done: <one line>\`.`).catch(() => false), d.retryMs ?? RETRY_MS);
+        // Only if it's still its to do when the time comes: a plan cancelled (or a Captain turned off) meanwhile, and the retry
+        // restarted its stopped tool, an agent working for nothing.
+        const again = async () => {
+          const cur = await d.managers.get(m.id);
+          const p = cur ? planOf(cur, plan.id) : undefined;
+          if (!cur?.on || p?.status !== "running" || p.tasks.find((x) => x.id === task.id)?.status !== "running") return;
+          await tellLane(task.sid!, lane, `[Captain] Your last turn stopped on an error${err ? ` (${err})` : ""}. Try again, carrying on where you were. When you're finished, end with a line \`Done: <one line>\`.`);
+        };
+        setTimeoutFn(() => void again().catch(() => false), d.retryMs ?? RETRY_MS);
         return;
       }
       await changeTask(m.id, plan.id, task.id, (cur, p, t, a) =>
@@ -1746,6 +1799,9 @@ export function managersRun(d: Deps) {
     const m = await d.managers.get(id);
     const p0 = m && planOf(m, pid);
     if (!m || !p0 || p0.status !== "running") return;
+    // Turned off: its plan stays where it is, no next step, no finish and nothing shipped (an agent's run ending went on to start
+    // the next ones, revived its stopped lane, and shipped the goal unjudged since "it's off" read as no turn to judge it).
+    if (!m.on) return;
     const plan = withBlocked(p0);
     if (plan !== p0) await d.managers.update(id, (cur) => ((p) => (p ? withPlan(cur, withBlocked(p)) : null))(planOf(cur, pid)));
     const state = planState(plan);
@@ -1946,7 +2002,7 @@ export function managersRun(d: Deps) {
 
   // ── Missions (missions.ts): a Run Captain's goal owned for days ──────────────────────────────────────────────────────────────
   /** A plan or judgement asked of a Captain, by its id: its next reply is read for it (heardReply). */
-  const missionAsk = new Map<string, { goal: string; kind: "plan" | "judge" }>();
+  const missionAsk = new Map<string, { goal: string; kind: "plan" | "judge"; told?: string }>();
   /** Mission threads already asked to open a pull request. */
   const prAsked = new Set<string>();
   /** The Captain asked to plan a mission, or to judge whether it's done. */
@@ -1959,9 +2015,10 @@ export function managersRun(d: Deps) {
     const g = marked?.goals?.find((x) => x.id === goalId);
     if (!marked || !g) return false;
     const cur = await ensure(marked);
-    missionAsk.set(m.id, { goal: goalId, kind });
     const ready = (cur.ready ?? []).filter((r) => g.threads.some((t) => t.sid === r.sid)).map((r) => `${r.title}: ${r.facts}`);
-    return d.tell(cur.sid!, cur.lane!, kind === "plan" ? missionPlanText(cur.project.name, g) : missionCheckText(cur.project.name, g, ready));
+    const told = kind === "plan" ? missionPlanText(cur.project.name, g) : missionCheckText(cur.project.name, g, ready);
+    missionAsk.set(m.id, { goal: goalId, kind, told });
+    return d.tell(cur.sid!, cur.lane!, told);
   };
   /** A mission given to a Run Captain: kept as one of its goals, and planned by it. */
   const startMission = async (m: Manager, input: Record<string, unknown>): Promise<{ ok: true; goal: Goal } | { ok: false; error: string }> => {
@@ -2083,6 +2140,10 @@ export function managersRun(d: Deps) {
    * Manager to pass on to the thread it's about, even in quiet hours or past its budget: the person asked for it.
    */
   const answer = async (m: Manager, at: number, text: string | null): Promise<"told" | "dismissed" | "gone"> => {
+    // A hold ("Ready to bring … together") answered yes from the phone or the menu bar: what the page's Go does. Settled as a plain
+    // answer, it went away and the work was never brought in.
+    const hold = ((await d.managers.get(m.id)) ?? m).log.find((a) => a.kind === "for-you" && a.at === at && !a.answered && !a.dismissed)?.hold;
+    if (hold && text && /^\s*(go|go ahead|yes|yep|y|ok|okay|sure|do it|bring (it|them)( in| together)?|merge( it| them)?)\b/i.test(text)) return (await goBring(m, hold.pid)) ? "told" : "gone";
     let q: { text: string; sid?: string; lane?: string } | null = null;
     const next = await d.managers.update(m.id, (cur) => {
       const was = cur.log.find((a) => a.kind === "for-you" && a.at === at);
@@ -2683,7 +2744,7 @@ export function managersRun(d: Deps) {
     if (!plan || !m.sid || !d.prove) return false;
     return d.prove(m.sid, m.lane ?? MAIN_LANE, pid, { asked: true, summary: m.goals?.find((g) => g.id === plan.goal)?.title ?? "" });
   };
-  return { provePlan, seenPlan, redoTask, startPlan, cancelPlan, keepAgent, advance, goBring, liveOf, startGuard, putAway, startMission, pauseMission, stopMission, runMissions, threadsOf, suggest, sayTo, cancelGoal, doneReady, ensure, stop: stopIt, hear, tick, startQueued, wake, flush, answer, retool, forFolder, ownSessions, runningIn };
+  return { provePlan, seenPlan, redoTask, startPlan, cancelPlan, keepAgent, answerAgent, advance, settle, goBring, liveOf, startGuard, putAway, startMission, pauseMission, stopMission, runMissions, threadsOf, suggest, sayTo, cancelGoal, doneReady, ensure, stop: stopIt, hear, tick, startQueued, wake, flush, answer, retool, forFolder, ownSessions, runningIn };
 }
 
 export type ManagersRun = ReturnType<typeof managersRun>;

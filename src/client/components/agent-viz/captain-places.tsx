@@ -321,10 +321,12 @@ export function CaptainTree({ identity, m, a, open, onRecap, selected = null, on
       {...(onSelect ? { onSelect: (a: TreeAgent, how: "pick" | "move") => onSelect(a.id, how) } : {})}
       {...(onClear ? { onClear } : {})}
       // The Captain's question: put away for later; an agent's: answered where questions are, the chat's needs card.
-      answersFor={(a) => (a.id === m.id ? [{ answer: "dismiss", label: "Later" }, { answer: "approve", label: "Answer in chat" }] : [{ answer: "approve", label: "Answer in chat" }])}
+      // Later only for the Captain's own question: the first open one can be an agent's (it has a lane), and putting that away left
+      // the agent waiting with its question gone.
+      answersFor={(a) => (a.id === m.id && !forYouOf(m)[0]?.lane ? [{ answer: "dismiss", label: "Later" }, { answer: "approve", label: "Answer in chat" }] : [{ answer: "approve", label: "Answer in chat" }])}
       onResolve={(a, answer) => {
         const ask = forYouOf(m)[0];
-        if (a.id === m.id && answer === "dismiss" && ask) return onLater?.(ask.at);
+        if (a.id === m.id && answer === "dismiss" && ask && !ask.lane) return onLater?.(ask.at);
         const go = () => {
           const target = document.querySelector<HTMLElement>(".cch-needs .cch-btn.primary, .cch-needs button, .cch-needs input");
           target?.scrollIntoView({ block: "nearest" });
@@ -728,7 +730,14 @@ export function CaptainRecap({ m, api: a, open, close }: { m: ManagerView; api: 
         const [kind, ...rest] = e.id.split(":");
         if (kind === "ask") {
           // Review: to its answer in the chat's needs card (CaptainChat listens for friday:captain-answer); Dismiss: put away.
-          if (what === "review") return void (close?.(), dispatchEvent(new CustomEvent("friday:captain-answer", { detail: { at: Number(rest[0]) } })));
+          // With the chat closed there's no needs card to hear it: opened first (CaptainPage), as the tree's Answer in chat does.
+          if (what === "review") {
+            const go = () => dispatchEvent(new CustomEvent("friday:captain-answer", { detail: { at: Number(rest[0]) } }));
+            close?.();
+            if (document.querySelector(".cch-side")) return void go();
+            dispatchEvent(new CustomEvent("friday:captain-chat", { detail: "open" }));
+            return void setTimeout(go, 120);
+          }
           return what === "primary" ? a.answer(m.id, Number(rest[0]), null) : undefined;
         }
         if (kind === "task" && what === "primary") return api(a.identity, `/api/managers/${m.id}/plans/${rest[0]}/tasks/${rest[1]}/retry`, { method: "POST" }).then(() => a.read());

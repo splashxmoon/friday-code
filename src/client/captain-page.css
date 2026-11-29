@@ -224,3 +224,11 @@ html:has(.cpt-page) .star-ask { display: none; }
 .cpt-ctl-pop .cpt-pop-main:hover { background: color-mix(in srgb, var(--accent) 88%, var(--bg)); }
 /* Changes: everyone's work as one timeline, or a row an agent. */
 .crew-seg { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+
+/* Back from Away: the kit's Away Summary over the crew's tree (kit experiment, 2026-11-28). */
+.cpt-crew { position: relative; }
+.cpt-away { position: absolute; z-index: 5; top: 56px; left: 50%; width: min(600px, calc(100% - 32px)); transform: translateX(-50%); }
+/* The picked agent's chip, whole (Arun, 2026-11-28: "this is being cutoff"): no fade at the strip's end now that it holds one
+   chip, room for its ring, and a rounded square, never a pill. */
+.crew-who { overflow: visible; mask-image: none; padding: 2px 0; }
+.crew-chip { border-radius: 8px; }

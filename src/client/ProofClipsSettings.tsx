@@ -49,13 +49,13 @@ export function ProofClipsSettings({ identity }: { identity: Identity }) {
               ]}
             />
           </Row>
-          <Row label="Before and after" hint="Also records the page as it was before the change, from a copy of the code, side by side with the new one. Starts a second dev server, so it takes a minute longer.">
+          <Row label="Before and after" hint="Also records the page before the change">
             <Switch aria-label="Before and after" checked={p.before} onCheckedChange={(before) => put({ before })} />
           </Row>
-          <Row label="In pull requests" hint="The clip goes in the pull request's description as a GIF, with its steps. GitHub plays only videos uploaded on its website, so Friday keeps the GIFs on a branch of the repository named friday-proof.">
+          <Row label="In pull requests" hint="The clip as a GIF in the description">
             <Switch aria-label="In pull requests" checked={p.pr} onCheckedChange={(pr) => put({ pr })} />
           </Row>
-          <Row label="At a phone's width too" hint="A second clip at 390 pixels wide, for pages people use on their phones.">
+          <Row label="At a phone's width too" hint="A second clip at 390px">
             <Switch aria-label="At a phone's width too" checked={p.phone} onCheckedChange={(phone) => put({ phone })} />
           </Row>
         </>

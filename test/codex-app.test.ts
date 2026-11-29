@@ -298,3 +298,20 @@ test("a turn's usage says the model it ran on: the one picked, else the one Code
   picked.notify("thread/tokenUsage/updated", { threadId: "thr_2", turnId: "turn_2", tokenUsage: { last: u, total: u } });
   assert.equal((picked.notify("turn/completed", { threadId: "thr_2", turn: { id: "turn_2", status: "completed", items: [] } })[0] as Extract<AdapterOut, { kind: "usage" }>).model, "gpt-5-mini");
 });
+
+test("a sub-agent's thread starting and ending a turn doesn't end Friday's run or take over its turn (2026-11-28: Getting started for 2m15s)", () => {
+  const s = opened();
+  s.notify("turn/started", { threadId: "thr_1", turn: { id: "turn_1", status: "inProgress" } });
+  // Codex sends off vuln_verify: its own thread, its own turn.
+  assert.deepEqual(s.notify("thread/started", { thread: { id: "thr_sub" } }), []);
+  assert.deepEqual(s.notify("turn/started", { threadId: "thr_sub", turn: { id: "turn_sub", status: "inProgress" } }), []);
+  assert.deepEqual(s.notify("item/agentMessage/delta", { threadId: "thr_sub", turnId: "turn_sub", itemId: "m9", delta: "CVE checked" }), [], "the sub-agent's words aren't Codex's own");
+  assert.deepEqual(s.notify("turn/completed", { threadId: "thr_sub", turn: { id: "turn_sub", status: "completed" } }), [], "its end isn't this run's");
+  assert.ok(!s.ended(), "the run goes on");
+  // Steered or stopped, it is still Codex's own turn that is named.
+  s.parse.cancel?.();
+  assert.deepEqual(s.last().params, { threadId: "thr_1", turnId: "turn_1" });
+  // Codex's own turn ends the run.
+  assert.deepEqual(s.notify("turn/completed", { threadId: "thr_1", turn: { id: "turn_1", status: "interrupted" } }).at(-1), { kind: "done" });
+  assert.ok(s.ended());
+});

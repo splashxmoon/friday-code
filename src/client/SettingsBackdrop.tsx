@@ -274,7 +274,7 @@ export function BackdropSection({ identity }: { identity: Identity }) {
       <p className="bd-made">Light or dark follows the backdrop: Friday turns dark over a dark one and light over a light one. Appearance's choice is back with None, and in Code.</p>
 
       <SettingsGroup title="How it shows">
-        <Row label="Dim" hint="A veil of its own light or dark over it, so words read easily.">
+        <Row label="Dim" hint="So words read easily">
           <Choice<`${Dim}`>
             label="Dim"
             disabled={none}
@@ -304,7 +304,7 @@ export function BackdropSection({ identity }: { identity: Identity }) {
         <Row label="Motion" hint={moves === false ? "This one is still." : "Off shows a still frame. Off on its own when your computer or Appearance asks for less motion."}>
           <Switch aria-label="Motion" disabled={none || moves === false} checked={pick.motion} onCheckedChange={(on) => choose({ motion: on })} />
         </Row>
-        <Row label="Folder" hint="Each backdrop is a folder here: a picture, a video or a page. Its AGENTS.md says how to make one.">
+        <Row label="Folder" hint="Each backdrop is a folder here">
           <div className="bd-folder">
             <code title={dir}>{dir}</code>
             {files && dir && (

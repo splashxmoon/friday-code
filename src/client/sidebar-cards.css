@@ -104,7 +104,7 @@ html .sb-scroll .sb-card .sb-tree .sb-row[data-active="true"]:not(:focus-visible
   .sb-tray.sb-card [data-sidebar="group-label"] { padding-left: 8px !important; }
   .sb-card-facts { padding-left: 37px; }
 }
-@container sb-sub (max-width: 190px) {
+@container sb-sub (max-width: 120px) {
   .sb-tree .sb-where-tools { display: none; }
   .sb-tree .sb-where-end { padding-left: 4px; }
 }
@@ -126,7 +126,30 @@ html .sb-scroll .sb-card .sb-tree .sb-row[data-active="true"]:not(:focus-visible
   .sb-where-tools > span.sb-crew-more { display: inline; }
   .sb-where-tools > span.sb-crew-rest { display: none; }
 }
-@container sb-sub (max-width: 190px) {
+/* With no lines added and removed on the row, four marks fit at the sidebar's least width too (Arun, 2026-11-28: "show the coding
+   tools used (up to 4)"): they fold to the first and how many more only when there's truly no room. */
+@container sb-sub (max-width: 120px) {
   .sb-where-tools > span:nth-child(n+3):not(.sb-crew-rest) { display: none; }
   .sb-where-tools > span.sb-crew-rest { display: inline; }
 }
+
+/* A row with nothing but its coding tools to say: the marks beside its time on its one line (Arun, 2026-11-28: "too much empty
+   space"); a project with nothing to say under it has no facts line. */
+.sb-head-tools { flex: none; margin-left: auto; margin-right: 6px; }
+.sb-card-facts:empty { display: none; }
+/* At the sidebar's least widths the title keeps its room (at least 90px, sidebar-cards spec): the marks on its one line fold to the
+   first and how many more; wider, all four show. */
+.sb-tree .dass-row.sb-row { container: sb-rowc / inline-size; }
+@container sb-rowc (max-width: 160px) {
+  .sb-end-tools > span:not(:first-child):not(.sb-crew-rest) { display: none; }
+  .sb-end-tools.sb-crew-tools > .sb-crew-rest { display: inline; margin-left: 4px; font: 500 11px/16px var(--mono); color: var(--text-muted); }
+}
+
+/* The row's end slot holds its coding tools now, not a time (Arun, 2026-11-28): as wide as four marks and +N, the pin and ⋯ over it
+   on hover. */
+.sb-row .sb-row-end { width: auto; min-width: 50px; }
+.sb-end-tools { display: inline-flex; align-items: center; }
+
+/* One line each, slimmer (Arun, 2026-11-28: "i just want on line like this also make it slimmer ... reduce the padding"). */
+html .sb-panel-inner .sb-scroll .sb-card .sb-tree .dass-row.sb-row { min-height: 30px; padding: 2px 6px 2px 8px !important; }
+html .sb-panel-inner .sb-scroll .dass-row.sb-row { min-height: 30px; padding: 2px 6px 2px 8px !important; }

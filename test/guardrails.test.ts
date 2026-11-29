@@ -207,3 +207,12 @@ test("what only looks like a wrapped command still runs", () => {
   ])
     assert.equal(kind(c), "run", c);
 });
+
+test("a crew mate doesn't run Aider, Crush or Amp in Auto, which the go-ahead list can't hold; Plan runs, and the person's own lane isn't refused (Arun's OK, 2026-11-28)", async () => {
+  const { crewAutoRefusal } = await import("../src/runner/runner.js");
+  assert.match(crewAutoRefusal({ keepAs: "rex" }, "aider", "full", "Aider") ?? "", /can't run Aider in Auto\. Switch this lane to Plan/);
+  assert.match(crewAutoRefusal({ keepAs: "rex" }, "amp", "full", "Amp") ?? "", /Give this crew mate another coding tool/);
+  assert.equal(crewAutoRefusal({ keepAs: "rex" }, "crush", "plan", "Crush"), null, "Plan runs");
+  assert.equal(crewAutoRefusal({}, "aider", "full", "Aider"), null, "the person's own lane");
+  assert.equal(crewAutoRefusal({ keepAs: "rex" }, "claude", "full", "Claude Code"), null, "a tool the list holds");
+});

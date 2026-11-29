@@ -1323,6 +1323,12 @@ export const codex: Adapter = {
     };
 
     const notice = (method: string, p: Record<string, any> | undefined): AdapterOut[] => {
+      // Only this conversation's own: a sub-agent Codex sends off runs in a thread of its own, and its "turn/completed" ended
+      // Friday's run while Codex's own turn went on (Arun, 2026-11-28: Codex sat on "Getting started" for 2m15s; its last turn had
+      // been marked over when its sub-agent vuln_verify finished, so the next instruction waited on a turn still running). Its
+      // "turn/started" also took the place of the turn steered and stopped. What it does is shown from its card (collab calls).
+      const other = !!tid && typeof p?.threadId === "string" && p.threadId !== tid;
+      if (other && method !== "thread/started") return [];
       switch (method) {
         case "thread/started":
           tid ||= str(p?.thread?.id);
@@ -1390,6 +1396,8 @@ export const codex: Adapter = {
           return [];
         }
         case "turn/completed": {
+          // Another turn's end (one asked before this one was named, a sub-agent's): not this run's.
+          if (turnId && str(p?.turn?.id) && str(p?.turn?.id) !== turnId) return [];
           const spent = total && base ? { input: Math.max(0, total.input - base.input), cached: Math.max(0, total.cached - base.cached), output: Math.max(0, total.output - base.output) } : null;
           if (total) keep({ tokenTotals: total });
           const out = spent ? usage(Math.max(0, spent.input - spent.cached), spent.cached, spent.output, lastCall ?? undefined, ranOn ? { model: ranOn } : {}) : [];
@@ -3400,6 +3408,26 @@ export function aiderLine(l: string, id: () => string): AdapterOut[] | null {
  */
 const aiderFiles = new WeakMap<TurnSpec, string>();
 const aiderHome = () => path.join(homedir(), ".friday", "aider");
+/**
+ * The turn's words for Aider: on its command line, or in a file it reads (--message-file) when they're too long for one. The first
+ * turn carries the whole standing note, its rules and skills, past Windows' 32,767 characters (it failed to start, told to send a
+ * shorter instruction) or Linux's 128 KB for one argument. Files from a day ago go as a new one is written.
+ */
+function aiderMessage(text: string): string[] {
+  if (!tooLongForArgv(text)) return ["--message", text];
+  const dir = path.join(aiderHome(), "messages");
+  mkdirSync(dir, { recursive: true });
+  for (const f of readdirSync(dir)) {
+    try {
+      if (Date.now() - statSync(path.join(dir, f)).mtimeMs > 86_400_000) rmSync(path.join(dir, f), { force: true });
+    } catch {
+      /* someone else's turn took it */
+    }
+  }
+  const file = path.join(dir, `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.md`);
+  writeFileSync(file, text);
+  return ["--message-file", file];
+}
 export function aiderHistory(t: TurnSpec): string {
   const had = aiderFiles.get(t);
   if (had) return had;
@@ -3428,8 +3456,7 @@ export const aider: Adapter = {
     const history = aiderHistory(t);
     mkdirSync(path.dirname(history), { recursive: true });
     return [
-      "--message",
-      notedPrompt(t),
+      ...aiderMessage(notedPrompt(t)),
       "--yes-always",
       "--no-pretty",
       "--no-stream",

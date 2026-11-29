@@ -4,6 +4,8 @@
  */
 import { createPortal } from "react-dom";
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+// The kit's Autonomy Dial (affectUI Pro, rebuilt; components/affect-pro), in a Captain's settings (kit experiment).
+const KitDial = lazy(() => import("@/components/affect-pro/autonomy-dial").then((x) => ({ default: x.AutonomyDial })));
 import { Badge } from "./components/affect/badge.js";
 import { Button } from "./components/affect/button.js";
 import { Popover } from "./components/affect/popover.js";
@@ -547,18 +549,31 @@ export function CaptainSettings({ m, a, open, onClose, onBack }: { m: ManagerVie
           <div className="mgr-s-row">
             <span className="mgr-s-kk">
               <b>On</b>
-              <span>{m.autonomy ? `Plans and runs work in ${m.project.name}` : `Watches ${m.project.name}'s threads`}</span>
             </span>
             <Switch on={m.on} onChange={(on) => set({ on })} label={m.on ? "Turn the Captain off" : "Turn the Captain on"} />
           </div>
           {/* A Captain v2 goes as far as its autonomy says (its chat's picker sets it too); the level is the older flow's. */}
           {m.autonomy ? (
-            <div className="mgr-s-row">
-              <span className="mgr-s-kk">
-                <b>On its own</b>
-                <span>{AUTONOMY_PICK.find((x) => x.value === m.autonomy)?.hint}</span>
-              </span>
-              <Picker stack label="On its own" value={m.autonomy} options={AUTONOMY_PICK} onChange={(autonomy) => set({ autonomy })} />
+            // As the kit's Autonomy Dial (affectUI Pro, rebuilt; kit experiment 2026-11-28): the three levels, and what it really does
+            // gliding between "Runs on its own" and "Asks you first"; shipping always asks (the Captain never ships by itself).
+            <div className="mgr-s-dial">
+              <Suspense fallback={null}>
+                <KitDial
+                  title="On its own"
+                  subtitle=""
+                  level={(["ask", "merge", "run"] as const).indexOf(m.autonomy as "ask" | "merge" | "run") as 0 | 1 | 2}
+                  onLevelChange={(l) => set({ autonomy: (["ask", "merge", "run"] as const)[l] })}
+                  levelLabels={["Ask first", "Ask before bringing in", "Run to ready"]}
+                  actions={[
+                    { id: "plan", label: "Start a plan", risk: "safe" },
+                    { id: "crew", label: "Run the crew's steps", risk: "safe" },
+                    { id: "bring", label: "Bring the crew's work into your folder", risk: "risky" },
+                    { id: "ship", label: "Push, open a PR or merge", risk: "destructive" },
+                  ]}
+                  pinned={["ship"]}
+                  lockable={false}
+                />
+              </Suspense>
             </div>
           ) : (
             <div className="mgr-s-row">
@@ -573,7 +588,6 @@ export function CaptainSettings({ m, a, open, onClose, onBack }: { m: ManagerVie
             <div className="mgr-s-row">
               <span className="mgr-s-kk">
                 <b>When a goal is done</b>
-                <span>{SHIP_PICK.find((x) => x.value === (m.ship ?? "folder"))?.hint}</span>
               </span>
               <Picker stack label="When a goal is done" value={m.ship ?? "folder"} options={SHIP_PICK} onChange={(ship) => set({ ship })} />
             </div>
@@ -649,7 +663,9 @@ export function CaptainSettings({ m, a, open, onClose, onBack }: { m: ManagerVie
         <div className="mgr-s-foot">
           <span className="mgr-p-guard" title={guardOf(m.ship)}>
             <Icon name="shield" size={12} />
-            {m.autonomy ? guardOf(m.ship) : "Never approves PRs, merges, deploys or money"}
+            {/* Its first sentence, what it never does; the rest is what "When a goal is done" already says (Arun, 2026-11-28: "this needs
+                to be more compact cannot be so tall"). The whole line on hover. */}
+            {m.autonomy ? `${guardOf(m.ship).split(". ")[0]}.` : "Never approves PRs, merges, deploys or money"}
           </span>
           <button type="button" className="btn ghost mgr-remove-btn" onClick={() => confirm({ title: `Remove ${m.project.name}'s Captain?`, body: "Its threads keep running. Its queue and what it did go with it.", action: "Remove", onConfirm: () => void a.remove(m.id).then(onClose) })}>
             Remove

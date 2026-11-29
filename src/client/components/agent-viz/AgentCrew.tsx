@@ -52,6 +52,9 @@ export interface AgentCrewProps {
   className?: string;
   /** No header of its own: where the card around it already says what it is. */
   bare?: boolean;
+  /** Always the list, each agent indented under its lead across the full width (a reply's card, where the row of columns cut
+   *  every name; Arun, 2026-11-28: "fix this layout please"). */
+  stacked?: boolean;
 }
 
 type Edge = { from: string; to: string; d: string; color: VizColor; dot: [number, number] };
@@ -73,7 +76,7 @@ export const HAND_ARROW = (
   </svg>
 );
 
-export function AgentCrew({ lead, title, titleIcon, projects, onProject, words, label, className = "", bare }: AgentCrewProps) {
+export function AgentCrew({ lead, title, titleIcon, projects, onProject, words, label, className = "", bare, stacked }: AgentCrewProps) {
   const tree = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLElement>());
   const [edges, setEdges] = useState<Edge[]>([]);
@@ -101,12 +104,12 @@ export function AgentCrew({ lead, title, titleIcon, projects, onProject, words, 
   useLayoutEffect(() => {
     const el = tree.current;
     if (!el) return;
-    const fit = () => setNarrow(el.clientWidth < Math.max(1, kids.length) * 244 - 8);
+    const fit = () => setNarrow(!!stacked || el.clientWidth < Math.max(1, kids.length) * 244 - 8);
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [kids.length]);
+  }, [kids.length, stacked]);
 
   // The connectors, read off where the cards are: the lead's trunk down to a bus and into each column; an elbow from a card's
   // foot into each agent indented under it.

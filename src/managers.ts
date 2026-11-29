@@ -556,6 +556,9 @@ export function cleanManager(body: unknown, had: Manager | null, key: (folder: s
     ...(had?.spend ? { spend: had.spend } : {}),
     ...(had?.rotate ? { rotate: had.rotate } : {}),
     ...(had?.notices ? { notices: had.notices } : {}),
+    // Why it can't start, kept through a change that doesn't touch it (its autonomy, its quiet hours): any PATCH cleared the banner.
+    // A new tool or model, or turning it off and on, is a fresh start, and clears it.
+    ...(had?.stall && had.tool === tool && had.model === model && bool("on", had.on) === had.on ? { stall: had.stall } : {}),
     ...(had?.lookedAt ? { lookedAt: had.lookedAt } : {}),
     ...(had?.digestDay ? { digestDay: had.digestDay } : {}),
     ...(had?.goals ? { goals: had.goals } : {}),
@@ -1631,7 +1634,9 @@ export function revisePlan(plan: Plan, tasks: readonly { text: string; role: str
   const rev = (plan.revision ?? 0) + 1;
   const kept = plan.tasks.filter((t) => t.status === "done" || t.status === "running" || t.status === "checking");
   const dropped = plan.tasks.filter((t) => !kept.includes(t)).map((t) => t.text);
-  const pending = kept.filter((t) => t.copy && !t.applied).map((t) => t.id);
+  // Only copies that can still come over: one that failed to (bringFailed), skipped, lost or a judge's is never "done" to readyTasks,
+  // so a revision waiting on it never started, and both revision turns went by before it reached the person.
+  const pending = kept.filter((t) => t.copy && !t.applied && !t.skipped && !t.lost && !t.judge && !t.bringFailed).map((t) => t.id);
   const ids = tasks.map((_, i) => `r${rev}_${i + 1}`);
   const fresh: PlanTask[] = tasks.map((t, i) => ({ id: ids[i]!, text: t.text, role: t.role, after: [...new Set([...t.after.map((a) => ids[a]!).filter(Boolean), ...pending])], status: "queued", tries: 0, ...(t.tool ? { tool: t.tool } : {}) }));
   // A final check that failed is checked again once the revised steps are in.
@@ -1686,6 +1691,8 @@ export interface AgentLive {
   usd: number;
   /** Its current lane's work is in the project folder (brought together, or never in a copy); false while it's only in its copy. */
   applied?: boolean;
+  /** What its lane waits for your go-ahead on, its first item ("npm install left-pad"): answered on the Captain's page. */
+  goAhead?: string;
 }
 
 /** Its status as the page shows it, from its lane's real state: a stored "working" on a lane that isn't running isn't working. */

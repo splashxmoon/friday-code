@@ -71,7 +71,7 @@ export function AutoDoors({ crew, tools, crewCount, toolCount, onCrew, onTool }:
           </span>
           <span className="aw-door-text">
             <b>Your crew</b>
-            <span>Crew mates in steps that hand on to each other: one researches, one writes, one checks. Each run is a board in a room.</span>
+            <span>Crew mates handing work to each other</span>
           </span>
           <span className="aw-door-foot">
             <span>{crewCount ? `${crewCount} on autopilot` : crew.length ? `${crew.length} crew ${crew.length === 1 ? "mate" : "mates"} ready` : "Make a crew mate first"}</span>
@@ -91,7 +91,7 @@ export function AutoDoors({ crew, tools, crewCount, toolCount, onCrew, onTool }:
         </span>
         <span className="aw-door-text">
           <b>A coding tool</b>
-          <span>One tool, one job, on a schedule, a webhook or another agent finishing. Each run is a session you can step into.</span>
+          <span>One tool, one job, on a trigger</span>
         </span>
         <span className="aw-door-foot">
           <span>{toolCount ? `${toolCount} on autopilot` : tools.length ? `${tools.map((t) => ENGINE_NAMES[t]).slice(0, 2).join(" and ")}${tools.length > 2 ? ` and ${tools.length - 2} more` : ""} ready` : "Install a coding tool first"}</span>
