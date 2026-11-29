@@ -135,12 +135,14 @@ test("after a pause of its own, the client asks before it gives up, and keeps a 
   const ws = new WebSocket(url);
   await new Promise((r) => ws.on("open", r));
   let why = "";
-  keepAlive(ws, 40, (w) => (why = w));
-  await new Promise((r) => setTimeout(r, 50));
+  // Rounds of 100 ms, not 40: the check after a pause waits one round for the answer, and on Windows CI the in-process server's
+  // answer came later than 40 ms after the hold (2026-11-29).
+  keepAlive(ws, 100, (w) => (why = w));
+  await new Promise((r) => setTimeout(r, 120));
   // This process held up for several rounds, the way a stall or App Nap holds it: the link itself is fine.
-  hold(150);
+  hold(350);
 
-  await new Promise((r) => setTimeout(r, 300));
+  await new Promise((r) => setTimeout(r, 700));
   assert.equal(ws.readyState, WebSocket.OPEN, "the pause was this process's, and the server still answers");
   assert.equal(why, "");
   ws.terminate();
@@ -153,15 +155,15 @@ test("after a pause, a link that doesn't answer is ended at once, and says why",
   const ws = new WebSocket(url);
   await new Promise((r) => ws.on("open", r));
   let why = "";
-  keepAlive(ws, 40, (w) => (why = w));
-  await new Promise((r) => setTimeout(r, 50));
+  keepAlive(ws, 100, (w) => (why = w));
+  await new Promise((r) => setTimeout(r, 120));
   // What a computer waking from sleep finds: nothing answers on the other end any more.
   for (const c of wss.clients) c.pong = () => {};
-  hold(150);
+  hold(350);
 
   const closed = await new Promise<boolean>((r) => {
     ws.on("close", () => r(true));
-    setTimeout(() => r(false), 300);
+    setTimeout(() => r(false), 700);
   });
   assert.equal(closed, true, "so the reconnect starts now, not a minute later");
   assert.match(why, /paused/);

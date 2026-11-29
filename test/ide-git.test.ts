@@ -10,7 +10,9 @@ import { IDE_GIT, parseStatus } from "../src/runner/ide-git.js";
 const base = realpathSync(mkdtempSync(join(tmpdir(), "ide-git-")));
 const home = join(base, "home");
 mkdirSync(home);
-writeFileSync(join(base, "gitconfig"), "");
+// Settings every repo here shares live in this run's own global file, written once: each `git config` in a new repo is a write
+// Windows CI sometimes finds locked a moment after `git init` (2026-11-29).
+writeFileSync(join(base, "gitconfig"), "[commit]\n\tgpgsign = false\n[user]\n\tuseConfigOnly = true\n");
 process.env.HOME = home;
 process.env.USERPROFILE = home;
 // FRIDAY_HOME wins over HOME for where the trash is (ide.ts), and it is set wherever this runs from inside Friday: left as it
@@ -22,6 +24,18 @@ process.env.GIT_CONFIG_NOSYSTEM = "1";
 after(() => rmSync(base, { recursive: true, force: true }));
 
 const g = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+/** A repo's own setting, tried again a few times: see the global file above. */
+function setting(cwd: string, key: string, value: string): void {
+  for (let i = 0; ; i++) {
+    try {
+      g(cwd, "config", key, value);
+      return;
+    } catch (e) {
+      if (i >= 5) throw e;
+      execFileSync(process.execPath, ["-e", "setTimeout(() => {}, 100)"]);
+    }
+  }
+}
 const H = IDE_GIT as Required<typeof IDE_GIT>;
 let n = 0;
 
@@ -30,11 +44,9 @@ function repo(opts: { identity?: boolean } = {}): string {
   mkdirSync(dir);
   g(dir, "init", "-q", "-b", "main");
   if (opts.identity !== false) {
-    g(dir, "config", "user.name", "Test User");
-    g(dir, "config", "user.email", "test@example.com");
+    setting(dir, "user.name", "Test User");
+    setting(dir, "user.email", "test@example.com");
   }
-  g(dir, "config", "commit.gpgsign", "false");
-  g(dir, "config", "user.useConfigOnly", "true");
   return dir;
 }
 const put = (dir: string, rel: string, text: string) => {
@@ -297,9 +309,8 @@ test("sync: push sets the upstream, fetch and pull follow it, remote branches li
 
   const b = join(base, `clone${n++}`);
   g(base, "clone", "-q", remote, b);
-  g(b, "config", "user.name", "B");
-  g(b, "config", "user.email", "b@example.com");
-  g(b, "config", "commit.gpgsign", "false");
+  setting(b, "user.name", "B");
+  setting(b, "user.email", "b@example.com");
   put(b, "from-b.txt", "b");
   g(b, "add", "-A");
   g(b, "commit", "-q", "-m", "from b");
