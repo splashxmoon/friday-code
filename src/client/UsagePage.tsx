@@ -16,6 +16,7 @@ import { Button, Choice } from "./settings-kit.js";
 import { LimitsHub } from "./LimitsHub.js";
 import "./settings-polish.css";
 import { AnimatedNumber } from "@/components/motion/animated-number";
+import { formatDate, formatNumber, formatRelativeTime, t as translate, tPlural, useT } from "./i18n/index.js";
 
 /**
  * Every agent a workspace runs, in tokens: Friday's own and the coding tools people bring (Claude Code, Codex, Cursor), side by
@@ -70,19 +71,20 @@ function newestReading(l: Limits): number {
 /** "just now", "2 min ago", "at 3:04 PM". */
 function readAgo(at: number, now: number): string {
   const s = Math.max(0, Math.round((now - at) / 1000));
-  if (s < 45) return "just now";
-  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
-  return `at ${new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  if (s < 45) return translate("settings.usage.justNow", "just now");
+  if (s < 3600) return formatRelativeTime(-Math.max(1, Math.round(s / 60)), "minute", { style: "short" });
+  return translate("settings.usage.atTime", "at {time}", { time: formatDate(at, { hour: "numeric", minute: "2-digit" }) });
 }
 
 /** "Jun 4", for a day key. */
-const dayName = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const dayName = (d: string) => formatDate(new Date(`${d}T12:00:00`), { month: "short", day: "numeric" });
 
 /**
  * `solo`: your own coding tools, on your own plans. Friday's own agent isn't there (its row shows only if your history has it),
  * there is no allowance to point at, and everything listed is yours, so nobody's name goes in front of it.
  */
 export function UsagePage({ identity, solo = false }: { identity: Identity; solo?: boolean }) {
+  const t = useT();
   const [range, setRange] = useState<Range>(savedRange);
   const [data, setData] = useState<{ days: UsageDay[]; recent: CarriedEntry[] } | null>(null);
   const [failed, setFailed] = useState("");
@@ -135,9 +137,9 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
     const quiet = beat > 0 && shownRange.current === range;
     if (!quiet) setFailed("");
     fetch(`/api/workspace/tool-usage?days=${range}`, { credentials: "same-origin" })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Friday didn't answer."))))
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(t("settings.usage.noAnswer", "Friday didn't answer.")))))
       .then((b) => live && ((shownRange.current = range), setData(b), setFailed("")))
-      .catch((e) => live && !quiet && setFailed(e instanceof TypeError ? "Friday can't be reached. Check your connection." : (e as Error).message));
+      .catch((e) => live && !quiet && setFailed(e instanceof TypeError ? t("settings.usage.unreachable", "Friday can't be reached. Check your connection.") : (e as Error).message));
     return () => {
       live = false;
     };
@@ -172,47 +174,47 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
   const peak = Math.max(1, ...days.map(dayTotal));
   // A label a week on a month, "Oct 13" rather than a bare 13 (audit REST-29, Arun 2026-11-04).
   const every = days.length > 45 ? 14 : days.length > 20 ? 7 : days.length > 10 ? 2 : 1;
-  const tick = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const tick = (day: string) => formatDate(new Date(`${day}T12:00:00`), { month: "short", day: "numeric" });
 
   return (
     <div className="page conns-page usage-page px-6!">
       <div className="flex flex-col gap-10">
-        <PageHeader className="mb-0" title="Usage" />
+        <PageHeader className="mb-0" title={t("settings.usage.title", "Usage")} />
         {/* No heading over the cards (Arun, 2026-11-08: "get rid of this"): the page opens on them. When they were read and a way
             to read them again stay, small, at the top right; what the thin line on a bar means is in its hover. */}
-        <section aria-label="Limits" className="flex flex-col gap-3">
+        <section aria-label={t("settings.usage.limitsAria", "Limits")} className="flex flex-col gap-3">
           <div className="lh-top">
-            {readAt > 0 && <span className="lh-read num">Read {readAgo(readAt, clock)}</span>}
-            <Button variant="ghost" size="xs" className="text-[var(--text-muted)]" disabled={rereading} onClick={() => (setRereading(true), refreshToolLimits(identity, true))} title="Read the limits again">
+            {readAt > 0 && <span className="lh-read num">{t("settings.usage.readAgo", "Read {when}", { when: readAgo(readAt, clock) })}</span>}
+            <Button variant="ghost" size="xs" className="text-[var(--text-muted)]" disabled={rereading} onClick={() => (setRereading(true), refreshToolLimits(identity, true))} title={t("settings.usage.refreshTitle", "Read the limits again")}>
               <RefreshCwIcon className={cn("size-3.5", rereading && "animate-spin")} />
-              {rereading ? "Reading…" : "Refresh"}
+              {rereading ? t("settings.usage.reading", "Reading…") : t("settings.usage.refresh", "Refresh")}
             </Button>
           </div>
           <LimitsHub read={read} identity={identity} />
         </section>
 
-        <section aria-label="Activity" className="flex flex-col gap-6">
+        <section aria-label={t("settings.usage.activity", "Activity")} className="flex flex-col gap-6">
           <SectionHeader
             className="mb-0"
-            title="Activity"
-            description={solo ? `Your coding tools, in tokens: ${toolList("and")}.` : "Every agent in this workspace, in tokens: Friday's own and the coding tools people bring."}
-            action={<Choice<Range> label="Range" value={range} options={RANGES} onChange={(r) => (setRange(r), keepRange(r))} />}
+            title={t("settings.usage.activity", "Activity")}
+            description={solo ? t("settings.usage.activityDescSolo", "Your coding tools, in tokens: {tools}.", { tools: toolList("and") }) : t("settings.usage.activityDescTeam", "Every agent in this workspace, in tokens: Friday's own and the coding tools people bring.")}
+            action={<Choice<Range> label={t("settings.usage.rangeAria", "Range")} value={range} options={RANGES.map(([v]) => [v, t("settings.usage.rangeDays", "{count} days", { count: formatNumber(Number(v)) })] as const)} onChange={(r) => (setRange(r), keepRange(r))} />}
           />
 
           {failed ? (
             <KitEmptyState
               icon={<CircleAlertIcon />}
-              title="Couldn't read the usage"
+              title={t("settings.usage.readError", "Couldn't read the usage")}
               text={<span role="alert">{failed}</span>}
               action={
                 <Button variant="outline" size="sm" onClick={() => setTries((t) => t + 1)}>
-                  Try again
+                  {t("settings.health.tryAgain", "Try again")}
                 </Button>
               }
             />
           ) : !data ? (
             // The tiles, the chart and the table, in their places, until the figures arrive.
-            <div className="flex flex-col gap-4" role="status" aria-label="Reading the usage">
+            <div className="flex flex-col gap-4" role="status" aria-label={t("settings.usage.readingAria", "Reading the usage")}>
               <SkeletonCards count={3} h={92} min={220} />
               <Skeleton h={200} r={12} />
               <SkeletonRows rows={3} />
@@ -222,26 +224,25 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
               {total === 0 ? (
                 <KitEmptyState
                   icon={<ChartColumnIcon />}
-                  title="Nothing counted in this range"
+                  title={t("settings.usage.emptyTitle", "Nothing counted in this range")}
                   text={
-                    <>
-                      {solo ? "" : "Friday's own agent is counted from its next step; "}
-                      {toolList("and")} {solo ? "are counted " : ""}from their next turn on a computer running Friday 0.1.32 or later.
-                    </>
+                    solo
+                      ? t("settings.usage.emptySolo", "{tools} are counted from their next turn on a computer running Friday 0.1.32 or later.", { tools: toolList("and") })
+                      : t("settings.usage.emptyTeam", "Friday's own agent is counted from its next step; {tools} from their next turn on a computer running Friday 0.1.32 or later.", { tools: toolList("and") })
                   }
                 />
               ) : (
                 <div className={cn(surface, "us-act")}>
                   <div className="us-act-side">
                     <div className="us-act-total">
-                      <span className="us-k">Used</span>
+                      <span className="us-k">{t("settings.usage.used", "Used")}</span>
                       {/* Counted up to as they land and as agents spend, not swapped in place. */}
                       <AnimatedNumber className="us-big num" value={total} format={shortTokens} startOnView={false} duration={0.9} />
                       <span className="us-s num">
-                        <AnimatedNumber value={turns} startOnView={false} duration={0.9} /> turn{turns === 1 ? "" : "s"}, read fresh and written
+                        <AnimatedNumber value={turns} startOnView={false} duration={0.9} />{tPlural("settings.usage.turnsSuffix", turns, { one: " turn, read fresh and written", other: " turns, read fresh and written" })}
                       </span>
                     </div>
-                    <ul className="us-split" aria-label="Tokens by agent">
+                    <ul className="us-split" aria-label={t("settings.usage.tokensByAgent", "Tokens by agent")}>
                       {[...used].sort((a, b) => sum(totals.by[b]) - sum(totals.by[a])).map((t) => (
                         <li key={t}>
                           <span className="us-split-row">
@@ -260,18 +261,18 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
                       ))}
                     </ul>
                     <dl className="us-facts">
-                      <div title="When an agent joins or takes over, what the work so far cost, minus what was handed over: an estimate">
-                        <dt>Saved by {totals.carried.count} hand-off{totals.carried.count === 1 ? "" : "s"}</dt>
+                      <div title={t("settings.usage.savedTitle", "When an agent joins or takes over, what the work so far cost, minus what was handed over: an estimate")}>
+                        <dt>{tPlural("settings.usage.savedByHandoffs", totals.carried.count, { one: "Saved by {count} hand-off", other: "Saved by {count} hand-offs" })}</dt>
                         <dd className="num">{saved ? `≈${shortTokens(saved)}` : "—"}</dd>
                       </div>
-                      <div title={cached ? `${shortTokens(cached)} read back, cheaper and faster than reading it fresh` : "Cheaper and faster than reading it fresh"}>
-                        <dt>Read from a cache</dt>
+                      <div title={cached ? t("settings.usage.cacheTitle", "{tokens} read back, cheaper and faster than reading it fresh", { tokens: shortTokens(cached) }) : t("settings.usage.cacheTitleEmpty", "Cheaper and faster than reading it fresh")}>
+                        <dt>{t("settings.usage.readFromCache", "Read from a cache")}</dt>
                         <dd className="num">{cached + fresh ? `${Math.round((cached / (cached + fresh)) * 100)}%` : "—"}</dd>
                       </div>
                     </dl>
                   </div>
                   <div className="us-act-chart">
-                    <div className="usage-chart tools" role="img" aria-label={`Tokens used each day over ${days.length} days, by agent`} onMouseLeave={() => setHover(null)}>
+                    <div className="usage-chart tools" role="img" aria-label={t("settings.usage.chartAria", "Tokens used each day over {days} days, by agent", { days: formatNumber(days.length) })} onMouseLeave={() => setHover(null)}>
                       {days.map((d, i) => {
                         const all = dayTotal(d);
                         return (
@@ -280,7 +281,7 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
                               {/* Top to bottom in the column; the first tool sits on the baseline. */}
                               {[...USAGE_TOOLS].reverse().map((t) => (d.tools[t] ? <span key={t} className={`usage-part tool-${t}`} style={{ flexGrow: sum(d.tools[t]!) }} /> : null))}
                             </div>
-                            <span className="usage-tick">{(days.length - 1 - i) % every === 0 ? (i === days.length - 1 ? "Today" : tick(d.day)) : " "}</span>
+                            <span className="usage-tick">{(days.length - 1 - i) % every === 0 ? (i === days.length - 1 ? t("settings.usage.today", "Today") : tick(d.day)) : " "}</span>
                           </div>
                         );
                       })}
@@ -293,7 +294,7 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
                               <i className={`key tool-${t}`} /> {NAMES[t]} <b>{shortTokens(sum(days[hover]!.tools[t]!))}</b>
                             </span>
                           ))}
-                          {!dayTotal(days[hover]!) && <span className="muted">Nothing that day</span>}
+                          {!dayTotal(days[hover]!) && <span className="muted">{t("settings.usage.nothingThatDay", "Nothing that day")}</span>}
                         </div>
                       )}
                     </div>
@@ -302,17 +303,17 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
               )}
 
               <div>
-                <h3 className="mt-0 mb-2 text-[13px] font-semibold text-[var(--ink)]">By agent</h3>
+                <h3 className="mt-0 mb-2 text-[13px] font-semibold text-[var(--ink)]">{t("settings.usage.byAgent", "By agent")}</h3>
                 {/* scroll-x-cue: a narrow window scrolls the table sideways, and a shade at the cut edge says so (style.css). */}
                 <div className={cn(surface, "scroll-x-cue overflow-x-auto")}>
-                  <div className="min-w-[560px]" role="table" aria-label="Tokens by agent">
+                  <div className="min-w-[560px]" role="table" aria-label={t("settings.usage.tokensByAgent", "Tokens by agent")}>
                     <div className={cn(ROW, "border-b border-[var(--border)] py-2 text-[12px] font-medium text-[var(--text-muted)]")} role="row">
-                      <span role="columnheader">Agent</span>
-                      <span role="columnheader" className="text-right">Turns</span>
-                      <span role="columnheader" className="text-right">Read fresh</span>
-                      <span role="columnheader" className="text-right">From cache</span>
-                      <span role="columnheader" className="text-right">Written</span>
-                      <span role="columnheader" className="text-right" title="Read fresh and written: what is read from the cache isn't counted">Used</span>
+                      <span role="columnheader">{t("settings.usage.col.agent", "Agent")}</span>
+                      <span role="columnheader" className="text-right">{t("settings.usage.col.turns", "Turns")}</span>
+                      <span role="columnheader" className="text-right">{t("settings.usage.col.fresh", "Read fresh")}</span>
+                      <span role="columnheader" className="text-right">{t("settings.usage.col.cache", "From cache")}</span>
+                      <span role="columnheader" className="text-right">{t("settings.usage.col.written", "Written")}</span>
+                      <span role="columnheader" className="text-right" title={t("settings.usage.col.usedTitle", "Read fresh and written: what is read from the cache isn't counted")}>{t("settings.usage.col.used", "Used")}</span>
                     </div>
                     {USAGE_TOOLS.filter((t) => totals.by[t].turns > 0 || (t === "friday" ? !solo : installed.has(t) || !installed.size)).map((t) => {
                       const x = totals.by[t];
@@ -334,10 +335,10 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
               </div>
 
               <p className="m-0 max-w-[80ch] text-[12px] leading-relaxed text-[var(--text-muted)]">
-                Counted from what each tool reports at the end of every turn: its tokens, not what they cost.{" "}
+                {t("settings.usage.footer", "Counted from what each tool reports at the end of every turn: its tokens, not what they cost.")}{" "}
                 {solo
-                  ? `${toolList("and")} run on your own plans, so Friday never meters them.`
-                  : `${toolList("and")} run on their own plans, so they never count against Friday's; Friday's own allowance is under Settings › Usage.`}
+                  ? t("settings.usage.footerSolo", "{tools} run on your own plans, so Friday never meters them.", { tools: toolList("and") })
+                  : t("settings.usage.footerTeam", "{tools} run on their own plans, so they never count against Friday's; Friday's own allowance is under Settings › Usage.", { tools: toolList("and") })}
               </p>
             </>
           )}

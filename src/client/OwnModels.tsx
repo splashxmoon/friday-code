@@ -12,6 +12,7 @@ import { loadOwnModels, useOwnModels, type OwnChoice } from "./ownModelStore.js"
 import type { Identity } from "./storage.js";
 import { Check, MenuButton, useConfirm, type MenuItem } from "./ui.js";
 import type { WorkspaceUsage } from "./workspace-types.js";
+import { formatNumber, t as translate, tPlural, useT } from "./i18n/index.js";
 
 /**
  * Settings › Your models: bring your own key, or a model running on this computer, for Friday's agent.
@@ -110,6 +111,7 @@ const moreFrom = (m: { id: string; provider?: string; baseUrl: string; hasKey: b
 type Local = { provider: string; name: string; baseUrl: string; models: string[] };
 
 export function OwnModelsSection({ identity, workspace }: { identity: Identity; workspace: WorkspaceUsage | null }) {
+  const t = useT();
   const { state: machine } = useMachine(identity);
   const linked = machine.mode === "local" || machine.mode === "linked";
   const models = useOwnModels(machine.mode === "none" ? undefined : identity);
@@ -139,7 +141,7 @@ export function OwnModelsSection({ identity, workspace }: { identity: Identity; 
   if (machine.mode === "none" && !models.length && (!draft || draft === blank.current)) {
     return (
       <section className="settings-section">
-        <p className="muted">Your own models are kept on your computer, with their keys, and Friday's agent reaches them through it.</p>
+        <p className="muted">{t("settings.models.noMachine", "Your own models are kept on your computer, with their keys, and Friday's agent reaches them through it.")}</p>
         <NoMachine />
       </section>
     );
@@ -148,19 +150,19 @@ export function OwnModelsSection({ identity, workspace }: { identity: Identity; 
   const testedAs = (m: OwnChoice) => `${m.baseUrl}|${m.model}|${m.hasKey}`;
   const test = async (m: OwnChoice) => {
     const of = testedAs(m);
-    setNotes((n) => ({ ...n, [m.id]: { text: "Asking it…", of } }));
+    setNotes((n) => ({ ...n, [m.id]: { text: t("settings.models.asking", "Asking it…"), of } }));
     try {
       const r = await hostApi<{ ms: number; reply: string }>(identity, "/api/runner/models.own.test", { method: "POST", body: JSON.stringify({ id: m.id }) });
-      setNotes((n) => ({ ...n, [m.id]: { text: `Answered in ${(r.ms / 1000).toFixed(1)}s${r.reply ? `: “${r.reply}”` : ""}`, of } }));
+      setNotes((n) => ({ ...n, [m.id]: { text: t("settings.models.answered", "Answered in {sec}s{reply}", { sec: (r.ms / 1000).toFixed(1), reply: r.reply ? `: “${r.reply}”` : "" }), of } }));
     } catch (e) {
       setNotes((n) => ({ ...n, [m.id]: { text: machineError(e), bad: true, of } }));
     }
   };
   const remove = (m: OwnChoice) =>
     ask({
-      title: `Remove ${m.name}?`,
-      body: `It comes off this computer${m.hasKey ? ", with its key" : ""}. Sessions using it stop until you pick another model.`,
-      action: "Remove",
+      title: t("settings.models.removeTitle", "Remove {name}?", { name: m.name }),
+      body: m.hasKey ? t("settings.models.removeBodyKey", "It comes off this computer, with its key. Sessions using it stop until you pick another model.") : t("settings.models.removeBodyNoKey", "It comes off this computer. Sessions using it stop until you pick another model."),
+      action: t("settings.models.remove", "Remove"),
       onConfirm: async () => {
         await hostApi(identity, "/api/runner/models.own.remove", { method: "POST", body: JSON.stringify({ id: m.id }) });
         if (workspace?.defaults?.model === m.choice) await setDefault("");
@@ -188,14 +190,14 @@ export function OwnModelsSection({ identity, workspace }: { identity: Identity; 
       <div className="set-card">
         <div className="set-row own-intro">
           <div className="set-text">
-            <div className="set-label">Use your own key, or a model on this computer</div>
+            <div className="set-label">{t("settings.models.introTitle", "Use your own key, or a model on this computer")}</div>
             <div className="muted small">
-              For Friday Code, picked in the message box, or added to a session as an agent of its own. Keys stay on this computer.
+              {t("settings.models.introHint", "For Friday Code, picked in the message box, or added to a session as an agent of its own. Keys stay on this computer.")}
             </div>
           </div>
           {!draft && (
             <button type="button" className="btn primary small" onClick={() => setDraft({ provider: "openai", baseUrl: PRESETS[0]!.baseUrl, apiKey: "", model: "", name: "" })}>
-              <Icon name="plus" size={13} /> Add a model
+              <Icon name="plus" size={13} /> {t("settings.models.addBtn", "Add a model")}
             </button>
           )}
         </div>
@@ -203,11 +205,11 @@ export function OwnModelsSection({ identity, workspace }: { identity: Identity; 
         {unadded.map((s) => (
           <div key={s.baseUrl} className="set-row own-found">
             <div className="set-text">
-              <div className="set-label">{s.name} is running on this computer</div>
-              <div className="muted small">{s.models.length ? `${s.models.length} model${s.models.length === 1 ? "" : "s"}: ${s.models.slice(0, 4).join(", ")}${s.models.length > 4 ? "…" : ""}` : "No models pulled yet."}</div>
+              <div className="set-label">{t("settings.models.localRunning", "{name} is running on this computer", { name: s.name })}</div>
+              <div className="muted small">{s.models.length ? `${tPlural("settings.models.count", s.models.length, { one: "{count} model", other: "{count} models" })}: ${s.models.slice(0, 4).join(", ")}${s.models.length > 4 ? "…" : ""}` : t("settings.models.localNone", "No models pulled yet.")}</div>
             </div>
             <button type="button" className="btn ghost small" disabled={!s.models.length} onClick={() => setDraft({ provider: s.provider, baseUrl: s.baseUrl, apiKey: "", model: s.models[0] ?? "", name: "" })}>
-              Use it
+              {t("settings.models.useIt", "Use it")}
             </button>
           </div>
         ))}
@@ -218,7 +220,7 @@ export function OwnModelsSection({ identity, workspace }: { identity: Identity; 
         {groupOwn(models).map((g) => {
           // Named after its provider where it has one (a preset, like LM Studio); another server goes by its address.
           const named = g.provider && g.provider !== "custom" ? presetOf(g.provider)?.name : undefined;
-          const key = [g.local ? "on this computer" : "", g.keyed === "all" ? "key saved here" : g.keyed === "some" ? "some without a key" : g.local ? "" : "no key"].filter(Boolean).join(" · ");
+          const key = [g.local ? t("settings.models.onThisComputer", "on this computer") : "", g.keyed === "all" ? t("settings.models.keySaved", "key saved here") : g.keyed === "some" ? t("settings.models.someNoKey", "some without a key") : g.local ? "" : t("settings.models.noKey", "no key")].filter(Boolean).join(" · ");
           return (
             <div key={g.baseUrl} className="own-group" role="group" aria-label={`${named ?? g.host}, ${g.models.length} model${g.models.length === 1 ? "" : "s"}`}>
               <div className="set-row own-group-head">
@@ -233,13 +235,13 @@ export function OwnModelsSection({ identity, workspace }: { identity: Identity; 
                         <code>{g.host}</code> ·{" "}
                       </>
                     )}
-                    {g.models.length} model{g.models.length === 1 ? "" : "s"}
+                    {tPlural("settings.models.count", g.models.length, { one: "{count} model", other: "{count} models" })}
                     {key && ` · ${key}`}
                   </div>
                 </div>
                 {!(draft?.more && draft.baseUrl === g.baseUrl) && (
                   <button type="button" className="btn ghost small" onClick={() => setDraft(moreFrom(g.models.find((m) => m.hasKey) ?? g.models[0]!))}>
-                    <Icon name="plus" size={13} /> More from {named ?? g.host}
+                    <Icon name="plus" size={13} /> {t("settings.models.moreFrom", "More from {host}", { host: named ?? g.host })}
                   </button>
                 )}
               </div>
@@ -253,7 +255,7 @@ export function OwnModelsSection({ identity, workspace }: { identity: Identity; 
                         <span className="own-name-text" title={m.name}>
                           {m.name}
                         </span>
-                        {current === m.choice && <span className="chip-mini ok">Default</span>}
+                        {current === m.choice && <span className="chip-mini ok">{t("settings.models.defaultChip", "Default")}</span>}
                       </div>
                       {m.name !== m.model && (
                         <div className="muted small own-sub">
@@ -270,17 +272,17 @@ export function OwnModelsSection({ identity, workspace }: { identity: Identity; 
                     {/* Three marks close together, not words (Arun, 2026-11-04: "use svg icons for these… closer together"). */}
                     <div className="own-acts">
                       {m.local && (
-                        <button type="button" className={`icon-btn${ctxOpen === m.id ? " on" : ""}`} aria-label={`Context for ${m.name}`} aria-pressed={ctxOpen === m.id} title="Context: its window, and what happens when it fills" onClick={() => setCtxOpen(ctxOpen === m.id ? "" : m.id)}>
+                        <button type="button" className={`icon-btn${ctxOpen === m.id ? " on" : ""}`} aria-label={`Context for ${m.name}`} aria-pressed={ctxOpen === m.id} title={t("settings.models.ctxTitle", "Context: its window, and what happens when it fills")} onClick={() => setCtxOpen(ctxOpen === m.id ? "" : m.id)}>
                           <Icon name="sliders" size={14} />
                         </button>
                       )}
-                      <button type="button" className="icon-btn" aria-label={`Test ${m.name}`} title="Test: ask it for a short reply" onClick={() => void test(m)}>
+                      <button type="button" className="icon-btn" aria-label={`Test ${m.name}`} title={t("settings.models.testTitle", "Test: ask it for a short reply")} onClick={() => void test(m)}>
                         <Icon name="play" size={14} />
                       </button>
-                      <button type="button" className={`icon-btn${draft?.id === m.id ? " on" : ""}`} aria-label={`Edit ${m.name}`} aria-pressed={draft?.id === m.id} title="Edit" onClick={() => setDraft(draft?.id === m.id ? null : { id: m.id, provider: m.provider ?? "custom", baseUrl: m.baseUrl, apiKey: "", model: m.model, name: m.name, hasKey: m.hasKey, savedUrl: m.baseUrl, ...(m.vision !== undefined ? { vision: m.vision } : {}), sees: m.sees })}>
+                      <button type="button" className={`icon-btn${draft?.id === m.id ? " on" : ""}`} aria-label={`Edit ${m.name}`} aria-pressed={draft?.id === m.id} title={t("settings.memory.edit", "Edit")} onClick={() => setDraft(draft?.id === m.id ? null : { id: m.id, provider: m.provider ?? "custom", baseUrl: m.baseUrl, apiKey: "", model: m.model, name: m.name, hasKey: m.hasKey, savedUrl: m.baseUrl, ...(m.vision !== undefined ? { vision: m.vision } : {}), sees: m.sees })}>
                         <Icon name="pencil" size={14} />
                       </button>
-                      <button type="button" className="icon-btn own-act-remove" aria-label={`Remove ${m.name}`} title="Remove" onClick={() => remove(m)}>
+                      <button type="button" className="icon-btn own-act-remove" aria-label={`Remove ${m.name}`} title={t("settings.models.remove", "Remove")} onClick={() => remove(m)}>
                         <Icon name="trash" size={14} />
                       </button>
                     </div>
@@ -326,6 +328,7 @@ export function OwnModelsSection({ identity, workspace }: { identity: Identity; 
 }
 
 function ModelForm({ identity, draft, saved, onChange, onDone }: { identity: Identity; draft: Draft; saved: OwnChoice[]; onChange: (d: Draft | null) => void; onDone: () => Promise<void> }) {
+  const t = useT();
   const [found, setFound] = useState<string[]>([]);
   // Several ticked from the list and added at once, instead of one per pass of the form (issue #17). Null: one, as before.
   const [many, setMany] = useState<Set<string> | null>(null);
@@ -360,7 +363,7 @@ function ModelForm({ identity, draft, saved, onChange, onDone }: { identity: Ide
       setFound(r.models);
       if (draft.more) setMany((m) => m ?? new Set());
       else if (!draft.model && r.models[0]) set({ model: r.models[0] });
-      if (!r.models.length && !quiet) setError("That server didn't list any models. Type the model's name instead.");
+      if (!r.models.length && !quiet) setError(t("settings.models.noModelsReturned", "That server didn't list any models. Type the model's name instead."));
     } catch (e) {
       // What was listed with another key or address no longer stands: not kept, as if it still did (2026-11-04 retest).
       setFound([]);
@@ -398,7 +401,7 @@ function ModelForm({ identity, draft, saved, onChange, onDone }: { identity: Ide
   const save = async () => {
     if (signInToken) return setError(signInToken);
     // The same model from the same server once: added twice, it was two rows of one model (2026-11-04 retest).
-    if (!draft.id && have.has(draft.model.trim())) return setError(`${draft.model.trim()} from ${host} is already in your models.`);
+    if (!draft.id && have.has(draft.model.trim())) return setError(t("settings.models.alreadyExists", "{model} from {host} is already in your models.", { model: draft.model.trim(), host }));
     setBusy("save");
     setError("");
     try {
@@ -429,31 +432,31 @@ function ModelForm({ identity, draft, saved, onChange, onDone }: { identity: Ide
 
   return (
     <div className="own-form">
-      <div className="own-form-head">{draft.more ? `More from ${host}` : draft.id ? `Change ${draft.name || draft.model}` : "Add a model"}</div>
+      <div className="own-form-head">{draft.more ? t("settings.models.moreFrom", "More from {host}", { host }) : draft.id ? t("settings.models.formChange", "Change {name}", { name: draft.name || draft.model }) : t("settings.models.addBtn", "Add a model")}</div>
       <div className="own-form-grid">
         {/* One line: asking, or what went wrong with Try again beside it (audit REST-15). */}
         {draft.more && !many && (busy === "list" || !error ? (
           <p className="wide own-more-wait">
-            <span className="spinner" aria-hidden /> Asking {host} for its models…
+            <span className="spinner" aria-hidden /> {t("settings.models.askingServer", "Asking {host} for its models…", { host })}
           </p>
         ) : (
           <div className="wide own-more-failed" role="alert">
             <span className="error small">{error}</span>
             <button type="button" className="btn small" onClick={() => void list()}>
-              Try again
+              {t("settings.health.tryAgain", "Try again")}
             </button>
           </div>
         ))}
         {!draft.more && (
         <div className="own-field">
-          <span>Provider</span>
+          <span>{t("settings.models.provider", "Provider")}</span>
           <Field
-            label="Provider"
+            label={t("settings.models.provider", "Provider")}
             mark={<ProviderMark id={preset.id} />}
-            text={preset.name}
+            text={preset.id === "custom" ? t("settings.models.customProvider", "Another server") : preset.name}
             items={() => {
               const row = (p: (typeof PRESETS)[number]): MenuItem => ({
-                label: p.name,
+                label: p.id === "custom" ? t("settings.models.customProvider", "Another server") : p.name,
                 mark: <ProviderMark id={p.id} />,
                 sub: p.hint,
                 checked: p.id === draft.provider,
@@ -465,20 +468,20 @@ function ModelForm({ identity, draft, saved, onChange, onDone }: { identity: Ide
                 },
               });
               return [
-                { heading: "Online, with your key" },
+                { heading: t("settings.models.providerOnline", "Online, with your key") },
                 ...PRESETS.filter((p) => !LOCAL_IDS.has(p.id) && p.id !== "custom").map(row),
-                { heading: "On this computer" },
+                { heading: t("settings.models.providerLocal", "On this computer") },
                 ...PRESETS.filter((p) => LOCAL_IDS.has(p.id)).map(row),
-                { heading: "Other" },
+                { heading: t("settings.models.providerOther", "Other") },
                 row(PRESETS.find((p) => p.id === "custom")!),
               ];
             }}
           />
           {!addressOpen && (
             <span className="own-hint">
-              Sends to <code>{host}</code> ·{" "}
+              {t("settings.models.sendsTo", "Sends to")} <code>{host}</code> ·{" "}
               <button type="button" className="link-btn" onClick={() => setEditAddress(true)}>
-                Change
+                {t("settings.models.change", "Change")}
               </button>
             </span>
           )}
@@ -486,12 +489,12 @@ function ModelForm({ identity, draft, saved, onChange, onDone }: { identity: Ide
         )}
         {!many && !draft.more && (
         <label>
-          <span>Model</span>
+          <span>{t("settings.models.model", "Model")}</span>
           <span className="own-model-pick">
-            <input className="set-input" value={draft.model} placeholder={modelExample(preset.hint)} spellCheck={false} onChange={(e) => set({ model: e.target.value })} />
+            <input className="set-input" value={draft.model} placeholder={modelExample(preset.hint) === "The model's name, or List models" ? t("settings.models.modelPlaceholder", "The model's name, or List models") : modelExample(preset.hint)} spellCheck={false} onChange={(e) => set({ model: e.target.value })} />
             {found.length ? (
               <MenuButton
-                label="Pick a model"
+                label={t("settings.models.pickModel", "Pick a model")}
                 className="btn ghost small own-pick-btn"
                 end
                 width={300}
@@ -510,8 +513,8 @@ function ModelForm({ identity, draft, saved, onChange, onDone }: { identity: Ide
                             setTimeout(() => el.focus({ preventScroll: true }), 0);
                           }}
                           value={filter}
-                          placeholder={`Filter ${found.length} models`}
-                          aria-label="Filter models"
+                          placeholder={t("settings.models.filterModels", "Filter {count} models", { count: formatNumber(found.length) })}
+                          aria-label={t("settings.models.filterAria", "Filter models")}
                           spellCheck={false}
                           onChange={(e) => setFilter(e.target.value)}
                           onKeyDown={(e) => {
@@ -523,22 +526,22 @@ function ModelForm({ identity, draft, saved, onChange, onDone }: { identity: Ide
                     },
                     // In their order, the one in use ticked (the menu opens on it).
                     ...shown.map((m) => ({ label: m, checked: m === draft.model, onSelect: () => set({ model: m }) })),
-                    !shown.length && { heading: `No model has “${filter.trim()}” in its name` },
+                    !shown.length && { heading: t("settings.models.noModelMatch", "No model has “{query}” in its name", { query: filter.trim() }) },
                   ];
                 }}
               >
-                {found.length} models <Icon name="chevronDown" size={12} />
+                {tPlural("settings.models.count", found.length, { one: "{count} model", other: "{count} models" })} <Icon name="chevronDown" size={12} />
               </MenuButton>
             ) : (
-              <button type="button" className="btn ghost small own-pick-btn" disabled={busy !== "" || !draft.baseUrl || needsKey} title={needsKey ? "Paste your key first" : undefined} onClick={() => void list()}>
-                {busy === "list" ? "Asking…" : "List models"}
+              <button type="button" className="btn ghost small own-pick-btn" disabled={busy !== "" || !draft.baseUrl || needsKey} title={needsKey ? t("settings.models.pasteKeyFirst", "Paste your key first") : undefined} onClick={() => void list()}>
+                {busy === "list" ? t("settings.models.askingList", "Asking…") : t("settings.models.listModels", "List models")}
               </button>
             )}
           </span>
           {found.length > 1 && !draft.id && (
             <span className="own-hint">
               <button type="button" className="link-btn" onClick={() => (setError(""), setMany(new Set()))}>
-                Add several at once
+                {t("settings.models.addSeveral", "Add several at once")}
               </button>
             </span>
           )}
@@ -546,7 +549,7 @@ function ModelForm({ identity, draft, saved, onChange, onDone }: { identity: Ide
           {found.length > 1 && draft.id && !moved && (
             <span className="own-hint">
               <button type="button" className="link-btn" onClick={() => (setError(""), onChange(moreFrom({ id: draft.id!, provider: draft.provider, baseUrl: draft.savedUrl ?? draft.baseUrl, hasKey: !!draft.hasKey })))}>
-                Add others from this server
+                {t("settings.models.addOthers", "Add others from this server")}
               </button>
             </span>
           )}
@@ -554,15 +557,15 @@ function ModelForm({ identity, draft, saved, onChange, onDone }: { identity: Ide
         )}
         {addressOpen && !draft.more && (
           <label className="wide">
-            <span>Address</span>
+            <span>{t("settings.models.address", "Address")}</span>
             <input className="set-input" value={draft.baseUrl} placeholder="https://api.example.com/v1" spellCheck={false} onChange={(e) => set({ baseUrl: e.target.value })} />
-            <span className="own-hint">Where its OpenAI-compatible API lives, ending before /chat/completions.</span>
+            <span className="own-hint">{t("settings.models.addressHint", "Where its OpenAI-compatible API lives, ending before /chat/completions.")}</span>
           </label>
         )}
         {preset.key && !(draft.more && keySaved && !error) && (
           <label className="wide">
             <span>
-              API key{preset.key === "optional" && <> <span className="own-optional">optional</span></>}
+              {t("settings.models.apiKey", "API key")}{preset.key === "optional" && <> <span className="own-optional">{t("settings.models.optional", "optional")}</span></>}
             </span>
             <span className="own-key">
               <input
@@ -570,12 +573,12 @@ function ModelForm({ identity, draft, saved, onChange, onDone }: { identity: Ide
                 type="password"
                 autoComplete="off"
                 value={draft.apiKey}
-                placeholder={keySaved ? "Saved on this computer · leave empty to keep it" : moved && draft.hasKey ? "Enter the key again for the new address" : preset.key === "optional" ? "Only if the server asks for one" : "Paste your key"}
+                placeholder={keySaved ? t("settings.models.keyPlaceholderSaved", "Saved on this computer · leave empty to keep it") : moved && draft.hasKey ? t("settings.models.keyPlaceholderMoved", "Enter the key again for the new address") : preset.key === "optional" ? t("settings.models.keyPlaceholderOpt", "Only if the server asks for one") : t("settings.models.keyPlaceholderReq", "Paste your key")}
                 onChange={(e) => set({ apiKey: e.target.value })}
               />
               {preset.keys && (
                 <a className="btn ghost small" href={preset.keys} target="_blank" rel="noreferrer">
-                  Get a key <Icon name="external" size={12} />
+                  {t("settings.models.getKey", "Get a key")} <Icon name="external" size={12} />
                 </a>
               )}
             </span>
@@ -587,15 +590,15 @@ function ModelForm({ identity, draft, saved, onChange, onDone }: { identity: Ide
           <>
         <label className="wide">
           <span>
-            Name <span className="own-optional">optional</span>
+            {t("settings.models.name", "Name")} <span className="own-optional">{t("settings.models.optional", "optional")}</span>
           </span>
-          <input className="set-input" value={draft.name} placeholder={draft.model || "What it's called in Friday"} onChange={(e) => set({ name: e.target.value })} />
+          <input className="set-input" value={draft.name} placeholder={draft.model || t("settings.models.namePlaceholder", "What it's called in Friday")} onChange={(e) => set({ name: e.target.value })} />
         </label>
         {/* Pictures attached to a message go to it only when it can read them: a picture sent to one that can't fails the step. */}
         <label className="wide own-vision">
           <Check checked={draft.vision ?? draft.sees ?? seesByName(draft.model)} onChange={(on) => set({ vision: on })} />
           <span>
-            Can see images <span className="own-optional">{draft.vision === undefined ? "guessed from its name" : "set by you"}</span>
+            {t("settings.models.canSeeImages", "Can see images")} <span className="own-optional">{draft.vision === undefined ? t("settings.models.visionGuessed", "guessed from its name") : t("settings.models.visionSet", "set by you")}</span>
           </span>
         </label>
           </>
@@ -606,30 +609,30 @@ function ModelForm({ identity, draft, saved, onChange, onDone }: { identity: Ide
         {/* About a key: only where one is typed, never on a form with no key field (audit e2e, Arun 2026-11-04). */}
         {preset.key && (!draft.more || !keySaved) && (
           <span className="muted small">
-            <Icon name="shield" size={12} /> Kept on this computer and sent only to the model's server.
+            <Icon name="shield" size={12} /> {t("settings.models.keyPrivacy", "Kept on this computer and sent only to the model's server.")}
           </span>
         )}
         {many ? (
           <>
             {over > 0 && <span className="error small own-many-over">{room ? `${fresh.length} new, room for ${room} more: untick ${over}` : `${MAX_OWN} saved, the most Friday keeps`}</span>}
             <button type="button" className="btn ghost small" onClick={() => (setError(""), draft.more ? onChange(null) : setMany(null))}>
-              Cancel
+              {t("settings.themeMaker.cancel", "Cancel")}
             </button>
-            <button type="button" className="btn primary small" disabled={busy !== "" || !fresh.length || over > 0 || needsKey} title={needsKey ? "Paste your key first" : !fresh.length ? "Tick the models to add" : undefined} onClick={() => void addMany(fresh)}>
-              {busy === "save" ? "Adding…" : fresh.length > 1 ? `Add ${fresh.length} models` : "Add model"}
+            <button type="button" className="btn primary small" disabled={busy !== "" || !fresh.length || over > 0 || needsKey} title={needsKey ? t("settings.models.pasteKeyFirst", "Paste your key first") : !fresh.length ? t("settings.models.tickToAdd", "Tick the models to add") : undefined} onClick={() => void addMany(fresh)}>
+              {busy === "save" ? t("settings.models.adding", "Adding…") : fresh.length > 1 ? t("settings.models.addCount", "Add {count} models", { count: formatNumber(fresh.length) }) : t("settings.models.addOne", "Add model")}
             </button>
           </>
         ) : draft.more ? (
           <button type="button" className="btn ghost small" onClick={() => onChange(null)}>
-            Cancel
+            {t("settings.themeMaker.cancel", "Cancel")}
           </button>
         ) : (
           <>
         <button type="button" className="btn ghost small" onClick={() => onChange(null)}>
-          Cancel
+          {t("settings.themeMaker.cancel", "Cancel")}
         </button>
-        <button type="button" className="btn primary small" disabled={busy !== "" || !draft.baseUrl.trim() || !draft.model.trim() || needsKey} title={needsKey ? "Paste your key first" : !draft.model.trim() ? "Pick or type a model" : undefined} onClick={() => void save()}>
-          {busy === "save" ? "Saving…" : draft.id ? "Save" : "Add model"}
+        <button type="button" className="btn primary small" disabled={busy !== "" || !draft.baseUrl.trim() || !draft.model.trim() || needsKey} title={needsKey ? t("settings.models.pasteKeyFirst", "Paste your key first") : !draft.model.trim() ? t("settings.models.pickOrType", "Pick or type a model") : undefined} onClick={() => void save()}>
+          {busy === "save" ? t("settings.account.saving", "Saving…") : draft.id ? t("settings.account.save", "Save") : t("settings.models.addOne", "Add model")}
         </button>
           </>
         )}
@@ -647,6 +650,7 @@ const MAX_OWN = 40;
  * offered again.
  */
 function ManyPicker({ found, picked, onPick, have }: { found: string[]; picked: Set<string>; /** From what's ticked as it stands: ticks in quick succession each count. */ onPick: (f: (prev: Set<string>) => Set<string>) => void; have: Set<string> }) {
+  const t = useT();
   const [filter, setFilter] = useState("");
   const [only, setOnly] = useState(false);
   const words = filter.trim().toLowerCase();
@@ -664,21 +668,21 @@ function ManyPicker({ found, picked, onPick, have }: { found: string[]; picked: 
   return (
     <div className="wide own-many">
       <div className="own-many-top">
-        <input className="set-input" value={filter} placeholder={`Filter ${found.length} models`} aria-label="Filter models" spellCheck={false} autoFocus onChange={(e) => setFilter(e.target.value)} />
+        <input className="set-input" value={filter} placeholder={t("settings.models.filterModels", "Filter {count} models", { count: formatNumber(found.length) })} aria-label={t("settings.models.filterAria", "Filter models")} spellCheck={false} autoFocus onChange={(e) => setFilter(e.target.value)} />
         <span className="own-many-count" aria-live="polite">
-          <b>{count}</b> of {found.length} selected
+          {t("settings.models.selectedOf", "{count} of {total} selected", { count: formatNumber(count), total: formatNumber(found.length) })}
         </span>
       </div>
       <div className="own-many-bar">
         <button type="button" className="link-btn" disabled={!open.length || ticked.length === open.length} onClick={() => set(open, true)}>
-          {words && !only ? `Select these ${open.length}` : "Select all"}
+          {words && !only ? t("settings.models.selectThese", "Select these {count}", { count: formatNumber(open.length) }) : t("settings.models.selectAll", "Select all")}
         </button>
         <button type="button" className="link-btn" disabled={!ticked.length} onClick={() => set(open, false)}>
-          {words && !only ? "Select none of these" : "Select none"}
+          {words && !only ? t("settings.models.selectNoneThese", "Select none of these") : t("settings.models.selectNone", "Select none")}
         </button>
         <label className="own-many-only">
           <Check checked={only} onChange={setOnly} />
-          Selected only
+          {t("settings.models.selectedOnly", "Selected only")}
         </label>
       </div>
       <div className="own-many-list" role="group" aria-label="Models">
@@ -687,17 +691,17 @@ function ManyPicker({ found, picked, onPick, have }: { found: string[]; picked: 
             <div key={m} className="own-many-row saved">
               <Check checked disabled onChange={() => {}} label={`${m}, already added`} />
               <code>{m}</code>
-              <span className="own-many-tag">Added</span>
+              <span className="own-many-tag">{t("settings.models.addedTag", "Added")}</span>
             </div>
           ) : (
             <label key={m} className="own-many-row">
               <Check checked={picked.has(m)} onChange={(on) => set([m], on)} />
               <code>{m}</code>
-              {seesByName(m) && <span className="own-many-tag">Sees images</span>}
+              {seesByName(m) && <span className="own-many-tag">{t("settings.models.seesImagesTag", "Sees images")}</span>}
             </label>
           ),
         )}
-        {!shown.length && <p className="own-many-empty">{only ? "Nothing selected yet." : `No model has “${filter.trim()}” in its name.`}</p>}
+        {!shown.length && <p className="own-many-empty">{only ? t("settings.models.nothingSelected", "Nothing selected yet.") : t("settings.models.noModelMatch", "No model has “{query}” in its name.", { query: filter.trim() })}</p>}
       </div>
     </div>
   );

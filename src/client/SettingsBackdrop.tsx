@@ -16,10 +16,25 @@ import type { Identity } from "./storage.js";
 import { MenuButton } from "./ui.js";
 import { Note, SettingsGroup, SettingsRow as Row } from "@/components/dass";
 import { Button, Switch, Choice } from "./settings-kit.js";
+import { useT, type MessageKey } from "./i18n/index.js";
 
-const IDEAS = ["A slow ocean at night", "Rain running down a window", "Soft aurora over snow", "Paper and ink", "Warm sunset haze", "Stars drifting past"];
+const IDEAS: readonly [MessageKey, string][] = [
+  ["settings.backdrop.idea.1", "A slow ocean at night"],
+  ["settings.backdrop.idea.2", "Rain running down a window"],
+  ["settings.backdrop.idea.3", "Soft aurora over snow"],
+  ["settings.backdrop.idea.4", "Paper and ink"],
+  ["settings.backdrop.idea.5", "Warm sunset haze"],
+  ["settings.backdrop.idea.6", "Stars drifting past"],
+];
 /** For changing one: the changes people ask of a backdrop most. */
-const CHANGES = ["Brighter", "Darker, for night", "Slower motion", "Calmer in the middle", "Warmer colours", "More detail"];
+const CHANGES: readonly [MessageKey, string][] = [
+  ["settings.backdrop.change.1", "Brighter"],
+  ["settings.backdrop.change.2", "Darker, for night"],
+  ["settings.backdrop.change.3", "Slower motion"],
+  ["settings.backdrop.change.4", "Calmer in the middle"],
+  ["settings.backdrop.change.5", "Warmer colours"],
+  ["settings.backdrop.change.6", "More detail"],
+];
 const ADD = "image/jpeg,image/png,image/webp,image/avif,image/gif,video/mp4,video/webm,video/quicktime";
 
 /** What the agent is asked: the description in the person's words, and where and how (the folder's AGENTS.md has the rest). */
@@ -31,6 +46,7 @@ const change = (said: string, dir: string, b: FolderBackdrop) =>
   `Change the Friday backdrop "${b.name}" in the folder ${b.id}/ here: ${said.trim()}\n\nFollow AGENTS.md in this folder (${dir}). Change that folder's files in place, nothing outside it, and keep what isn't asked to change. Friday shows each save at once, so the person watches it as you go. Check it before you are done.`;
 
 export function BackdropSection({ identity }: { identity: Identity }) {
+  const t = useT();
   const view = useBackdrops();
   const pick = usePick();
   useEffect(() => {
@@ -64,7 +80,7 @@ export function BackdropSection({ identity }: { identity: Identity }) {
       setSaid("");
       setEditing(null);
     } catch (err) {
-      setNote({ ok: false, text: (err as Error).message || "That didn't start." });
+      setNote({ ok: false, text: (err as Error).message || t("settings.backdrop.startError", "That didn't start.") });
     } finally {
       setBusy(false);
     }
@@ -75,12 +91,12 @@ export function BackdropSection({ identity }: { identity: Identity }) {
   const add = async (file: File | undefined) => {
     if (!file) return;
     setNote(null);
-    if (!ADD.split(",").includes(file.type)) return setNote({ ok: false, text: "A backdrop can be a JPEG, PNG, WebP, AVIF or GIF picture, or an MP4, WebM or MOV video." });
+    if (!ADD.split(",").includes(file.type)) return setNote({ ok: false, text: t("settings.backdrop.invalidType", "A backdrop can be a JPEG, PNG, WebP, AVIF or GIF picture, or an MP4, WebM or MOV video.") });
     setBusy(true);
     try {
       const r = await fetch(`/api/local/backdrops?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "Content-Type": file.type }, body: file });
       const j = (await r.json().catch(() => ({}))) as { error?: string; backdrop?: FolderBackdrop };
-      if (!r.ok || !j.backdrop) throw new Error(j.error ?? "Couldn't add it.");
+      if (!r.ok || !j.backdrop) throw new Error(j.error ?? t("settings.backdrop.addError", "Couldn't add it."));
       choose({ id: `f:${j.backdrop.id}` });
       await reloadBackdrops();
     } catch (err) {
@@ -103,9 +119,9 @@ export function BackdropSection({ identity }: { identity: Identity }) {
   const show = (path: string) => files && void openIn(files, path).then((err) => err && setNote({ ok: false, text: err }));
   const remove = async (b: FolderBackdrop) => {
     const r = await fetch(`/api/local/backdrops/${encodeURIComponent(b.id)}`, { method: "DELETE" }).catch(() => null);
-    if (!r?.ok) return setNote({ ok: false, text: `Couldn't take ${b.name} out.` });
+    if (!r?.ok) return setNote({ ok: false, text: t("settings.backdrop.removeError", "Couldn't take {name} out.", { name: b.name }) });
     if (pick.id === `f:${b.id}`) choose({ id: "none" });
-    setNote({ ok: true, text: `${b.name} is in Friday's trash.` });
+    setNote({ ok: true, text: t("settings.backdrop.trashed", "{name} is in Friday's trash.", { name: b.name }) });
     await reloadBackdrops();
   };
 
@@ -118,14 +134,14 @@ export function BackdropSection({ identity }: { identity: Identity }) {
       {/* Describe one: an agent makes it in the backdrops folder, and it is picked as soon as it is saved. */}
       {/* Describe one, or what to change in one of yours: an agent does it in the backdrops folder. As the message box is: the words,
           then who does it and the arrow; ideas under it. */}
-      <form className="bd-make" onSubmit={make} aria-label={editing ? `Change ${editing.name}` : "Make a backdrop"}>
+      <form className="bd-make" onSubmit={make} aria-label={editing ? t("settings.backdrop.formEdit", "Change {name}", { name: editing.name }) : t("settings.backdrop.formMake", "Make a backdrop")}>
         {editing && (
           <div className="bd-editing">
             <span className="bd-editing-thumb" aria-hidden>
               <BackdropView shown={{ from: "folder", b: editing }} still thumb />
             </span>
-            <span className="bd-editing-name">Changing {editing.name}</span>
-            <button type="button" className="icon-btn tiny" aria-label="Make a new one instead" title="Make a new one instead" onClick={() => (setEditing(null), box.current?.focus())}>
+            <span className="bd-editing-name">{t("settings.backdrop.changing", "Changing {name}", { name: editing.name })}</span>
+            <button type="button" className="icon-btn tiny" aria-label={t("settings.backdrop.makeNewInstead", "Make a new one instead")} title={t("settings.backdrop.makeNewInstead", "Make a new one instead")} onClick={() => (setEditing(null), box.current?.focus())}>
               <Icon name="x" size={13} />
             </button>
           </div>
@@ -134,8 +150,8 @@ export function BackdropSection({ identity }: { identity: Identity }) {
           ref={box}
           rows={2}
           value={said}
-          aria-label="Describe a backdrop"
-          placeholder={editing ? "What should change? Brighter sky, fewer clouds, slower water…" : "Describe a backdrop: a city at night, rain on a window, a quiet forest…"}
+          aria-label={t("settings.backdrop.describeLabel", "Describe a backdrop")}
+          placeholder={editing ? t("settings.backdrop.placeholderEdit", "What should change? Brighter sky, fewer clouds, slower water…") : t("settings.backdrop.placeholderNew", "Describe a backdrop: a city at night, rain on a window, a quiet forest…")}
           onChange={(e) => setSaid(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) void make(e as unknown as FormEvent);
@@ -145,24 +161,27 @@ export function BackdropSection({ identity }: { identity: Identity }) {
         <div className="bd-make-foot">
           {toolNow && (
             <MenuButton
-              label="Which coding tool does it"
+              label={t("settings.backdrop.toolLabel", "Which coding tool does it")}
               text={ENGINE_NAMES[toolNow]}
               mark={<EngineMark tool={toolNow} size={14} />}
               compact
               items={() => tools.map((t) => ({ label: ENGINE_NAMES[t], mark: <EngineMark tool={t} size={14} />, checked: t === toolNow, onSelect: () => setTool(t) }))}
             />
           )}
-          <button className="send" type="submit" aria-label={editing ? "Change it" : "Make it"} title={editing ? "Change it" : "Make it"} disabled={!said.trim() || !toolNow || !dir || busy}>
+          <button className="send" type="submit" aria-label={editing ? t("settings.backdrop.submitEdit", "Change it") : t("settings.backdrop.submitMake", "Make it")} title={editing ? t("settings.backdrop.submitEdit", "Change it") : t("settings.backdrop.submitMake", "Make it")} disabled={!said.trim() || !toolNow || !dir || busy}>
             {busy ? <span className="spinner" /> : <Icon name="arrowUp" size={17} />}
           </button>
         </div>
       </form>
-      <div className="bd-ideas" role="group" aria-label="Ideas">
-        {(editing ? CHANGES : IDEAS).map((i) => (
-          <button key={i} type="button" className="bd-idea" onClick={() => (setSaid(i), box.current?.focus())}>
-            {i}
-          </button>
-        ))}
+      <div className="bd-ideas" role="group" aria-label={t("settings.backdrop.ideasLabel", "Ideas")}>
+        {(editing ? CHANGES : IDEAS).map(([key, fallback]) => {
+          const text = t(key, fallback);
+          return (
+            <button key={key} type="button" className="bd-idea" onClick={() => (setSaid(text), box.current?.focus())}>
+              {text}
+            </button>
+          );
+        })}
       </div>
       {jobs.length ? (
         <div className="bd-jobs">
@@ -178,13 +197,13 @@ export function BackdropSection({ identity }: { identity: Identity }) {
           ))}
         </div>
       ) : (
-        <p className="bd-made">{toolNow ? "Or ask any agent, in any session, for “a Friday backdrop of …”." : "Making one needs a coding tool on this computer: Settings › Coding tools."}</p>
+        <p className="bd-made">{toolNow ? t("settings.backdrop.tipAgent", "Or ask any agent, in any session, for “a Friday backdrop of …”.") : t("settings.backdrop.tipNeedTool", "Making one needs a coding tool on this computer: Settings › Coding tools.")}</p>
       )}
 
       <div
         className="look-picks bd-picks"
         role="radiogroup"
-        aria-label="Backdrop"
+        aria-label={t("settings.section.backdrop.label", "Backdrop")}
         data-over={over || undefined}
         onDragOver={(e) => (e.preventDefault(), setOver(true))}
         onDragLeave={() => setOver(false)}
@@ -195,7 +214,7 @@ export function BackdropSection({ identity }: { identity: Identity }) {
             <span className="look-thumb bd-thumb bd-none" aria-hidden>
               <Icon name="x" size={16} />
             </span>
-            <span className="look-pick-name">None</span>
+            <span className="look-pick-name">{t("settings.backdrop.none", "None")}</span>
           </button>
         </div>
         {BUILTINS.map((b) => {
@@ -223,13 +242,13 @@ export function BackdropSection({ identity }: { identity: Identity }) {
               </button>
               <span className="bd-more">
                 <MenuButton
-                  label={`${b.name}: more`}
+                  label={t("settings.backdrop.moreMenu", "{name}: more", { name: b.name })}
                   end
                   compact
                   items={() => [
-                    toolNow && { label: "Change with an agent", icon: "pencil", onSelect: () => void (setEditing(b), setSaid(""), box.current?.scrollIntoView({ block: "center", behavior: "smooth" }), setTimeout(() => box.current?.focus(), 50)) },
-                    files && { label: "Show in folder", icon: "folderOpen", onSelect: () => show(joinPath(dir, b.id)) },
-                    { label: "Move to trash", icon: "trash", danger: true, onSelect: () => void remove(b) },
+                    toolNow && { label: t("settings.backdrop.changeWithAgent", "Change with an agent"), icon: "pencil", onSelect: () => void (setEditing(b), setSaid(""), box.current?.scrollIntoView({ block: "center", behavior: "smooth" }), setTimeout(() => box.current?.focus(), 50)) },
+                    files && { label: t("settings.backdrop.showInFolder", "Show in folder"), icon: "folderOpen", onSelect: () => show(joinPath(dir, b.id)) },
+                    { label: t("settings.storage.moveToTrash", "Move to trash"), icon: "trash", danger: true, onSelect: () => void remove(b) },
                   ]}
                 />
               </span>
@@ -242,17 +261,17 @@ export function BackdropSection({ identity }: { identity: Identity }) {
           return (
             <div key={u.id} className="bd-pick">
               {job ? (
-                <button type="button" className="look-pick" title={`Being made by ${ENGINE_NAMES[job.tool]}: open the session`} onClick={() => openSession(job)}>
+                <button type="button" className="look-pick" title={t("settings.backdrop.beingMadeTitle", "Being made by {tool}: open the session", { tool: ENGINE_NAMES[job.tool] })} onClick={() => openSession(job)}>
                   <span className="look-thumb bd-thumb" data-making aria-hidden>
                     <EngineMark tool={job.tool} size={14} />
-                    Being made
+                    {t("settings.backdrop.beingMade", "Being made")}
                   </span>
                   <span className="look-pick-name">{u.id}</span>
                 </button>
               ) : (
                 <div className="look-pick" title={u.why}>
                   <span className="look-thumb bd-thumb" data-unfinished aria-hidden>
-                    Not ready yet
+                    {t("settings.backdrop.notReady", "Not ready yet")}
                   </span>
                   <span className="look-pick-name">{u.id}</span>
                 </div>
@@ -265,51 +284,51 @@ export function BackdropSection({ identity }: { identity: Identity }) {
             <span className="look-thumb" aria-hidden>
               <Icon name="plus" size={16} />
             </span>
-            <span className="look-pick-name">Add a picture or video</span>
+            <span className="look-pick-name">{t("settings.backdrop.addMedia", "Add a picture or video")}</span>
             <input type="file" accept={ADD} disabled={busy} onChange={(e) => (void add(e.target.files?.[0]), (e.target.value = ""))} />
           </label>
         </div>
       </div>
       {note && <Note ok={note.ok}>{note.text}</Note>}
-      <p className="bd-made">Light or dark follows the backdrop: Friday turns dark over a dark one and light over a light one. Appearance's choice is back with None, and in Code.</p>
+      <p className="bd-made">{t("settings.backdrop.toneNote", "Light or dark follows the backdrop: Friday turns dark over a dark one and light over a light one. Appearance's choice is back with None, and in Code.")}</p>
 
-      <SettingsGroup title="How it shows">
-        <Row label="Dim" hint="So words read easily">
+      <SettingsGroup title={t("settings.backdrop.howItShows", "How it shows")}>
+        <Row label={t("settings.backdrop.dim", "Dim")} hint={t("settings.backdrop.dim.hint", "So words read easily")}>
           <Choice<`${Dim}`>
-            label="Dim"
+            label={t("settings.backdrop.dim", "Dim")}
             disabled={none}
             value={`${pick.dim}`}
             onChange={(v) => choose({ dim: Number(v) as Dim })}
             options={[
-              ["0", "None"],
-              ["20", "Light"],
-              ["40", "Medium"],
-              ["60", "Strong"],
+              ["0", t("settings.backdrop.none", "None")],
+              ["20", t("settings.backdrop.dim.light", "Light")],
+              ["40", t("settings.backdrop.dim.medium", "Medium")],
+              ["60", t("settings.backdrop.dim.strong", "Strong")],
             ]}
           />
         </Row>
-        <Row label="Blur" hint="Softens it, for a busy picture.">
+        <Row label={t("settings.backdrop.blur", "Blur")} hint={t("settings.backdrop.blur.hint", "Softens it, for a busy picture.")}>
           <Choice<`${Blur}`>
-            label="Blur"
+            label={t("settings.backdrop.blur", "Blur")}
             disabled={none}
             value={`${pick.blur}`}
             onChange={(v) => choose({ blur: Number(v) as Blur })}
             options={[
-              ["0", "None"],
-              ["8", "Soft"],
-              ["24", "Strong"],
+              ["0", t("settings.backdrop.none", "None")],
+              ["8", t("settings.backdrop.blur.soft", "Soft")],
+              ["24", t("settings.backdrop.blur.strong", "Strong")],
             ]}
           />
         </Row>
-        <Row label="Motion" hint={moves === false ? "This one is still." : "Off shows a still frame. Off on its own when your computer or Appearance asks for less motion."}>
-          <Switch aria-label="Motion" disabled={none || moves === false} checked={pick.motion} onCheckedChange={(on) => choose({ motion: on })} />
+        <Row label={t("settings.backdrop.motion", "Motion")} hint={moves === false ? t("settings.backdrop.motion.still", "This one is still.") : t("settings.backdrop.motion.hint", "Off shows a still frame. Off on its own when your computer or Appearance asks for less motion.")}>
+          <Switch aria-label={t("settings.backdrop.motion", "Motion")} disabled={none || moves === false} checked={pick.motion} onCheckedChange={(on) => choose({ motion: on })} />
         </Row>
-        <Row label="Folder" hint="Each backdrop is a folder here">
+        <Row label={t("settings.backdrop.folder", "Folder")} hint={t("settings.backdrop.folder.hint", "Each backdrop is a folder here")}>
           <div className="bd-folder">
             <code title={dir}>{dir}</code>
             {files && dir && (
               <Button type="button" variant="outline" size="sm" onClick={() => show(dir)}>
-                Open
+                {t("settings.backdrop.open", "Open")}
               </Button>
             )}
           </div>

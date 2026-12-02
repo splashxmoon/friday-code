@@ -3,6 +3,7 @@ import { CheckIcon, CopyIcon, FolderIcon } from "lucide-react";
 import { Segmented } from "./ui.js";
 import { SettingsGroup, SettingsRow } from "@/components/dass";
 import { Button } from "@/components/ui/button";
+import { formatRelativeTime, t as translate, useT } from "./i18n/index.js";
 import "./chrome-settings.css";
 
 /**
@@ -30,16 +31,19 @@ const desktopDrag = () => (window as { fridayDesktop?: { dragFolder?: (folder: s
 const call = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
   const r = await fetch(path, { credentials: "same-origin", ...init, headers: { "Content-Type": "application/json", ...init.headers } });
   const b = (await r.json().catch(() => ({}))) as T & { error?: string };
-  if (!r.ok) throw new Error(b.error || "Couldn't reach Friday.");
+  if (!r.ok) throw new Error(b.error || translate("settings.chrome.unreachable", "Couldn't reach Friday."));
   return b;
 };
 
-const ago = (t: number) => {
-  const m = Math.round((Date.now() - t) / 60_000);
-  return m < 2 ? "just now" : m < 60 ? `${m} minutes ago` : m < 48 * 60 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`;
+const ago = (at: number) => {
+  const m = Math.round((Date.now() - at) / 60_000);
+  if (m < 2) return translate("settings.storage.justNow", "just now");
+  if (m < 60) return formatRelativeTime(-m, "minute");
+  return m < 48 * 60 ? formatRelativeTime(-Math.round(m / 60), "hour") : formatRelativeTime(-Math.round(m / 1440), "day");
 };
 
 function Copy({ text, label }: { text: string; label: string }) {
+  const t = useT();
   const [done, setDone] = useState(false);
   useEffect(() => {
     if (!done) return;
@@ -49,12 +53,13 @@ function Copy({ text, label }: { text: string; label: string }) {
   return (
     <Button type="button" variant="outline" size="sm" onClick={() => void navigator.clipboard.writeText(text).then(() => setDone(true), () => {})}>
       {done ? <CheckIcon /> : <CopyIcon />}
-      {done ? "Copied" : label}
+      {done ? t("settings.diagnostics.copied", "Copied") : label}
     </Button>
   );
 }
 
 export function ChromeSettings() {
+  const t = useT();
   const [state, setState] = useState<ChromeState | null>(null);
   const [folder, setFolder] = useState<string | null>(null);
   const [pick, setPick] = useState<string | null>(null);
@@ -113,47 +118,53 @@ export function ChromeSettings() {
     }
   };
   // Where the folder is in the picker Load unpacked opens: typed or pasted, as each system's picker takes a path.
-  const pickerHint = state.platform === "darwin" ? "In the window that opens, press ⌘⇧G and paste the path." : state.platform === "win32" ? "In the window that opens, paste the path into the address bar at the top." : "In the window that opens, press Ctrl+L and paste the path.";
+  const pickerHint = state.platform === "darwin"
+    ? t("settings.chrome.pickerMac", "In the window that opens, press ⌘⇧G and paste the path.")
+    : state.platform === "win32"
+      ? t("settings.chrome.pickerWindows", "In the window that opens, paste the path into the address bar at the top.")
+      : t("settings.chrome.pickerLinux", "In the window that opens, press Ctrl+L and paste the path.");
+  const [beforePage, afterPage] = t("settings.chrome.goToPage", "Go to {page}.").split("{page}");
 
   return (
     <section className="flex flex-col gap-5">
       {paired && (
-        <SettingsGroup title="Your Chrome">
+        <SettingsGroup title={t("settings.chrome.paired", "Your Chrome")}>
           {state.browsers.map((b) => (
-            <SettingsRow key={b.id} label={b.name} hint={b.connected ? "Connected now" : `Not connected · last here ${ago(b.seen)}`}>
+            <SettingsRow key={b.id} label={b.name} hint={b.connected ? t("settings.chrome.connected", "Connected now") : t("settings.chrome.lastSeen", "Not connected · last here {when}", { when: ago(b.seen) })}>
               <span className="chr-dot" data-on={b.connected ? "true" : undefined} aria-hidden="true" />
-              <Button type="button" variant="ghost" size="sm" onClick={() => void forget(b.id)} aria-label={`Forget ${b.name}`}>
-                Forget
+              <Button type="button" variant="ghost" size="sm" onClick={() => void forget(b.id)} aria-label={t("settings.chrome.forgetNamed", "Forget {name}", { name: b.name })}>
+                {t("settings.chrome.forget", "Forget")}
               </Button>
             </SettingsRow>
           ))}
         </SettingsGroup>
       )}
-      <SettingsGroup title={paired ? "Add it to another Chrome" : "Add Friday to Chrome"}>
+      <SettingsGroup title={paired ? t("settings.chrome.addAnother", "Add it to another Chrome") : t("settings.chrome.add", "Add Friday to Chrome")}>
         <ol className="chr-steps">
           <li>
             <span className="chr-n" aria-hidden="true">1</span>
             <div>
-              <b>Open {browserName}'s extensions and turn on Developer mode</b>
+              <b>{t("settings.chrome.enableDevMode", "Open {browser}'s extensions and turn on Developer mode", { browser: browserName })}</b>
               <p>
-                {app ? "Friday opens the page for you" : <>Go to <code>{page}</code></>}. Developer mode is the switch at the top right{app?.id === "edge" ? ", or bottom left in Edge" : ""}.
-                {app?.id === "arc" && " Arc has no side panel, so Friday's panel won't open there: use Chrome, Edge or Brave."}
+                {app ? t("settings.chrome.opensPage", "Friday opens the page for you.") : <>{beforePage}<code>{page}</code>{afterPage}</>}{" "}
+                {app?.id === "edge" ? t("settings.chrome.devModeEdge", "Developer mode is the switch at the top right, or bottom left in Edge.") : t("settings.chrome.devMode", "Developer mode is the switch at the top right.")}
+                {app?.id === "arc" && <>{" "}{t("settings.chrome.arcHint", "Arc has no side panel, so Friday's panel won't open there: use Chrome, Edge or Brave.")}</>}
               </p>
               {apps.length > 1 && <Segmented className="chr-apps" value={app?.id ?? apps[0]!.id} options={apps.map((a) => [a.id, a.name] as [string, string])} onChange={setPick} />}
             </div>
             <div className="chr-acts">
               {app && (
                 <Button type="button" variant="outline" size="sm" onClick={() => void openPage()}>
-                  Open extensions
+                  {t("settings.chrome.openExtensions", "Open extensions")}
                 </Button>
               )}
-              <Copy text={page} label="Copy address" />
+              <Copy text={page} label={t("settings.chrome.copyAddress", "Copy address")} />
             </div>
           </li>
           <li>
             <span className="chr-n" aria-hidden="true">2</span>
             <div>
-              <b>{drag ? "Drag this folder onto that page" : "Load unpacked, and pick this folder"}</b>
+              <b>{drag ? t("settings.chrome.dragFolder", "Drag this folder onto that page") : t("settings.chrome.loadFolder", "Load unpacked, and pick this folder")}</b>
               {state.found && where ? (
                 <>
                   {/* The folder itself, dragged out of Friday onto the extensions page, which loads a folder dropped on it in Developer
@@ -167,30 +178,31 @@ export function ChromeSettings() {
                       e.preventDefault();
                       drag(where);
                     }}
-                    title={drag ? `Drag onto ${browserName}'s extensions page` : where}
+                    title={drag ? t("settings.chrome.dragToBrowser", "Drag onto {browser}'s extensions page", { browser: browserName }) : where}
                   >
                     <FolderIcon aria-hidden="true" />
                     <span className="chr-folder-words">
                       <b>Friday for Chrome</b>
                       <span>{shown}</span>
                     </span>
-                    {drag && <span className="chr-folder-grip" aria-hidden="true">Drag me</span>}
+                    {drag && <span className="chr-folder-grip" aria-hidden="true">{t("settings.chrome.dragMe", "Drag me")}</span>}
                   </div>
                   <p>
-                    {drag ? "Or press Load unpacked there and pick it. " : ""}It's in your home folder, under Friday. {pickerHint}
+                    {drag && <>{t("settings.chrome.pickInstead", "Or press Load unpacked there and pick it.")}{" "}</>}
+                    {t("settings.chrome.homeFolder", "It's in your home folder, under Friday.")} {pickerHint}
                   </p>
                 </>
               ) : (
-                <p>{state.found ? "Friday puts the extension in a folder of its own, which stays up to date when Friday updates." : "This build of Friday doesn't have the extension."}</p>
+                <p>{state.found ? t("settings.chrome.folderUpdated", "Friday puts the extension in a folder of its own, which stays up to date when Friday updates.") : t("settings.chrome.noExtension", "This build of Friday doesn't have the extension.")}</p>
               )}
             </div>
             <div className="chr-acts">
               {state.found && (
                 <>
                   <Button type="button" variant="outline" size="sm" onClick={() => void place(true)}>
-                    Show the folder
+                    {t("settings.chrome.showFolder", "Show the folder")}
                   </Button>
-                  {where && <Copy text={where} label="Copy path" />}
+                  {where && <Copy text={where} label={t("settings.chrome.copyPath", "Copy path")} />}
                 </>
               )}
             </div>
@@ -198,29 +210,27 @@ export function ChromeSettings() {
           <li>
             <span className="chr-n" aria-hidden="true">3</span>
             <div>
-              <b>{paired ? "It connects by itself" : "That's it: it connects by itself"}</b>
+              <b>{paired ? t("settings.chrome.autoConnect", "It connects by itself") : t("settings.chrome.setupDone", "That's it: it connects by itself")}</b>
               <p>
-                Click Friday in {browserName}'s toolbar to open its side panel: your crew is there. Every crew mate can use it from then on, in its own tab group,
-                and a room's mates share one. If it asks for a code, show one here; it works once, for ten minutes.
-                {state.port !== 4321 && ` Friday is at 127.0.0.1:${state.port} on this computer.`}
+                {t("settings.chrome.sidePanel", "Click Friday in {browser}'s toolbar to open its side panel: your crew is there. Every crew mate can use it from then on, in its own tab group, and a room's mates share one. If it asks for a code, show one here; it works once, for ten minutes.", { browser: browserName })}
+                {state.port !== 4321 && <>{" "}{t("settings.chrome.localAddress", "Friday is at 127.0.0.1:{port} on this computer.", { port: state.port })}</>}
               </p>
             </div>
             <div className="chr-acts">
               {state.code ? (
-                <output className="chr-code" aria-label="Pairing code">
+                <output className="chr-code" aria-label={t("settings.chrome.pairingCode", "Pairing code")}>
                   {state.code.code}
                 </output>
               ) : null}
               <Button type="button" variant="ghost" size="sm" onClick={() => void newCode()}>
-                {state.code ? "New code" : "Show a code"}
+                {state.code ? t("settings.chrome.newCode", "New code") : t("settings.chrome.showCode", "Show a code")}
               </Button>
             </div>
           </li>
         </ol>
       </SettingsGroup>
       <p className="chr-fine small">
-        Your crew mates work in tab groups of their own, named after each (a room's after the room), and in tabs you share with them. Take back stops them at once. They never type into password
-        or card fields, and a click that sends, posts, buys or deletes waits for your go-ahead.
+        {t("settings.chrome.controls", "Your crew mates work in tab groups of their own, named after each (a room's after the room), and in tabs you share with them. Take back stops them at once. They never type into password or card fields, and a click that sends, posts, buys or deletes waits for your go-ahead.")}
       </p>
       {error && <p className="chr-error small">{error}</p>}
     </section>

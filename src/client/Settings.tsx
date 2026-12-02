@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckIcon, CopyIcon, LogOutIcon, SearchIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
@@ -31,7 +31,8 @@ import { EditorSettings } from "./ide/VsCodeSettings.js";
 import { BackdropSection } from "./SettingsBackdrop.js";
 import type { WorkspaceUsage } from "./workspace-types.js";
 import { isLocal, planLimits, planNow, startTeam } from "./edition.js";
-import { GROUPS, SECTIONS, sectionsMatching, settingsSection, type Group, type SectionDef } from "./settings-sections.js";
+import { groupLabel, GROUPS, sectionBlurb, sectionLabel, SECTIONS, sectionsMatching, settingsSection, type Group, type SectionDef } from "./settings-sections.js";
+import { tPlural, useT } from "./i18n/index.js";
 export { SECTIONS, sectionsMatching, settingsSection };
 
 /** What a section a plan doesn't have would hold, said as a sentence of its own. */
@@ -75,6 +76,7 @@ export function SettingsPage({
   /** May return the save itself, so "Saved" waits for it and a failure is said. */
   onRename: (name: string) => void | Promise<unknown>;
 }) {
+  const t = useT();
   const [me, setMe] = useState<Me | null>(null);
   const [q, setQ] = useState("");
   const page = useRef<HTMLDivElement>(null);
@@ -145,10 +147,7 @@ export function SettingsPage({
     ? SECTIONS.find((s) => s.id === section)
     : undefined;
   const query = q.trim().toLowerCase();
-  const matches = useMemo(
-    () => sectionsMatching(sections, query),
-    [query, sections.length], // eslint-disable-line react-hooks/exhaustive-deps
-  );
+  const matches = sectionsMatching(sections, query);
   // The setting the words name, in the section showing: scrolled to and marked for a moment, not only its section found in the
   // list (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
   useEffect(() => {
@@ -186,10 +185,10 @@ export function SettingsPage({
       <div className="grid grid-cols-[220px_minmax(0,1fr)] gap-10 max-[760px]:grid-cols-1 max-[760px]:gap-5">
         <nav
           className="settings-menu sticky top-0 flex flex-col gap-4 self-start pb-8 max-[760px]:static max-[760px]:max-h-none max-[760px]:pb-0"
-          aria-label="Settings sections"
+          aria-label={t("settings.nav.label", "Settings sections")}
           ref={menu}
         >
-          <h1 className="page-top m-0 px-2 pt-1 text-[15px] font-semibold tracking-[-0.01em] text-[var(--ink)]">Settings</h1>
+          <h1 className="page-top m-0 px-2 pt-1 text-[15px] font-semibold tracking-[-0.01em] text-[var(--ink)]">{t("settings.title", "Settings")}</h1>
           {/* Inside its column: it was wider than the 220px, its right edge cut by the menu's scroll (Arun, 2026-11-28). */}
           <InputGroup className="h-8 w-auto min-w-0 rounded-lg border-[var(--border-strong)] bg-[var(--bg)] shadow-[var(--shadow-xs)]">
             <InputGroupAddon>
@@ -198,8 +197,8 @@ export function SettingsPage({
             <InputGroupInput
               value={q}
               ref={search}
-              placeholder="Search settings"
-              aria-label="Search settings"
+              placeholder={t("settings.search.placeholder", "Search settings")}
+              aria-label={t("settings.search.placeholder", "Search settings")}
               className="min-w-0 text-[13px]"
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
@@ -209,7 +208,7 @@ export function SettingsPage({
             />
             {q && (
               <InputGroupAddon align="inline-end">
-                <InputGroupButton size="icon-xs" aria-label="Clear search" onClick={() => setQ("")}>
+                <InputGroupButton size="icon-xs" aria-label={t("settings.search.clear", "Clear search")} onClick={() => setQ("")}>
                   <XIcon />
                 </InputGroupButton>
               </InputGroupAddon>
@@ -220,8 +219,8 @@ export function SettingsPage({
               const items = matches.filter((s) => s.group === g);
               if (!items.length) return null;
               return (
-                <div key={g} className="set-nav-group flex flex-col gap-px max-[760px]:contents" role="group" aria-label={g}>
-                  <div className="px-2 pb-1 text-[12px] font-medium text-[var(--text-muted)] max-[760px]:hidden">{g}</div>
+                <div key={g} className="set-nav-group flex flex-col gap-px max-[760px]:contents" role="group" aria-label={groupLabel(g)}>
+                  <div className="px-2 pb-1 text-[12px] font-medium text-[var(--text-muted)] max-[760px]:hidden">{groupLabel(g)}</div>
                   {items.map((s) => {
                     const on = s.id === current.id && !missing;
                     return (
@@ -234,7 +233,7 @@ export function SettingsPage({
                         onClick={() => onSection(s.id)}
                       >
                         <Icon name={s.icon} size={15} />
-                        <span className="truncate">{s.label}</span>
+                        <span className="truncate">{sectionLabel(s)}</span>
                       </button>
                     );
                   })}
@@ -244,24 +243,24 @@ export function SettingsPage({
           </div>
           {/* Said to a screen reader as the list changes: how many sections the words found. */}
           <p className="sr-only" role="status">
-            {query ? (matches.length ? `${matches.length} section${matches.length === 1 ? "" : "s"} found` : "No setting matches") : ""}
+            {query ? (matches.length ? tPlural("settings.search.found", matches.length, { one: "{count} section found", other: "{count} sections found" }) : t("settings.search.none", "No setting matches")) : ""}
           </p>
-          {!matches.length && <p className="m-0 px-2 text-[13px] text-[var(--text-muted)]">No setting matches “{q.trim()}”.</p>}
+          {!matches.length && <p className="m-0 px-2 text-[13px] text-[var(--text-muted)]">{t("settings.search.noMatch", "No setting matches “{query}”.", { query: q.trim() })}</p>}
         </nav>
 
         {missing ? (
           <div className="min-w-0 pb-16">
-            <PageHeader as="h2" titleRef={head} title={missing.label} subtitle={MISSING[missing.id] ?? `${missing.label} comes with a Team plan.`} />
+            <PageHeader as="h2" titleRef={head} title={sectionLabel(missing)} subtitle={MISSING[missing.id] ?? t("settings.missing.default", "{label} comes with a Team plan.", { label: sectionLabel(missing) })} />
             <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={() => onSection("appearance")}>Back to Appearance</Button>
+              <Button variant="outline" size="sm" onClick={() => onSection("appearance")}>{t("settings.missing.back", "Back to Appearance")}</Button>
               <Button size="sm" onClick={() => startTeam()}>
-                See plans
+                {t("settings.missing.plans", "See plans")}
               </Button>
             </div>
           </div>
         ) : (
           <div className="min-w-0 pb-16">
-            <PageHeader as="h2" titleRef={head} title={current.label} subtitle={current.blurb} />
+            <PageHeader as="h2" titleRef={head} title={sectionLabel(current)} subtitle={sectionBlurb(current)} />
             {current.id === "profile" && <AccountTab identity={identity} me={me} onRename={onRename} solo={solo} />}
             {current.id === "appearance" && <AppearanceTab />}
             {current.id === "notifications" && <NotificationsTab identity={identity} />}
@@ -283,7 +282,7 @@ export function SettingsPage({
             {/* One Models section (UX audit F10, 2026-11-07): Friday's models, on a plan with Friday's agent, then your own. */}
             {current.id === "own-models" && (
               <div className="flex flex-col gap-5">
-                <SettingsGroup title="Your models" className="set-own-models">
+                <SettingsGroup title={t("settings.ownModels.group", "Your models")} className="set-own-models">
                   <OwnModelsSection identity={identity} workspace={workspace} />
                 </SettingsGroup>
               </div>
@@ -312,6 +311,7 @@ function AccountTab({
   onRename: (n: string) => void | Promise<unknown>;
   solo: boolean;
 }) {
+  const t = useT();
   const [name, setName] = useState(identity.name);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -324,16 +324,16 @@ function AccountTab({
       <div className={cn(surface, "flex items-center gap-3.5 px-4 py-4")}>
         <Avatar name={identity.name || "?"} id={identity.id} size={44} />
         <div className="min-w-0">
-          <div className="truncate text-[15px] font-semibold text-[var(--ink)]">{identity.name || "Unnamed"}</div>
-          <div className="truncate text-[13px] text-[var(--text-muted)]">{isLocal() ? "On this computer" : me?.email || "No email on this account"}</div>
+          <div className="truncate text-[15px] font-semibold text-[var(--ink)]">{identity.name || t("settings.account.unnamed", "Unnamed")}</div>
+          <div className="truncate text-[13px] text-[var(--text-muted)]">{isLocal() ? t("settings.account.local", "On this computer") : me?.email || t("settings.account.noEmail", "No email on this account")}</div>
         </div>
       </div>
 
-      <SettingsGroup title="Account">
+      <SettingsGroup title={t("settings.account.group", "Account")}>
         <SettingsRow
-          label="Display name"
+          label={t("settings.account.displayName", "Display name")}
           htmlFor="settings-display-name"
-          hint={solo ? "How Friday greets you, and the name on your sessions." : "Teammates see this the next time you join a session."}
+          hint={solo ? t("settings.account.displayName.hintSolo", "How Friday greets you, and the name on your sessions.") : t("settings.account.displayName.hintTeam", "Teammates see this the next time you join a session.")}
           onSubmit={async () => {
             if (!dirty || saving) return;
             // "Saved" once the save has said so: it used to be said straight away, and a name the server refused stayed "Saved".
@@ -344,7 +344,7 @@ function AccountTab({
               setSaved(true);
               setTimeout(() => setSaved(false), 2000);
             } catch (x) {
-              setErr((x as Error).message || "Couldn't save the name. Try again.");
+              setErr((x as Error).message || t("settings.account.saveError", "Couldn't save the name. Try again."));
             } finally {
               setSaving(false);
             }
@@ -352,7 +352,7 @@ function AccountTab({
         >
           <Input id="settings-display-name" className="h-8 w-56 text-[13px]" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
           <Button size="sm" type="submit" disabled={!dirty || saving}>
-            {saving ? "Saving…" : saved ? "Saved" : "Save"}
+            {saving ? t("settings.account.saving", "Saving…") : saved ? t("settings.account.saved", "Saved") : t("settings.account.save", "Save")}
           </Button>
         </SettingsRow>
       </SettingsGroup>

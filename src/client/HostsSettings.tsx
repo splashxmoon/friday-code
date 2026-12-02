@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Icon } from "./icons.js";
 import { hostLine, openHost, type AddJob, type HostView } from "./hosts.js";
 import { MenuButton, Picker, relTime } from "./ui.js";
+import { formatNumber, useT } from "./i18n/index.js";
 
 /**
  * Your Fridays on other machines (local/hosts.ts, spec 15; Arun, 2026-11-26: "we need proper infrastructure and setup for this to
@@ -52,6 +53,7 @@ export type HostSetup = ReturnType<typeof useHostSetup>;
 
 /** "Run on its own": the machine as ssh takes it (or picked from ~/.ssh/config), then each step as Friday sets it up there. */
 export function HostAdd({ setup, ssh, hosts, onDone }: { setup: HostSetup; ssh: string[]; hosts: HostView[]; onDone: () => void }) {
+  const t = useT();
   const [target, setTarget] = useState("");
   const [label, setLabel] = useState("");
   const { job, err } = setup;
@@ -62,17 +64,17 @@ export function HostAdd({ setup, ssh, hosts, onDone }: { setup: HostSetup; ssh: 
     <div className="hosts-add" aria-label="Run on its own">
       {!job ? (
         <>
-          <p className="muted small">A Mac or Linux machine you reach over SSH: a cloud VM, a Mac mini, a box at home. Friday installs itself there and keeps running as a service. It needs Node.js 22 and git there.</p>
+          <p className="muted small">{t("settings.computers.hostIntro", "A Mac or Linux machine you reach over SSH: a cloud VM, a Mac mini, a box at home. Friday installs itself there and keeps running as a service. It needs Node.js 22 and git there.")}</p>
           <div className="hosts-add-row">
-            {ssh.length > 0 && <Picker className="hosts-pick" value={ssh.includes(target) ? target : ""} label="A host from your SSH config" placeholder="Your SSH hosts" onChange={(h) => setTarget(h)} options={ssh.map((h) => ({ value: h, label: h }))} />}
-            <input className="input hosts-target" value={target} placeholder="user@machine or an alias" spellCheck={false} aria-label="The machine, as ssh takes it" onChange={(e) => setTarget(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} />
-            <input className="input hosts-label" value={label} placeholder="Name (optional)" maxLength={40} aria-label="What to call it" onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} />
+            {ssh.length > 0 && <Picker className="hosts-pick" value={ssh.includes(target) ? target : ""} label="A host from your SSH config" placeholder={t("settings.computers.sshHosts", "Your SSH hosts")} onChange={(h) => setTarget(h)} options={ssh.map((h) => ({ value: h, label: h }))} />}
+            <input className="input hosts-target" value={target} placeholder={t("settings.computers.sshPlaceholder", "user@machine or an alias")} spellCheck={false} aria-label="The machine, as ssh takes it" onChange={(e) => setTarget(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} />
+            <input className="input hosts-label" value={label} placeholder={t("settings.computers.hostLabelPlaceholder", "Name (optional)")} maxLength={40} aria-label="What to call it" onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} />
           </div>
           <div className="hosts-add-foot">
-            <span className="muted small">Your logins aren't copied: sign in to Claude Code or Codex there, from its own screen.</span>
+            <span className="muted small">{t("settings.computers.hostLoginNote", "Your logins aren't copied: sign in to Claude Code or Codex there, from its own screen.")}</span>
             <span className="hosts-add-acts">
               <button type="button" className="btn primary small" disabled={!target.trim()} onClick={go}>
-                Set it up
+                {t("settings.computers.setItUp", "Set it up")}
               </button>
             </span>
           </div>
@@ -90,21 +92,21 @@ export function HostAdd({ setup, ssh, hosts, onDone }: { setup: HostSetup; ssh: 
           {job.error && <p role="alert" className="error small hosts-said">{job.error}</p>}
           {job.warn && <p className="small hosts-said warn">{job.warn}</p>}
           <div className="hosts-add-foot">
-            <span className="muted small">{job.done ? (job.error ? "" : `${job.host?.label ?? job.ssh} is ready. Sign in to your coding tools there from its own screen.`) : "Installing takes a minute or two the first time."}</span>
+            <span className="muted small">{job.done ? (job.error ? "" : t("settings.computers.hostReady", "{name} is ready. Sign in to your coding tools there from its own screen.", { name: job.host?.label ?? job.ssh })) : t("settings.computers.hostInstalling", "Installing takes a minute or two the first time.")}</span>
             <span className="hosts-add-acts">
               {job.done && (
                 <button type="button" className="btn ghost small" onClick={onDone}>
-                  {job.error ? "Close" : "Done"}
+                  {job.error ? t("settings.computers.close", "Close") : t("settings.computers.done", "Done")}
                 </button>
               )}
               {job.done && job.error && (
                 <button type="button" className="btn small" onClick={() => void setup.start(existing ?? { ssh: job.ssh, label })}>
-                  Try again
+                  {t("settings.health.tryAgain", "Try again")}
                 </button>
               )}
               {job.done && job.host && (
                 <button type="button" className="btn primary small" onClick={() => (openHost(job.host!), onDone())}>
-                  Open {job.host.label}
+                  {t("settings.computers.openName", "Open {name}", { name: job.host.label })}
                 </button>
               )}
             </span>
@@ -118,6 +120,7 @@ export function HostAdd({ setup, ssh, hosts, onDone }: { setup: HostSetup; ssh: 
 
 /** One machine that runs on its own, in Other computers' list: where it stands, Open, and the rest under its menu. */
 export function HostRow({ h, reload, onUpdate, onSaid }: { h: HostView; reload: () => void; onUpdate: (h: HostView) => void; onSaid: (said: string, bad?: boolean) => void }) {
+  const t = useT();
   const [naming, setNaming] = useState<string | null>(null);
   const [removing, setRemoving] = useState<{ unreachable?: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -156,7 +159,7 @@ export function HostRow({ h, reload, onUpdate, onSaid }: { h: HostView; reload: 
         )}
         {/* One line under its name: what runs there and where it is, or, when it can't be reached, why (less text, 2026-11-25). */}
         {h.link === "up" ? (
-          <span className="muted small computers-detail">{[h.running ? `${h.running} running` : "", `${h.ssh} over SSH`, h.version ? `Friday ${h.version}` : "", h.how === "background" ? "not a service" : ""].filter(Boolean).join(" · ")}</span>
+          <span className="muted small computers-detail">{[h.running ? t("settings.computers.runningCount", "{count} running", { count: formatNumber(h.running) }) : "", `${h.ssh} over SSH`, h.version ? `Friday ${h.version}` : "", h.how === "background" ? t("settings.computers.notService", "not a service") : ""].filter(Boolean).join(" · ")}</span>
         ) : (
           <span className={`small computers-detail${h.link === "down" ? " bad" : " muted"}`} title={h.error ?? ""}>
             {hostLine(h)}
@@ -164,15 +167,15 @@ export function HostRow({ h, reload, onUpdate, onSaid }: { h: HostView; reload: 
           </span>
         )}
       </span>
-      <span className="computers-kind">On its own</span>
+      <span className="computers-kind">{t("settings.computers.onItsOwn", "On its own")}</span>
       <span className="computers-acts">
         {h.link === "down" ? (
           <button type="button" className="btn small" onClick={reconnect}>
-            Reconnect
+            {t("settings.computers.reconnect", "Reconnect")}
           </button>
         ) : (
           <button type="button" className="btn small" disabled={h.link !== "up"} onClick={() => openHost(h)}>
-            Open
+            {t("settings.computers.open", "Open")}
           </button>
         )}
         <MenuButton
@@ -182,23 +185,23 @@ export function HostRow({ h, reload, onUpdate, onSaid }: { h: HostView; reload: 
           compact
           width={240}
           items={() => [
-            { label: "Reconnect", icon: "refresh", onSelect: reconnect },
-            { label: "Update Friday there", icon: "download", sub: "Installs this computer's Friday there again", onSelect: () => onUpdate(h) },
-            { label: "Rename", icon: "pencil", onSelect: () => setNaming(h.label) },
-            { label: "Remove", icon: "trash", danger: true, sub: "Stops Friday there; its sessions stay on the box", onSelect: () => setRemoving({}) },
+            { label: t("settings.computers.reconnect", "Reconnect"), icon: "refresh", onSelect: reconnect },
+            { label: t("settings.computers.updateThere", "Update Friday there"), icon: "download", sub: t("settings.computers.updateThereSub", "Installs this computer's Friday there again"), onSelect: () => onUpdate(h) },
+            { label: t("settings.computers.rename", "Rename"), icon: "pencil", onSelect: () => setNaming(h.label) },
+            { label: t("settings.computers.remove", "Remove"), icon: "trash", danger: true, sub: t("settings.computers.removeSub", "Stops Friday there; its sessions stay on the box"), onSelect: () => setRemoving({}) },
           ]}
         />
       </span>
       {removing && (
         <p className="hosts-confirm small">
-          {removing.unreachable ? removing.unreachable : `Stops Friday on ${h.ssh} and takes it off there. Its sessions and settings stay on the box.`}
+          {removing.unreachable ? removing.unreachable : t("settings.computers.removeConfirm", "Stops Friday on {ssh} and takes it off there. Its sessions and settings stay on the box.", { ssh: h.ssh })}
           <span className="hosts-confirm-acts">
             <button type="button" className="btn ghost small" onClick={() => setRemoving(null)}>
-              Keep
+              {t("settings.computers.keep", "Keep")}
             </button>
             <button type="button" className="btn destructive small" disabled={busy} onClick={() => void remove(!!removing.unreachable)}>
               {busy ? <span className="spinner tiny" /> : null}
-              {removing.unreachable ? "Remove from here" : "Remove"}
+              {removing.unreachable ? t("settings.computers.removeFromHere", "Remove from here") : t("settings.computers.remove", "Remove")}
             </button>
           </span>
         </p>

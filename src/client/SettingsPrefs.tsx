@@ -45,11 +45,13 @@ import { DownloadIcon, ExternalLinkIcon, UploadIcon } from "lucide-react";
 import { chooseLimitAlerts, limitAlertsOn } from "./limitHistory.js";
 import { dangerOutline, Note, SettingsGroup, SettingsRow as Row } from "@/components/dass";
 import { Button, Input, Switch, Choice, StateBadge, Kbd } from "./settings-kit.js";
+import { Select } from "@/components/affect";
 import { sendFeedback } from "./feedback.js";
 import { healthRows } from "./health-line.js";
 import { openSettings } from "./openSettings.js";
 import type { Health } from "../diagnostics.js";
 import { UsageSharingSetting } from "./UsageSharing.js";
+import { loadLocale, LOCALE_NAMES, t as translate, tPlural, useLocale, useT, type LocaleChoice, type MessageKey } from "./i18n/index.js";
 
 /**
  * The settings that are about this device rather than the account: how it
@@ -58,6 +60,8 @@ import { UsageSharingSetting } from "./UsageSharing.js";
  */
 
 export function AppearanceTab() {
+  const t = useT();
+  const { choice: localePref, locale, systemLocale, loadFailed, setLocale } = useLocale();
   const [theme, setTheme] = useState<ThemeChoice>(themeChoice);
   // Your own colours (a VS Code theme file) and type (theme.ts).
   const [custom, setCustom] = useState<CustomTheme | null>(readTheme);
@@ -87,13 +91,13 @@ export function AppearanceTab() {
     setThemeErr("");
     try {
       const t = readThemeFile(JSON.parse(await file.text()));
-      if (!t) return setThemeErr("That file isn't a theme: neither one of Friday's nor a VS Code colour theme (it has no colors).");
+      if (!t) return setThemeErr(translate("settings.theme.invalidFile", "That file isn't a theme: neither one of Friday's nor a VS Code colour theme (it has no colors)."));
       // Kept with yours, so it is still there after you try another.
       const list = keepTheme(t);
       setMine(list);
       use(list[0]!);
     } catch {
-      setThemeErr("Couldn't read that file as JSON.");
+      setThemeErr(t("settings.theme.invalidJson", "Couldn't read that file as JSON."));
     }
   };
   const share = (t: CustomTheme) => {
@@ -144,13 +148,13 @@ export function AppearanceTab() {
     // layout; and the twelve colour themes under More themes, Friday's own the designed default.
     <section className="flex flex-col gap-6">
       {/* With a colour theme on none of the three is pressed: it was "Light" under Dracula, and pressing it did nothing (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL"). */}
-      <div className="look-picks" role="radiogroup" aria-label="Theme">
+      <div className="look-picks" role="radiogroup" aria-label={t("settings.theme", "Theme")}>
         {(
           [
-            ["system", "System"],
-            ["light", "Light"],
-            ["dark", "Dark"],
-            ["frosted", "Frosted"],
+            ["system", t("settings.theme.system", "System")],
+            ["light", t("settings.theme.light", "Light")],
+            ["dark", t("settings.theme.dark", "Dark")],
+            ["frosted", t("settings.theme.frosted", "Frosted")],
           ] as const
         ).map(([v, name]) => {
           const on = !custom && (v === "frosted" ? glass : !glass && theme === v);
@@ -162,27 +166,66 @@ export function AppearanceTab() {
           );
         })}
       </div>
-      {custom && <p className="set-note -mt-3 mb-0 text-[12px] text-[var(--text-muted)]">{custom.name} is on, from More themes. Picking System, Light or Dark goes back to Friday's own.</p>}
+      {custom && <p className="set-note -mt-3 mb-0 text-[12px] text-[var(--text-muted)]">{t("settings.theme.customNotice", "{name} is on, from More themes. Picking System, Light or Dark goes back to Friday's own.", { name: custom.name })}</p>}
       {/* A backdrop on (backdrop.tsx): it decides light or dark while it shows, so the pick here waits until it is off. */}
       {document.documentElement.classList.contains("backdrop") && (
         <p className="set-note -mt-3 mb-0 text-[12px] text-[var(--text-muted)]">
-          A backdrop is on, so it decides light or dark. This applies again with no backdrop, and in Code.{" "}
+          {t("settings.theme.backdropNotice", "A backdrop is on, so it decides light or dark. This applies again with no backdrop, and in Code.")}{" "}
           <button type="button" className="underline underline-offset-2 text-[var(--ink)]" onClick={() => dispatchEvent(new CustomEvent("friday:settings", { detail: { tab: "backdrop" } }))}>
-            Backdrop
+            {t("settings.theme.backdropLink", "Backdrop")}
           </button>
         </p>
       )}
-      <SettingsGroup title="Look">
-        <Row label="Accent" hint={custom ? `${custom.name} brings its own accent; this one is Friday's.` : "The primary button and what is chosen in a menu. Friday's own is ink."}>
-          <div className="accent-picks" role="radiogroup" aria-label="Accent">
+      <SettingsGroup title={t("settings.appearance.look", "Look")}>
+        <Row
+          label={t("settings.appearance.language", "Language")}
+          hint={
+            loadFailed ? (
+              <span role="status">
+                {t("settings.appearance.language.loadError", "Couldn't load {language}.", { language: LOCALE_NAMES[locale] })}{" "}
+                <button type="button" className="link-btn small" onClick={() => void loadLocale()}>{t("settings.health.tryAgain", "Try again")}</button>
+              </span>
+            ) : localePref === "system"
+              ? t("settings.appearance.language.hintSystem", "Following system ({language}). Untranslated text falls back to English.", {
+                  language: LOCALE_NAMES[systemLocale],
+                })
+              : t("settings.appearance.language.hintExplicit", "Interface language. Untranslated text falls back to English.")
+          }
+        >
+          <Select
+            className="w-56"
+            aria-label={t("settings.appearance.language", "Language")}
+            value={localePref}
+            onChange={(v) => setLocale(v as LocaleChoice)}
+            options={[
+              {
+                value: "system",
+                label: t("settings.appearance.language.system", "System"),
+                description: t("settings.appearance.language.systemDesc", "Detected: {language}", { language: LOCALE_NAMES[systemLocale] }),
+              },
+              {
+                value: "en",
+                label: LOCALE_NAMES.en,
+                description: t("settings.appearance.language.enDesc", "English (default)"),
+              },
+              {
+                value: "zh-CN",
+                label: LOCALE_NAMES["zh-CN"],
+                description: t("settings.appearance.language.zhDesc", "Simplified Chinese"),
+              },
+            ]}
+          />
+        </Row>
+        <Row label={t("settings.appearance.accent", "Accent")} hint={custom ? t("settings.appearance.accent.hintCustom", "{name} brings its own accent; this one is Friday's.", { name: custom.name }) : t("settings.appearance.accent.hint", "The primary button and what is chosen in a menu. Friday's own is ink.")}>
+          <div className="accent-picks" role="radiogroup" aria-label={t("settings.appearance.accent", "Accent")}>
             {ACCENTS.map((a) => (
               <button
                 key={a}
                 type="button"
                 role="radio"
                 aria-checked={tint === a}
-                aria-label={ACCENT_NAMES[a]}
-                title={ACCENT_NAMES[a]}
+                aria-label={t(ACCENT_KEYS[a], ACCENT_NAMES[a])}
+                title={t(ACCENT_KEYS[a], ACCENT_NAMES[a])}
                 className="accent-pick"
                 data-accent-swatch={a}
                 data-on={tint === a || undefined}
@@ -191,56 +234,56 @@ export function AppearanceTab() {
             ))}
           </div>
         </Row>
-        <Row label="Contrast" hint="Firmer lines and greys">
+        <Row label={t("settings.appearance.contrast", "Contrast")} hint={t("settings.appearance.contrast.hint", "Firmer lines and greys")}>
           <Choice<Contrast>
-            label="Contrast"
+            label={t("settings.appearance.contrast", "Contrast")}
             value={firm}
             onChange={(v) => (setFirm(v), chooseContrast(v))}
             options={[
-              ["standard", "Standard"],
-              ["more", "More"],
+              ["standard", t("settings.appearance.contrast.standard", "Standard")],
+              ["more", t("settings.appearance.contrast.more", "More")],
             ]}
           />
         </Row>
-        <Row label="Interface size" hint="Scales everything">
+        <Row label={t("settings.appearance.size", "Interface size")} hint={t("settings.appearance.size.hint", "Scales everything")}>
           <Choice<TextSize>
-            label="Interface size"
+            label={t("settings.appearance.size", "Interface size")}
             value={size}
             onChange={(v) => (setSize(v), chooseTextSize(v))}
             options={[
-              ["90", "Compact"],
-              ["100", "Default"],
-              ["110", "Large"],
-              ["120", "Larger"],
+              ["90", t("settings.appearance.size.compact", "Compact")],
+              ["100", t("settings.appearance.size.default", "Default")],
+              ["110", t("settings.appearance.size.large", "Large")],
+              ["120", t("settings.appearance.size.larger", "Larger")],
             ]}
           />
         </Row>
-        <Row label="Interface font" hint="Empty is Geist">
-          <Input value={fonts.ui ?? ""} placeholder="Geist" aria-label="Interface font" aria-invalid={!!fontMiss.ui || undefined} className="w-56" onChange={(e) => setFonts({ ...fonts, ui: e.target.value })} onBlur={(e) => setFont("ui", e.target.value)} onKeyDown={(e) => e.key === "Enter" && setFont("ui", (e.target as HTMLInputElement).value)} />
+        <Row label={t("settings.appearance.uiFont", "Interface font")} hint={t("settings.appearance.uiFont.hint", "Empty is Geist")}>
+          <Input value={fonts.ui ?? ""} placeholder="Geist" aria-label={t("settings.appearance.uiFont", "Interface font")} aria-invalid={!!fontMiss.ui || undefined} className="w-56" onChange={(e) => setFonts({ ...fonts, ui: e.target.value })} onBlur={(e) => setFont("ui", e.target.value)} onKeyDown={(e) => e.key === "Enter" && setFont("ui", (e.target as HTMLInputElement).value)} />
         </Row>
-        {fontMiss.ui && <Note ok={false}>No font called “{fontMiss.ui}” on this computer or on Google Fonts, so Friday's own shows. Check the spelling, or install it.</Note>}
-        <Row label="Code font" hint="Empty is Geist Mono">
-          <Input value={fonts.code ?? ""} placeholder="Geist Mono" aria-label="Code font" aria-invalid={!!fontMiss.code || undefined} className="w-56 font-mono" onChange={(e) => setFonts({ ...fonts, code: e.target.value })} onBlur={(e) => setFont("code", e.target.value)} onKeyDown={(e) => e.key === "Enter" && setFont("code", (e.target as HTMLInputElement).value)} />
+        {fontMiss.ui && <Note ok={false}>{t("settings.appearance.uiFont.missing", "No font called “{font}” on this computer or on Google Fonts, so Friday's own shows. Check the spelling, or install it.", { font: fontMiss.ui })}</Note>}
+        <Row label={t("settings.appearance.codeFont", "Code font")} hint={t("settings.appearance.codeFont.hint", "Empty is Geist Mono")}>
+          <Input value={fonts.code ?? ""} placeholder="Geist Mono" aria-label={t("settings.appearance.codeFont", "Code font")} aria-invalid={!!fontMiss.code || undefined} className="w-56 font-mono" onChange={(e) => setFonts({ ...fonts, code: e.target.value })} onBlur={(e) => setFont("code", e.target.value)} onKeyDown={(e) => e.key === "Enter" && setFont("code", (e.target as HTMLInputElement).value)} />
         </Row>
-        {fontMiss.code && <Note ok={false}>No font called “{fontMiss.code}” on this computer or on Google Fonts, so Geist Mono shows. Check the spelling, or install it.</Note>}
+        {fontMiss.code && <Note ok={false}>{t("settings.appearance.codeFont.missing", "No font called “{font}” on this computer or on Google Fonts, so Geist Mono shows. Check the spelling, or install it.", { font: fontMiss.code })}</Note>}
       </SettingsGroup>
-      <SettingsGroup title="Motion and layout">
+      <SettingsGroup title={t("settings.appearance.motionLayout", "Motion and layout")}>
         <Row
-          label="Session layout"
-          hint="Focus gives the chat more room"
+          label={t("settings.appearance.sessionLayout", "Session layout")}
+          hint={t("settings.appearance.sessionLayout.hint", "Focus gives the chat more room")}
         >
           <Choice<SessionLayout>
-            label="Session layout"
+            label={t("settings.appearance.sessionLayout", "Session layout")}
             value={layout}
             onChange={(v) => (setLayout(v), chooseSessionLayout(v))}
             options={[
-              ["focus", "Focus"],
-              ["classic", "Classic"],
+              ["focus", t("settings.appearance.sessionLayout.focus", "Focus")],
+              ["classic", t("settings.appearance.sessionLayout.classic", "Classic")],
             ]}
           />
         </Row>
-        <Row label="Reduce motion" hint="Less sliding and fading">
-          <Switch aria-label="Reduce motion" checked={calm} onCheckedChange={(on) => (setCalm(on), chooseReduceMotion(on))} />
+        <Row label={t("settings.appearance.reduceMotion", "Reduce motion")} hint={t("settings.appearance.reduceMotion.hint", "Less sliding and fading")}>
+          <Switch aria-label={t("settings.appearance.reduceMotion", "Reduce motion")} checked={calm} onCheckedChange={(on) => (setCalm(on), chooseReduceMotion(on))} />
         </Row>
       </SettingsGroup>
       {/* Themes (Arun, 2026-10-26: "building custom themes and stuff in the appearance page"): the ones people ask for by name, and
@@ -250,15 +293,15 @@ export function AppearanceTab() {
         title={
           <button type="button" className="more-themes" aria-expanded={more} onClick={() => setMore((m) => !m)}>
             <Icon name={more ? "chevronDown" : "chevronRight"} size={16} />
-            More themes
+            {t("settings.appearance.moreThemes", "More themes")}
           </button>
         }
-        hint={custom ? <span className="text-[12px] font-normal text-[var(--text-muted)]">{custom.name} on</span> : undefined}
+        hint={custom ? <span className="text-[12px] font-normal text-[var(--text-muted)]">{t("settings.appearance.themeOn", "{name} on", { name: custom.name })}</span> : undefined}
       >
         {more ? (
           <>
-            <Row stack label="Colour themes" hint="Colours code and diffs too">
-              <div className="thm-grid" role="radiogroup" aria-label="Colour theme">
+            <Row stack label={t("settings.appearance.colourThemes", "Colour themes")} hint={t("settings.appearance.colourThemes.hint", "Colours code and diffs too")}>
+              <div className="thm-grid" role="radiogroup" aria-label={t("settings.appearance.colourThemeLabel", "Colour theme")}>
                 <ThemeCard name="Friday" on={!custom} onPick={() => use(null)} swatch={theme === "light" || (theme === "system" && matchMedia("(prefers-color-scheme: light)").matches) ? FRIDAY_PALETTES.light : FRIDAY_PALETTES.dark} />
                 {mine.map((t) => (
                   <ThemeCard
@@ -270,18 +313,18 @@ export function AppearanceTab() {
                     actions={
                       <>
                         {t.palette && (
-                          <button type="button" className="icon-btn tiny" title={`Change ${t.name}`} aria-label={`Change ${t.name}`} onClick={() => setMaking({ palette: t.palette!, id: t.id! })}>
+                          <button type="button" className="icon-btn tiny" title={translate("settings.appearance.themeChange", "Change {name}", { name: t.name })} aria-label={translate("settings.appearance.themeChange", "Change {name}", { name: t.name })} onClick={() => setMaking({ palette: t.palette!, id: t.id! })}>
                             <Icon name="pencil" size={12} />
                           </button>
                         )}
-                        <button type="button" className="icon-btn tiny" title={`Save ${t.name} as a file to share`} aria-label={`Export ${t.name}`} onClick={() => share(t)}>
+                        <button type="button" className="icon-btn tiny" title={translate("settings.appearance.themeExportTitle", "Save {name} as a file to share", { name: t.name })} aria-label={translate("settings.appearance.themeExportLabel", "Export {name}", { name: t.name })} onClick={() => share(t)}>
                           <Icon name="download" size={12} />
                         </button>
                         <button
                           type="button"
                           className="icon-btn tiny"
-                          title={`Delete ${t.name}`}
-                          aria-label={`Delete ${t.name}`}
+                          title={translate("settings.appearance.themeDelete", "Delete {name}", { name: t.name })}
+                          aria-label={translate("settings.appearance.themeDelete", "Delete {name}", { name: t.name })}
                           onClick={() => {
                             setGone({ t, wasOn: custom?.id === t.id });
                             setMine(forgetTheme(t.id!));
@@ -299,22 +342,22 @@ export function AppearanceTab() {
                 ))}
               </div>
               <span className="flex flex-wrap items-center gap-2">
-                <Button variant="outline" size="sm" onClick={() => setMaking({ palette: { ...(custom?.palette ?? (document.documentElement.classList.contains("dark") ? FRIDAY_PALETTES.dark : FRIDAY_PALETTES.light)), name: custom?.palette ? `${custom.name} (mine)` : "My theme" } })}>
-                  <Icon name="plus" size={16} /> Make your own
+                <Button variant="outline" size="sm" onClick={() => setMaking({ palette: { ...(custom?.palette ?? (document.documentElement.classList.contains("dark") ? FRIDAY_PALETTES.dark : FRIDAY_PALETTES.light)), name: custom?.palette ? t("settings.appearance.myThemeCopy", "{name} (mine)", { name: custom.name }) : t("settings.appearance.myTheme", "My theme") } })}>
+                  <Icon name="plus" size={16} /> {t("settings.appearance.makeOwn", "Make your own")}
                 </Button>
                 <label className="btn small ghost" style={{ cursor: "pointer" }}>
-                  <UploadIcon className="size-4" /> Import a theme file
+                  <UploadIcon className="size-4" /> {t("settings.appearance.importTheme", "Import a theme file")}
                   <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => (void importTheme(e.target.files?.[0]), (e.target.value = ""))} />
                 </label>
                 {custom && !custom.id?.startsWith("mine:") && (
                   <Button variant="ghost" size="sm" onClick={() => share(custom)}>
-                    <DownloadIcon className="size-4" /> Export this one
+                    <DownloadIcon className="size-4" /> {t("settings.appearance.exportCurrent", "Export this one")}
                   </Button>
                 )}
               </span>
               {gone && (
                 <span className="set-note text-[13px] text-[var(--text-muted)]" role="status">
-                  Deleted {gone.t.name}.{" "}
+                  {t("settings.appearance.deletedTheme", "Deleted {name}.", { name: gone.t.name })}{" "}
                   <Button
                     variant="link"
                     size="xs"
@@ -327,11 +370,11 @@ export function AppearanceTab() {
                       setGone(null);
                     }}
                   >
-                    Undo
+                    {t("settings.appearance.undo", "Undo")}
                   </Button>
                 </span>
               )}
-              <span className="text-[12px] leading-4 text-[var(--text-muted)]">A file is one of Friday's (exported here) or a VS Code colour theme: an extension's JSON, or File › Preferences › Generate Color Theme From Current Settings.</span>
+              <span className="text-[12px] leading-4 text-[var(--text-muted)]">{t("settings.appearance.themeFileHint", "A file is one of Friday's (exported here) or a VS Code colour theme: an extension's JSON, or File › Preferences › Generate Color Theme From Current Settings.")}</span>
             </Row>
             {making && (
               <ThemeMaker
@@ -355,7 +398,7 @@ export function AppearanceTab() {
             {themeErr && <Note ok={false}>{themeErr}</Note>}
           </>
         ) : (
-          <div className="py-3 text-[12px] leading-4 text-[var(--text-muted)]">Dracula, Tokyo Night, Catppuccin, Nord and eight more, one of your own, or a VS Code theme file.</div>
+          <div className="py-3 text-[12px] leading-4 text-[var(--text-muted)]">{t("settings.appearance.moreThemesPreview", "Dracula, Tokyo Night, Catppuccin, Nord and eight more, one of your own, or a VS Code theme file.")}</div>
         )}
       </SettingsGroup>
     </section>
@@ -363,6 +406,7 @@ export function AppearanceTab() {
 }
 
 const ACCENT_NAMES: Record<Accent, string> = { ink: "Ink (Friday's own)", violet: "Violet", indigo: "Indigo", teal: "Teal", rose: "Rose" };
+const ACCENT_KEYS: Record<Accent, MessageKey> = { ink: "settings.appearance.accent.ink", violet: "settings.appearance.accent.violet", indigo: "settings.appearance.accent.indigo", teal: "settings.appearance.accent.teal", rose: "settings.appearance.accent.rose" };
 
 /** Friday's look as a small window: its sidebar, a few lines of text and the primary pill. System is half light, half dark. */
 function LookThumb({ look }: { look: ThemeChoice | "frosted" }) {
@@ -400,7 +444,7 @@ function ThemeCard({ name, on, onPick, swatch, actions }: { name: string; on: bo
       : { bg: swatch.vars["--bg"], side: swatch.vars["--sidebar"], ink: swatch.vars["--ink"], accent: swatch.vars["--accent"], muted: swatch.vars["--text-muted"] };
   return (
     <div className="thm-card" data-on={on || undefined}>
-      <button type="button" role="radio" aria-checked={on} className="thm-pick" onClick={onPick} title={on ? `${name} is on` : `Use ${name}`}>
+      <button type="button" role="radio" aria-checked={on} className="thm-pick" onClick={onPick} title={on ? translate("settings.appearance.themeActive", "{name} is on", { name }) : translate("settings.appearance.themeUse", "Use {name}", { name })}>
         <span className="thm-swatch" style={{ background: c.bg }} aria-hidden>
           <span className="thm-side" style={{ background: c.side }} />
           <span className="thm-lines">
@@ -420,14 +464,14 @@ function ThemeCard({ name, on, onPick, swatch, actions }: { name: string; on: bo
   );
 }
 
-const MAKER_COLOURS: [keyof Palette, string][] = [
-  ["bg", "Background"],
-  ["sidebar", "Sidebar"],
-  ["ink", "Text"],
-  ["accent", "Accent"],
-  ["green", "Done and added"],
-  ["amber", "Waiting"],
-  ["red", "Errors and removed"],
+const MAKER_COLOURS: [keyof Palette, MessageKey, string][] = [
+  ["bg", "settings.themeMaker.bg", "Background"],
+  ["sidebar", "settings.themeMaker.sidebar", "Sidebar"],
+  ["ink", "settings.themeMaker.ink", "Text"],
+  ["accent", "settings.themeMaker.accent", "Accent"],
+  ["green", "settings.themeMaker.green", "Done and added"],
+  ["amber", "settings.themeMaker.amber", "Waiting"],
+  ["red", "settings.themeMaker.red", "Errors and removed"],
 ];
 
 /**
@@ -472,6 +516,7 @@ async function fontFound(name: string): Promise<boolean> {
 
 /** Four colours (and three more if you like) into a whole theme, shown on the app as you pick them. */
 function ThemeMaker({ start, onCancel, onSave }: { start: Palette; onCancel: () => void; onSave: (p: Palette) => void }) {
+  const t = useT();
   const [p, setP] = useState<Palette>(start);
   // Live, without keeping it: Cancel puts back what was there.
   useEffect(() => applyTheme(themeFromPalette(p), false), [p]);
@@ -481,7 +526,7 @@ function ThemeMaker({ start, onCancel, onSave }: { start: Palette; onCancel: () 
   const flip = (dark: boolean) => setP((x) => flipPalette(x, dark, picked.current));
   const fresh = useRef(false);
   return (
-    <div className="thm-maker" role="group" aria-label="Make a theme">
+    <div className="thm-maker" role="group" aria-label={t("settings.themeMaker.group", "Make a theme")}>
       <div className="thm-maker-head">
         <span className="flex items-center gap-2">
           {/* Its name is a suggestion to type over: taken whole on focus, so typing replaces "My theme" rather than running on after
@@ -489,7 +534,7 @@ function ThemeMaker({ start, onCancel, onSave }: { start: Palette; onCancel: () 
           <Input
             value={p.name}
             maxLength={60}
-            aria-label="Theme name"
+            aria-label={t("settings.themeMaker.nameLabel", "Theme name")}
             className="w-56"
             autoFocus
             onFocus={(e) => ((fresh.current = true), e.currentTarget.select())}
@@ -497,20 +542,21 @@ function ThemeMaker({ start, onCancel, onSave }: { start: Palette; onCancel: () 
             onChange={(e) => set("name", e.target.value)}
           />
           {/* The limit said near it, not a name cut short without a word (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL"). */}
-          {p.name.length >= 50 && <span className={`inline-edit-left${p.name.length >= 60 ? " full" : ""}`} aria-live="polite">{p.name.length >= 60 ? "60 max" : 60 - p.name.length}</span>}
+          {p.name.length >= 50 && <span className={`inline-edit-left${p.name.length >= 60 ? " full" : ""}`} aria-live="polite">{p.name.length >= 60 ? t("settings.themeMaker.maxChars", "60 max") : 60 - p.name.length}</span>}
         </span>
         <Choice<"dark" | "light">
-          label="Light or dark"
+          label={t("settings.themeMaker.toneLabel", "Light or dark")}
           value={p.dark ? "dark" : "light"}
           onChange={(v) => flip(v === "dark")}
           options={[
-            ["dark", "Dark"],
-            ["light", "Light"],
+            ["dark", t("settings.theme.dark", "Dark")],
+            ["light", t("settings.theme.light", "Light")],
           ]}
         />
       </div>
       <div className="thm-maker-colours">
-        {MAKER_COLOURS.map(([k, label]) => {
+        {MAKER_COLOURS.map(([k, msgKey, fallback]) => {
+          const label = t(msgKey, fallback);
           const v = (p[k] as string | undefined) ?? (k === "sidebar" ? p.bg : "#888888");
           return (
             <label key={k} className="thm-colour">
@@ -524,13 +570,13 @@ function ThemeMaker({ start, onCancel, onSave }: { start: Palette; onCancel: () 
         })}
       </div>
       <div className="thm-maker-foot">
-        <span className="muted small">Shown on the app as you pick. Saved, it stays with your themes on this computer; Export makes a file to share.</span>
+        <span className="muted small">{t("settings.themeMaker.foot", "Shown on the app as you pick. Saved, it stays with your themes on this computer; Export makes a file to share.")}</span>
         <span className="flex gap-2">
           <Button variant="ghost" size="sm" onClick={onCancel}>
-            Cancel
+            {t("settings.themeMaker.cancel", "Cancel")}
           </Button>
           <Button size="sm" disabled={!p.name.trim()} onClick={() => onSave({ ...p, name: p.name.trim() })}>
-            Save theme
+            {t("settings.themeMaker.save", "Save theme")}
           </Button>
         </span>
       </div>
@@ -539,6 +585,7 @@ function ThemeMaker({ start, onCancel, onSave }: { start: Palette; onCancel: () 
 }
 
 export function NotificationsTab({ identity }: { identity: Identity }) {
+  const t = useT();
   const [on, setOn] = useState(notificationsOn);
   const [sound, setSound] = useState(chimeOn);
   const [doneSound, setDoneSound] = useState(doneChimeOn);
@@ -549,71 +596,71 @@ export function NotificationsTab({ identity }: { identity: Identity }) {
   );
   return (
     <section className="flex flex-col gap-5">
-      <SettingsGroup title="On this device">
+      <SettingsGroup title={t("settings.notifications.group", "On this device")}>
         <Row
-          label="Alert me when I'm away"
+          label={t("settings.notifications.away", "Alert me when I'm away")}
           hint={
             on && supported && perm === "denied"
-              ? "On, but notifications are blocked for Friday on this device, so no banner can show: allow them (Permission, below)."
+              ? t("settings.notifications.away.blocked", "On, but notifications are blocked for Friday on this device, so no banner can show: allow them (Permission, below).")
               : on
-                ? "A banner when a session needs you or an agent finishes, while you're in another app."
-                : "Nothing leaves the app. The sidebar still marks sessions that need you."
+                ? t("settings.notifications.away.on", "A banner when a session needs you or an agent finishes, while you're in another app.")
+                : t("settings.notifications.away.off", "Nothing leaves the app. The sidebar still marks sessions that need you.")
           }
         >
           <Switch
-            aria-label="Alert me when I'm away"
+            aria-label={t("settings.notifications.away", "Alert me when I'm away")}
             checked={on}
             onCheckedChange={(v) => (setOn(v), chooseNotifications(v))}
           />
         </Row>
         <Row
-          label="A soft chime when something needs you"
+          label={t("settings.notifications.chime", "A soft chime when something needs you")}
           hint={
             sound
-              ? "One short sound, window open or not."
-              : "Silent."
+              ? t("settings.notifications.chime.on", "One short sound, window open or not.")
+              : t("settings.notifications.chime.off", "Silent.")
           }
         >
           <span className="flex items-center gap-2">
-            <Button type="button" variant="ghost" size="sm" onClick={() => chime()} aria-label="Play the needs-you chime">
-              Play
+            <Button type="button" variant="ghost" size="sm" onClick={() => chime()} aria-label={t("settings.notifications.chime.playLabel", "Play the needs-you chime")}>
+              {t("settings.notifications.play", "Play")}
             </Button>
             <Switch
-              aria-label="A soft chime when something needs you"
+              aria-label={t("settings.notifications.chime", "A soft chime when something needs you")}
               checked={sound}
               onCheckedChange={(v) => (setSound(v), chooseChime(v), v && chime())}
             />
           </span>
         </Row>
         <Row
-          label="A softer sound when an agent finishes"
-          hint={doneSound ? "When it finishes somewhere you aren't looking. Never for the session on screen." : "Silent."}
+          label={t("settings.notifications.doneChime", "A softer sound when an agent finishes")}
+          hint={doneSound ? t("settings.notifications.doneChime.on", "When it finishes somewhere you aren't looking. Never for the session on screen.") : t("settings.notifications.chime.off", "Silent.")}
         >
           <span className="flex items-center gap-2">
-            <Button type="button" variant="ghost" size="sm" onClick={() => doneChime()} aria-label="Play the finished sound">
-              Play
+            <Button type="button" variant="ghost" size="sm" onClick={() => doneChime()} aria-label={t("settings.notifications.doneChime.playLabel", "Play the finished sound")}>
+              {t("settings.notifications.play", "Play")}
             </Button>
             <Switch
-              aria-label="A softer sound when an agent finishes"
+              aria-label={t("settings.notifications.doneChime", "A softer sound when an agent finishes")}
               checked={doneSound}
               onCheckedChange={(v) => (setDoneSound(v), chooseDoneChime(v), v && doneChime())}
             />
           </span>
         </Row>
         {/* Moved here from the Usage page's summary, which is gone (Arun, 2026-11-17: "get rid of this"). */}
-        <Row label="When a 5-hour limit passes 80%" hint={limitAlerts ? "Once a window, for any coding tool, with when it resets." : "Off."}>
-          <Switch aria-label="Tell me when a 5-hour limit passes 80%" checked={limitAlerts} onCheckedChange={(v) => (setLimitAlerts(v), chooseLimitAlerts(v))} />
+        <Row label={t("settings.notifications.limit80", "When a 5-hour limit passes 80%")} hint={limitAlerts ? t("settings.notifications.limit80.on", "Once a window, for any coding tool, with when it resets.") : t("settings.notifications.limit80.off", "Off.")}>
+          <Switch aria-label={t("settings.notifications.limit80.aria", "Tell me when a 5-hour limit passes 80%")} checked={limitAlerts} onCheckedChange={(v) => (setLimitAlerts(v), chooseLimitAlerts(v))} />
         </Row>
         <Row
-          label="Permission"
+          label={t("settings.notifications.permission", "Permission")}
           hint={
             !supported
-              ? "This window can't show notifications."
+              ? t("settings.notifications.permission.unsupported", "This window can't show notifications.")
               : perm === "granted"
-                ? "Friday can notify you on this device."
+                ? t("settings.notifications.permission.granted", "Friday can notify you on this device.")
                 : perm === "denied"
-                  ? "Allow notifications for Friday in your browser or system settings, then come back."
-                  : "Not asked yet. Friday asks once, or you can allow it now."
+                  ? t("settings.notifications.permission.denied", "Allow notifications for Friday in your browser or system settings, then come back.")
+                  : t("settings.notifications.permission.default", "Not asked yet. Friday asks once, or you can allow it now.")
           }
         >
           {supported && perm === "default" && (
@@ -624,7 +671,7 @@ export function NotificationsTab({ identity }: { identity: Identity }) {
                 void Notification.requestPermission().then(setPerm)
               }
             >
-              Allow
+              {t("settings.notifications.allow", "Allow")}
             </Button>
           )}
           {/* One press shows a banner now, so you can see Friday's notifications reach you (Arun, 2026-11-18). */}
@@ -635,19 +682,19 @@ export function NotificationsTab({ identity }: { identity: Identity }) {
               size="sm"
               onClick={() => {
                 try {
-                  const n = new Notification("Friday", { body: "Notifications are on. You'll get one when an agent needs you or finishes while you're in another app.", tag: "friday-test" });
+                  const n = new Notification("Friday", { body: t("settings.notifications.testBody", "Notifications are on. You'll get one when an agent needs you or finishes while you're in another app."), tag: "friday-test" });
                   n.onclick = () => (window.focus(), n.close());
                 } catch {
                   setPerm("denied");
                 }
               }}
             >
-              Send a test
+              {t("settings.notifications.sendTest", "Send a test")}
             </Button>
           )}
           {supported && perm !== "default" && (
             <StateBadge {...(perm === "granted" ? {} : { tone: "needs" as const })}>
-              {perm === "granted" ? "Allowed" : "Blocked"}
+              {perm === "granted" ? t("settings.notifications.allowed", "Allowed") : t("settings.notifications.blocked", "Blocked")}
             </StateBadge>
           )}
         </Row>
@@ -657,10 +704,11 @@ export function NotificationsTab({ identity }: { identity: Identity }) {
 }
 
 export function ShortcutsTab() {
+  const t = useT();
   return (
     <section className="flex flex-col gap-5">
       <p className="m-0 text-[13px] text-[var(--text-muted)]">
-        Press <Kbd>?</Kbd> anywhere outside a text box to see this list.
+        {t("settings.shortcuts.introBefore", "Press")} <Kbd>?</Kbd> {t("settings.shortcuts.introAfter", "anywhere outside a text box to see this list.")}
       </p>
       <ShortcutList />
     </section>
@@ -668,6 +716,7 @@ export function ShortcutsTab() {
 }
 
 export function DataTab({ part = "backup" }: { part?: "backup" | "privacy" } = {}) {
+  const t = useT();
   const file = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   // Reset says what it did beside its own button, with Undo there and focused, rather than a card away.
@@ -690,7 +739,7 @@ export function DataTab({ part = "backup" }: { part?: "backup" | "privacy" } = {
     a.download = "friday-settings.json";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    setNote({ ok: true, text: "Saved friday-settings.json." });
+    setNote({ ok: true, text: t("settings.data.exported", "Saved friday-settings.json.") });
   };
 
   const upload = async (f: File | undefined) => {
@@ -700,7 +749,7 @@ export function DataTab({ part = "backup" }: { part?: "backup" | "privacy" } = {
       const n = importPrefs(await f.text());
       setNote({
         ok: true,
-        text: `Imported ${n} setting${n === 1 ? "" : "s"}. Reload to see everything take effect.`,
+        text: tPlural("settings.data.imported", n, { one: "Imported {count} setting. Reload to see everything take effect.", other: "Imported {count} settings. Reload to see everything take effect." }),
       });
     } catch (e) {
       setNote({ ok: false, text: (e as Error).message });
@@ -713,21 +762,21 @@ export function DataTab({ part = "backup" }: { part?: "backup" | "privacy" } = {
     return <section className="flex flex-col gap-5">{isLocal() ? <UsageSharingSetting /> : <ShareAnalytics />}</section>;
   return (
     <section className="flex flex-col gap-5">
-      <SettingsGroup title="Your settings file">
+      <SettingsGroup title={t("settings.data.groupFile", "Your settings file")}>
         <Row
-          label="Export settings"
-          hint="Theme, size, notifications and layout"
+          label={t("settings.data.export", "Export settings")}
+          hint={t("settings.data.export.hint", "Theme, size, language, notifications and layout")}
         >
           <Button variant="outline" size="sm" onClick={download}>
-            <DownloadIcon /> Export
+            <DownloadIcon /> {t("settings.data.export.btn", "Export")}
           </Button>
         </Row>
         <Row
-          label="Import settings"
-          hint="A file you exported from Friday"
+          label={t("settings.data.import", "Import settings")}
+          hint={t("settings.data.import.hint", "A file you exported from Friday")}
         >
           <Button variant="outline" size="sm" onClick={() => file.current?.click()}>
-            <UploadIcon /> Import…
+            <UploadIcon /> {t("settings.data.import.btn", "Import…")}
           </Button>
           <input
             ref={file}
@@ -741,10 +790,10 @@ export function DataTab({ part = "backup" }: { part?: "backup" | "privacy" } = {
       <Note>{note?.ok ? note.text : ""}</Note>
       <Note ok={false}>{note && !note.ok ? note.text : ""}</Note>
       {/* Reset can be taken back, so it asks nothing first: one press, and Undo on the line that says it happened. */}
-      <SettingsGroup title="Start over">
+      <SettingsGroup title={t("settings.data.startOver", "Start over")}>
         <Row
-          label="Reset to defaults"
-          hint={`Theme follows the system, Friday's own colours and fonts, default size, notifications and chime on, layout as new. ${isLocal() ? "Your sessions and coding tools" : "Your account and sessions"} are untouched.`}
+          label={t("settings.data.reset", "Reset to defaults")}
+          hint={isLocal() ? t("settings.data.reset.hintLocal", "Theme follows the system, Friday's own colours and fonts, default size, notifications and chime on, layout and language as new. Your sessions and coding tools are untouched.") : t("settings.data.reset.hintHosted", "Theme follows the system, Friday's own colours and fonts, default size, notifications and chime on, layout and language as new. Your account and sessions are untouched.")}
         >
           <span className="set-note text-[13px] text-[var(--text-muted)]" role="status">
             {reset?.text}
@@ -752,7 +801,7 @@ export function DataTab({ part = "backup" }: { part?: "backup" | "privacy" } = {
               <>
                 {" "}
                 <Button variant="link" size="xs" ref={undoBtn} className="h-auto px-0 text-[13px] text-[var(--ink)] underline" onClick={reset.undo}>
-                  Undo
+                  {t("settings.appearance.undo", "Undo")}
                 </Button>
               </>
             )}
@@ -767,21 +816,21 @@ export function DataTab({ part = "backup" }: { part?: "backup" | "privacy" } = {
               resetPrefs();
               setNote(null);
               setReset({
-                text: "Settings reset.",
+                text: t("settings.data.reset.done", "Settings reset."),
                 undo: () => {
                   try {
                     // Everything was at its default already: the reset changed nothing, so there is nothing to put back.
                     if (Object.keys((JSON.parse(before) as { prefs?: object }).prefs ?? {}).length) importPrefs(before);
-                    setReset({ text: "Settings put back as they were." });
+                    setReset({ text: t("settings.data.reset.restored", "Settings put back as they were.") });
                   } catch (e) {
-                    setReset({ text: `Couldn't put them back: ${(e as Error).message}` });
+                    setReset({ text: t("settings.data.reset.restoreError", "Couldn't put them back: {error}", { error: (e as Error).message }) });
                   }
                   resetBtn.current?.focus();
                 },
               });
             }}
           >
-            Reset
+            {t("settings.data.reset.btn", "Reset")}
           </Button>
         </Row>
       </SettingsGroup>
@@ -791,6 +840,7 @@ export function DataTab({ part = "backup" }: { part?: "backup" | "privacy" } = {
 
 /** "Share usage analytics": on unless turned off, for the account (src/analytics.ts says what is and isn't sent). */
 function ShareAnalytics() {
+  const t = useT();
   const [on, setOn] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -813,17 +863,17 @@ function ShareAnalytics() {
       .then((r) => {
         if (!r.ok) throw new Error();
       })
-      .catch(() => (setOn(!v), setError("Couldn't save that. Try again.")));
+      .catch(() => (setOn(!v), setError(t("settings.privacy.saveError", "Couldn't save that. Try again."))));
   };
   return (
     <>
-      <SettingsGroup title="Privacy">
+      <SettingsGroup title={t("settings.privacy.group", "Privacy")}>
         <Row
-          label="Share usage analytics"
-          hint="Counts of what you do. Never your code, files or prompts"
+          label={t("settings.privacy.shareAnalytics", "Share usage analytics")}
+          hint={t("settings.privacy.shareAnalytics.hint", "Counts of what you do. Never your code, files or prompts")}
         >
           <Switch
-            aria-label="Share usage analytics"
+            aria-label={t("settings.privacy.shareAnalytics", "Share usage analytics")}
             checked={on ?? true}
             disabled={on === null}
             onCheckedChange={set}
@@ -845,6 +895,7 @@ const RELEASES = "https://www.tryfridaywork.com/changelog";
  * log is on this computer.
  */
 function DiagnosticsGroup() {
+  const t = useT();
   const desk = (window as { fridayDesktop?: { openIn?(target: string, path: string): Promise<{ ok: boolean; error?: string }> } }).fridayDesktop;
   // Where the log is: as it is, to show it, and as it is said (from ~, by the server, which knows the home folder).
   const [log, setLog] = useState<{ logFile: string; shown: string; exists: boolean } | null>(null);
@@ -866,12 +917,12 @@ function DiagnosticsGroup() {
     try {
       const r = await fetch("/api/local/diagnostics", { credentials: "same-origin" }).catch(() => null);
       const b = ((await r?.json().catch(() => null)) ?? {}) as { text?: string; error?: string; logFile?: string; shown?: string };
-      if (!r?.ok || !b.text) throw new Error(b.error || "The diagnostics couldn't be gathered. Try again.");
+      if (!r?.ok || !b.text) throw new Error(b.error || t("settings.diagnostics.copyError", "The diagnostics couldn't be gathered. Try again."));
       if (b.logFile) setLog({ logFile: b.logFile, shown: b.shown || b.logFile, exists: true });
       await navigator.clipboard.writeText(b.text).catch(() => {
-        throw new Error("Couldn't copy to the clipboard. Try again.");
+        throw new Error(t("settings.diagnostics.clipboardError", "Couldn't copy to the clipboard. Try again."));
       });
-      window.dispatchEvent(new CustomEvent("friday:notice", { detail: "Copied" }));
+      window.dispatchEvent(new CustomEvent("friday:notice", { detail: t("settings.diagnostics.copied", "Copied") }));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -882,24 +933,24 @@ function DiagnosticsGroup() {
     if (!log || !desk?.openIn) return;
     setError("");
     const r = await desk.openIn("files", log.logFile).catch((e: Error) => ({ ok: false, error: e.message }));
-    if (!r.ok) setError(r.error || "The log file couldn't be shown.");
+    if (!r.ok) setError(r.error || t("settings.diagnostics.showLogError", "The log file couldn't be shown."));
   };
   return (
     <>
-      <SettingsGroup title="Diagnostics">
-        <Row label="Copy diagnostics" hint="Version, system and recent log, without keys">
+      <SettingsGroup title={t("settings.diagnostics.group", "Diagnostics")}>
+        <Row label={t("settings.diagnostics.copy", "Copy diagnostics")} hint={t("settings.diagnostics.copy.hint", "Version, system and recent log, without keys")}>
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void copy()}>
             {busy ? <span className="spinner" aria-hidden="true" /> : <Icon name="copy" size={13} />}
-            Copy diagnostics
+            {t("settings.diagnostics.copy", "Copy diagnostics")}
           </Button>
         </Row>
         <Row
-          label="Log file"
+          label={t("settings.diagnostics.logFile", "Log file")}
           hint={
             log ? (
               <>
                 <code className="break-all">{log.shown}</code>
-                {log.exists ? "" : " · Nothing logged yet."}
+                {log.exists ? "" : t("settings.diagnostics.noLog", " · Nothing logged yet.")}
               </>
             ) : (
               <Skeleton w={220} h={12} r={4} />
@@ -908,7 +959,7 @@ function DiagnosticsGroup() {
         >
           {desk?.openIn && (
             <Button variant="outline" size="sm" disabled={!log?.exists} onClick={() => void show()}>
-              Show log file
+              {t("settings.diagnostics.showLog", "Show log file")}
             </Button>
           )}
         </Row>
@@ -928,6 +979,7 @@ const HEALTH_EVERY_MS = 10_000;
  * read, and Try again when it couldn't be read. The open-source edition only: it is this computer's.
  */
 function HealthGroup() {
+  const t = useT();
   const [h, setH] = useState<Health | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -937,13 +989,13 @@ function HealthGroup() {
     try {
       const r = await fetch("/api/local/health", { credentials: "same-origin", signal: AbortSignal.timeout(15_000) });
       const b = (await r.json().catch(() => ({}))) as Health & { error?: string };
-      if (!r.ok || !b.save) throw new Error(b.error || "Friday's health couldn't be read.");
+      if (!r.ok || !b.save) throw new Error(b.error || t("settings.health.readError", "Friday's health couldn't be read."));
       if (!live.current) return;
       setH(b);
       setError("");
     } catch (e) {
       if (!live.current) return;
-      setError((e as Error).name === "TimeoutError" ? "Friday didn't answer in 15 s." : (e as Error).message || "Friday's health couldn't be read.");
+      setError((e as Error).name === "TimeoutError" ? t("settings.health.timeout", "Friday didn't answer in 15 s.") : (e as Error).message || t("settings.health.readError", "Friday's health couldn't be read."));
     }
   };
   useEffect(() => {
@@ -966,17 +1018,23 @@ function HealthGroup() {
   const rows = h ? healthRows(h) : null;
   const off = rows?.filter((r) => r.off).length ?? 0;
   return (
-    <SettingsGroup title="Health" hint={rows && <span className="text-[13px] text-[var(--text-muted)]">{off ? `${off} to look at` : "All good"}</span>}>
+    <SettingsGroup title={t("settings.health.group", "Health")} hint={rows && <span className="text-[13px] text-[var(--text-muted)]">{off ? tPlural("settings.health.issues", off, { one: "{count} to look at", other: "{count} to look at" }) : t("settings.health.allGood", "All good")}</span>}>
       {error && !rows ? (
-        <Row label="Health couldn't be read" hint={error}>
+        <Row label={t("settings.health.readFailedLabel", "Health couldn't be read")} hint={error}>
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void again()}>
             {busy && <span className="spinner" aria-hidden="true" />}
-            Try again
+            {t("settings.health.tryAgain", "Try again")}
           </Button>
         </Row>
       ) : !rows ? (
         // The shape of what is coming: five rows, each a name and a line.
-        ["Saving", "Disk space", "Data folder", "Log size", "Errors"].map((label) => <Row key={label} label={label} hint={<Skeleton w={label === "Saving" ? 240 : 160} h={12} r={4} />} />)
+        ([
+          ["settings.health.row.saving", "Saving", 240],
+          ["settings.health.row.disk", "Disk space", 160],
+          ["settings.health.row.data", "Data folder", 160],
+          ["settings.health.row.log", "Log size", 160],
+          ["settings.health.row.errors", "Errors", 160],
+        ] as const).map(([key, fallback, w]) => <Row key={key} label={t(key, fallback)} hint={<Skeleton w={w} h={12} r={4} />} />)
       ) : (
         rows.map((r) => (
           <Row
@@ -999,10 +1057,10 @@ function HealthGroup() {
         ))
       )}
       {error && rows && (
-        <Row label="Couldn't read it again" hint={`${error} What's shown is from the last read.`}>
+        <Row label={t("settings.health.readAgainFailedLabel", "Couldn't read it again")} hint={t("settings.health.readAgainFailedHint", "{error} What's shown is from the last read.", { error })}>
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void again()}>
             {busy && <span className="spinner" aria-hidden="true" />}
-            Try again
+            {t("settings.health.tryAgain", "Try again")}
           </Button>
         </Row>
       )}
@@ -1011,6 +1069,7 @@ function HealthGroup() {
 }
 
 export function AboutTab({ onReplayTour, part = "updates" }: { onReplayTour?: () => void; part?: "updates" | "help" }) {
+  const t = useT();
   // Outside the desktop app (which says its version and updates itself, AppUpdate) the version is the server's own: the page
   // said "Updates" and showed none (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
   const app = typeof window !== "undefined" && !!window.fridayDesktop?.update;
@@ -1027,19 +1086,19 @@ export function AboutTab({ onReplayTour, part = "updates" }: { onReplayTour?: ()
       <section className="flex flex-col gap-5">
         <AppUpdate />
         {!app && version && (
-          <SettingsGroup title="Version">
-            <Row label={`Friday ${version}`} hint={isLocal() ? "Running on this computer. A newer one comes with the desktop app, which updates itself, or with git pull where you run it from source." : "The version this page is served from. The desktop app updates itself."} />
+          <SettingsGroup title={t("settings.updates.versionGroup", "Version")}>
+            <Row label={`Friday ${version}`} hint={isLocal() ? t("settings.updates.versionHintLocal", "Running on this computer. A newer one comes with the desktop app, which updates itself, or with git pull where you run it from source.") : t("settings.updates.versionHintHosted", "The version this page is served from. The desktop app updates itself.")} />
           </SettingsGroup>
         )}
-        <SettingsGroup title="What changed">
-          <Row label="Release notes" hint="What changed in each version.">
+        <SettingsGroup title={t("settings.updates.changedGroup", "What changed")}>
+          <Row label={t("settings.updates.releaseNotes", "Release notes")} hint={t("settings.updates.releaseNotes.hint", "What changed in each version.")}>
             {isLocal() && (
               <Button variant="outline" size="sm" onClick={() => window.dispatchEvent(new Event("friday:whats-new"))}>
-                What's new
+                {t("settings.updates.whatsNew", "What's new")}
               </Button>
             )}
             <Button variant="outline" size="sm" onClick={() => openOutside(RELEASES)}>
-              Release notes <ExternalLinkIcon />
+              {t("settings.updates.releaseNotes", "Release notes")} <ExternalLinkIcon />
             </Button>
           </Row>
         </SettingsGroup>
@@ -1050,40 +1109,40 @@ export function AboutTab({ onReplayTour, part = "updates" }: { onReplayTour?: ()
   return (
     <section className="flex flex-col gap-5">
       {/* Things to do are buttons on the right of a row, not dimmer text in the value column beside "A browser". */}
-      <SettingsGroup title="Getting started">
+      <SettingsGroup title={t("settings.help.gettingStarted", "Getting started")}>
         {/* The open-source edition has no tour: only setting up this computer again. */}
         <Row
-          label={isLocal() ? "Setup" : "Guided tour"}
-          hint={isLocal() ? "This computer, its coding tools and GitHub, as when Friday first opened." : "A minute's walk through the parts of Friday."}
+          label={isLocal() ? t("settings.help.setup", "Setup") : t("settings.help.guidedTour", "Guided tour")}
+          hint={isLocal() ? t("settings.help.setup.hintLocal", "This computer, its coding tools and GitHub, as when Friday first opened.") : t("settings.help.setup.hintHosted", "A minute's walk through the parts of Friday.")}
         >
           <Button variant="outline" size="sm" onClick={() => window.dispatchEvent(new Event("friday:setup"))}>
-            Set up this computer
+            {t("settings.help.setupBtn", "Set up this computer")}
           </Button>
           {/* Friday's first launch again, then the welcome it hands on to (FirstLaunch.tsx; Settings › Help & feedback). */}
           {isLocal() && (
             <Button variant="outline" size="sm" onClick={() => window.dispatchEvent(new CustomEvent("friday:setup", { detail: "intro" }))}>
-              Play the intro
+              {t("settings.help.playIntro", "Play the intro")}
             </Button>
           )}
           {!isLocal() && (
             <Button variant="outline" size="sm" onClick={onReplayTour}>
-              Replay the tour
+              {t("settings.help.replayTour", "Replay the tour")}
             </Button>
           )}
         </Row>
       </SettingsGroup>
-      <SettingsGroup title="Feedback">
+      <SettingsGroup title={t("settings.help.feedbackGroup", "Feedback")}>
         {/* Both editions (Arun, 2026-11-04: the hosted service follows the open-source edition's design). */}
-        <Row label="Send feedback" hint="Opens a GitHub issue">
+        <Row label={t("settings.help.sendFeedback", "Send feedback")} hint={t("settings.help.sendFeedback.hint", "Opens a GitHub issue")}>
           <Button variant="outline" size="sm" onClick={() => void sendFeedback()}>
-            Send feedback <ExternalLinkIcon />
+            {t("settings.help.sendFeedback", "Send feedback")} <ExternalLinkIcon />
           </Button>
         </Row>
         {/* The open-source edition's: a star is how others find it (2026-11-25: "I want more users and stars and contributors"). */}
         {isLocal() && (
-          <Row label="Star Friday on GitHub" hint="Stars help other people find it.">
+          <Row label={t("settings.help.star", "Star Friday on GitHub")} hint={t("settings.help.star.hint", "Stars help other people find it.")}>
             <Button variant="outline" size="sm" onClick={() => openOutside(REPO_URL)}>
-              <Icon name="star" size={13} /> Star on GitHub
+              <Icon name="star" size={13} /> {t("settings.help.starBtn", "Star on GitHub")}
             </Button>
           </Row>
         )}

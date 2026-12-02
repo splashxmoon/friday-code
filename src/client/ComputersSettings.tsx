@@ -8,6 +8,7 @@ import { MachinesMap } from "./MachinesMap.js";
 import { NearbyLink } from "./NearbyLink.js";
 import { useHosts, type HostView } from "./hosts.js";
 import { HostAdd, HostRow, useHostSetup } from "./HostsSettings.js";
+import { currentLocale, t as translate, tPlural, useT, type MessageKey } from "./i18n/index.js";
 
 // Settings › Computer › Your computers, apart from Computers.tsx: the new session's Runs on line and the Crew draw RunsOn and
 // useComputers with the first screen, and this page (about 15 KB) only loads with Settings, or when Runs on › Add a computer… opens.
@@ -15,15 +16,15 @@ import { HostAdd, HostRow, useHostSetup } from "./HostsSettings.js";
 /** Settings › Computer › Your computers. */
 /** How a computer is added (add-computer.ts): over SSH, with one command pasted there, or in its own Friday app. */
 type AddHow = "nearby" | "ssh" | "command" | "app";
-const ADD_HOW: [AddHow, string][] = [
-  ["nearby", "Nearby"],
-  ["ssh", "SSH"],
-  ["command", "Command"],
-  ["app", "Link"],
+const ADD_HOW: [AddHow, MessageKey, string][] = [
+  ["nearby", "settings.computers.how.nearby", "Nearby"],
+  ["ssh", "settings.computers.how.ssh", "SSH"],
+  ["command", "settings.computers.how.command", "Command"],
+  ["app", "settings.computers.how.app", "Link"],
 ];
 
 /** This computer, in a sentence: "this Mac", "this PC". */
-const thisOne = (): string => (/Mac/i.test(navigator.platform) ? "this Mac" : /Win/i.test(navigator.platform) ? "this PC" : "this computer");
+const thisOne = (): string => (/Mac/i.test(navigator.platform) ? translate("settings.computers.thisMac", "this Mac") : /Win/i.test(navigator.platform) ? translate("settings.computers.thisPc", "this PC") : translate("settings.computers.thisComputer", "this computer"));
 
 /**
  * The first thing Add a computer asks (Arun, 2026-11-26: "what is the difference between like the host and other computers??? can
@@ -31,6 +32,7 @@ const thisOne = (): string => (/Mac/i.test(navigator.platform) ? "this Mac" : /W
  * to sessions started here (a linked computer); Run on its own is a Friday of its own there (a host, local/hosts.ts).
  */
 function AddChoice({ value, onPick }: { value: "help" | "own" | null; onPick: (v: "help" | "own") => void }) {
+  const t = useT();
   const me = thisOne();
   const card = (v: "help" | "own", title: string, hint: string, foot: string) => (
     <button type="button" role="radio" aria-checked={value === v} className={`computers-choice${value === v ? " on" : ""}`} onClick={() => onPick(v)}>
@@ -43,14 +45,52 @@ function AddChoice({ value, onPick }: { value: "help" | "own" | null; onPick: (v
     </button>
   );
   return (
-    <div className="computers-choices" role="radiogroup" aria-label="What it's for">
-      {card("help", `Help ${me}`, `Agents you start here run on its coding tools. Your sessions stay on ${me}.`, `Pauses when ${me} sleeps`)}
-      {card("own", "Run on its own", "A Friday of its own runs there as a service. You open it here over SSH.", `Keeps going when ${me} sleeps`)}
+    <div className="computers-choices" role="radiogroup" aria-label={t("settings.computers.purposeAria", "What it's for")}>
+      {card("help", t("settings.computers.helpTitle", "Help {me}", { me }), t("settings.computers.helpHint", "Agents you start here run on its coding tools. Your sessions stay on {me}.", { me }), t("settings.computers.helpFoot", "Pauses when {me} sleeps", { me }))}
+      {card("own", t("settings.computers.ownTitle", "Run on its own"), t("settings.computers.ownHint", "A Friday of its own runs there as a service. You open it here over SSH."), t("settings.computers.ownFoot", "Keeps going when {me} sleeps", { me }))}
+    </div>
+  );
+}
+
+export function ComputerRemovalConfirm({ computer, teammates, sessions, onCancel, onRemove }: {
+  computer: string;
+  teammates: { name: string }[];
+  sessions: number;
+  onCancel: () => void;
+  onRemove: (moveTeammates: boolean) => void;
+}) {
+  const t = useT();
+  const n = teammates.length;
+  const sentences: string[] = [];
+  if (n) {
+    const names = new Intl.ListFormat(currentLocale()).format(teammates.map((member) => member.name));
+    sentences.push(tPlural("settings.computers.remove.teammates", n, {
+      one: "{names} works on {computer}.", other: "{names} work on {computer}.",
+    }, { names, computer }));
+  }
+  if (sessions) sentences.push(tPlural("settings.computers.remove.sessions", sessions, {
+    one: "{count} session's agent runs on {computer}.", other: "{count} sessions' agents run on {computer}.",
+  }, { computer }));
+  sentences.push(n ? tPlural("settings.computers.remove.moveOrLeave", n, {
+    one: "Move it to this computer, or leave it offline until {computer} is added again.",
+    other: "Move them to this computer, or leave them offline until {computer} is added again.",
+  }, { computer }) : t("settings.computers.remove.sessionsOffline", "They stay offline until {computer} is added again.", { computer }));
+  return (
+    <div className="computers-remove">
+      <p className="small">{sentences.join(" ")}</p>
+      <div className="computers-remove-row">
+        <button type="button" className="link-btn small" onClick={onCancel}>{t("settings.themeMaker.cancel", "Cancel")}</button>
+        <button type="button" className="btn small" onClick={() => onRemove(false)}>
+          {n ? tPlural("settings.computers.remove.leave", n, { one: "Remove, leave it", other: "Remove, leave them" }) : t("settings.computers.remove", "Remove")}
+        </button>
+        {n > 0 && <button type="button" className="btn small primary" onClick={() => onRemove(true)}>{t("settings.computers.moveAndRemove", "Move here and remove")}</button>}
+      </div>
     </div>
   );
 }
 
 export function ComputersSettings({ adding = false, onDone }: { /** Opened from Runs on › Add a computer: only the adding, started at once. */ adding?: boolean; onDone?: () => void } = {}) {
+  const t = useT();
   const [state, setState] = useState<State | null>(null);
   const [link, setLink] = useState<{ link: string; until: number; unix?: string; windows?: string } | null>(null);
   /** Adding one: how, the host typed or picked, the hosts in ~/.ssh/config, and how setting it up went. */
@@ -175,7 +215,7 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
     void setup.start(h);
   };
   // Removed at once when nothing runs there; otherwise what does is said first, with its teammates offered a move to this one.
-  const remove = async (c: LinkedComputer, move?: boolean) => {
+  const remove = async (c: Pick<LinkedComputer, "id" | "name">, move?: boolean) => {
     if (move === undefined) {
       const uses = await call<{ teammates: { id: string; name: string }[]; sessions: number }>(`/api/computers/${c.id}/uses`).catch(() => ({ teammates: [], sessions: 0 }));
       if (uses.teammates.length || uses.sessions) return setRemoving({ id: c.id, name: c.name, ...uses });
@@ -220,10 +260,10 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
     // One group of Settings › Computer: your others, and this one used from another's (Arun, 2026-11-04: "design this better").
     <Group adding={adding}>
       {!adding && !choosing && (
-        <SettingsRow label="Other machines" hint={hostsNow.canAdd ? `Lend ${thisOne()} their coding tools, or keep a Friday running on one.` : "Run agents on your other computers over Wi-Fi or Tailscale."}>
+        <SettingsRow label={t("settings.computers.otherMachines", "Other machines")} hint={hostsNow.canAdd ? t("settings.computers.hintWithHosts", "Lend {me} their coding tools, or keep a Friday running on one.", { me: thisOne() }) : t("settings.computers.hintLocal", "Run agents on your other computers over Wi-Fi or Tailscale.")}>
           {!how && (
             <Button type="button" variant="outline" size="sm" onClick={startAdding}>
-              Add a computer
+              {t("settings.computers.addBtn", "Add a computer")}
             </Button>
           )}
         </SettingsRow>
@@ -234,9 +274,9 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
       {choosing && (
         <div className="computers-add">
           <div className="computers-add-head">
-            <span className="computers-add-title">Add a computer</span>
+            <span className="computers-add-title">{t("settings.computers.addBtn", "Add a computer")}</span>
             <button type="button" className="link-btn small" onClick={done}>
-              {finished || setup.job?.done ? "Done" : "Cancel"}
+              {finished || setup.job?.done ? t("settings.computers.done", "Done") : t("settings.themeMaker.cancel", "Cancel")}
             </button>
           </div>
           <AddChoice value={pick} onPick={choose} />
@@ -246,24 +286,24 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
       {how && (
         <div className="computers-add">
           <div className="computers-add-head">
-            <Choice label="How it links" value={how} options={ADD_HOW} onChange={(w) => void add(w)} className="computers-add-how" full={adding} />
+            <Choice label={t("settings.computers.howAria", "How it links")} value={how} options={ADD_HOW.map(([v, k, fb]) => [v, t(k, fb)] as const)} onChange={(w) => void add(w)} className="computers-add-how" full={adding} />
             {/* In the dialog its close button is the way out (Computers.tsx AddComputer); in Settings, this, or the choice's above. */}
             {!adding && !choosing && (
               <button type="button" className="link-btn small" onClick={done}>
-                {finished ? "Done" : "Cancel"}
+                {finished ? t("settings.computers.done", "Done") : t("settings.themeMaker.cancel", "Cancel")}
               </button>
             )}
           </div>
-          {linked && !setting.said && <p className="small computers-said ok">{linked} is linked. It's in the list below.</p>}
+          {linked && !setting.said && <p className="small computers-said ok">{t("settings.computers.linkedNotice", "{name} is linked. It's in the list below.", { name: linked })}</p>}
           {how === "nearby" && <NearbyLink />}
           {how === "ssh" && (
             <div className="computers-add-body">
-              <p className="muted small">For an always-on Mac or Linux machine. Friday signs in with your own SSH, installs itself there and keeps running as a service. It needs Node.js 22 and git.</p>
+              <p className="muted small">{t("settings.computers.sshHint", "For an always-on Mac or Linux machine. Friday signs in with your own SSH, installs itself there and keeps running as a service. It needs Node.js 22 and git.")}</p>
               <div className="computers-add-row">
-                {hosts.length > 0 && <Picker className="computers-host-pick" value={hosts.includes(host) ? host : ""} label="A host from your SSH config" placeholder="Your SSH hosts" onChange={(h) => setHost(h)} options={hosts.map((h) => ({ value: h, label: h }))} />}
-                <input className="input computers-host" value={host} placeholder="user@machine or an alias" spellCheck={false} aria-label="The machine, as ssh takes it" onChange={(e) => setHost(e.target.value)} onKeyDown={(e) => e.key === "Enter" && host.trim() && !setting.busy && void overSsh()} />
+                {hosts.length > 0 && <Picker className="computers-host-pick" value={hosts.includes(host) ? host : ""} label="A host from your SSH config" placeholder={t("settings.computers.sshHosts", "Your SSH hosts")} onChange={(h) => setHost(h)} options={hosts.map((h) => ({ value: h, label: h }))} />}
+                <input className="input computers-host" value={host} placeholder={t("settings.computers.sshPlaceholder", "user@machine or an alias")} spellCheck={false} aria-label="The machine, as ssh takes it" onChange={(e) => setHost(e.target.value)} onKeyDown={(e) => e.key === "Enter" && host.trim() && !setting.busy && void overSsh()} />
                 <button type="button" className="btn small primary" disabled={!host.trim() || setting.busy} onClick={() => void overSsh()}>
-                  {setting.busy ? "Setting up…" : "Set it up"}
+                  {setting.busy ? t("settings.computers.settingUp", "Setting up…") : t("settings.computers.setItUp", "Set it up")}
                 </button>
               </div>
               {setting.said && <p className={`small computers-said${setting.ok === false ? " bad" : setting.ok ? " ok" : ""}`}>{setting.said}</p>}
@@ -271,9 +311,9 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
           )}
           {how === "command" && link?.unix && (
             <div className="computers-add-body">
-              <p className="muted small">Paste this in a terminal on the other machine. It runs Friday there with nothing to open, and stays linked while it runs. It needs Node.js 22.</p>
+              <p className="muted small">{t("settings.computers.cmdHint", "Paste this in a terminal on the other machine. It runs Friday there with nothing to open, and stays linked while it runs. It needs Node.js 22.")}</p>
               <div className="computers-link-row">
-                <Choice label="The other machine's system" value={shell} options={[["unix", "Mac or Linux"], ["windows", "Windows"]]} onChange={setShell} className="computers-shell" />
+                <Choice label={t("settings.computers.osAria", "The other machine's system")} value={shell} options={[["unix", "Mac or Linux"], ["windows", "Windows"]]} onChange={setShell} className="computers-shell" />
               </div>
               <div className="computers-link-row">
                 <code className="computers-link-text" title={shell === "unix" ? link.unix : link.windows}>
@@ -281,19 +321,19 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
                 </code>
                 <CopyMark text={(shell === "unix" ? link.unix : link.windows) ?? ""} label="the command" />
               </div>
-              <span className="muted small computers-foot">Works once, for ten minutes. To keep it after a restart, use SSH.</span>
+              <span className="muted small computers-foot">{t("settings.computers.cmdFoot", "Works once, for ten minutes. To keep it after a restart, use SSH.")}</span>
             </div>
           )}
           {how === "app" && link && (
             <div className="computers-add-body">
-              <p className="muted small">On the other computer, open Friday › Settings › Other computers, and paste this under “Use this computer from another Friday”.</p>
+              <p className="muted small">{t("settings.computers.appHint", "On the other computer, open Friday › Settings › Other computers, and paste this under “Use this computer from another Friday”.")}</p>
               <div className="computers-link-row">
                 <code className="computers-link-text" title={link.link}>
                   {link.link}
                 </code>
                 <CopyMark text={link.link} label="the link" />
               </div>
-              <span className="muted small computers-foot">Works once, for ten minutes. It carries this computer's certificate, which the other one checks.</span>
+              <span className="muted small computers-foot">{t("settings.computers.appFoot", "Works once, for ten minutes. It carries this computer's certificate, which the other one checks.")}</span>
             </div>
           )}
         </div>
@@ -319,14 +359,14 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
               </span>
               {/* Its coding tools are on the map above; only what stops it is said here. */}
               <span className={`small computers-tools${c.problem ? " bad" : " muted"}`} title={c.problem ?? ""}>
-                {c.connected ? "" : (c.problem ?? "Not connected")}
+                {c.connected ? "" : (c.problem ?? t("settings.computers.notConnected", "Not connected"))}
               </span>
-              {hostsNow.canAdd && <span className="computers-kind">{`Helps ${thisOne()}`}</span>}
+              {hostsNow.canAdd && <span className="computers-kind">{t("settings.computers.helps", "Helps {me}", { me: thisOne() })}</span>}
               <button type="button" className="link-btn small" onClick={() => setNaming({ id: c.id, name: c.name })} aria-label={`Rename ${c.name}`}>
-                Rename
+                {t("settings.computers.rename", "Rename")}
               </button>
-              <button type="button" className="link-btn small" onClick={() => void remove(c)} aria-label={`Remove ${c.name}`}>
-                Remove
+              <button type="button" className="link-btn small" onClick={() => void remove(c)} aria-label={t("settings.computers.remove.named", "Remove {computer}", { computer: c.name })}>
+                {t("settings.computers.remove", "Remove")}
               </button>
             </li>
           ))}
@@ -335,52 +375,35 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
       )}
       {/* What runs there, said before it goes: its teammates moved here, or left offline as its, back if it is added again. */}
       {removing && (
-        <div className="computers-remove">
-          <p className="small">
-            {[removing.teammates.length ? `${removing.teammates.map((t) => t.name).join(", ")} ${removing.teammates.length === 1 ? "works" : "work"} on ${removing.name}` : "", removing.sessions ? `${removing.sessions} ${removing.sessions === 1 ? "session's agent runs" : "sessions' agents run"} there` : ""].filter(Boolean).join(", and ")}
-            . {removing.teammates.length ? `Move ${removing.teammates.length === 1 ? "it" : "them"} to this computer, or leave ${removing.teammates.length === 1 ? "it" : "them"} offline until ${removing.name} is added again.` : `They stay offline until ${removing.name} is added again.`}
-          </p>
-          <div className="computers-remove-row">
-            <button type="button" className="link-btn small" onClick={() => setRemoving(null)}>
-              Cancel
-            </button>
-            <button type="button" className="btn small" onClick={() => void remove({ id: removing.id, name: removing.name } as LinkedComputer, false)}>
-              {removing.teammates.length ? `Remove, leave ${removing.teammates.length === 1 ? "it" : "them"}` : "Remove"}
-            </button>
-            {removing.teammates.length > 0 && (
-              <button type="button" className="btn small primary" onClick={() => void remove({ id: removing.id, name: removing.name } as LinkedComputer, true)}>
-                Move here and remove
-              </button>
-            )}
-          </div>
-        </div>
+        <ComputerRemovalConfirm computer={removing.name} teammates={removing.teammates} sessions={removing.sessions}
+          onCancel={() => setRemoving(null)} onRemove={(move) => void remove(removing, move)} />
       )}
       {!adding && !choosing && <div className="computers-join">
         <SettingsRow
-          label={hub ? `Used from ${hub.name}` : "Use this computer from another Friday"}
+          label={hub ? t("settings.computers.usedFrom", "Used from {name}", { name: hub.name }) : t("settings.computers.useFromAnother", "Use this computer from another Friday")}
           hint={
               hub ? (
                 <span className="computers-status">
                   <span className={`computers-dot ${hub.connected ? "on" : ""}`} aria-hidden />
                   <span>
-                    {hub.connected ? `Linked${hub.address ? ` at ${hub.address}` : ""}${hub.version ? ` · ${versions(hub.version, state.joined?.version)}` : ""}. Its agents can run here.` : hub.problem ? hub.problem.said : "Reconnecting…"}
+                    {hub.connected ? `Linked${hub.address ? ` at ${hub.address}` : ""}${hub.version ? ` · ${versions(hub.version, state.joined?.version)}` : ""}. Its agents can run here.` : hub.problem ? hub.problem.said : t("settings.computers.reconnecting", "Reconnecting…")}
                     {/* Why it can't link, and when it last tried: "Reconnecting…" used to say neither, for good (2026-11-04 linking test). */}
                     {!hub.connected && hub.tried ? ` Last tried ${relTime(hub.tried) === "now" ? "just now" : `${relTime(hub.tried)} ago`}.` : ""}
                   </span>
                 </span>
               ) : (
-                "Paste the link from Add a computer on your main computer."
+                t("settings.computers.pasteHint", "Paste the link from Add a computer on your main computer.")
               )
           }
         >
           {hub ? (
             <Button type="button" variant="outline" size="sm" onClick={() => void (hub.problem?.repair ? leave().then(() => setTyping(true)) : leave())}>
-              {hub.problem?.repair ? "Pair again" : "Stop"}
+              {hub.problem?.repair ? t("settings.computers.pairAgain", "Pair again") : t("settings.computers.stop", "Stop")}
             </Button>
           ) : (
             !typing && (
               <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void fromClipboard()}>
-                {busy ? "Connecting…" : "Paste link"}
+                {busy ? t("settings.computers.connecting", "Connecting…") : t("settings.computers.pasteLink", "Paste link")}
               </Button>
             )
           )}
@@ -389,7 +412,7 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
           <div className="computers-paste">
             <input className="input" autoFocus placeholder="friday://computer?…" value={paste} onChange={(e) => setPaste(e.target.value)} onKeyDown={(e) => (e.key === "Enter" && paste.trim() ? void join() : e.key === "Escape" ? setTyping(false) : undefined)} aria-label="Link from the other computer" spellCheck={false} />
             <button type="button" className="btn small primary" disabled={!paste.trim() || busy} onClick={() => void join()}>
-              {busy ? "Connecting…" : "Connect"}
+              {busy ? t("settings.computers.connecting", "Connecting…") : t("settings.computers.connect", "Connect")}
             </button>
           </div>
         )}
@@ -402,5 +425,6 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
 
 /** Settings' group, or, adding from Runs on, just its contents inside the dialog that has its own title. */
 function Group({ adding, children }: { adding: boolean; children: ReactNode }) {
-  return adding ? <div className="computers-set computers-adding">{children}</div> : <SettingsGroup title="Your computers" className="computers-set">{children}</SettingsGroup>;
+  const t = useT();
+  return adding ? <div className="computers-set computers-adding">{children}</div> : <SettingsGroup title={t("settings.computers.group", "Your computers")} className="computers-set">{children}</SettingsGroup>;
 }

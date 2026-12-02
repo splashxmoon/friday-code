@@ -6,6 +6,7 @@ import type { Identity } from "./storage.js";
 import { relTime, useConfirm } from "./ui.js";
 import { Choice, Switch } from "./settings-kit.js";
 import { RuleForm, RuleHow, type RuleDraft } from "./RuleForm.js";
+import { formatNumber, t as translate, tPlural, useT, type MessageKey } from "./i18n/index.js";
 
 const KINDS: [BrainKind, string][] = [
   ["decision", "Decision"],
@@ -15,6 +16,8 @@ const KINDS: [BrainKind, string][] = [
 ];
 /** Every kind's name, a correction's included: those come from runs, so they aren't among the kinds a person adds. */
 const KIND_NAME: Record<BrainKind, string> = { correction: "Correction", decision: "Decision", pitfall: "Pitfall", convention: "Convention", fact: "Fact" };
+const KIND_KEYS: Record<BrainKind, MessageKey> = { correction: "settings.memory.kind.correction", decision: "settings.memory.kind.decision", pitfall: "settings.memory.kind.pitfall", convention: "settings.memory.kind.convention", fact: "settings.memory.kind.fact" };
+const kindLabel = (k: BrainKind) => translate(KIND_KEYS[k], KIND_NAME[k] ?? k);
 
 /**
  * Project memory (brain.ts): what agents learned working on each repository, from every finished run and every save_lesson,
@@ -22,6 +25,7 @@ const KIND_NAME: Record<BrainKind, string> = { correction: "Correction", decisio
  * so it is never dropped, forgets one, or adds one (org memory, 2026-10-31: "a wrong or outdated memory corrected").
  */
 export function ProjectMemory({ identity }: { identity: Identity }) {
+  const t = useT();
   // `mayToggle`: whether this person may turn learning off or on for the workspace (its admins and owners); absent on your own computer, where it is yours.
   const [state, setState] = useState<{ enabled: boolean; repos: BrainRepo[]; mayToggle?: boolean } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -62,20 +66,20 @@ export function ProjectMemory({ identity }: { identity: Identity }) {
         <div>
           {/* Its title with how many lessons it holds, as the kit's memory panel counts its memories. */}
           <div className="set-label">
-            Project memory
+            {t("settings.memory.title", "Project memory")}
             {state.repos.length > 0 && <span className="mem-count">{state.repos.reduce((n, r) => n + r.count, 0)}</span>}
           </div>
           <div className={`muted small${state.enabled ? "" : " mem-off"}`}>
             {state.enabled
-              ? "What agents learned working on each repository: decisions, pitfalls and their fixes, conventions. Every agent starting on one, in any tool, is told what bears on its task. Agents add to it as they work; put anything wrong right here."
-              : "Agents learn nothing from their runs, and nobody is briefed. What is listed is kept until you delete it."}
-            {state.mayToggle === false && " Only admins and owners turn learning off or on."}
+              ? t("settings.memory.onHint", "What agents learned working on each repository: decisions, pitfalls and their fixes, conventions. Every agent starting on one, in any tool, is told what bears on its task. Agents add to it as they work; put anything wrong right here.")
+              : t("settings.memory.offHint", "Agents learn nothing from their runs, and nobody is briefed. What is listed is kept until you delete it.")}
+            {state.mayToggle === false && t("settings.memory.adminOnly", " Only admins and owners turn learning off or on.")}
           </div>
         </div>
-        <Switch aria-label="Learn from every run" checked={state.enabled} disabled={state.mayToggle === false} onCheckedChange={(on) => void act(() => api(identity, "/api/brain/settings", { method: "POST", body: JSON.stringify({ enabled: on }) }))} />
+        <Switch aria-label={t("settings.memory.toggleAria", "Learn from every run")} checked={state.enabled} disabled={state.mayToggle === false} onCheckedChange={(on) => void act(() => api(identity, "/api/brain/settings", { method: "POST", body: JSON.stringify({ enabled: on }) }))} />
       </div>
       {state.repos.length === 0 ? (
-        <p className="mem-empty">Nothing learned yet. It fills in as agents finish work in a repository.</p>
+        <p className="mem-empty">{t("settings.memory.empty", "Nothing learned yet. It fills in as agents finish work in a repository.")}</p>
       ) : (
         <div className="brain-repos">
           {state.repos.map((r) => (
@@ -84,14 +88,14 @@ export function ProjectMemory({ identity }: { identity: Identity }) {
                 <Icon name={open === r.key ? "chevronDown" : "chevronRight"} size={13} />
                 <span className="brain-repo-name">{r.name}</span>
                 <span className="muted small">
-                  {r.count} lesson{r.count === 1 ? "" : "s"}{r.sessions ? ` · from ${r.sessions} session${r.sessions === 1 ? "" : "s"}` : ""} · {relTime(r.at) === "now" ? "just now" : `${relTime(r.at)} ago`}
+                  {tPlural("settings.memory.lessons", r.count, { one: "{count} lesson", other: "{count} lessons" })}{r.sessions ? tPlural("settings.memory.fromSessions", r.sessions, { one: " · from {count} session", other: " · from {count} sessions" }) : ""} · {relTime(r.at) === "now" ? t("settings.memory.justNow", "just now") : t("settings.memory.ago", "{time} ago", { time: relTime(r.at) })}
                 </span>
               </button>
               {open === r.key && (
                 <div className="brain-entries">
                   {sorted.map((e) => (
                     <div key={e.id} className="mem-row brain-row">
-                      <span className={`brain-kind k-${e.kind}`}>{KIND_NAME[e.kind] ?? e.kind}</span>
+                      <span className={`brain-kind k-${e.kind}`}>{kindLabel(e.kind)}</span>
                       {editing?.id === e.id ? (
                         <form
                           className="brain-edit"
@@ -100,17 +104,17 @@ export function ProjectMemory({ identity }: { identity: Identity }) {
                             void act(() => api(identity, `/api/brain/entry?${q(r.key, `&id=${e.id}`)}`, { method: "PATCH", body: JSON.stringify({ text: editing.text }) })).then((ok) => ok && setEditing(null));
                           }}
                         >
-                          <input autoFocus value={editing.text} maxLength={400} aria-label="The lesson" onChange={(ev) => setEditing({ id: e.id, text: ev.target.value })} onKeyDown={(ev) => ev.key === "Escape" && setEditing(null)} />
-                          <button type="submit" className="btn primary small">Save</button>
+                          <input autoFocus value={editing.text} maxLength={400} aria-label={t("settings.memory.lessonAria", "The lesson")} onChange={(ev) => setEditing({ id: e.id, text: ev.target.value })} onKeyDown={(ev) => ev.key === "Escape" && setEditing(null)} />
+                          <button type="submit" className="btn primary small">{t("settings.account.save", "Save")}</button>
                         </form>
                       ) : (
                         <div className="mem-text">{e.text}</div>
                       )}
                       <div className="mem-meta">
-                        {e.from.tool === "person" ? `Added by ${e.from.name}` : `Learned by ${e.from.name}`}
-                        {e.from.title ? ` in “${e.from.title}”` : ""}
-                        {e.from.surface ? ` (${e.from.surface === "code" ? "Code" : "Agents"})` : ""} · {relTime(e.at) === "now" ? "just now" : `${relTime(e.at)} ago`}
-                        {e.uses ? ` · told ${e.uses} time${e.uses === 1 ? "" : "s"}` : ""}
+                        {e.from.tool === "person" ? t("settings.memory.addedBy", "Added by {name}", { name: e.from.name }) : t("settings.memory.learnedBy", "Learned by {name}", { name: e.from.name })}
+                        {e.from.title ? t("settings.memory.inTitle", " in “{title}”", { title: e.from.title }) : ""}
+                        {e.from.surface ? ` (${e.from.surface === "code" ? "Code" : "Agents"})` : ""} · {relTime(e.at) === "now" ? t("settings.memory.justNow", "just now") : t("settings.memory.ago", "{time} ago", { time: relTime(e.at) })}
+                        {e.uses ? tPlural("settings.memory.toldTimes", e.uses, { one: " · told {count} time", other: " · told {count} times" }) : ""}
                       </div>
                       {e.kind === "correction" &&
                         (rule === e.id && e.check?.how && e.check.how !== "command" ? (
@@ -119,13 +123,13 @@ export function ProjectMemory({ identity }: { identity: Identity }) {
                           <Proof e={e} onCheck={(take) => check(r.key, e, take)} onEdit={() => setRule(e.id)} />
                         ))}
                       <span className="brain-acts">
-                        <button type="button" className={`icon-btn tiny${e.pinned ? " on" : ""}`} aria-pressed={!!e.pinned} aria-label={e.pinned ? "Unpin" : "Pin: never dropped"} title={e.pinned ? "Pinned: never dropped" : "Pin: never dropped"} onClick={() => void act(() => api(identity, `/api/brain/entry?${q(r.key, `&id=${e.id}`)}`, { method: "PATCH", body: JSON.stringify({ pinned: !e.pinned }) }))}>
+                        <button type="button" className={`icon-btn tiny${e.pinned ? " on" : ""}`} aria-pressed={!!e.pinned} aria-label={e.pinned ? t("settings.memory.unpin", "Unpin") : t("settings.memory.pin", "Pin: never dropped")} title={e.pinned ? t("settings.memory.pinnedTitle", "Pinned: never dropped") : t("settings.memory.pin", "Pin: never dropped")} onClick={() => void act(() => api(identity, `/api/brain/entry?${q(r.key, `&id=${e.id}`)}`, { method: "PATCH", body: JSON.stringify({ pinned: !e.pinned }) }))}>
                           <Icon name="flag" size={13} />
                         </button>
-                        <button type="button" className="icon-btn tiny" aria-label="Edit" title="Edit" onClick={() => setEditing({ id: e.id, text: e.text })}>
+                        <button type="button" className="icon-btn tiny" aria-label={t("settings.memory.edit", "Edit")} title={t("settings.memory.edit", "Edit")} onClick={() => setEditing({ id: e.id, text: e.text })}>
                           <Icon name="pencil" size={13} />
                         </button>
-                        <button type="button" className="icon-btn tiny" aria-label="Forget this" title="Forget this" onClick={() => ask({ title: "Forget this lesson?", body: e.text.slice(0, 140), action: "Forget lesson", onConfirm: () => void act(() => api(identity, `/api/brain/entry?${q(r.key, `&id=${e.id}`)}`, { method: "DELETE" })) })}>
+                        <button type="button" className="icon-btn tiny" aria-label={t("settings.memory.forget", "Forget this")} title={t("settings.memory.forget", "Forget this")} onClick={() => ask({ title: t("settings.memory.forgetTitle", "Forget this lesson?"), body: e.text.slice(0, 140), action: t("settings.memory.forgetAction", "Forget lesson"), onConfirm: () => void act(() => api(identity, `/api/brain/entry?${q(r.key, `&id=${e.id}`)}`, { method: "DELETE" })) })}>
                           <Icon name="x" size={13} />
                         </button>
                       </span>
@@ -134,18 +138,18 @@ export function ProjectMemory({ identity }: { identity: Identity }) {
                   {retired.length > 0 && (
                     <details className="brain-retired">
                       <summary>
-                        {retired.length} retired: out of agents' briefings
+                        {tPlural("settings.memory.retiredSummary", retired.length, { one: "{count} retired: out of agents' briefings", other: "{count} retired: out of agents' briefings" })}
                       </summary>
                       {retired.map((e) => (
                         <div key={e.id} className="mem-row brain-row">
-                          <span className={`brain-kind k-${e.kind}`}>{KIND_NAME[e.kind] ?? e.kind}</span>
+                          <span className={`brain-kind k-${e.kind}`}>{kindLabel(e.kind)}</span>
                           <div className="mem-text">{e.text}</div>
                           <div className="mem-meta">
-                            {e.retired!.why} · {relTime(e.retired!.at) === "now" ? "just now" : `${relTime(e.retired!.at)} ago`}
+                            {e.retired!.why} · {relTime(e.retired!.at) === "now" ? t("settings.memory.justNow", "just now") : t("settings.memory.ago", "{time} ago", { time: relTime(e.retired!.at) })}
                           </div>
                           <span className="brain-acts">
                             <button type="button" className="btn ghost small" onClick={() => void act(() => api(identity, `/api/brain/entry?${q(r.key, `&id=${e.id}`)}`, { method: "PATCH", body: JSON.stringify({ restore: true }) }))}>
-                              Bring back
+                              {t("settings.memory.bringBack", "Bring back")}
                             </button>
                           </span>
                         </div>
@@ -154,10 +158,10 @@ export function ProjectMemory({ identity }: { identity: Identity }) {
                   )}
                   {/* A rule every change here is checked for (rules.ts), written by hand. */}
                   {rule === "new" ? (
-                    <RuleForm start={{ text: "", how: "lines", pattern: "" }} onCancel={() => setRule(null)} onSave={(d) => putRule(r.key, null, d)} saveWord="Add the rule" />
+                    <RuleForm start={{ text: "", how: "lines", pattern: "" }} onCancel={() => setRule(null)} onSave={(d) => putRule(r.key, null, d)} saveWord={t("settings.memory.addRuleSave", "Add the rule")} />
                   ) : (
                     <button type="button" className="btn ghost small brain-add-rule" onClick={() => setRule("new")}>
-                      <Icon name="plus" size={13} /> Add a rule every change is checked for
+                      <Icon name="plus" size={13} /> {t("settings.memory.addRuleBtn", "Add a rule every change is checked for")}
                     </button>
                   )}
                   <form
@@ -169,10 +173,10 @@ export function ProjectMemory({ identity }: { identity: Identity }) {
                       void act(() => api(identity, `/api/brain/entries?${q(r.key)}`, { method: "POST", body: JSON.stringify(draft) })).then((ok) => ok && setDraft({ ...draft, text: "" }));
                     }}
                   >
-                    <input value={draft.text} maxLength={400} placeholder={`Something every agent on ${r.name} should know…`} aria-label="A lesson to add" onChange={(ev) => setDraft({ ...draft, text: ev.target.value })} />
-                    <Choice<BrainKind> label="What kind of lesson" value={draft.kind} onChange={(kind) => setDraft({ ...draft, kind })} options={KINDS} />
+                    <input value={draft.text} maxLength={400} placeholder={t("settings.memory.addPlaceholder", "Something every agent on {repo} should know…", { repo: r.name })} aria-label={t("settings.memory.addAria", "A lesson to add")} onChange={(ev) => setDraft({ ...draft, text: ev.target.value })} />
+                    <Choice<BrainKind> label={t("settings.memory.kindAria", "What kind of lesson")} value={draft.kind} onChange={(kind) => setDraft({ ...draft, kind })} options={KINDS.map(([k]) => [k, kindLabel(k)] as const)} />
                     <button type="submit" className="btn primary small" disabled={!draft.text.trim()}>
-                      Add
+                      {t("settings.memory.addBtn", "Add")}
                     </button>
                   </form>
                 </div>
@@ -193,6 +197,7 @@ export function ProjectMemory({ identity }: { identity: Identity }) {
  * back, and the check behind it when there is one (how often it ran and caught it), with the one thing to do about it.
  */
 function Proof({ e, onCheck, onEdit }: { e: BrainEntry; onCheck: (take: boolean) => void; onEdit: () => void }) {
+  const t = useT();
   const seen = e.seen ?? 1;
   const since = Math.max(0, e.uses - (e.usesAtSeen ?? 0));
   const c = e.check;
@@ -201,28 +206,28 @@ function Proof({ e, onCheck, onEdit }: { e: BrainEntry; onCheck: (take: boolean)
     return (
       <div className="brain-proof">
         <span>
-          {c.state === "added" ? "Every change is checked" : c.state === "declined" ? "Not checked" : "Offered as a rule"}: <RuleHow check={{ how: c.how, pattern: c.pattern, ...(c.only ? { only: c.only } : {}), ...(c.except ? { except: c.except } : {}) }} />
-          {c.state === "added" && c.runs ? ` · ${c.runs} change${c.runs === 1 ? "" : "s"} checked, caught ${c.caught ?? 0}` : ""}
+          {c.state === "added" ? t("settings.memory.rule.added", "Every change is checked") : c.state === "declined" ? t("settings.memory.rule.declined", "Not checked") : t("settings.memory.rule.proposed", "Offered as a rule")}: <RuleHow check={{ how: c.how, pattern: c.pattern, ...(c.only ? { only: c.only } : {}), ...(c.except ? { except: c.except } : {}) }} />
+          {c.state === "added" && c.runs ? t("settings.memory.rule.stats", " · {runs} changes checked, caught {caught}", { runs: formatNumber(c.runs), caught: formatNumber(c.caught ?? 0) }) : ""}
         </span>
         {c.state === "proposed" && (
           <button type="button" className="btn primary small" onClick={() => onCheck(true)}>
-            Keep it
+            {t("settings.memory.rule.keep", "Keep it")}
           </button>
         )}
         <button type="button" className="btn ghost small" onClick={onEdit}>
-          Edit
+          {t("settings.memory.edit", "Edit")}
         </button>
         {c.state === "added" ? (
           <button type="button" className="btn ghost small" onClick={() => onCheck(false)}>
-            Turn off
+            {t("settings.memory.rule.turnOff", "Turn off")}
           </button>
         ) : c.state === "declined" ? (
           <button type="button" className="btn ghost small" onClick={() => onCheck(true)}>
-            Turn on
+            {t("settings.memory.rule.turnOn", "Turn on")}
           </button>
         ) : (
           <button type="button" className="btn ghost small" onClick={() => onCheck(false)}>
-            No
+            {t("settings.memory.rule.no", "No")}
           </button>
         )}
       </div>
@@ -231,39 +236,39 @@ function Proof({ e, onCheck, onEdit }: { e: BrainEntry; onCheck: (take: boolean)
   return (
     <div className="brain-proof">
       <span>
-        Corrected {seen === 1 ? "once" : seen === 2 ? "twice" : `${seen} times`}
-        {since ? ` · agents told ${since} time${since === 1 ? "" : "s"} since, not back yet` : ""}
+        {tPlural("settings.memory.proof.corrected", seen, { one: "Corrected once", other: "Corrected {count} times" })}
+        {since ? tPlural("settings.memory.proof.since", since, { one: " · agents told {count} time since, not back yet", other: " · agents told {count} times since, not back yet" }) : ""}
       </span>
       {c?.state === "added" && (
         <>
           <span>
-            Friday runs <code>{c.command}</code> after changes{c.runs ? ` · ran ${c.runs} time${c.runs === 1 ? "" : "s"}, caught it ${c.caught ?? 0}` : ""}
+            {t("settings.memory.proof.runs", "Friday runs")} <code>{c.command}</code>{c.runs ? t("settings.memory.proof.runsStats", " · ran {runs} times, caught it {caught}", { runs: formatNumber(c.runs), caught: formatNumber(c.caught ?? 0) }) : ""}
           </span>
           <button type="button" className="btn ghost small" onClick={() => onCheck(false)}>
-            Stop running it
+            {t("settings.memory.proof.stop", "Stop running it")}
           </button>
         </>
       )}
       {c?.state === "proposed" && (
         <>
           <span>
-            It came back after agents were told: add <code>{c.command}</code> as a check?
+            {t("settings.memory.proof.cameBack", "It came back after agents were told: add as a check?")} <code>{c.command}</code>
           </span>
           <button type="button" className="btn primary small" onClick={() => onCheck(true)}>
-            Add the check
+            {t("settings.memory.proof.addCheck", "Add the check")}
           </button>
           <button type="button" className="btn ghost small" onClick={() => onCheck(false)}>
-            No
+            {t("settings.memory.rule.no", "No")}
           </button>
         </>
       )}
       {(c?.state === "suggested" || c?.state === "declined") && (
         <>
           <span>
-            {c.state === "declined" ? "Check not wanted" : "A check could catch it"}: <code>{c.command}</code>
+            {c.state === "declined" ? t("settings.memory.proof.declined", "Check not wanted") : t("settings.memory.proof.suggested", "A check could catch it")}: <code>{c.command}</code>
           </span>
           <button type="button" className="btn ghost small" onClick={() => onCheck(true)}>
-            Add it
+            {t("settings.memory.proof.addIt", "Add it")}
           </button>
         </>
       )}

@@ -10,6 +10,7 @@ import { pickedNow } from "./gauge.js";
 import { useToolLimits } from "./toolLimits.js";
 import { MenuButton } from "./ui.js";
 import { accountMeters, Meters } from "./tool-meters.js";
+import { formatDate, t as translate, useT } from "./i18n/index.js";
 
 /**
  * A coding tool's accounts on the computer (Arun, 2026-10-24: "add support for multiple account support for the coding tools",
@@ -39,7 +40,7 @@ function tightest(u: AccountUsage | undefined): string {
 
 const clock = (ms: number) => {
   const today = new Date(ms).toDateString() === new Date().toDateString();
-  return new Date(ms).toLocaleString([], today ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
+  return formatDate(ms, today ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
 };
 
 /**
@@ -121,9 +122,9 @@ export function usePreferredAccount(tool: EngineTool | null | undefined, rows: R
 
 /** How it reads in the list: its state's colour and words. */
 function standing(a: Row): { tone: "done" | "queued" | "blocked" | "quiet"; text: string } {
-  if (a.out) return { tone: "queued", text: a.outUntil ? `Back ${clock(a.outUntil)}` : "Out of usage" };
-  if (a.loggedIn === false) return { tone: "blocked", text: "Signed out" };
-  return { tone: "done", text: "Ready" };
+  if (a.out) return { tone: "queued", text: a.outUntil ? translate("settings.accounts.backAt", "Back {when}", { when: clock(a.outUntil) }) : translate("settings.limits.outOfUsage", "Out of usage") };
+  if (a.loggedIn === false) return { tone: "blocked", text: translate("settings.accounts.signedOut", "Signed out") };
+  return { tone: "done", text: translate("settings.accounts.ready", "Ready") };
 }
 
 
@@ -150,6 +151,7 @@ const SUGGESTED = ["Work", "Personal", "Side project", "Team"];
  * ready), a field for another, and one line on what happens next.
  */
 export function AddAccount({ identity, tool, taken, onAdded, onCancel }: { identity: Identity; tool: EngineTool; taken: string[]; onAdded: (id: string, login: Login) => void; onCancel: () => void }) {
+  const t = useT();
   const free = SUGGESTED.filter((s) => !taken.some((t) => t.toLowerCase() === s.toLowerCase()));
   const [label, setLabel] = useState(free[0] ?? "");
   const [busy, setBusy] = useState(false);
@@ -184,23 +186,23 @@ export function AddAccount({ identity, tool, taken, onAdded, onCancel }: { ident
           onFocus={(e) => e.currentTarget.select()}
           value={label}
           maxLength={40}
-          placeholder="Work, Personal…"
-          aria-label={`Name for the new ${name} account`}
+          placeholder={t("settings.accounts.nameExample", "Work, Personal…")}
+          aria-label={t("settings.accounts.nameNew", "Name for the new {name} account", { name })}
           onChange={(e) => setLabel(e.target.value)}
           onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), onCancel())}
         />
         <button type="button" className="btn ghost small" onClick={onCancel}>
-          Cancel
+          {t("settings.themeMaker.cancel", "Cancel")}
         </button>
         <button type="submit" className="btn primary small" disabled={!label.trim() || busy}>
           {busy ? <span className="spinner tiny" /> : null}
-          Sign in
+          {t("settings.tools.signIn", "Sign in")}
         </button>
       </div>
       {/* A seat is one person's (Arun, 2026-11-02: "we should have these guardrails in place btw … for friday team"): Anthropic's
           Team seats are "assigned to one named individual, and only that person may use it", and OpenAI's business seats the same. */}
       <p className="acct-add-note">
-        {tool === "codex" ? "Codex's sign-in opens here, for the other ChatGPT account." : `${name}'s sign-in opens in your browser, for the other account.`} Only accounts that are yours.
+        {tool === "codex" ? t("settings.accounts.signInCodex", "Codex's sign-in opens here, for the other ChatGPT account.") : t("settings.accounts.signInBrowser", "{name}'s sign-in opens in your browser, for the other account.", { name })} {t("settings.accounts.yoursOnly", "Only accounts that are yours.")}
       </p>
       {err && <p role="alert" className="error small">{err}</p>}
     </form>
@@ -209,21 +211,22 @@ export function AddAccount({ identity, tool, taken, onAdded, onCancel }: { ident
 
 /** A sign-in under way, on its account's row: where to finish it, and a way back to the page. */
 export function Pending({ login, tool }: { login: Login; tool: EngineTool }) {
+  const t = useT();
   return (
     <p className="acct-pending">
       <span className="spinner tiny" aria-hidden />
       {login.url ? (
         <>
-          Finish signing in to {ENGINE_NAMES[tool]} in the page that opened.{" "}
+          {t("settings.accounts.finishPage", "Finish signing in to {name} in the page that opened.", { name: ENGINE_NAMES[tool] })}{" "}
           <button type="button" className="link-btn" onClick={() => openOutside(login.url!)}>
-            Open it again
+            {t("settings.accounts.reopen", "Open it again")}
           </button>
         </>
       ) : login.opened ? (
-        "Finish signing in in the terminal that opened. This updates by itself."
+        t("settings.accounts.finishTerminal", "Finish signing in in the terminal that opened. This updates by itself.")
       ) : (
         <>
-          Run this on the computer to sign in: <code>{login.command}</code>
+          {t("settings.accounts.runCommand", "Run this on the computer to sign in:")} <code>{login.command}</code>
         </>
       )}
     </p>
@@ -241,7 +244,8 @@ export function Pending({ login, tool }: { login: Login; tool: EngineTool }) {
  * menu of all that for a row.
  */
 export function useAccountActions(identity: Identity, tool: LocalTool, onChanged: () => void) {
-  const rows: Row[] = tool.accounts?.length ? tool.accounts : [{ id: "default", label: "Main", loggedIn: tool.loggedIn }];
+  const t = useT();
+  const rows: Row[] = tool.accounts?.length ? tool.accounts : [{ id: "default", label: t("settings.accounts.main", "Main"), loggedIn: tool.loggedIn }];
   useCarryOverPick(identity, tool.tool, tool.accounts);
   const preferred = usePreferredAccount(tool.tool, rows);
   const [adding, setAdding] = useState(false);
@@ -287,35 +291,36 @@ export function useAccountActions(identity: Identity, tool: LocalTool, onChanged
   };
   const menu = (a: Row) => () => [
     { heading: a.label },
-    many && { label: "Use for new sessions", checked: a.id === pick.id, disabled: a.loggedIn === false, sub: a.loggedIn === false ? "Sign in to it first" : undefined, onSelect: () => prefer(a.id) },
-    many && { label: "Rename", icon: "pencil" as const, onSelect: () => setRenaming({ id: a.id, label: a.label }) },
-    !many && { label: `Add a second ${name} account`, icon: "plus" as const, onSelect: () => setAdding(true) },
-    a.loggedIn !== false && { label: "Sign in again", icon: "refresh" as const, sub: "To switch it to another login", onSelect: () => void signIn(a.id) },
-    a.id === "default" ? { label: `Sign out of ${name}`, icon: "logout" as const, danger: true, onSelect: () => setConfirm(a.id) } : { label: "Remove", icon: "trash" as const, sub: "From this computer: its conversations stay", danger: true, onSelect: () => setConfirm(a.id) },
+    many && { label: t("settings.accounts.useForNew", "Use for new sessions"), checked: a.id === pick.id, disabled: a.loggedIn === false, sub: a.loggedIn === false ? t("settings.accounts.signInFirst", "Sign in to it first") : undefined, onSelect: () => prefer(a.id) },
+    many && { label: t("settings.computers.rename", "Rename"), icon: "pencil" as const, onSelect: () => setRenaming({ id: a.id, label: a.label }) },
+    !many && { label: t("settings.accounts.addSecond", "Add a second {name} account", { name }), icon: "plus" as const, onSelect: () => setAdding(true) },
+    a.loggedIn !== false && { label: t("settings.accounts.signInAgain", "Sign in again"), icon: "refresh" as const, sub: t("settings.accounts.switchLogin", "To switch it to another login"), onSelect: () => void signIn(a.id) },
+    a.id === "default" ? { label: t("settings.accounts.signOutNamed", "Sign out of {name}", { name }), icon: "logout" as const, danger: true, onSelect: () => setConfirm(a.id) } : { label: t("settings.models.remove", "Remove"), icon: "trash" as const, sub: t("settings.accounts.keepChats", "From this computer: its conversations stay"), danger: true, onSelect: () => setConfirm(a.id) },
   ];
   return { rows, preferred, pick, many, name, adding, setAdding, signing, setSigning, confirm, setConfirm, renaming, setRenaming, busy, err, signIn, signOut, remove, rename, menu, prefer };
 }
 
 export function AccountList({ identity, tool, onChanged, state }: { identity: Identity; tool: LocalTool; onChanged: () => void; /** The tool's "Signed in", said after "+ Account" and before its ⋯, so it lines up with the other tools' (Arun, 2026-11-19). */ state?: ReactNode }) {
+  const t = useT();
   const usage = useAccountUsage(identity, tool.tool);
   const { rows, pick, many, name, adding, setAdding, signing, setSigning, confirm, setConfirm, renaming, setRenaming, busy, err, signIn, signOut, remove, rename, menu } = useAccountActions(identity, tool, onChanged);
   if (!ACCOUNT_TOOLS.includes(tool.tool) || !tool.path) return null;
   /** Where it stands, as one quiet word on its line: Back 3 PM, Signed out, or how much of its fullest window is used. */
   const status = (a: Row) => {
     const st = standing(a);
-    if (st.text !== "Ready") return <span className={`acct-st st-${st.tone}`}>{st.text}</span>;
+    if (st.tone !== "done") return <span className={`acct-st st-${st.tone}`}>{st.text}</span>;
     const t = tightest(usage?.find((x) => x.id === a.id));
     return t ? <span className="acct-st">{t}</span> : null;
   };
   const confirmLine = (a: Row) => (
     <p className="acct-confirm">
-      {a.id === "default" ? `Signs ${name} out on this computer, for everything that uses it, not just Friday.` : `Signs ${a.label} out and takes it off this computer. Its conversations stay.`}
+      {a.id === "default" ? t("settings.accounts.confirmDefault", "Signs {name} out on this computer, for everything that uses it, not just Friday.", { name }) : t("settings.accounts.confirmOther", "Signs {label} out and takes it off this computer. Its conversations stay.", { label: a.label })}
       <span className="acct-confirm-acts">
         <button type="button" className="btn ghost small" onClick={() => setConfirm("")}>
-          Keep
+          {t("settings.computers.keep", "Keep")}
         </button>
         <button type="button" className="btn destructive small" disabled={busy === a.id} onClick={() => void (a.id === "default" ? signOut(a.id) : remove(a.id))}>
-          {a.id === "default" ? "Sign out" : "Remove"}
+          {a.id === "default" ? t("settings.tools.signOut", "Sign out") : t("settings.models.remove", "Remove")}
         </button>
       </span>
     </p>
@@ -333,19 +338,19 @@ export function AccountList({ identity, tool, onChanged, state }: { identity: Id
       {(!adding || state) && (
         <span className="acct-tool-acts">
           {!adding && (
-            <button type="button" className="acct-add-btn" title={`Add ${many ? "another" : "a second"} ${name} account: a sign-in of its own, kept apart`} onClick={() => setAdding(true)}>
+            <button type="button" className="acct-add-btn" title={t("settings.accounts.addTitle", many ? "Add another {name} account: a sign-in of its own, kept apart" : "Add a second {name} account: a sign-in of its own, kept apart", { name })} onClick={() => setAdding(true)}>
               <Icon name="plus" size={12} />
-              Account
+              {t("settings.accounts.account", "Account")}
             </button>
           )}
           {state}
-          {!adding && !many && <MenuButton className="icon-btn tiny acct-menu" label={`${name}: more`} icon="more" end compact width={260} items={() => menu(rows[0]!)().filter(Boolean) as never} />}
+          {!adding && !many && <MenuButton className="icon-btn tiny acct-menu" label={t("settings.accounts.more", "{label}: more", { label: name })} icon="more" end compact width={260} items={() => menu(rows[0]!)().filter(Boolean) as never} />}
         </span>
       )}
       {(many || adding || signing || confirm || err) && (
         <div className="acct">
           {many && (
-            <ul className="acct-lines" aria-label={`${name} accounts`}>
+            <ul className="acct-lines" aria-label={t("settings.accounts.named", "{name} accounts", { name })}>
               {rows.map((a, i) => {
                 const u = usage?.find((x) => x.id === a.id);
                 return (
@@ -359,7 +364,7 @@ export function AccountList({ identity, tool, onChanged, state }: { identity: Id
                         autoFocus
                         value={renaming.label}
                         maxLength={40}
-                        aria-label={`New name for ${a.label}`}
+                        aria-label={t("settings.accounts.renameNamed", "New name for {label}", { label: a.label })}
                         onChange={(e) => setRenaming({ id: a.id, label: e.target.value })}
                         onBlur={() => rename(a.id, renaming.label)}
                         onKeyDown={(e) => {
@@ -374,15 +379,15 @@ export function AccountList({ identity, tool, onChanged, state }: { identity: Id
                         {(a.email ?? u?.email) && <span className="acct-mail">{a.email ?? u?.email}</span>}
                       </span>
                     )}
-                    {a.id === pick.id && <span className="acct-default" title="New sessions use this account">Default</span>}
+                    {a.id === pick.id && <span className="acct-default" title={t("settings.accounts.newSessionsHint", "New sessions use this account")}>{t("settings.accounts.default", "Default")}</span>}
                     <span className="acct-end">
                       {signing?.id === a.id ? null : status(a)}
                       {a.loggedIn === false && signing?.id !== a.id ? (
                         <button type="button" className="btn primary small" disabled={busy === a.id} onClick={() => void signIn(a.id)}>
-                          Sign in
+                          {t("settings.tools.signIn", "Sign in")}
                         </button>
                       ) : null}
-                      <MenuButton className="icon-btn tiny acct-menu" label={`${a.label}: more`} icon="more" end compact width={260} items={() => menu(a)().filter(Boolean) as never} />
+                      <MenuButton className="icon-btn tiny acct-menu" label={t("settings.accounts.more", "{label}: more", { label: a.label })} icon="more" end compact width={260} items={() => menu(a)().filter(Boolean) as never} />
                     </span>
                     {signing?.id === a.id && <Pending login={signing.login} tool={tool.tool} />}
                     {confirm === a.id && confirmLine(a)}
@@ -419,24 +424,25 @@ export function AccountList({ identity, tool, onChanged, state }: { identity: Id
  * "Use for new" away; signed out, its Sign in right there. "Add a … account" is the card's last row.
  */
 export function AccountRows({ identity, tool, onChanged }: { identity: Identity; tool: LocalTool; onChanged: () => void }) {
+  const t = useT();
   const usage = useAccountUsage(identity, tool.tool);
   const { rows, pick, name, adding, setAdding, signing, setSigning, confirm, setConfirm, renaming, setRenaming, busy, err, signIn, signOut, remove, rename, menu, prefer } = useAccountActions(identity, tool, onChanged);
   const confirmLine = (a: Row) => (
     <p className="acct-confirm">
-      {a.id === "default" ? `Signs ${name} out on this computer, for everything that uses it, not just Friday.` : `Signs ${a.label} out and takes it off this computer. Its conversations stay.`}
+      {a.id === "default" ? t("settings.accounts.confirmDefault", "Signs {name} out on this computer, for everything that uses it, not just Friday.", { name }) : t("settings.accounts.confirmOther", "Signs {label} out and takes it off this computer. Its conversations stay.", { label: a.label })}
       <span className="acct-confirm-acts">
         <button type="button" className="btn ghost small" onClick={() => setConfirm("")}>
-          Keep
+          {t("settings.computers.keep", "Keep")}
         </button>
         <button type="button" className="btn destructive small" disabled={busy === a.id} onClick={() => void (a.id === "default" ? signOut(a.id) : remove(a.id))}>
-          {a.id === "default" ? "Sign out" : "Remove"}
+          {a.id === "default" ? t("settings.tools.signOut", "Sign out") : t("settings.models.remove", "Remove")}
         </button>
       </span>
     </p>
   );
   return (
     <div className="cdt-accts">
-      <ul aria-label={`${name} accounts`}>
+      <ul aria-label={t("settings.accounts.named", "{name} accounts", { name })}>
         {rows.map((a, i) => {
           const u = usage?.find((x) => x.id === a.id);
           const email = a.email ?? u?.email ?? "";
@@ -454,7 +460,7 @@ export function AccountRows({ identity, tool, onChanged }: { identity: Identity;
                     autoFocus
                     value={renaming.label}
                     maxLength={40}
-                    aria-label={`New name for ${a.label}`}
+                    aria-label={t("settings.accounts.renameNamed", "New name for {label}", { label: a.label })}
                     onChange={(e) => setRenaming({ id: a.id, label: e.target.value })}
                     onBlur={() => rename(a.id, renaming.label)}
                     onKeyDown={(e) => {
@@ -466,30 +472,30 @@ export function AccountRows({ identity, tool, onChanged }: { identity: Identity;
                   <span className="cdt-who">
                     <b>{email || a.label}</b>
                     <span>
-                      {[email ? a.label : "", u?.plan].filter(Boolean).join(" · ") || (off ? "" : "Signed in")}
-                      {st.text !== "Ready" && <span className={`cdt-pill ${off ? "bad" : "warn"}`}>{st.text}</span>}
+                      {[email ? a.label : "", u?.plan].filter(Boolean).join(" · ") || (off ? "" : t("settings.tools.signedIn", "Signed in"))}
+                      {st.tone !== "done" && <span className={`cdt-pill ${off ? "bad" : "warn"}`}>{st.text}</span>}
                     </span>
                   </span>
                 )}
-                {off || signing?.id === a.id ? <span className="cdt-meters" /> : <Meters list={accountMeters(u)} none="Usage not read yet" />}
+                {off || signing?.id === a.id ? <span className="cdt-meters" /> : <Meters list={accountMeters(u)} none={t("settings.accounts.usagePending", "Usage not read yet")} />}
                 <span className="cdt-acct-end">
                   {off ? (
                     signing?.id === a.id ? null : (
                       <button type="button" className="btn small" disabled={busy === a.id} onClick={() => void signIn(a.id)}>
-                        Sign in
+                        {t("settings.tools.signIn", "Sign in")}
                       </button>
                     )
                   ) : a.id === pick.id ? (
-                    <span className="cdt-pill new" title="New sessions start on this account">
-                      New sessions
+                    <span className="cdt-pill new" title={t("settings.accounts.newSessionsHint", "New sessions start on this account")}>
+                      {t("settings.accounts.newSessions", "New sessions")}
                     </span>
                   ) : (
-                    <button type="button" className="btn ghost small" onClick={() => prefer(a.id)} title="New sessions start on this account from now on">
-                      Use for new
+                    <button type="button" className="btn ghost small" onClick={() => prefer(a.id)} title={t("settings.accounts.preferHint", "New sessions start on this account from now on")}>
+                      {t("settings.accounts.useForNew", "Use for new")}
                     </button>
                   )}
                 </span>
-                <MenuButton className="icon-btn tiny acct-menu" label={`${a.label}: more`} icon="more" end compact width={260} items={() => menu(a)().filter(Boolean) as never} />
+                <MenuButton className="icon-btn tiny acct-menu" label={t("settings.accounts.more", "{label}: more", { label: a.label })} icon="more" end compact width={260} items={() => menu(a)().filter(Boolean) as never} />
               </span>
               {signing?.id === a.id && <Pending login={signing.login} tool={tool.tool} />}
               {confirm === a.id && confirmLine(a)}
@@ -512,7 +518,7 @@ export function AccountRows({ identity, tool, onChanged }: { identity: Identity;
       ) : (
         <button type="button" className="cdt-add" onClick={() => setAdding(true)}>
           <Icon name="plus" size={13} />
-          Add a {name} account
+          {t("settings.accounts.addNamed", "Add a {name} account", { name })}
         </button>
       )}
       {err && <p role="alert" className="error small">{err}</p>}

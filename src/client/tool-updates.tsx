@@ -5,6 +5,7 @@ import type { ToolUpdate as Update } from "../runner/tool-updates.js";
 import { ENGINE_NAMES, type EngineTool } from "../types.js";
 import { hostApi } from "./local.js";
 import type { Identity } from "./storage.js";
+import { tPlural, useT } from "./i18n/index.js";
 
 /**
  * The coding tools kept up to date (runner/tool-updates.ts; Arun, 2026-11-17: "make sure Friday is able to detect outdated CLI
@@ -38,6 +39,7 @@ export function useToolUpdates(identity: Identity): void {
 
 /** On a tool's row: Update when it is behind, Updating… while it is, and how it went. */
 export function ToolUpdateButton({ tool }: { tool: EngineTool }) {
+  const t = useT();
   const s = useSyncExternalStore(sub, () => state);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
@@ -46,17 +48,17 @@ export function ToolUpdateButton({ tool }: { tool: EngineTool }) {
     return (
       <span className="mb-tool-upd" role="status">
         <span className="spinner tiny" aria-hidden />
-        Updating
+        {t("settings.codingTools.updating", "Updating")}
       </span>
     );
-  if (said) return <span className={`mb-tool-upd ${said.ok ? "ok" : "bad"}`} title={said.ok ? undefined : said.text}>{said.ok ? said.text : "Couldn't update"}</span>;
+  if (said) return <span className={`mb-tool-upd ${said.ok ? "ok" : "bad"}`} title={said.ok ? undefined : said.text}>{said.ok ? said.text : t("settings.codingTools.updateFailed", "Couldn't update")}</span>;
   if (!u?.outdated || !u.how) return null;
   const update = async () => {
     if (!who) return;
     setBusy(true);
     try {
       const r = await hostApi<{ update: Update }>(who, "/api/runner/tools.update", { method: "POST", body: JSON.stringify({ tool }) });
-      setSaid(r.update.last?.ok ? { ok: true, text: `Updated to ${r.update.version}` } : { ok: false, text: r.update.last?.error ?? "It didn't update." });
+      setSaid(r.update.last?.ok ? { ok: true, text: t("settings.codingTools.updatedTo", "Updated to {version}", { version: r.update.version ?? "" }) } : { ok: false, text: r.update.last?.error ?? "It didn't update." });
     } catch (e) {
       setSaid({ ok: false, text: (e as Error).message });
     } finally {
@@ -66,13 +68,14 @@ export function ToolUpdateButton({ tool }: { tool: EngineTool }) {
   };
   return (
     <button type="button" className="btn small mb-tool-go mb-tool-upd-btn" title={`${ENGINE_NAMES[tool]} ${u.version} → ${u.latest}, with ${u.how}`} onClick={() => void update()}>
-      Update
+      {t("settings.codingTools.update", "Update")}
     </button>
   );
 }
 
 /** Settings › Coding tools: updating them by itself, on unless turned off. */
 export function AutoUpdateRow({ identity }: { identity: Identity }) {
+  const t = useT();
   useToolUpdates(identity);
   const s = useSyncExternalStore(sub, () => state);
   if (!s) return null;
@@ -89,10 +92,10 @@ export function AutoUpdateRow({ identity }: { identity: Identity }) {
   };
   return (
     <SettingsRow
-      label="Keep coding tools up to date"
-      hint={`Friday updates a coding tool when a newer version is out, the way it was installed, and never while it's working.${behind ? ` ${behind === 1 ? "One is" : `${behind} are`} behind now.` : ""}`}
+      label={t("settings.codingTools.autoUpdate", "Keep coding tools up to date")}
+      hint={`${t("settings.codingTools.autoUpdate.hint", "Friday updates a coding tool when a newer version is out, the way it was installed, and never while it's working.")}${behind ? ` ${tPlural("settings.codingTools.autoUpdate.behind", behind, { one: "{count} is behind now.", other: "{count} are behind now." })}` : ""}`}
     >
-      <Switch aria-label="Keep coding tools up to date" checked={s.auto} onCheckedChange={(on) => void set(on)} />
+      <Switch aria-label={t("settings.codingTools.autoUpdate", "Keep coding tools up to date")} checked={s.auto} onCheckedChange={(on) => void set(on)} />
     </SettingsRow>
   );
 }

@@ -15,6 +15,7 @@ const link: { useAutoLink: () => "idle" | "trying" | "ok" | "failed"; useAutoLin
 };
 import { EngineMark } from "./BrandMarks.js";
 import { isLocal } from "./edition.js";
+import { tPlural, useT } from "./i18n/index.js";
 import { openOutside } from "./openOutside.js";
 import { ENGINE_INFO, installStep, osOf, splitTools, toolOrder } from "./engines.js";
 import { Icon } from "./icons.js";
@@ -61,6 +62,7 @@ export function signInFinished(o: { needsSignIn: boolean; waiting: boolean; sawS
 }
 
 export function MachineBadge({ identity, machine, refresh, inline = false, welcome = false, part }: { identity: Identity; machine: MachineState; refresh: () => void; /** Always shown, compact, with no pill to open it: the new-session page's corner. */ inline?: boolean; /** In the welcome (Setup.tsx): the well-known tools always listed, ready ones first, and no line about where it runs. */ welcome?: boolean; /** Inline, one half only: the computer (Settings › Computer), or the tools on it (Settings › Coding tools). */ part?: "computer" | "tools" }) {
+  const t = useT();
   useToolUpdates(identity);
   const [open, setOpen] = useState(false);
   // What stays here, said for the kind of work in front of you (w1 #4: "The code, the terminal and your coding tool" in Work).
@@ -420,17 +422,17 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
         ? ""
         : here
           ? app
-            ? "Connects by itself when Friday starts"
+            ? t("settings.machine.connectAuto", "Connects by itself when Friday starts")
             : machine.mode === "local"
-              ? "This browser reaches it directly. The desktop app keeps it connected for you."
-              : "Linked to your Friday"
+              ? t("settings.machine.browserDirect", "This browser reaches it directly. The desktop app keeps it connected for you.")
+              : t("settings.machine.linkedToFriday", "Linked to your Friday")
           : linking
-            ? "There's nothing to do. It's ready in a moment."
+            ? t("settings.machine.readySoon", "There's nothing to do. It's ready in a moment.")
             : isLocal()
-              ? "Friday's runner here isn't answering. It comes back by itself; Retry looks now."
+              ? t("settings.machine.runnerNotAnswering", "Friday's runner here isn't answering. It comes back by itself; Retry looks now.")
               : desktop
-                ? "Until it is, Friday can't open its folders or run anything here."
-                : "Connect it below, or open the desktop app, which connects it by itself.";
+                ? t("settings.machine.cantOpenUntil", "Until it is, Friday can't open its folders or run anything here.")
+                : t("settings.machine.connectBelow", "Connect it below, or open the desktop app, which connects it by itself.");
     return (
       <div className="set-mark-row" data-set-row="" role="group" aria-label="This computer">
         <span className="set-mark" aria-hidden>
@@ -439,7 +441,7 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
         <div className="min-w-0 flex-1">
           {/* Its name once it answers; until then, what is happening, said once: not "This computer" again under the group's title. */}
           <div className="truncate text-[13px] font-medium text-[var(--ink)]" title={here && machine.home ? machine.home : undefined}>
-            {here ? machine.machine?.name || "This computer" : machine.mode === "checking" ? "Looking for this computer…" : linking ? "Connecting…" : isLocal() ? "Reconnecting…" : "Not connected"}
+            {here ? machine.machine?.name || t("settings.computer.group", "This computer") : machine.mode === "checking" ? t("settings.machine.looking", "Looking for this computer…") : linking ? t("settings.computers.connecting", "Connecting…") : isLocal() ? t("settings.computers.reconnecting", "Reconnecting…") : t("settings.computers.notConnected", "Not connected")}
           </div>
           {how && <div className="mt-0.5 text-[13px] leading-snug text-[var(--text-muted)]">{[here ? os : "", how].filter(Boolean).join(" · ")}</div>}
           {autoError && (connecting || auto === "failed") && <p className="mt-1 mb-0 text-[13px] text-[var(--text-muted)]">Last try didn’t work: {autoError}</p>}
@@ -451,17 +453,17 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
         </div>
         <div className="ml-3 flex shrink-0 items-center gap-3">
           {here ? (
-            <span className="set-state on">Connected</span>
+            <span className="set-state on">{t("settings.machine.connected", "Connected")}</span>
           ) : machine.mode === "checking" || linking ? (
             <span className="spinner" aria-hidden />
           ) : desktop ? (
             <Button type="button" variant="outline" size="sm" onClick={() => void connect()}>
               <Icon name="plug" size={13} />
-              {auto === "failed" ? "Try again" : "Connect this computer"}
+              {auto === "failed" ? t("settings.health.tryAgain", "Try again") : t("settings.machine.connectBtn", "Connect this computer")}
             </Button>
           ) : (
             <Button type="button" variant="outline" size="sm" title="Looks again for a computer running the Friday desktop app" onClick={refresh}>
-              <Icon name="refresh" size={13} /> Retry
+              <Icon name="refresh" size={13} /> {t("settings.machine.retry", "Retry")}
             </Button>
           )}
         </div>
@@ -471,7 +473,7 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
 
   if (inline)
     return (
-      <section className={`mb-inline ${look.tone}${welcome ? " mb-welcome" : ""}`} aria-label={part === "computer" ? "This computer" : "Coding tools on this computer"}>
+      <section className={`mb-inline ${look.tone}${welcome ? " mb-welcome" : ""}`} aria-label={part === "computer" ? t("settings.computer.group", "This computer") : t("settings.machine.toolsAria", "Coding tools on this computer")}>
         {/* Settings › Coding tools says where only while there is no computer to list the tools of: Computer says it once. */}
         {!(welcome && here) && !(part === "tools" && here) && <div className="mb-where">
           {machine.mode === "checking" || step !== "idle" || connecting ? <span className="spinner" /> : <span className={`mb-dot ${look.tone}`} aria-hidden />}
@@ -522,14 +524,14 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
               <>
                 <ToolsSummary tools={shown.here.map(asTool)} limits={limitsRead} />
                 {several.length > 0 && (
-                  <section className="cdt-sec" aria-label="Tools with several accounts">
+                  <section className="cdt-sec" aria-label={t("settings.codingTools.multiple", "Tools with several accounts")}>
                     <h3 className="cdt-lbl">
-                      Tools with several accounts <span>Pick which one new sessions use</span>
+                      {t("settings.codingTools.multiple", "Tools with several accounts")} <span>{t("settings.codingTools.pickAccount", "Pick which one new sessions use")}</span>
                     </h3>
                     {several.map((tool) => (
                       <div key={tool} className="cdt-card">
                         <ul className="mb-tools">
-                          <ToolRow {...rowProps(tool)} who={`${foundOf(tool)?.accounts?.length ?? 0} accounts`} quiet />
+                          <ToolRow {...rowProps(tool)} who={tPlural("settings.limits.accountsCount", foundOf(tool)?.accounts?.length ?? 0, { one: "{count} account", other: "{count} accounts" })} quiet />
                         </ul>
                         <AccountRows identity={identity} tool={asTool(tool)} onChanged={refresh} />
                       </div>
@@ -537,8 +539,8 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
                   </section>
                 )}
                 {single.length > 0 && (
-                  <section className="cdt-sec" aria-label="Coding tools on this computer">
-                    <h3 className="cdt-lbl">{several.length ? "More tools on this computer" : "On this computer"}</h3>
+                  <section className="cdt-sec" aria-label={t("settings.machine.toolsAria", "Coding tools on this computer")}>
+                    <h3 className="cdt-lbl">{several.length ? t("settings.codingTools.moreHere", "More tools on this computer") : t("settings.permissions.group", "On this computer")}</h3>
                     <div className="cdt-card">
                       <ul className="mb-tools cdt-list">
                         {single.map((tool) => (
@@ -554,9 +556,9 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
                   </section>
                 )}
                 {shown.away.length > 0 && (
-                  <section className="cdt-sec" aria-label="More coding tools">
+                  <section className="cdt-sec" aria-label={t("settings.machine.moreTools", "More coding tools")}>
                     <h3 className="cdt-lbl">
-                      More coding tools <span>Install one and it shows up above, ready to sign in</span>
+                      {t("settings.machine.moreTools", "More coding tools")} <span>{t("settings.machine.moreToolsHint", "Install one and it shows up above, ready to sign in")}</span>
                     </h3>
                     <ul className="mb-tools cdt-grid">
                       {shown.away.map((tool) => (
@@ -925,6 +927,7 @@ function ToolRow({
   /** Its accounts on the computer, for Claude Code and Codex (Accounts.tsx), under its row. */
   accounts?: ReactNode;
 }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   // What opens under the row (an install line, Other ACP agent's form) is brought into view, opening at its top: in the capped
   // list on Settings it opened under the visible part, behind "Fewer coding tools" (audit e2e, Arun 2026-11-04).
@@ -949,39 +952,39 @@ function ToolRow({
   const name = ENGINE_NAMES[tool];
   const state = !found?.path ? (found?.unknown ? "unchecked" : "missing") : found.unavailable ? "unavailable" : found.loggedIn === false ? "out" : found.loggedIn ? "in" : "unknown";
   const word = checking
-    ? "Checking the sign-in…"
+    ? t("settings.tools.checkingSignIn", "Checking the sign-in…")
     : acting === "out"
-      ? "Signing out…"
+      ? t("settings.tools.signingOut", "Signing out…")
       : acting === "switch"
-        ? "Signing out, then back in…"
+        ? t("settings.tools.switching", "Signing out, then back in…")
         : acting === "in"
           ? loginUrl || loginPage
-            ? "Finish in the page that opened"
+            ? t("settings.tools.finishPage", "Finish in the page that opened")
             : loginShell
-              ? "Finish signing in below"
+              ? t("settings.tools.finishBelow", "Finish signing in below")
               : loginCmd
-              ? "Finish in the terminal that opened"
-              : "Opening the sign-in…"
+              ? t("settings.tools.finishTerminal", "Finish in the terminal that opened")
+              : t("settings.tools.openingSignIn", "Opening the sign-in…")
           : justIn
-            ? "Signed in ✓"
+            ? t("settings.tools.signedInCheck", "Signed in ✓")
             : state === "missing"
-              ? "Not installed"
+              ? t("settings.tools.notInstalled", "Not installed")
               : state === "unchecked"
-                ? "Couldn't check"
+                ? t("settings.tools.couldntCheck", "Couldn't check")
                 : state === "unavailable"
-                  ? "Can't run here yet"
+                  ? t("settings.tools.unavailable", "Can't run here yet")
                   : state === "out"
-                    ? "Not signed in"
+                    ? t("settings.tools.notSignedIn", "Not signed in")
                     : state === "in"
                       ? found?.source === "claude-app"
-                        ? "Signed in · Claude app"
-                        : "Signed in"
+                        ? t("settings.tools.signedInClaudeApp", "Signed in · Claude app")
+                        : t("settings.tools.signedIn", "Signed in")
                       : // Found, its sign-in not something the tool lets us check: said as found, not promised as ready.
-                        "Installed";
+                        t("settings.tools.installed", "Installed");
   const stateText = (
-    <span className="mb-tool-state" title={state === "missing" ? (found?.app ? `${name} is installed, but Friday needs its command-line agent` : info.blurb) : state === "unavailable" ? found?.unavailable : undefined}>
+    <span className="mb-tool-state" title={state === "missing" ? (found?.app ? t("settings.tools.needsCliTitle", "{name} is installed, but Friday needs its command-line agent", { name }) : info.blurb) : state === "unavailable" ? found?.unavailable : undefined}>
       {acting && <span className="spinner tiny" aria-hidden />}
-      {state === "missing" && !acting ? (custom ? (settings ? "Any agent that speaks ACP, by its command" : "Not set up") : found?.app ? "Needs its command-line agent" : settings ? info.blurb : "Not installed") : word}
+      {state === "missing" && !acting ? (custom ? (settings ? t("settings.tools.acpBlurb", "Any agent that speaks ACP, by its command") : t("settings.tools.notSetUp", "Not set up")) : found?.app ? t("settings.tools.needsCli", "Needs its command-line agent") : settings ? info.blurb : t("settings.tools.notInstalled", "Not installed")) : word}
       {state === "in" && !acting && !justIn && left && <span className="mb-tool-left"> · {left}</span>}
     </span>
   );
@@ -1009,43 +1012,43 @@ function ToolRow({
       {acting === "in" ? (
         // Waiting on the person, in another window: the way out of that is here, beside the wait.
         <button type="button" className="btn ghost small mb-tool-go" onClick={onCancel}>
-          Cancel
+          {t("settings.themeMaker.cancel", "Cancel")}
         </button>
       ) : acting ? null : custom ? (
         <button type="button" className="btn small mb-tool-go" aria-expanded={installing} onClick={onInstall}>
-          {installing ? "Hide" : state === "missing" ? "Set up" : "Change"}
+          {installing ? t("settings.tools.hide", "Hide") : state === "missing" ? t("settings.tools.setUp", "Set up") : t("settings.models.change", "Change")}
         </button>
       ) : state === "missing" ? (
         <button type="button" className="btn small mb-tool-go" aria-expanded={installing} onClick={onInstall}>
-          {installing ? "Hide" : found?.app ? "Add agent" : "Install"}
+          {installing ? t("settings.tools.hide", "Hide") : found?.app ? t("settings.tools.addAgent", "Add agent") : t("settings.tools.install", "Install")}
         </button>
       ) : state === "unchecked" && onRecheck ? (
         <button type="button" className="btn small mb-tool-go" disabled={busy} onClick={onRecheck}>
-          Check again
+          {t("settings.tools.checkAgain", "Check again")}
         </button>
       ) : state === "out" ? (
         <button type="button" className="btn primary small mb-tool-go" disabled={busy} onClick={onSignIn}>
-          Sign in
+          {t("settings.tools.signIn", "Sign in")}
         </button>
       ) : state === "unknown" && !custom ? (
         // Installed, its sign-in something it doesn't let Friday check (Gemini CLI without its Google file, Qwen, Droid): a sign-in
         // offered all the same, quieter, since it may not need one, and proven by a conversation that opens once it's done.
         <button type="button" className="btn ghost small mb-tool-go" disabled={busy} onClick={onSignIn}>
-          Sign in
+          {t("settings.tools.signIn", "Sign in")}
         </button>
       ) : state === "in" && !accounts ? (
         // Changing account is rare and reaches past Friday, so it is a small menu, not a button. A tool with accounts of its own
         // (Claude Code, Codex) has each one's sign-in and sign-out on its own row below instead, so nothing opens over its name.
         <MenuButton
           className="icon-btn tiny mb-tool-more"
-          label={`${name} account`}
+          label={t("settings.tools.accountMenu", "{name} account", { name })}
           icon="more"
           end
           compact
           items={() => [
             { heading: name },
-            { label: "Use another account", disabled: busy, onSelect: () => onSignOut(true) },
-            { label: "Sign out", danger: true, disabled: busy, onSelect: () => onSignOut(false) },
+            { label: t("settings.tools.useAnotherAccount", "Use another account"), disabled: busy, onSelect: () => onSignOut(true) },
+            { label: t("settings.tools.signOut", "Sign out"), danger: true, disabled: busy, onSelect: () => onSignOut(false) },
           ]}
         />
       ) : null}
@@ -1075,9 +1078,9 @@ function ToolRow({
               <RegistryPicker registry={registry} />
             </Suspense>
           )}
-          <p>Or the command that starts it in ACP mode, as its docs give it. Install the agent first.</p>
-          <input className="mb-acp-input" value={line} onChange={(e) => setLine(e.target.value)} placeholder="qwen --acp" spellCheck={false} aria-label="Command that starts the agent" />
-          <p className="mb-cmd-needs">For example: qwen --acp · goose acp · vibe-acp · auggie --acp</p>
+          <p>{t("settings.tools.acpPrompt", "Or the command that starts it in ACP mode, as its docs give it. Install the agent first.")}</p>
+          <input className="mb-acp-input" value={line} onChange={(e) => setLine(e.target.value)} placeholder="qwen --acp" spellCheck={false} aria-label={t("settings.tools.acpInputAria", "Command that starts the agent")} />
+          <p className="mb-cmd-needs">{t("settings.tools.acpExamples", "For example: qwen --acp · goose acp · vibe-acp · auggie --acp")}</p>
           {acpNote && (
             <p className="mb-acp-note" role="status">
               {acpNote}
@@ -1086,11 +1089,11 @@ function ToolRow({
           <div className="mb-acp-actions">
             {acpLine && (
               <button type="button" className="btn ghost small" disabled={saving} onClick={() => (setLine(""), setSaving(true), void onSetCommand?.("").finally(() => setSaving(false)))}>
-                Remove
+                {t("settings.models.remove", "Remove")}
               </button>
             )}
             <button type="submit" className="btn primary small" disabled={saving || !line.trim()}>
-              {saving ? <span className="spinner tiny" /> : null} Save
+              {saving ? <span className="spinner tiny" /> : null} {t("settings.account.save", "Save")}
             </button>
           </div>
         </form>
@@ -1098,7 +1101,7 @@ function ToolRow({
 
       {installing && state === "missing" && !custom && (
         <div className="mb-install">
-          <p>Run this on this computer, then come back — this card notices on its own.</p>
+          <p>{t("settings.tools.installHint", "Run this on this computer, then come back — this card notices on its own.")}</p>
           <div className="mb-cmd">
             <div className="mb-cmd-head">
               <span className="mb-cmd-shell">
@@ -1107,7 +1110,7 @@ function ToolRow({
               <button
                 type="button"
                 className={`mb-cmd-copy ${copied ? "done" : ""}`}
-                aria-label={copied ? "Copied" : `Copy the ${name} install command`}
+                aria-label={copied ? t("settings.diagnostics.copied", "Copied") : t("settings.tools.copyInstallAria", "Copy the {name} install command", { name })}
                 onClick={() =>
                   void navigator.clipboard.writeText(install).then(
                     () => {
@@ -1118,14 +1121,14 @@ function ToolRow({
                   )
                 }
               >
-                <Icon name={copied ? "check" : "copy"} size={13} /> {copied ? "Copied" : "Copy"}
+                <Icon name={copied ? "check" : "copy"} size={13} /> {copied ? t("settings.diagnostics.copied", "Copied") : t("settings.tools.copy", "Copy")}
               </button>
               {onRunInstall && (
                 <button
                   type="button"
                   className="mb-cmd-copy mb-cmd-run"
                   disabled={ran === "running"}
-                  aria-label={`Run the ${name} install command in Terminal`}
+                  aria-label={t("settings.tools.runInTerminalAria", "Run the {name} install command in Terminal", { name })}
                   onClick={() => {
                     setRan("running");
                     onRunInstall().then(
@@ -1134,7 +1137,7 @@ function ToolRow({
                     );
                   }}
                 >
-                  <Icon name="terminal" size={13} /> Run in Terminal
+                  <Icon name="terminal" size={13} /> {t("settings.tools.runInTerminal", "Run in Terminal")}
                 </button>
               )}
             </div>
@@ -1142,11 +1145,11 @@ function ToolRow({
               <code>{install}</code>
             </pre>
           </div>
-          {ran === "opened" && <p className="mb-cmd-needs">A Terminal window is installing {name}. When it's done, this card notices on its own.</p>}
-          {ran === "failed" && <p className="mb-cmd-needs">Couldn't open a Terminal window here. Copy the line and run it yourself.</p>}
+          {ran === "opened" && <p className="mb-cmd-needs">{t("settings.tools.terminalOpened", "A Terminal window is installing {name}. When it's done, this card notices on its own.", { name })}</p>}
+          {ran === "failed" && <p className="mb-cmd-needs">{t("settings.tools.terminalFailed", "Couldn't open a Terminal window here. Copy the line and run it yourself.")}</p>}
           {step.needs && <p className="mb-cmd-needs">{step.needs}</p>}
           <a className="mb-install-docs" href={info.docs} target="_blank" rel="noreferrer">
-            {name} documentation
+            {t("settings.tools.docs", "{name} documentation", { name })}
           </a>
         </div>
       )}

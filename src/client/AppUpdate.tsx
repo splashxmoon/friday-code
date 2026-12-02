@@ -3,6 +3,7 @@ import { Icon } from "./icons.js";
 import { MenuButton } from "./ui.js";
 import { openOutside } from "./openOutside.js";
 import type { DesktopUpdate } from "./Workspace.js";
+import { formatNumber, t as translate, useT } from "./i18n/index.js";
 
 /**
  * Which Friday this is, and the press that makes it the latest one.
@@ -22,14 +23,14 @@ const RELEASES = "https://www.tryfridaywork.com/changelog";
 const DOWNLOAD = "https://www.tryfridaywork.com/download";
 
 const SAY: Record<DesktopUpdate["stage"], (s: DesktopUpdate) => string> = {
-  idle: () => "Friday checks for updates on its own.",
-  checking: () => "Looking for a newer version…",
-  available: (s) => `Friday ${s.version} is downloading.`,
-  downloading: (s) => `Downloading Friday ${s.version ?? ""} — ${s.percent ?? 0}%`,
-  ready: (s) => `Friday ${s.version} is ready. Restarting takes a moment.`,
-  current: () => "This is the latest version.",
-  error: (s) => s.error ?? "Couldn't check for updates. Check your connection and try again.",
-  unsupported: () => "Updates apply to an installed copy of Friday.",
+  idle: () => translate("settings.updates.stage.idle", "Friday checks for updates on its own."),
+  checking: () => translate("settings.updates.stage.checking", "Looking for a newer version…"),
+  available: (s) => translate("settings.updates.stage.available", "Friday {version} is downloading.", { version: s.version ?? "" }),
+  downloading: (s) => translate("settings.updates.stage.downloading", "Downloading Friday {version} — {percent}%", { version: s.version ?? "", percent: formatNumber(s.percent ?? 0) }),
+  ready: (s) => translate("settings.updates.stage.ready", "Friday {version} is ready. Restarting takes a moment.", { version: s.version ?? "" }),
+  current: () => translate("settings.updates.stage.current", "This is the latest version."),
+  error: (s) => s.error ?? translate("settings.updates.stage.error", "Couldn't check for updates. Check your connection and try again."),
+  unsupported: () => translate("settings.updates.stage.unsupported", "Updates apply to an installed copy of Friday."),
 };
 // Arun's own build is the installed copy, and it updates from his checkout (audit REST-27, Arun 2026-11-04: it said updates needed an
 // installed copy, on the installed copy).
@@ -113,6 +114,7 @@ export function UpdateRailButton() {
 }
 
 export function AppUpdate() {
+  const t = useT();
   const { bridge, state, setState } = useAppUpdate();
   if (!bridge || !state) return null;
 
@@ -125,15 +127,15 @@ export function AppUpdate() {
       </div>
       {state.stage === "ready" ? (
         <button className="btn primary" type="button" onClick={() => void bridge.install()}>
-          Restart to update
+          {t("settings.updates.restart", "Restart to update")}
         </button>
       ) : state.stage === "error" || state.stage === "unsupported" ? (
         <button className="btn ghost" type="button" onClick={() => openOutside(DOWNLOAD)}>
-          <Icon name="external" size={13} /> Downloads
+          <Icon name="external" size={13} /> {t("settings.updates.downloads", "Downloads")}
         </button>
       ) : (
         <button className="btn ghost" type="button" disabled={busy} onClick={() => void bridge.check().then(setState)}>
-          {busy ? <span className="spinner" /> : null} Check for updates
+          {busy ? <span className="spinner" /> : null} {t("settings.updates.check", "Check for updates")}
         </button>
       )}
     </div>

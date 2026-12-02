@@ -7,56 +7,58 @@ import { SettingsGroup, SettingsRow as Row } from "@/components/dass";
 import { Switch, Choice } from "./settings-kit.js";
 import { PROOF_CLIPS_DEFAULT, setProofClips, useProofClips, type ProofClips } from "./proof-clips.js";
 import type { Identity } from "./storage.js";
+import { useT } from "./i18n/index.js";
 
 export function ProofClipsSettings({ identity }: { identity: Identity }) {
+  const t = useT();
   const p = useProofClips(identity) ?? PROOF_CLIPS_DEFAULT;
   const [err, setErr] = useState("");
   const put = (change: Partial<ProofClips>) => {
     setErr("");
-    void setProofClips(identity, change).catch((e: Error) => setErr(e.message || "That didn't save."));
+    void setProofClips(identity, change).catch((e: Error) => setErr(e.message || t("settings.proofClips.saveError", "That didn't save.")));
   };
   return (
-    <SettingsGroup title="Proof clips">
+    <SettingsGroup title={t("settings.proofClips.group", "Proof clips")}>
       <Row
-        label="Record proof clips"
+        label={t("settings.proofClips.record", "Record proof clips")}
         hint={
           p.on
-            ? "In the IDE's chats: after a change to a page, a few seconds of the app: Friday goes to what changed, points it out and clicks it, and says what was changed, so you see it work before you read the code. Each IDE chat can have its own setting, in its menu. Coding sessions and Crew don't take proof."
-            : "Off. Proof is only ever in the IDE's chats, once turned on here; coding sessions and Crew don't take it. The preview check still takes its pictures."
+            ? t("settings.proofClips.record.on", "In the IDE's chats: after a change to a page, a few seconds of the app: Friday goes to what changed, points it out and clicks it, and says what was changed, so you see it work before you read the code. Each IDE chat can have its own setting, in its menu. Coding sessions and Crew don't take proof.")
+            : t("settings.proofClips.record.off", "Off. Proof is only ever in the IDE's chats, once turned on here; coding sessions and Crew don't take it. The preview check still takes its pictures.")
         }
       >
-        <Switch aria-label="Record proof clips" checked={p.on} onCheckedChange={(on) => put({ on })} />
+        <Switch aria-label={t("settings.proofClips.record", "Record proof clips")} checked={p.on} onCheckedChange={(on) => put({ on })} />
       </Row>
       {p.on && (
         <>
           {/* When (Arun, 2026-11-22: "an option where the user can either click to see the proof after the task was done… lets be
               customizable"). Recording uses no coding tool's usage, only this computer: a dev server and a few seconds of a browser. */}
           <Row
-            label="When"
+            label={t("settings.proofClips.when", "When")}
             hint={
               p.auto
-                ? "Pre-approved: after work nobody was watching, the tests it ran show in the chat and a clip is recorded, at most once every ten minutes in a session; a team's once its whole board is done, sent by its lead. Recording uses this computer, not your coding tools' usage."
-                : "Finished work offers Test it, as Devin does: press it to see the tests it ran (or the project's own) and a clip of the page it changed. Work queued for later still comes with its clip."
+                ? t("settings.proofClips.when.autoHint", "Pre-approved: after work nobody was watching, the tests it ran show in the chat and a clip is recorded, at most once every ten minutes in a session; a team's once its whole board is done, sent by its lead. Recording uses this computer, not your coding tools' usage.")
+                : t("settings.proofClips.when.askHint", "Finished work offers Test it, as Devin does: press it to see the tests it ran (or the project's own) and a clip of the page it changed. Work queued for later still comes with its clip.")
             }
           >
             <Choice<"auto" | "ask">
-              label="When to test"
+              label={t("settings.proofClips.when.aria", "When to test")}
               value={p.auto ? "auto" : "ask"}
               onChange={(v) => put({ auto: v === "auto" })}
               options={[
-                ["ask", "When I ask"],
-                ["auto", "Pre-approved"],
+                ["ask", t("settings.proofClips.when.ask", "When I ask")],
+                ["auto", t("settings.proofClips.when.auto", "Pre-approved")],
               ]}
             />
           </Row>
-          <Row label="Before and after" hint="Also records the page before the change">
-            <Switch aria-label="Before and after" checked={p.before} onCheckedChange={(before) => put({ before })} />
+          <Row label={t("settings.proofClips.beforeAfter", "Before and after")} hint={t("settings.proofClips.beforeAfter.hint", "Also records the page before the change")}>
+            <Switch aria-label={t("settings.proofClips.beforeAfter", "Before and after")} checked={p.before} onCheckedChange={(before) => put({ before })} />
           </Row>
-          <Row label="In pull requests" hint="The clip as a GIF in the description">
-            <Switch aria-label="In pull requests" checked={p.pr} onCheckedChange={(pr) => put({ pr })} />
+          <Row label={t("settings.proofClips.inPr", "In pull requests")} hint={t("settings.proofClips.inPr.hint", "The clip as a GIF in the description")}>
+            <Switch aria-label={t("settings.proofClips.inPr", "In pull requests")} checked={p.pr} onCheckedChange={(pr) => put({ pr })} />
           </Row>
-          <Row label="At a phone's width too" hint="A second clip at 390px">
-            <Switch aria-label="At a phone's width too" checked={p.phone} onCheckedChange={(phone) => put({ phone })} />
+          <Row label={t("settings.proofClips.phoneWidth", "At a phone's width too")} hint={t("settings.proofClips.phoneWidth.hint", "A second clip at 390px")}>
+            <Switch aria-label={t("settings.proofClips.phoneWidth", "At a phone's width too")} checked={p.phone} onCheckedChange={(phone) => put({ phone })} />
           </Row>
         </>
       )}

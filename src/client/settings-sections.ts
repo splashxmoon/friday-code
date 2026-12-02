@@ -1,4 +1,5 @@
 import type { Icon } from "./icons.js";
+import { currentLocale, t, type MessageKey } from "./i18n/index.js";
 
 /**
  * Settings' sections, by name, and how a search or an old link finds one: what the app's start needs of Settings (App's routes,
@@ -33,7 +34,7 @@ export const SECTIONS: SectionDef[] = [
     blurb: "How Friday looks on this device.",
     // Each thing on its page, by the word on it: a search for accent or layout found nothing (audit e2e, Arun 2026-11-04).
     keywords:
-      "theme dark light mode color colour look system size zoom text font scale motion animation accent contrast layout session focus classic",
+      "theme dark light mode color colour look system size zoom text font scale motion animation accent contrast layout session focus classic language locale",
   },
   // Backdrops behind the app (SettingsBackdrop.tsx), from this computer's own folder: the open-source edition's (the hosted one has none).
   {
@@ -220,16 +221,76 @@ export const GROUPS: Group[] = ["General", "Agents", "Computers", "Connections",
  * The sections a search finds: those holding the most of its words. Every word used to be required, so "dark mode" found
  * nothing because no section said "mode"; now a section with more of the words wins, and one word is enough.
  */
+
+const GROUP_KEYS: Record<Group, MessageKey> = {
+  General: "settings.group.general",
+  Agents: "settings.group.agents",
+  Computers: "settings.group.computers",
+  Connections: "settings.group.connections",
+  Workspace: "settings.group.workspace",
+  "Privacy & data": "settings.group.privacyData",
+  Help: "settings.group.help",
+};
+
+const SECTION_KEYS: Record<string, { label: MessageKey; blurb: MessageKey; keywords: MessageKey }> = {
+  appearance: { label: "settings.section.appearance.label", blurb: "settings.section.appearance.blurb", keywords: "settings.section.appearance.keywords" },
+  backdrop: { label: "settings.section.backdrop.label", blurb: "settings.section.backdrop.blurb", keywords: "settings.section.backdrop.keywords" },
+  notifications: { label: "settings.section.notifications.label", blurb: "settings.section.notifications.blurb", keywords: "settings.section.notifications.keywords" },
+  voice: { label: "settings.section.voice.label", blurb: "settings.section.voice.blurb", keywords: "settings.section.voice.keywords" },
+  shortcuts: { label: "settings.section.shortcuts.label", blurb: "settings.section.shortcuts.blurb", keywords: "settings.section.shortcuts.keywords" },
+  "coding-tools": { label: "settings.section.codingTools.label", blurb: "settings.section.codingTools.blurb", keywords: "settings.section.codingTools.keywords" },
+  "own-models": { label: "settings.section.ownModels.label", blurb: "settings.section.ownModels.blurb", keywords: "settings.section.ownModels.keywords" },
+  memory: { label: "settings.section.memory.label", blurb: "settings.section.memory.blurb", keywords: "settings.section.memory.keywords" },
+  permissions: { label: "settings.section.permissions.label", blurb: "settings.section.permissions.blurb", keywords: "settings.section.permissions.keywords" },
+  "usage-limits": { label: "settings.section.usageLimits.label", blurb: "settings.section.usageLimits.blurb", keywords: "settings.section.usageLimits.keywords" },
+  computer: { label: "settings.section.computer.label", blurb: "settings.section.computer.blurb", keywords: "settings.section.computer.keywords" },
+  "other-computers": { label: "settings.section.otherComputers.label", blurb: "settings.section.otherComputers.blurb", keywords: "settings.section.otherComputers.keywords" },
+  chrome: { label: "settings.section.chrome.label", blurb: "settings.section.chrome.blurb", keywords: "settings.section.chrome.keywords" },
+  github: { label: "settings.section.github.label", blurb: "settings.section.github.blurb", keywords: "settings.section.github.keywords" },
+  privacy: { label: "settings.section.privacy.label", blurb: "settings.section.privacy.blurb", keywords: "settings.section.privacy.keywords" },
+  storage: { label: "settings.section.storage.label", blurb: "settings.section.storage.blurb", keywords: "settings.section.storage.keywords" },
+  data: { label: "settings.section.data.label", blurb: "settings.section.data.blurb", keywords: "settings.section.data.keywords" },
+  updates: { label: "settings.section.updates.label", blurb: "settings.section.updates.blurb", keywords: "settings.section.updates.keywords" },
+  help: { label: "settings.section.help.label", blurb: "settings.section.help.blurb", keywords: "settings.section.help.keywords" },
+};
+
+export function groupLabel(g: Group): string {
+  return t(GROUP_KEYS[g], g);
+}
+
+export function sectionLabel(s: Pick<SectionDef, "id" | "label">): string {
+  const k = SECTION_KEYS[s.id];
+  return k ? t(k.label, s.label) : s.label;
+}
+
+export function sectionBlurb(s: Pick<SectionDef, "id" | "blurb">): string {
+  const k = SECTION_KEYS[s.id];
+  return k ? t(k.blurb, s.blurb) : s.blurb;
+}
+
+export function sectionKeywords(s: Pick<SectionDef, "id" | "keywords">): string {
+  const k = SECTION_KEYS[s.id];
+  return k && currentLocale() !== "en" ? `${s.keywords} ${t(k.keywords, "")}` : s.keywords;
+}
+
 export function sectionsMatching<
-  T extends { label: string; group: string; blurb: string; keywords: string },
+  T extends { id?: string; label: string; group: string; blurb: string; keywords: string },
 >(list: T[], query: string): T[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return list;
   // A word is found where a word of the section's starts with it: "mic" finds "microphone", and "phone" doesn't (the open-source
-  // edition, with no phone row, listed Voice for it).
-  const starts = (text: string, w: string) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "u").test(text);
+  // edition, with no phone row, listed Voice for it). CJK queries match by substring since words are not space-separated.
+  const starts = (text: string, w: string) =>
+    /\p{Script=Han}/u.test(w)
+      ? text.includes(w)
+      : new RegExp(`(?:^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "u").test(text);
   const scored = list.map((s) => {
-    const text = `${s.label} ${s.group} ${s.blurb} ${s.keywords}`.toLowerCase();
+    const k = s.id ? SECTION_KEYS[s.id] : undefined;
+    const localized =
+      k && currentLocale() !== "en"
+        ? ` ${t(k.label, "")} ${t(k.blurb, "")} ${t(k.keywords, "")} ${GROUP_KEYS[s.group as Group] ? t(GROUP_KEYS[s.group as Group], "") : ""}`
+        : "";
+    const text = `${s.label} ${s.group} ${s.blurb} ${s.keywords}${localized}`.toLowerCase();
     return { s, n: words.filter((w) => starts(text, w)).length };
   });
   const best = Math.max(...scored.map((x) => x.n));

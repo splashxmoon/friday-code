@@ -10,6 +10,7 @@ import { modelStatus, type ModelStatus } from "./voice.js";
 import { platformOf, talkLabel } from "./voice-keys.js";
 import { setVoicePrefs, useVoicePrefs } from "./voice-prefs.js";
 import { isSpeechModel, LANGUAGES, mb } from "./voice-text.js";
+import { useT } from "./i18n/index.js";
 
 /**
  * Settings › General › Voice (voice-S, Arun 2026-11-09): where speech is made into words, how talking starts, the language, and
@@ -46,6 +47,7 @@ function useSpeechModels(identity: Identity, on: boolean): { list: Speech[] | nu
 }
 
 export function VoiceSection({ identity }: { identity: Identity }) {
+  const t = useT();
   const prefs = useVoicePrefs();
   const [model, setModel] = useState<ModelStatus | null>(null);
   useEffect(() => void modelStatus().then(setModel, () => {}), []);
@@ -54,15 +56,15 @@ export function VoiceSection({ identity }: { identity: Identity }) {
   const picked = prefs.own && prefs.ownModel ? `${prefs.own}|${prefs.ownModel}` : "";
   const size = model ? ` ${mb(model.bytes)}` : "";
   const options: [VoicePick, string, string][] = [
-    ["here", "On this computer", model?.ready ? `Private and works offline. Downloaded (${size.trim()}).` : `Private and works offline. A one-time${size} download.`],
-    ["key", "With your own key", "Faster, through a speech model on a key you saved in Your models."],
+    ["here", t("settings.voice.here", "On this computer"), model?.ready ? t("settings.voice.here.ready", "Private and works offline. Downloaded ({size}).", { size: size.trim() }) : t("settings.voice.here.download", "Private and works offline. A one-time{size} download.", { size })],
+    ["key", t("settings.voice.key", "With your own key"), t("settings.voice.key.hint", "Faster, through a speech model on a key you saved in Your models.")],
   ];
   return (
     <section className="flex flex-col gap-5">
       <SettingsGroup>
         {/* The two ways side by side under their label, each with its radio (Arun, 2026-11-16: "design better"). */}
-        <Row stack label="Turn your voice into text" hint="Where your speech is made into words">
-          <div className="voice-picks" role="radiogroup" aria-label="Turn your voice into text">
+        <Row stack label={t("settings.voice.engineLabel", "Turn your voice into text")} hint={t("settings.voice.engineHint", "Where your speech is made into words")}>
+          <div className="voice-picks" role="radiogroup" aria-label={t("settings.voice.engineLabel", "Turn your voice into text")}>
             {options.map(([v, name, sub]) => (
               <button key={v} type="button" role="radio" aria-checked={prefs.engine === v} className="voice-pick" data-on={prefs.engine === v || undefined} onClick={() => setVoicePrefs({ engine: v })}>
                 <span className="voice-pick-dot" aria-hidden />
@@ -76,19 +78,19 @@ export function VoiceSection({ identity }: { identity: Identity }) {
         </Row>
         {prefs.engine === "key" && (
           <Row
-            label="Speech model"
+            label={t("settings.voice.model", "Speech model")}
             hint={
               speech.list && !speech.list.length
-                ? speech.error || "None of the servers in Your models lists a speech model. Add one there: OpenAI's gpt-4o-mini-transcribe, or Groq's whisper-large-v3-turbo."
-                : "The recording goes to this server, with its key, and nowhere else"
+                ? speech.error || t("settings.voice.model.none", "None of the servers in Your models lists a speech model. Add one there: OpenAI's gpt-4o-mini-transcribe, or Groq's whisper-large-v3-turbo.")
+                : t("settings.voice.model.hint", "The recording goes to this server, with its key, and nowhere else")
             }
           >
             <Select
               className="voice-select"
-              aria-label="Speech model"
+              aria-label={t("settings.voice.model", "Speech model")}
               value={picked || null}
               disabled={!speech.list?.length}
-              placeholder={speech.list === null ? "Reading your servers…" : speech.list.length ? "Pick one" : "None found"}
+              placeholder={speech.list === null ? t("settings.voice.model.loading", "Reading your servers…") : speech.list.length ? t("settings.voice.model.pick", "Pick one") : t("settings.voice.model.noneFound", "None found")}
               options={[
                 ...(speech.list ?? []).map((s) => ({ value: `${s.id}|${s.model}`, label: s.label })),
                 // Picked before and not listed now (the server is down): still shown as picked.
@@ -101,22 +103,22 @@ export function VoiceSection({ identity }: { identity: Identity }) {
             />
           </Row>
         )}
-        <Row label="Start talking" hint="The mic in the box always works too">
+        <Row label={t("settings.voice.start", "Start talking")} hint={t("settings.voice.start.hint", "The mic in the box always works too")}>
           <Choice
-            label="Start talking"
+            label={t("settings.voice.start", "Start talking")}
             value={prefs.start}
             onChange={(v) => setVoicePrefs({ start: v })}
             options={[
-              ["hold", `Hold ${keys}`],
-              ["tap", `Tap ${keys}`],
+              ["hold", t("settings.voice.start.hold", "Hold {keys}", { keys })],
+              ["tap", t("settings.voice.start.tap", "Tap {keys}", { keys })],
             ]}
           />
         </Row>
-        <Row label="Language" hint="What you speak">
-          <Select className="voice-select" aria-label="Language" value={prefs.language} options={LANGUAGES.map(([code, name]) => ({ value: code, label: name }))} onChange={(v) => setVoicePrefs({ language: v })} />
+        <Row label={t("settings.voice.language", "Language")} hint={t("settings.voice.language.hint", "What you speak")}>
+          <Select className="voice-select" aria-label={t("settings.voice.language", "Language")} value={prefs.language} options={LANGUAGES.map(([code, name]) => ({ value: code, label: name }))} onChange={(v) => setVoicePrefs({ language: v })} />
         </Row>
-        <Row label="Send when you stop" hint={prefs.send ? "On: three words or more are sent as you stop; fewer wait in the box" : "Off: the words wait in the box for you to read first"}>
-          <Switch aria-label="Send when you stop" checked={prefs.send} onCheckedChange={(v) => setVoicePrefs({ send: v })} />
+        <Row label={t("settings.voice.sendOnStop", "Send when you stop")} hint={prefs.send ? t("settings.voice.sendOnStop.on", "On: three words or more are sent as you stop; fewer wait in the box") : t("settings.voice.sendOnStop.off", "Off: the words wait in the box for you to read first")}>
+          <Switch aria-label={t("settings.voice.sendOnStop", "Send when you stop")} checked={prefs.send} onCheckedChange={(v) => setVoicePrefs({ send: v })} />
         </Row>
       </SettingsGroup>
     </section>

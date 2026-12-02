@@ -3,6 +3,7 @@ import { SettingsRow } from "@/components/dass";
 import { Switch as Toggle } from "@/components/ui/switch";
 import { isLocal } from "./edition.js";
 import { Switch } from "./ui.js";
+import { useT } from "./i18n/index.js";
 
 /**
  * Keeping this computer awake while an agent runs on it (the desktop app, from 0.1.50). Idle sleep only: closing the lid
@@ -10,6 +11,7 @@ import { Switch } from "./ui.js";
  * not a card of its own (Arun, 2026-11-04: "design this better").
  */
 export function KeepAwakeRow({ row = false }: { row?: boolean }) {
+  const t = useT();
   const desk = typeof window !== "undefined" ? window.fridayDesktop : undefined;
   const [state, setState] = useState<{ on: boolean; running: boolean } | null>(null);
   useEffect(() => {
@@ -30,23 +32,23 @@ export function KeepAwakeRow({ row = false }: { row?: boolean }) {
       // Its words under the computer's name in the row above, past that row's mark.
       <SettingsRow
         className="pl-11"
-        label="Keep awake while agents run"
-        hint={`${state.on && state.running ? "An agent is running, so it won't sleep when idle." : "It won't sleep when idle while an agent runs here."} ${isLocal() ? "Closing the lid still sleeps it." : "Closing the lid still does: for that, add an always-on machine."}`}
+        label={t("settings.keepAwake.label", "Keep awake while agents run")}
+        hint={`${state.on && state.running ? t("settings.keepAwake.running", "An agent is running, so it won't sleep when idle.") : t("settings.keepAwake.idle", "It won't sleep when idle while an agent runs here.")} ${isLocal() ? t("settings.keepAwake.lidLocal", "Closing the lid still sleeps it.") : t("settings.keepAwake.lidHosted", "Closing the lid still does: for that, add an always-on machine.")}`}
       >
-        <Toggle aria-label="Keep this computer awake while agents run" checked={state.on} onCheckedChange={set} />
+        <Toggle aria-label={t("settings.keepAwake.labelFull", "Keep this computer awake while agents run")} checked={state.on} onCheckedChange={set} />
       </SettingsRow>
     );
   return (
     <div className="set-card">
       <div className="set-row">
         <div className="set-text">
-          <div className="set-label">Keep this computer awake while agents run</div>
+          <div className="set-label">{t("settings.keepAwake.labelFull", "Keep this computer awake while agents run")}</div>
           <div className="muted small">
             {state.on && state.running ? "An agent is running, so this computer won't sleep when idle. " : "It won't go to sleep when idle while an agent is running here. "}
             {isLocal() ? "Closing the lid still sleeps it." : "Closing the lid still sleeps it: for that, add an always-on machine."}
           </div>
         </div>
-        <Switch on={state.on} label="Keep this computer awake while agents run" onChange={set} />
+        <Switch on={state.on} label={t("settings.keepAwake.labelFull", "Keep this computer awake while agents run")} onChange={set} />
       </div>
     </div>
   );

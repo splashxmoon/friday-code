@@ -7,6 +7,7 @@ import { ConfirmDialog, Skeleton, type Confirmation } from "./ui.js";
 import { CopyMark } from "./SettingsOutside.js";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { t as translate, useT, type MessageKey } from "./i18n/index.js";
 
 /**
  * Connecting this computer to GitHub, from wherever GitHub is needed.
@@ -46,22 +47,35 @@ const SIGNED_IN: Record<NonNullable<GithubStatus["source"]>, string> = {
   git: "Signed in with git's saved login",
   friday: "Signed in from Friday",
 };
+const SOURCE_KEYS: Record<NonNullable<GithubStatus["source"]>, MessageKey> = {
+  env: "settings.github.source.env",
+  gh: "settings.github.source.gh",
+  git: "settings.github.source.git",
+  friday: "settings.github.source.friday",
+};
+const SIGNED_IN_KEYS: Record<NonNullable<GithubStatus["source"]>, MessageKey> = {
+  env: "settings.github.signedIn.env",
+  gh: "settings.github.signedIn.gh",
+  git: "settings.github.signedIn.git",
+  friday: "settings.github.signedIn.friday",
+};
 
 /**
  * Signing out of a login the GitHub CLI holds: Friday can't take it off, so the button says how, with the command to copy, where
  * the row used to end in "Sign out with gh auth logout" as words (Arun, 2026-11-04: "design this better").
  */
 function SignOutGh() {
+  const t = useT();
   return (
     <Popover>
       <PopoverTrigger asChild>
         <Button type="button" variant="outline" size="sm">
-          Sign out…
+          {t("settings.github.signOutEllipsis", "Sign out…")}
         </Button>
       </PopoverTrigger>
       {/* Opened on the words, not on Copy: focus on Copy showed its tooltip over the popover's edge. Tab goes to Copy. */}
       <PopoverContent align="end" className="w-[300px] p-3" tabIndex={-1} onOpenAutoFocus={(e) => (e.preventDefault(), (e.currentTarget as HTMLElement | null)?.focus())}>
-        <p className="m-0 text-[13px] leading-snug text-[var(--ink-2)]">The GitHub CLI holds this login. To sign out, run this in a terminal:</p>
+        <p className="m-0 text-[13px] leading-snug text-[var(--ink-2)]">{t("settings.github.ghSignOutHint", "The GitHub CLI holds this login. To sign out, run this in a terminal:")}</p>
         <div className="mt-2.5 flex items-center gap-2">
           <code className="min-w-0 flex-1 truncate rounded-md border border-[var(--border)] bg-[var(--card-2)] px-2 py-1 font-mono text-[12px] text-[var(--ink)]">gh auth logout</code>
           <CopyMark text="gh auth logout" label="the command" />
@@ -103,6 +117,7 @@ export function useGithub(identity: Identity, enabled = true) {
  * show until GitHub is connected. The same states and buttons as the card.
  */
 export function GitHubConnect({ identity, onChange, compact, why, empty, bare, row }: { identity: Identity; onChange?: () => void; compact?: boolean; why?: string; empty?: boolean; /** Signed in, one row of Settings › Computer's GitHub group: the face, @login, how and what uses it, and a quiet action. */ row?: boolean; /** Only the buttons (and a pending code or an error): for a place that already heads it "Connect GitHub" itself, like Setup's step (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL"; it showed the heading twice). */ bare?: boolean }) {
+  const t = useT();
   const { status, error, read, setStatus, setError } = useGithub(identity);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -138,21 +153,21 @@ export function GitHubConnect({ identity, onChange, compact, why, empty, bare, r
     // A machine that didn't answer leaves the card as it was, with its buttons, rather than a blank until the page is reopened.
     const next = await hostApi<GithubStatus>(identity, "/api/runner/github.cancel", { method: "POST", body: "{}" }).catch(() => null);
     if (next) setStatus(next);
-    else setError("The machine didn't answer. Try again.");
+    else setError(t("settings.github.noAnswer", "The machine didn't answer. Try again."));
   };
   const useCli = async () => {
     try {
       const r = await hostApi<{ opened: boolean; command: string }>(identity, "/api/runner/gh-login", { method: "POST", body: "{}" });
-      setError(r.opened ? "Finish signing in in the terminal window, then press Refresh." : `Run this to sign in: ${r.command}`);
+      setError(r.opened ? t("settings.github.cliOpened", "Finish signing in in the terminal window, then press Refresh.") : t("settings.github.cliRun", "Run this to sign in: {command}", { command: r.command }));
     } catch (e) {
       setError(machineError(e));
     }
   };
   const disconnect = () =>
     setConfirm({
-      title: "Disconnect GitHub?",
-      body: "Friday's GitHub login comes off this computer, for git and gh too. Clones and pushes that used it will ask you to sign in again.",
-      action: "Disconnect",
+      title: t("settings.github.disconnectTitle", "Disconnect GitHub?"),
+      body: t("settings.github.disconnectBody", "Friday's GitHub login comes off this computer, for git and gh too. Clones and pushes that used it will ask you to sign in again."),
+      action: t("settings.github.disconnect", "Disconnect"),
       onConfirm: async () => {
         setStatus(await hostApi<GithubStatus>(identity, "/api/runner/github.disconnect", { method: "POST", body: "{}" }));
         onChange?.();
@@ -171,7 +186,7 @@ export function GitHubConnect({ identity, onChange, compact, why, empty, bare, r
   }
 
   if (status?.connected && row) {
-    const how = status.source ? SIGNED_IN[status.source] : "Signed in";
+    const how = status.source ? t(SIGNED_IN_KEYS[status.source], SIGNED_IN[status.source]) : t("settings.github.signedInDefault", "Signed in");
     return (
       <div className="set-mark-row" data-set-row="">
         {status.avatar ? (
@@ -183,18 +198,18 @@ export function GitHubConnect({ identity, onChange, compact, why, empty, bare, r
         )}
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13px] font-medium text-[var(--ink)]">@{status.login}</div>
-          <div className="mt-0.5 text-[13px] leading-snug text-[var(--text-muted)]">{how}. Pull requests, clones and pushes here use it.</div>
+          <div className="mt-0.5 text-[13px] leading-snug text-[var(--text-muted)]">{t("settings.github.rowSub", "{how}. Pull requests, clones and pushes here use it.", { how })}</div>
         </div>
         <div className="ml-3 flex shrink-0 items-center gap-2">
           {status.managed ? (
             <Button type="button" variant="outline" size="sm" onClick={disconnect}>
-              Disconnect
+              {t("settings.github.disconnect", "Disconnect")}
             </Button>
           ) : status.source === "gh" ? (
             <SignOutGh />
           ) : status.source === "git" ? (
-            <span className="text-[13px] text-[var(--text-muted)]" title="This login was set up outside Friday, so it's removed the same way">
-              Managed by git
+            <span className="text-[13px] text-[var(--text-muted)]" title={t("settings.github.managedExternal", "This login was set up outside Friday, so it's removed the same way")}>
+              {t("settings.github.managedByGit", "Managed by git")}
             </span>
           ) : null}
         </div>
@@ -209,15 +224,15 @@ export function GitHubConnect({ identity, onChange, compact, why, empty, bare, r
         {status.avatar ? <img className="gh-avatar" src={status.avatar} alt="" /> : <Icon name="user" size={18} />}
         <div className="gh-body">
           <div className="gh-title">GitHub · @{status.login}</div>
-          <div className="gh-sub">{status.source ? `Signed in ${SOURCE[status.source]}.` : "Signed in."} Pull requests, repos, clones and pushes on this computer use it.</div>
+          <div className="gh-sub">{status.source ? translate(SOURCE_KEYS[status.source], `Signed in ${SOURCE[status.source]}.`) : t("settings.github.signedInDefault", "Signed in.")} {t("settings.github.cardSub", "Pull requests, repos, clones and pushes on this computer use it.")}</div>
         </div>
         {status.managed ? (
           <button type="button" className="btn ghost small" onClick={disconnect}>
-            Disconnect
+            {t("settings.github.disconnect", "Disconnect")}
           </button>
         ) : (
-          <span className="muted small gh-note" title="This login was set up outside Friday, so it's removed the same way">
-            {status.source === "gh" ? "Sign out with gh auth logout" : status.source === "git" ? "Managed by git" : ""}
+          <span className="muted small gh-note" title={t("settings.github.managedExternal", "This login was set up outside Friday, so it's removed the same way")}>
+            {status.source === "gh" ? t("settings.github.signOutGhText", "Sign out with gh auth logout") : status.source === "git" ? t("settings.github.managedByGit", "Managed by git") : ""}
           </span>
         )}
         {dialog}
@@ -234,42 +249,42 @@ export function GitHubConnect({ identity, onChange, compact, why, empty, bare, r
   const actions = pending ? (
     <>
       <button type="button" className={`btn ghost ${empty ? "" : "small"}`} onClick={() => void cancel()}>
-        Cancel
+        {t("settings.themeMaker.cancel", "Cancel")}
       </button>
       <button type="button" className={`btn primary ${empty ? "" : "small"}`} onClick={() => openOutside(pending.uri)}>
-        Open GitHub
+        {t("settings.github.openGithub", "Open GitHub")}
       </button>
     </>
   ) : (
     <>
       {status?.ghInstalled && (
-        <button type="button" className={`btn ghost ${empty ? "" : "small"} gh-cli`} onClick={() => void useCli()} title="Sign in with the GitHub CLI in a terminal instead">
-          {compact ? "Sign in with gh instead" : "Use gh"}
+        <button type="button" className={`btn ghost ${empty ? "" : "small"} gh-cli`} onClick={() => void useCli()} title={t("settings.github.useGhTitle", "Sign in with the GitHub CLI in a terminal instead")}>
+          {compact ? t("settings.github.useGhCompact", "Sign in with gh instead") : t("settings.github.useGh", "Use gh")}
         </button>
       )}
       {error && !status ? (
         <button type="button" className={`btn ghost ${empty ? "" : "small"}`} onClick={() => void read()}>
-          Try again
+          {t("settings.health.tryAgain", "Try again")}
         </button>
       ) : (
         <button type="button" className={`btn primary ${empty ? "" : "small"}`} disabled={busy} onClick={() => void connect()}>
-          {busy ? "Asking GitHub…" : "Connect GitHub"}
+          {busy ? t("settings.github.asking", "Asking GitHub…") : t("settings.github.connect", "Connect GitHub")}
         </button>
       )}
     </>
   );
   const code = pending && (
     <div className="gh-code-row">
-      <button type="button" className="gh-code" title="Copy the code" onClick={() => void navigator.clipboard?.writeText(pending.userCode).then(() => setCopied(true), () => {})}>
+      <button type="button" className="gh-code" title={t("settings.github.copyCode", "Copy the code")} onClick={() => void navigator.clipboard?.writeText(pending.userCode).then(() => setCopied(true), () => {})}>
         {pending.userCode}
       </button>
-      <span className="muted small">{copied ? "Copied" : "Press to copy"}</span>
+      <span className="muted small">{copied ? t("settings.diagnostics.copied", "Copied") : t("settings.github.pressToCopy", "Press to copy")}</span>
     </div>
   );
   if (bare)
     return (
       <div className="gh-connect bare">
-        {pending && <div className="gh-sub">Enter this code on the page that opened, then approve. This finishes by itself.</div>}
+        {pending && <div className="gh-sub">{t("settings.github.approveHint", "Enter this code on the page that opened, then approve. This finishes by itself.")}</div>}
         {code}
         {failed}
         <div className="gh-actions">{actions}</div>
@@ -282,7 +297,7 @@ export function GitHubConnect({ identity, onChange, compact, why, empty, bare, r
         <span className="int-empty-mark">
           <GitHubMark size={24} />
         </span>
-        <h2>{pending ? "Approve Friday on GitHub" : "Connect GitHub"}</h2>
+        <h2>{pending ? t("settings.github.approveTitle", "Approve Friday on GitHub") : t("settings.github.connect", "Connect GitHub")}</h2>
         <p>{pending ? "Enter this code on the page that opened, then approve. This finishes by itself." : `${why ?? "See your pull requests, open your repos and push from Friday."} The login stays on this computer, where git keeps its own.`}</p>
         {code}
         {failed}
@@ -296,18 +311,18 @@ export function GitHubConnect({ identity, onChange, compact, why, empty, bare, r
         <GitHubMark />
       </span>
       <div className="gh-body">
-        <div className="gh-title">{pending ? "Approve Friday on GitHub" : compact ? "Your GitHub repos" : "Connect GitHub"}</div>
+        <div className="gh-title">{pending ? t("settings.github.approveTitle", "Approve Friday on GitHub") : compact ? t("settings.github.yourRepos", "Your GitHub repos") : t("settings.github.connect", "Connect GitHub")}</div>
         {pending ? (
           <>
-            <div className="gh-sub">Enter this code on the page that opened, then approve. This finishes by itself.</div>
+            <div className="gh-sub">{t("settings.github.approveHint", "Enter this code on the page that opened, then approve. This finishes by itself.")}</div>
             {code}
           </>
         ) : (
           // Compact (the folder picker): what it gives, in a line; where the login lives is the button's to say on hover (Arun,
           // 2026-11-01: "design better": four lines of small print squeezed beside two buttons).
-          <div className="gh-sub" {...(compact ? { title: "The login stays on this computer, where git keeps its own." } : {})}>
-            {why ?? "See your pull requests, open your repos and push from Friday."}
-            {compact ? "" : " The login stays on this computer, where git keeps its own."}
+          <div className="gh-sub" {...(compact ? { title: t("settings.github.stayLocal", "The login stays on this computer, where git keeps its own.") } : {})}>
+            {why ?? t("settings.github.defaultWhy", "See your pull requests, open your repos and push from Friday.")}
+            {compact ? "" : ` ${t("settings.github.stayLocal", "The login stays on this computer, where git keeps its own.")}`}
           </div>
         )}
         {failed}

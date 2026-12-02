@@ -3,6 +3,7 @@ import { treeFiles } from "./treeFiles.js";
 import type { ToolCommand } from "../types.js";
 import { Icon, type IconName } from "./icons.js";
 import { isLocal } from "./edition.js";
+import { useT, type MessageKey } from "./i18n/index.js";
 
 /**
  * `/` for a command and `@` for a file, in the session composer.
@@ -104,18 +105,67 @@ const TALK: [string[], string] = [IS_MAC ? ["⌥", "Space"] : ["⌃", "⇧", "Sp
 const shortcutGroups = () => (isLocal() ? SHORTCUTS.map((g) => (g.title === "Message box" ? { ...g, keys: [...g.keys.slice(0, 4), TALK, ...g.keys.slice(4)] } : g)) : SHORTCUTS);
 
 /** The list, as the "?" sheet and Settings › Shortcuts both show it: one source, so the two can't drift apart. */
+const SHORTCUT_GROUP_KEYS: Record<string, MessageKey> = {
+  Anywhere: "settings.shortcuts.group.anywhere",
+  "In a session": "settings.shortcuts.group.session",
+  "Message box": "settings.shortcuts.group.composer",
+  "Code Review": "settings.shortcuts.group.review",
+};
+
+const SHORTCUT_DESC_KEYS: Record<string, MessageKey> = {
+  "Sessions, pages, settings and what the open session can do": "settings.shortcuts.k.cmdK",
+  "The same, as editors bind it": "settings.shortcuts.k.cmdShiftP",
+  "Search sessions and everything said in them": "settings.shortcuts.k.cmdShiftF",
+  "Show or hide the sidebar": "settings.shortcuts.k.cmdB",
+  "Go to a session in the sidebar, counting from the top": "settings.shortcuts.k.cmdOptNum",
+  "Back to the session you were in before (⇧ goes the other way)": "settings.shortcuts.k.ctrlTab",
+  "Next session that's waiting on you": "settings.shortcuts.k.cmdShiftU",
+  "Everything waiting on you, with Friday's suggested answers": "settings.shortcuts.k.cmdShiftY",
+  "Quick prompt from anywhere on your computer, with a snapshot of the screen (desktop app)": "settings.shortcuts.k.cmdShiftSpace",
+  "Close menus and dialogs": "settings.shortcuts.k.esc",
+  "Show this list": "settings.shortcuts.k.question",
+  "Open a file": "settings.shortcuts.k.cmdP",
+  "On a file in an answer: open it in your own editor, at its line (desktop app)": "settings.shortcuts.k.cmdClick",
+  "Save the file you are editing": "settings.shortcuts.k.cmdS",
+  "Show or hide the document": "settings.shortcuts.k.cmdDot",
+  Tasks: "settings.shortcuts.k.cmd1",
+  Changes: "settings.shortcuts.k.cmd2",
+  Terminal: "settings.shortcuts.k.cmd3",
+  Preview: "settings.shortcuts.k.cmd4",
+  "Bring up one agent (0 for all of them)": "settings.shortcuts.k.agentNum",
+  "The next thing an agent is waiting on you for": "settings.shortcuts.k.cmdJ",
+  "Quote the words selected in the chat in your message": "settings.shortcuts.k.cmdQuote",
+  "Jump to the message box": "settings.shortcuts.k.slash",
+  "A ready-made ask": "settings.shortcuts.k.slashCmd",
+  "Mention a person (tells them)": "settings.shortcuts.k.at",
+  "Point to a file": "settings.shortcuts.k.hash",
+  "Talk instead of typing (hold, or tap: Settings › Voice)": "settings.shortcuts.k.talk",
+  "In an empty box, bring back what you asked before": "settings.shortcuts.k.up",
+  "In an empty box, take the last quote off": "settings.shortcuts.k.backspace",
+  Send: "settings.shortcuts.k.enter",
+  "New line": "settings.shortcuts.k.shiftEnter",
+  "Next or previous pull request": "settings.shortcuts.k.jk",
+  "Open or close the selected one": "settings.shortcuts.k.o",
+  "Have your agents review it": "settings.shortcuts.k.r",
+  "Approve it, when it's waiting on you": "settings.shortcuts.k.a",
+  "Merge it, when it's ready": "settings.shortcuts.k.m",
+  "Open it on GitHub": "settings.shortcuts.k.g",
+  "Switch tabs": "settings.shortcuts.k.tabs",
+};
+
 export function ShortcutList() {
+  const t = useT();
   return (
     <div className="kbd-groups">
       {shortcutGroups().map((g) => (
         <section key={g.title} className="kbd-group" aria-labelledby={`kbd-${g.title.replace(/\W+/g, "-")}`}>
           <h3 className="kbd-group-title" id={`kbd-${g.title.replace(/\W+/g, "-")}`}>
-            {g.title}
+            {SHORTCUT_GROUP_KEYS[g.title] ? t(SHORTCUT_GROUP_KEYS[g.title]!, g.title) : g.title}
           </h3>
           <ul className="kbd-list">
             {g.keys.map(([keys, what]) => (
               <li key={what}>
-                <span>{what}</span>
+                <span>{SHORTCUT_DESC_KEYS[what] ? t(SHORTCUT_DESC_KEYS[what]!, what) : what}</span>
                 <span className="keys">
                   {keys.map((k, i) =>
                     k === "/" && i > 0 && i < keys.length - 1 ? (

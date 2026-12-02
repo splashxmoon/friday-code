@@ -1,5 +1,6 @@
 import { setTheme, type Theme } from "./storage.js";
 import { applyFonts, applyTheme, readFonts, readTheme } from "./theme.js";
+import { applyLocale, chooseLocale, localeChoice, LOCALE_STORAGE_KEY } from "./i18n/index.js";
 
 /**
  * The choices a person makes about how Friday looks and behaves on this
@@ -36,6 +37,7 @@ const KEYS = {
   accent: "mpa.accent",
   contrast: "mpa.contrast",
   glass: "mpa.glass",
+  locale: LOCALE_STORAGE_KEY,
 } as const;
 
 /** What an import may write: these keys and nothing else, whatever the file says. */
@@ -173,6 +175,7 @@ export function applyPrefs(): void {
   else root.dataset.accent = accent();
   root.classList.toggle("contrast-more", contrast() === "more");
   applyGlass();
+  applyLocale();
   followSystemTheme();
 }
 
@@ -206,6 +209,11 @@ export interface PrefsFile {
 export function exportPrefs(): PrefsFile {
   const prefs: Record<string, string> = {};
   for (const k of EXPORTABLE) {
+    if (k === KEYS.locale) {
+      const choice = localeChoice();
+      if (choice !== "system") prefs[k] = choice;
+      continue;
+    }
     const v = read(k);
     if (v !== null) prefs[k] = v;
   }
@@ -224,7 +232,10 @@ export function importPrefs(text: string): number {
   let n = 0;
   for (const [k, v] of Object.entries(file.prefs)) {
     if (!EXPORTABLE.includes(k) || typeof v !== "string" || v.length > (LOOK_KEYS.includes(k) ? 60_000 : 4000)) continue;
-    write(k, v);
+    if (k === KEYS.locale) {
+      if (v !== "system" && v !== "en" && v !== "zh-CN") continue;
+      chooseLocale(v);
+    } else write(k, v);
     n++;
   }
   if (!n) throw new Error("That file has no settings Friday recognises.");
@@ -242,6 +253,7 @@ export function importPrefs(text: string): number {
 export function resetPrefs(): void {
   // All of it, as its note says: the sound, the colour theme and the fonts too, which it used to leave behind (2026-10-27 audit).
   for (const k of [KEYS.theme, KEYS.textSize, KEYS.reduceMotion, KEYS.notify, KEYS.chime, KEYS.doneChime, KEYS.layout, KEYS.sessionLayout, KEYS.accent, KEYS.contrast]) write(k, null);
+  chooseLocale("system");
   applyTheme(null);
   applyFonts({});
   applyPrefs();

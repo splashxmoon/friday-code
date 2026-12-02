@@ -33,6 +33,7 @@ import { AccountCardsView } from "./gauge.js";
 import { UsageAccounts } from "./usage-accounts.js";
 import type { Identity } from "./storage.js";
 import "./limits-group.css";
+import { formatDate, formatNumber, t as translate, tPlural, useT } from "./i18n/index.js";
 
 /**
  * The coding tools' limits as one place to plan the day from: each tool's five-hour and weekly windows as rings, the pace
@@ -40,8 +41,8 @@ import "./limits-group.css";
  * most room right now, and a week of five-hour windows. Read from this computer's tools; the history is kept here too.
  */
 
-const clock = (sec: number) => new Date(sec * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-const day = (sec: number) => new Date(sec * 1000).toLocaleDateString([], { weekday: "short" });
+const clock = (sec: number) => formatDate(sec * 1000, { hour: "numeric", minute: "2-digit" });
+const day = (sec: number) => formatDate(sec * 1000, { weekday: "short" });
 function until(sec: number, now: number): string {
   const m = Math.max(0, Math.round((sec * 1000 - now) / 60_000));
   return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m` : `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
@@ -66,17 +67,25 @@ function planOf(tool: EngineTool, l: Limits): string | null {
 
 /** What the pace says, in a line: when it runs out, or where it ends. */
 function paceLine(w: Win, f: Forecast | null, now: number): string {
-  if (!f) return w.used > 0 ? "Pace shows after a few readings" : "Not used yet";
-  if (f.perHour === 0) return "Not moving right now";
-  if (f.fullAt) return `At this pace, full by ${new Date(f.fullAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${w.resetsAt ? `, ${until(w.resetsAt, f.fullAt)} before it resets` : ""}`;
-  return f.atReset !== null ? `At this pace, ${f.atReset}% when it resets` : `${Math.round(f.perHour)}% an hour`;
+  if (!f) return w.used > 0 ? translate("settings.limits.paceWaiting", "Pace shows after a few readings") : translate("settings.limits.notUsedYet", "Not used yet");
+  if (f.perHour === 0) return translate("settings.limits.notMoving", "Not moving right now");
+  if (f.fullAt)
+    return translate("settings.limits.fullBy", "At this pace, full by {time}{before}", {
+      time: formatDate(f.fullAt, { hour: "numeric", minute: "2-digit" }),
+      before: w.resetsAt ? translate("settings.limits.beforeReset", ", {left} before it resets", { left: until(w.resetsAt, f.fullAt) }) : "",
+    });
+  return f.atReset !== null
+    ? translate("settings.limits.atReset", "At this pace, {pct}% when it resets", { pct: formatNumber(f.atReset) })
+    : translate("settings.limits.perHour", "{pct}% an hour", { pct: formatNumber(Math.round(f.perHour)) });
 }
 
 /** The same, as said in a sentence: "of its 5 hours", "of its week", "of its Gemini 5 hours". */
 function ofName(w: Win): string {
-  if (isFiveHour(w)) return groupOf(w) ? `${groupOf(w)} 5 hours` : "5 hours";
+  if (isFiveHour(w)) return groupOf(w) ? translate("settings.limits.windowGroup5h", "{group} 5 hours", { group: groupOf(w)! }) : translate("settings.limits.window5h", "5 hours");
   const n = shortName(w);
-  return n === "Week" || n === "Month" ? n.toLowerCase() : n;
+  if (n === "Week") return translate("settings.limits.windowWeek", "week");
+  if (n === "Month") return translate("settings.limits.windowMonth", "month");
+  return n;
 }
 const resetWhen = (w: Win) => (w.resetsAt ? (isFiveHour(w) ? clock(w.resetsAt) : `${day(w.resetsAt)} ${clock(w.resetsAt)}`) : "");
 /** Where this pace ends on the bar: full before it resets, or where it lands; nothing until there are readings to tell. */
@@ -115,6 +124,7 @@ function WinBar({ w, history, now, bare }: { w: Win; history: History; now: numb
  * then each of its windows on the same scale (Arun, 2026-11-08: "easy to glance at and fully understand", design C).
  */
 function ToolCard({ tool, wins, plan, note, roomy, history, now, cost, onCost, account }: { /** Whose figures these are, for a tool with more than one account here: the tool's own sign-in's. */ account?: string; tool: EngineTool; wins: Win[]; plan: string | null; note: string; roomy: boolean; history: History; now: number; cost: number | undefined; onCost: (usd: number | null) => void }) {
+  const t = useT();
   // The five-hour first, then the week, then the rest (a model's own week, a month's allowance): the same order on every card.
   const order = [...wins.filter(isFiveHour), ...wins.filter((w) => isWeekly(w) && !isFiveHour(w)), ...wins.filter((w) => !isFiveHour(w) && !isWeekly(w))];
   // The one it meets first: the fullest; between two as full, the one that resets later holds it up longer.
@@ -141,17 +151,17 @@ function ToolCard({ tool, wins, plan, note, roomy, history, now, cost, onCost, a
           </Badge>
         )}
         {roomy && (
-          <Badge size="md" tone="success" dot className="lh-room" title="Of your coding tools, the one with the most left of its fullest limit">
-            Most room
+          <Badge size="md" tone="success" dot className="lh-room" title={t("settings.limits.mostRoomTitle", "Of your coding tools, the one with the most left of its fullest limit")}>
+            {t("settings.limits.mostRoom", "Most room")}
           </Badge>
         )}
         {/* Out is a state, said in red beside the name, and when it's back at the end of the line. */}
         {out && (
           <Badge size="md" tone="danger" dot className="lh-outchip">
-            Out of usage
+            {t("settings.limits.outOfUsage", "Out of usage")}
           </Badge>
         )}
-        {out && hero.resetsAt && <span className="lh-card-reset num">resets {resetWhen(hero)}</span>}
+        {out && hero.resetsAt && <span className="lh-card-reset num">{t("settings.limits.resets", "resets {when}", { when: resetWhen(hero) })}</span>}
       </header>
       {/* Out, the card is the chip, the reset and its meters, as the polish mock draws it: the headline, the days and the cost come
           back with the window. */}
@@ -161,15 +171,15 @@ function ToolCard({ tool, wins, plan, note, roomy, history, now, cost, onCost, a
           <p className="lh-hero-n">
             <span className={`lh-hero-big ${lv}`}>{Math.max(0, Math.round(100 - hero.used))}%</span>
             <span className="lh-hero-unit">
-              left of its {ofName(hero)}
+              {t("settings.limits.leftOf", "left of its {window}", { window: ofName(hero) })}
               {hero.resetsAt ? (
                 // On a narrow card the rows already say when it resets, so the headline keeps to one line without it.
                 <span className={cn(order.length > 1 && "lh-hero-reset")}>
-                  {" "}· resets {resetWhen(hero)}
-                  {order.length === 1 && <span className="num">, in {until(hero.resetsAt, now)}</span>}
+                  {t("settings.limits.resetsAt", " · resets {when}", { when: resetWhen(hero) })}
+                  {order.length === 1 && <span className="num">{t("settings.limits.inDuration", ", in {duration}", { duration: until(hero.resetsAt, now) })}</span>}
                 </span>
               ) : (
-                " · reset time not reported"
+                t("settings.limits.resetUnknown", " · reset time not reported")
               )}
             </span>
           </p>
@@ -205,12 +215,13 @@ function dayStrip(w: Win | undefined, history: History, now: number) {
   return { days, read, avg: read.length ? Math.round(read.reduce((n, d) => n + d.peak!, 0) / read.length) : null };
 }
 function DayStrip({ w, strip }: { w: Win; strip: NonNullable<ReturnType<typeof dayStrip>> }) {
+  const t = useT();
   const { days, read, avg } = strip;
   return (
     <div className="lh-days">
       <div className="lh-days-head">
-        <span className="lh-days-lbl">Per day</span>
-        {avg !== null && <span className="num">avg {avg}% of a window</span>}
+        <span className="lh-days-lbl">{t("settings.limits.perDay", "Per day")}</span>
+        {avg !== null && <span className="num">{t("settings.limits.avgWindow", "avg {pct}% of a window", { pct: formatNumber(avg) })}</span>}
       </div>
       <div className="lh-days-bars" role="img" aria-label={`${shortName(w)} limit's highest each day: ${read.map((d) => `${d.label} ${d.peak}%`).join(", ")}`}>
         {days.map((d, i) => (
@@ -222,6 +233,7 @@ function DayStrip({ w, strip }: { w: Win; strip: NonNullable<ReturnType<typeof d
 }
 
 function CostLine({ tool, plan, cost, onCost }: { tool: EngineTool; plan: string | null; cost: number | undefined; onCost: (usd: number | null) => void }) {
+  const t = useT();
   const list = listPrice(tool, plan);
   const usd = cost ?? list?.usd;
   const [editing, setEditing] = useState(false);
@@ -240,25 +252,26 @@ function CostLine({ tool, plan, cost, onCost }: { tool: EngineTool; plan: string
         <label className="lh-cost-edit">
           <span>$</span>
           <input autoFocus inputMode="decimal" aria-label={`What you pay for ${ENGINE_NAMES[tool]} a month`} value={text} placeholder={list ? String(list.usd) : "0"} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setEditing(false)} />
-          <span>/ month</span>
+          <span>{t("settings.limits.perMonth", "/ month")}</span>
         </label>
         <KitButton type="submit" variant="ghost" size="sm" className="ml-auto">
-          Save
+          {t("settings.account.save", "Save")}
         </KitButton>
       </form>
     );
   return (
     <div className="lh-cost">
-      <span className={cn("lh-cost-n", usd === undefined && "unknown")}>{usd === undefined ? "Cost unknown" : `$${usd % 1 ? usd.toFixed(2) : usd} / month`}</span>
-      <span className="lh-cost-src">{cost !== undefined ? "your figure" : list ? `${list.tier} list price` : ""}</span>
+      <span className={cn("lh-cost-n", usd === undefined && "unknown")}>{usd === undefined ? t("settings.limits.costUnknown", "Cost unknown") : `$${usd % 1 ? usd.toFixed(2) : usd} ${t("settings.limits.perMonth", "/ month")}`}</span>
+      <span className="lh-cost-src">{cost !== undefined ? t("settings.limits.yourFigure", "your figure") : list ? t("settings.limits.listPrice", "{tier} list price", { tier: list.tier }) : ""}</span>
       <KitButton variant="ghost" size="sm" className="ml-auto" onClick={() => (setText(usd !== undefined ? String(usd) : ""), setEditing(true))}>
-        {usd === undefined ? "Add price" : "Edit"}
+        {usd === undefined ? t("settings.limits.addPrice", "Add price") : t("settings.memory.edit", "Edit")}
       </KitButton>
     </div>
   );
 }
 
 export function LimitsHub({ read, identity }: { read: Read; /** For the accounts and what can be done to them (account-glance.tsx). */ identity?: Identity }) {
+  const t = useT();
   const limits = read && read !== "none" ? read : null;
   const [now, setNow] = useState(Date.now);
   // Countdowns move on the minute; the readings themselves come every two minutes (toolLimits.ts).
@@ -273,15 +286,15 @@ export function LimitsHub({ read, identity }: { read: Read; /** For the accounts
 
   if (read === null)
     return (
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3" role="status" aria-label="Reading your coding tools' limits">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3" role="status" aria-label={t("settings.limits.readingLimits", "Reading your coding tools' limits")}>
         <Skeleton h={180} r={12} />
         <Skeleton h={180} r={12} />
       </div>
     );
   if (!limits)
     return (
-      <EmptyState icon={<PlugIcon />} title="No computer connected" className="py-8">
-        Connect your computer, and the limits of the coding tools on it show here.
+      <EmptyState icon={<PlugIcon />} title={t("settings.limits.noComputer", "No computer connected")} className="py-8">
+        {t("settings.limits.noComputerHint", "Connect your computer, and the limits of the coding tools on it show here.")}
       </EmptyState>
     );
 
@@ -303,8 +316,8 @@ export function LimitsHub({ read, identity }: { read: Read; /** For the accounts
           <b>{ENGINE_NAMES[w.tool]}</b>
           {groupOf(w) && <span className="lh-heat-of">{groupOf(w)}</span>}
           <span className="lh-heat-stats">
-            {g.hits > 0 && <span className={g.hits > 1 ? "hot" : "warm"}>{g.hits}× full</span>}
-            {g.busiest && g.busiest.used > 0 && <span>Peak {g.busiest.day} {g.busiest.hour % 12 || 12} {g.busiest.hour < 12 ? "AM" : "PM"}</span>}
+            {g.hits > 0 && <span className={g.hits > 1 ? "hot" : "warm"}>{t("settings.limits.hitsFull", "{count}× full", { count: formatNumber(g.hits) })}</span>}
+            {g.busiest && g.busiest.used > 0 && <span>{t("settings.limits.peak", "Peak {day} {time}", { day: g.busiest.day, time: `${g.busiest.hour % 12 || 12} ${g.busiest.hour < 12 ? "AM" : "PM"}` })}</span>}
           </span>
         </div>
         <div className="lh-heat-grid" role="img" aria-label={`${ENGINE_NAMES[w.tool]}'s ${groupOf(w) ? `${groupOf(w)} ` : ""}5-hour limit each hour this week${g.hits ? `, full ${g.hits} times` : ""}`}>
@@ -345,7 +358,7 @@ export function LimitsHub({ read, identity }: { read: Read; /** For the accounts
             tool={t}
             wins={wins.filter((w) => w.tool === t)}
             plan={planOf(t, limits)}
-            note={t === "claude" && claudeSaid.length ? (claudeSaid.some((w) => w.status === "rejected") ? "Out of usage for now: its limit was reached." : "Under its limit. Claude Code said so without a figure for how much is used.") : (limits.tools?.[t]?.why ?? "No limits reported on this plan.")}
+            note={t === "claude" && claudeSaid.length ? (claudeSaid.some((w) => w.status === "rejected") ? translate("settings.limits.claudeOut", "Out of usage for now: its limit was reached.") : translate("settings.limits.claudeUnder", "Under its limit. Claude Code said so without a figure for how much is used.")) : (limits.tools?.[t]?.why ?? translate("settings.limits.noLimits", "No limits reported on this plan."))}
             roomy={room?.tool === t}
             {...((t === "claude" || t === "codex") && (limits.accounts?.[t]?.length ?? 0) > 1 ? { account: limits.accounts![t]!.find((a) => a.id === "default")?.label ?? "Main" } : {})}
             history={history}
@@ -364,15 +377,15 @@ export function LimitsHub({ read, identity }: { read: Read; /** For the accounts
       ) : accountTools.length > 0 ? (
           <section className="flex flex-col gap-2.5" aria-label="Your accounts">
             <div className="lh-section-head">
-              <h3 className="m-0 text-[13px] font-semibold text-[var(--ink)]">Your accounts</h3>
-              <span className="text-[12px] text-[var(--text-muted)]">In the order they refill. Friday never moves an agent between them by itself.</span>
+              <h3 className="m-0 text-[13px] font-semibold text-[var(--ink)]">{t("settings.limits.yourAccounts", "Your accounts")}</h3>
+              <span className="text-[12px] text-[var(--text-muted)]">{t("settings.limits.accountsOrderHint", "In the order they refill. Friday never moves an agent between them by itself.")}</span>
             </div>
             {accountTools.map((t) => (
               <section key={t} className="flex flex-col gap-2" aria-label={`${ENGINE_NAMES[t]} accounts`}>
                 <header className="flex items-center gap-2 text-[13px] text-[var(--ink-2)]">
                   <EngineMark tool={t} size={14} />
                   <b className="font-semibold text-[var(--ink)]">{ENGINE_NAMES[t]}</b>
-                  <span className="text-[var(--text-muted)]">{limits.accounts![t]!.length} accounts</span>
+                  <span className="text-[var(--text-muted)]">{tPlural("settings.limits.accountsCount", limits.accounts![t]!.length, { one: "{count} account", other: "{count} accounts" })}</span>
                 </header>
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3">
                   <AccountCardsView limits={read} tool={t} className={cn(surface, "flex flex-col gap-2 p-4")} />
@@ -385,9 +398,9 @@ export function LimitsHub({ read, identity }: { read: Read; /** For the accounts
       {fives.length > 0 && !single && (
         <section className="lh-history" aria-label="Five-hour limits through the week">
           <div className="lh-section-head">
-            <h3 className="m-0 text-[13px] font-semibold text-[var(--ink)]">The week, hour by hour</h3>
+            <h3 className="m-0 text-[13px] font-semibold text-[var(--ink)]">{t("settings.limits.weekByHour", "The week, hour by hour")}</h3>
             <span className="lh-legend" aria-hidden>
-              <i className="lh-hcell" /> <i className="lh-hcell ok" style={{ opacity: 0.55 }} /> <i className="lh-hcell ok" /> <i className="lh-hcell warm" /> <i className="lh-hcell hot" /> full
+              <i className="lh-hcell" /> <i className="lh-hcell ok" style={{ opacity: 0.55 }} /> <i className="lh-hcell ok" /> <i className="lh-hcell warm" /> <i className="lh-hcell hot" /> {t("settings.limits.full", "full")}
             </span>
           </div>
           <div className="lh-heats">
