@@ -62,6 +62,8 @@ export type Command =
   | { type: "hub.cancel"; id: string }
   | { type: "approval.answer"; id: string; approve: boolean; lane?: string; /** Yes to commands like these for the rest of this run too ("Allow for this task"). */ task?: boolean }
   | { type: "suggestion.dismiss"; seq: number }
+  /** An open decision put aside as not one (decisions.ts). */
+  | { type: "decision.dismiss"; lane: string; seq: number }
   | { type: "thread.send"; id: string; lane?: string }
   /** Several notes to one agent as one instruction (Arun, 2026-10-25: notes gather, then go together): each is marked sent. */
   | { type: "threads.send"; ids: string[]; lane?: string }
@@ -123,13 +125,15 @@ export type Command =
   /** Move the folder to another branch, making it if it isn't there yet. */
   | { type: "folder.switch"; branch: string; create?: boolean; lane?: string }
   /** Commit the folder's changes; optionally push, and open a pull request. */
-  | { type: "folder.commit"; message: string; branch?: string; push?: boolean; pr?: boolean; only?: string[]; lane?: string; /** Open the pull request onto this branch: a stacked pull request, on top of the one that branch has. */ base?: string; /** Commit in one of the folders the agent also works in. */ dir?: string }
+  | { type: "folder.commit"; message: string; branch?: string; push?: boolean; pr?: boolean; only?: string[]; lane?: string; /** Open the pull request onto this branch: a stacked pull request, on top of the one that branch has. */ base?: string; /** Commit in one of the folders the agent also works in. */ dir?: string; /** What is staged, as it is, rather than the files named or the folder (the Changes tab, git-flow.ts). */ staged?: boolean }
+  /** A pull request for the branch as it is pushed, from the Changes tab's PR form: its title and description as the person left them. */
+  | { type: "folder.pr"; title: string; body?: string; base?: string; draft?: boolean; lane?: string; dir?: string }
   /** Bring an agent's work from its separate copy into the folder the copy was made from. */
   | { type: "folder.apply"; lane?: string }
   /** The Git panel's moves: stage or unstage files or one hunk, throw changes away, pull the branch. */
-  | { type: "folder.git"; action: "stage" | "unstage" | "discard" | "hunk" | "pull" | "rename"; /** The new name, for a rename. */ name?: string; paths?: string[]; patch?: string; cached?: boolean; reverse?: boolean; untracked?: boolean; lane?: string; /** One of the folders the agent also works in, when the move is there. */ dir?: string };
+  | { type: "folder.git"; action: "stage" | "unstage" | "discard" | "hunk" | "pull" | "rename" | "push" | "force" | "fetch" | "sync" | "abort" | "continue"; /** The new name, for a rename. */ name?: string; paths?: string[]; patch?: string; cached?: boolean; reverse?: boolean; untracked?: boolean; lane?: string; /** One of the folders the agent also works in, when the move is there. */ dir?: string };
 
-export type CommandResult = { ok: true; seq: number; /** The lane a lane.add made. */ lane?: string } | { ok: false; error: string };
+export type CommandResult = { ok: true; seq: number; /** The lane a lane.add made. */ lane?: string } | { ok: false; error: string; /** git's whole answer and what stopped it (a hook, a push), for the Changes tab's Show output and Fix it. */ detail?: { output: string; stage: string } };
 
 export interface CommandActor {
   id: string;
@@ -280,6 +284,30 @@ export class SessionCore {
     const remote = parseJson<{ github?: string | null }>((await folderAt({ op: "remote" }).catch(() => ({ output: "" }))).output);
     const seen = remote?.github && this.repoVisibility ? await this.repoVisibility(remote.github).catch(() => null) : null;
     return seen === "private" ? link : undefined;
+  }
+
+  /**
+   * What the Changes tab's PR form opens with (Arun, 2026-12-05: "a folding description filled from the session with proof GIFs"):
+   * a title (the session's newest commit, else the branch's last), the description a commit's pull request would carry (prBodyFor),
+   * whether the session's proof clip goes in, and the branches to open it into or stack it on.
+   */
+  async prDraft(sid: string, lane: string, by: string, dir?: string): Promise<{ title: string; body: string; proof: { before: boolean; page: string } | null; base: string; branch: string; branches: string[]; commits: number }> {
+    if (!this.folder) throw new Error("This session has no folder.");
+    const at = (req: RepoCall) => this.folder!(sid, dir ? { ...req, dir } : req, lane, by);
+    const state = await this.store.state(sid);
+    const events = await this.store.events(sid);
+    const read = async <T,>(req: RepoCall): Promise<T | null> => parseJson<T>((await at(req).catch(() => ({ output: "" }))).output);
+    const [remote, branches, log] = await Promise.all([read<{ branch?: string }>({ op: "remote" }), read<{ current?: string; branches?: { name: string }[] }>({ op: "branches" }), read<{ commits?: { subject: string }[] }>({ op: "log", limit: 1 })]);
+    const committed = events.findLast((e) => e.body.type === "folder.committed" && !e.body.error && (e.lane ?? MAIN_LANE) === lane);
+    const title = (committed?.body.type === "folder.committed" ? committed.body.message.split("\n")[0] : "") || log?.commits?.[0]?.subject || state.title || "";
+    const names = (branches?.branches ?? []).map((b) => b.name);
+    // The default branch as origin has it, else main or master as this folder has them.
+    const base = names.includes("main") ? "main" : names.includes("master") ? "master" : "main";
+    const cmp = await read<{ ahead?: number; base?: string; missing?: true }>({ op: "compare", ref: base });
+    const clip = events.findLast((e) => e.body.type === "proof.clip" && !!e.body.gif);
+    const proof = clip?.body.type === "proof.clip" && this.proofForPr && (await this.proofForPr(sid).catch(() => null)) ? { before: !!clip.body.gifBefore, page: clip.body.page } : null;
+    const body = prBodyFor(state, events, this.appUrl ? `${this.appUrl.replace(/\/$/, "")}/?session=${sid}` : undefined, await this.replayForPr(sid, state, at));
+    return { title, body, proof, base: cmp?.base && !cmp.missing ? cmp.base : base, branch: branches?.current || remote?.branch || "", branches: names, commits: cmp?.ahead ?? 0 };
   }
 
   /** The session's hubs (hubs.ts), set by the app: one plan, several agents at once. */
@@ -633,6 +661,15 @@ export class SessionCore {
         return r.ok ? ok(r.seq) : fail("Could not dismiss it.");
       }
 
+      // An open decision put aside: whoever could answer it, as anyone who may write to that agent.
+      case "decision.dismiss": {
+        const d = state.decisions?.[cmd.lane];
+        if (!d || d.seq !== cmd.seq) return ok(state.lastSeq);
+        if (!canDriveLane(state, m.id, cmd.lane) && !owner) return deny("put aside this decision");
+        const r = await append({ type: "decision.dismissed", lane: cmd.lane, seq: cmd.seq });
+        return r.ok ? ok(r.seq) : fail("Could not put it aside.");
+      }
+
       case "promote": {
         const sug = state.suggestions.find((s) => s.seq === cmd.seq);
         if (!sug) return fail("No such suggestion.");
@@ -782,8 +819,8 @@ export class SessionCore {
         if (!this.folder) return fail("This session has no folder.");
         if (!owner && laneDriver?.id !== m.id) return fail(`Only the driver or an owner can work the folder's git (driving now: ${driverName}).`);
         const busy = state.run.status === "running" || Object.values(state.laneRuns).some((r) => r.status === "running");
-        // Staging changes no file, so it is fine mid-run; throwing changes away or pulling under a working agent is not.
-        if (busy && (cmd.action === "discard" || cmd.action === "pull")) return fail("Wait for the run to finish first.");
+        // Staging changes no file, so it is fine mid-run; throwing changes away, pulling or merging under a working agent is not.
+        if (busy && (cmd.action === "discard" || cmd.action === "pull" || cmd.action === "sync" || cmd.action === "abort" || cmd.action === "continue")) return fail("Wait for the run to finish first.");
         const paths = Array.isArray(cmd.paths) ? cmd.paths.map((f) => String(f)).filter((f) => f && !f.startsWith("-") && !f.includes("..")).slice(0, 500) : undefined;
         // The branch checked out, renamed: said as the folder's move to it, so the header, the review card and the agents all name
         // the new one (projection.ts folder.switched).
@@ -799,15 +836,20 @@ export class SessionCore {
         const call: RepoCall =
           cmd.action === "hunk" ? { op: "hunk", patch: String(cmd.patch ?? "").slice(0, 200_000), cached: !!cmd.cached, reverse: !!cmd.reverse }
           : cmd.action === "pull" ? { op: "pull" }
+          // Pressed for by a person, so a Manual machine pushes and fetches too, as a commit's push does.
+          : cmd.action === "push" || cmd.action === "force" ? { op: "push", ...(cmd.action === "force" ? { force: true } : {}), approved: true, approvedBy: m.id }
+          : cmd.action === "fetch" || cmd.action === "sync" ? { op: cmd.action, approved: true, approvedBy: m.id }
+          : cmd.action === "abort" || cmd.action === "continue" ? { op: cmd.action }
           : cmd.action === "discard" ? { op: "discard", paths: paths ?? [], untracked: !!cmd.untracked }
           : { op: cmd.action, paths: paths ?? [] };
         const gitDir = typeof cmd.dir === "string" && cmd.dir.trim() && !cmd.dir.includes("..") ? cmd.dir.trim().slice(0, 1000) : undefined;
         const said = (await folderAt(gitDir ? { ...call, dir: gitDir } : call)).output;
-        const r = parseJson<Record<string, unknown> & { error?: string }>(said);
-        if (!r || r.error) return fail(r?.error ?? unparsed(said, "That didn't work."));
-        // Thrown away or pulled: said in the room, since the files everyone reads changed by a hand, not an agent.
-        if (cmd.action === "discard" || cmd.action === "pull") {
-          const a = await append({ type: "folder.git", action: cmd.action, ...(paths?.length ? { paths: paths.slice(0, 50) } : {}), ...(typeof r.output === "string" && r.output ? { note: String(r.output).slice(0, 500) } : {}) });
+        const r = parseJson<Record<string, unknown> & { error?: string; output?: string; stage?: string }>(said);
+        if (!r || r.error) return failGit(r, unparsed(said, "That didn't work."));
+        // Thrown away, pulled, synced, forced over the remote, or a merge stopped or finished: said in the room, since the files
+        // everyone reads (or the branch everyone pulls) changed by a hand, not an agent.
+        if (cmd.action === "discard" || cmd.action === "pull" || cmd.action === "sync" || cmd.action === "force" || cmd.action === "abort" || cmd.action === "continue") {
+          const a = await append({ type: "folder.git", action: cmd.action, ...(paths?.length ? { paths: paths.slice(0, 50) } : {}), ...(typeof r.output === "string" && r.output ? { note: String(r.output).slice(0, 500) } : typeof r.aborted === "string" ? { note: r.aborted } : typeof r.continued === "string" ? { note: r.continued } : {}) });
           return a.ok ? ok(a.seq) : fail("Done, but it couldn't be recorded.");
         }
         return ok(0);
@@ -824,9 +866,9 @@ export class SessionCore {
         // usually touches more than the one thing worth recording.
         const only = Array.isArray(cmd.only) ? cmd.only.map((f) => String(f)).filter((f) => f && !f.startsWith("-") && !f.includes("..")).slice(0, 500) : undefined;
         const dir = typeof cmd.dir === "string" && cmd.dir.trim() && !cmd.dir.includes("..") ? cmd.dir.trim().slice(0, 1000) : undefined;
-        const said = (await folderAt({ op: "commit", message, ...(branch ? { branch } : {}), ...(only?.length ? { only } : {}), ...(dir ? { dir } : {}) })).output;
-        const c = parseJson<{ sha?: string; branch?: string; files?: number; error?: string }>(said);
-        if (!c?.sha) return fail(c?.error ?? unparsed(said, "Couldn't commit."));
+        const said = (await folderAt(cmd.staged ? { op: "commit", message, staged: true, ...(dir ? { dir } : {}) } : { op: "commit", message, ...(branch ? { branch } : {}), ...(only?.length ? { only } : {}), ...(dir ? { dir } : {}) })).output;
+        const c = parseJson<{ sha?: string; branch?: string; files?: number; error?: string; output?: string; stage?: string }>(said);
+        if (!c?.sha) return failGit(c, unparsed(said, "Couldn't commit."));
 
         const body: Extract<EventBody, { type: "folder.committed" }> = { type: "folder.committed", sha: c.sha, branch: c.branch ?? "", message, files: c.files ?? 0 };
         // The commit stands even if the push doesn't: it is recorded either
@@ -858,6 +900,27 @@ export class SessionCore {
         }
         const a = await append(body);
         return a.ok ? ok(a.seq) : fail("Committed, but it couldn't be recorded.");
+      }
+
+      // The PR form's pull request (Arun, 2026-12-05, "a PR form: title, a folding description filled from the session with proof
+      // GIFs, Into, Stack on, and a Draft switch"): the branch as it is, pushed, and opened with the person's own title and words.
+      // Recorded as a commit's pull request is (folder.committed, prOnly), so state.pr, See it through and the PR tab all find it.
+      case "folder.pr": {
+        if (!this.folder) return fail("This session has no folder.");
+        if (!owner && laneDriver?.id !== m.id) return fail(`Only the driver or an owner can open a pull request (driving now: ${driverName}).`);
+        const title = String(cmd.title ?? "").trim().split("\n")[0]!.slice(0, 250);
+        if (!title) return fail("Give the pull request a title first.");
+        const body = String(cmd.body ?? "").slice(0, 30_000).trim();
+        const base = typeof cmd.base === "string" && cmd.base.trim() && !cmd.base.startsWith("-") ? cmd.base.trim().slice(0, 200) : undefined;
+        const dir = typeof cmd.dir === "string" && cmd.dir.trim() && !cmd.dir.includes("..") ? cmd.dir.trim().slice(0, 1000) : undefined;
+        const proof = this.proofForPr ? await this.proofForPr(sid).catch(() => null) : null;
+        const said = (await folderAt({ op: "publish", message: body ? `${title}\n\n${body}` : title, pr: true, ...(cmd.draft ? { draft: true } : {}), ...(proof ? { proof } : {}), approved: true, approvedBy: m.id, ...(base ? { base } : {}), ...(dir ? { dir } : {}) })).output;
+        const p = parseJson<{ pushed?: boolean; branch?: string; prUrl?: string; prCreated?: boolean; prError?: string; error?: string; base?: string }>(said);
+        if (!p?.pushed) return failGit(p, unparsed(said, "Couldn't push the branch."));
+        if (!p.prUrl) return fail(`Pushed, but the pull request couldn't be opened from here${p.prError ? `: ${p.prError}` : ""}.`);
+        const head = parseJson<{ commits?: { sha: string }[] }>((await folderAt({ op: "log", limit: 1, ...(dir ? { dir } : {}) }).catch(() => ({ output: "" }))).output)?.commits?.[0]?.sha ?? "";
+        const a = await append({ type: "folder.committed", prOnly: true, sha: head, branch: p.branch ?? "", message: title, files: 0, pushed: true, prUrl: p.prUrl, prCreated: !!p.prCreated, ...(p.base ? { base: p.base } : {}), ...(cmd.draft ? { draft: true } : {}), ...(p.prCreated ? {} : { error: `The pull request couldn't be opened from here${p.prError ? `: ${p.prError}` : ""}. The link opens GitHub's page to do it.` }) });
+        return a.ok ? ok(a.seq) : fail("Opened, but it couldn't be recorded.");
       }
 
       case "engine.release": {
@@ -1458,6 +1521,9 @@ const OWNER_VERBS: Partial<Record<Command["type"], string>> = {
 
 const ok = (seq: number): CommandResult => ({ ok: true, seq });
 const fail = (error: string): CommandResult => ({ ok: false, error });
+/** A git move that failed, with git's whole answer and what stopped it when the folder said (git-flow.ts). */
+const failGit = (r: { error?: string; output?: string; stage?: string } | null | undefined, fallback: string): CommandResult =>
+  r?.error && r.output ? { ok: false, error: r.error, detail: { output: r.output.slice(-8000), stage: r.stage ?? "" } } : fail(r?.error ?? fallback);
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 const article = (r: string) => (r === "owner" || r === "editor" ? "an" : "a");
 const clean = (t: unknown) => (typeof t === "string" ? t.trim().slice(0, MAX_TEXT) : "");

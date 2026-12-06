@@ -72,6 +72,7 @@ export function noteFor(item: Attention): PushNote {
     approval: "",
     question: item.agent ? `${item.agent} asks: ` : "",
     ask: item.agent ? `${item.agent} asks: ` : "",
+    decision: item.agent ? `${item.agent} asks: ` : "",
     control: "",
     handover: "",
     stopped: item.agent ? `${item.agent} stopped: ` : "Stopped: ",

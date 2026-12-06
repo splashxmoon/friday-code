@@ -123,14 +123,17 @@
 .wf-gap.drop-on::before { display: none; }
 
 /* ── what can be added ──────────────────────────────────────────────── */
-.wf-pal { position: absolute; top: 12px; bottom: 12px; left: 12px; z-index: 7; display: flex; flex-direction: column; width: 228px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--card); box-shadow: var(--shadow-pop); animation: wf-pal-in .22s cubic-bezier(.2, .8, .2, 1) both; }
+/* Docked down the canvas's left like the templates column (.wf-side): flush with its left, top and bottom, a line on its right, no
+   card around it (Arun, 2026-12-05: "making this flush with the left side, and the top and bottom as well instead of just floating
+   there kinda like the template one"). */
+.wf-pal { position: absolute; top: 0; bottom: 0; left: 0; z-index: 7; display: flex; flex-direction: column; width: 260px; border: 0; border-right: 1px solid var(--border); border-radius: 0; background: var(--bg); box-shadow: none; animation: wf-pal-in .22s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes wf-pal-in { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
-.wf-pal-head { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 6px 0 12px; color: var(--ink); font-size: 13px; font-weight: 600; }
+.wf-pal-head { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 8px 0 16px; color: var(--ink); font-size: 13px; font-weight: 600; }
 .wf-pal-x { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; }
 .wf-pal-x:hover { background: var(--hover); color: var(--ink); }
 .wf-pal-x:focus-visible, .wf-pal-row:focus-visible, .wf-tb:focus-visible { outline: none; box-shadow: var(--dass-ring); }
-.wf-pal-hint { margin: -8px 12px 4px; color: var(--text-muted); font-size: 11.5px; }
-.wf-pal-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 8px; scrollbar-width: thin; }
+.wf-pal-hint { margin: -8px 16px 6px; color: var(--text-muted); font-size: 11.5px; }
+.wf-pal-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 12px; scrollbar-width: thin; }
 .wf-pal-group { display: flex; align-items: center; gap: 6px; margin: 12px 6px 4px; color: var(--text-muted); font-size: 10px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; }
 .wf-pal-group::before { content: ""; width: 6px; height: 6px; border-radius: 2px; background: var(--tone, var(--text-muted)); }
 .wf-pal-group span { font-weight: 500; letter-spacing: 0; opacity: .75; }
@@ -163,8 +166,8 @@
 .wf-theirs button:hover { background: var(--hover); }
 
 /* What floats over the canvas's top left moves clear of the palette. */
-.wf-canvas-wrap:has(.wf-pal) > :is(.wf-live, .wf-asks-float) { left: 254px; }
-.wf-canvas-wrap:has(.wf-pal) > .wf-draft-float { left: calc(50% + 120px); width: min(640px, calc(100% - 290px)); }
+.wf-canvas-wrap:has(.wf-pal) > :is(.wf-live, .wf-asks-float) { left: 274px; }
+.wf-canvas-wrap:has(.wf-pal) > .wf-draft-float { left: calc(50% + 130px); width: min(640px, calc(100% - 300px)); }
 :root.dark .wf-floor { background: radial-gradient(120% 120% at 0% 55%, color-mix(in srgb, var(--live) 32%, transparent), transparent 64%); }
 
 /* The crew mate's pointer, over the cards; the view gliding to what it, or a run, is on. */

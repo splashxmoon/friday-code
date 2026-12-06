@@ -2396,19 +2396,23 @@ export const LOGGED_DIFF_TOTAL = 200_000;
  * file's bytes. What is cut is marked `truncated`, which the diff view says ("cut short"); the room saw it whole, live.
  */
 export function leanDiff(d: Extract<EventBody, { type: "agent.diff" }>): Extract<EventBody, { type: "agent.diff" }> {
-  let budget = LOGGED_DIFF_TOTAL;
-  const files = d.files.map((f) => {
-    const binary = f.patch.includes("\u0000") || /^(?:GIT binary patch|Binary files .* differ)$/m.test(f.patch);
-    const room = binary ? 0 : Math.max(0, Math.min(LOGGED_FILE_PATCH, budget));
-    if (f.patch.length <= room) {
-      budget -= f.patch.length;
-      return f;
-    }
+  // The room is shared out smallest file first, as capDiff does (runner/git.ts): in list order, a few big files early on took it
+  // all and every file after them, a three-line change too, was logged empty and "cut short" (Arun, 2026-12-04: "why are these
+  // not appearing and why do we even have cut short").
+  const isBinary = (f: (typeof d.files)[number]) => f.patch.includes("\u0000") || /^(?:GIT binary patch|Binary files .* differ)$/m.test(f.patch);
+  const room = new Array<number>(d.files.length).fill(0);
+  let left = LOGGED_DIFF_TOTAL;
+  const bySize = d.files.map((_, i) => i).filter((i) => !isBinary(d.files[i]!)).sort((a, b) => d.files[a]!.patch.length - d.files[b]!.patch.length);
+  bySize.forEach((i, n) => {
+    const share = Math.floor(left / (bySize.length - n));
+    room[i] = Math.max(0, Math.min(LOGGED_FILE_PATCH, share, d.files[i]!.patch.length));
+    left -= room[i]!;
+  });
+  const files = d.files.map((f, i) => {
+    if (f.patch.length <= room[i]!) return f;
     // Cut at a line, so a hunk isn't left with half a line.
-    const cut = f.patch.slice(0, room);
-    const patch = binary ? "" : cut.slice(0, Math.max(0, cut.lastIndexOf("\n")));
-    budget -= patch.length;
-    return { ...f, patch, truncated: true };
+    const cut = f.patch.slice(0, room[i]);
+    return { ...f, patch: isBinary(f) ? "" : cut.slice(0, Math.max(0, cut.lastIndexOf("\n"))), truncated: true };
   });
   return { ...d, files };
 }

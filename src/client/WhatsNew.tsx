@@ -137,7 +137,7 @@ export function WhatsNew({ userId }: { userId: string }) {
 function Sheet({ onClose }: { onClose: () => void }) {
   const got = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    got.current?.focus();
+    got.current?.focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);

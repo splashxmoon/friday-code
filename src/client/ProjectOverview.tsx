@@ -4,7 +4,7 @@
 // A page: every thread of the project at once as its own tree (the thread, its agents side by side under it, each agent's
 // subagents hanging below), laid out on a map you drag and zoom, with a minimap. Rebuilt by hand from the kit's previews, in
 // Friday's tokens: grey connectors (colour is for state), time instead of dollars.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { HubAgent } from "../agents-hub.js";
 import type { SubTask } from "../sub-tasks.js";
@@ -20,6 +20,7 @@ import { useNow } from "./presence.js";
 import type { Identity, Project, RecentSession } from "./storage.js";
 import { isTeamSid } from "./Teammates.js";
 import "./project-overview.css";
+const AuditLog = lazy(() => import("./AuditLog.js").then((m) => ({ default: m.AuditLog })));
 
 interface Thread {
   sid: string;
@@ -132,6 +133,8 @@ export default function ProjectOverview({ identity, sid, recents, projects, onBa
   // The thread picked with J and K (or a press on its ground), which Enter opens.
   const [sel, setSel] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
+  // The project's audit log (AuditLog.tsx): every checked run of its threads, over the map.
+  const [audit, setAudit] = useState(false);
   const find = useRef<HTMLInputElement>(null);
   const now = useNow(1000);
   // In the desktop app its bar is the window's own band, as a session's header is (Arun, 2026-11-27: "move this to the header",
@@ -525,6 +528,11 @@ export default function ProjectOverview({ identity, sid, recents, projects, onBa
         )}
       </div>
 
+      {audit && (
+        <Suspense fallback={null}>
+          <AuditLog identity={identity} sids={project.threads.map((t) => t.sid)} onClose={() => setAudit(false)} />
+        </Suspense>
+      )}
       {/* The status bar: the zoom, the project's totals, and how the map is laid out and whether it follows the work (Arun,
           2026-11-27: "get rid of this in the header and add it to the bottom row here"). */}
       <div className="pov-status">
@@ -562,6 +570,17 @@ export default function ProjectOverview({ identity, sid, recents, projects, onBa
           )}
         </div>
         <div className="pov-status-r">
+          {/* Land it and Release for the project's folder (LandPage.tsx, ReleasePage.tsx; Arun's workflow boost, 2026-12-02). */}
+          {(["land", "release"] as const).map((kind) => (
+            <button key={kind} type="button" className="pov-tog" onClick={() => dispatchEvent(new CustomEvent("friday:land-page", { detail: { kind, root: project.threads.flatMap((t) => t.repos ?? []).find((u) => u.path && !u.made)?.path } }))} title={kind === "land" ? "Merge the project's finished branches into your build, tested" : "The project's release checklist as gates"}>
+              <Icon name={kind === "land" ? "gitMerge" : "flag"} size={13} />
+              {kind === "land" ? "Land it" : "Release"}
+            </button>
+          ))}
+          <button type="button" className="pov-tog" aria-pressed={audit} onClick={() => setAudit((v) => !v)} title="Every checked run of this project: what checked it, its verdict and what happened after">
+            <Icon name="list" size={13} />
+            Audit
+          </button>
           <button type="button" className="pov-tog" aria-pressed={follow} onClick={() => setFollow((v) => (writePref("friday.overview.follow", v ? "0" : "1"), !v))} title="Go to a thread as it starts working or comes to need you · F">
             <i className={follow ? "on" : ""} aria-hidden />
             Follow

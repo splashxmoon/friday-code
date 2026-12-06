@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
-import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { lstat, mkdir, readFile, readdir, readlink, rename, rm, stat, utimes } from "node:fs/promises";
+import { devNull, homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { dropWorktree, inSparePool, inWorktreeLine, isSpareCopy, madeHere, sweepWorktrees, worktreeRoot } from "./git.js";
+import { dropWorktree, forgetParked, inSparePool, inWorktreeLine, isSpareCopy, madeHere, parkedLanes, parkLane, PARK_IDLE_MS, sweepWorktrees, worktreeRoot } from "./git.js";
 import { releaseStack } from "./stack.js";
 
 /**
@@ -101,7 +101,8 @@ export async function goneTranscripts(graceMs = DAY): Promise<string[]> {
   const root = worktreeRoot();
   const pre = claudeKey(root) + "-";
   // Every folder there now, copy or not: a record of a folder in one (a project a level down) is kept too.
-  const live = (await readdir(root).catch(() => [] as string[])).map((n) => claudeKey(path.join(root, n)));
+  // A parked copy's too (git.ts parkLane): it comes back at the same path, and its conversation is picked up there.
+  const live = [...(await readdir(root).catch(() => [] as string[])).map((n) => path.join(root, n)), ...(await parkedLanes()).map((p) => p.dir)].map((d) => claudeKey(d));
   const out: string[] = [];
   for (const name of await readdir(claudeProjects()).catch(() => [] as string[])) {
     if (!name.startsWith(pre) || live.some((k) => name === k || name.startsWith(k + "-"))) continue;
@@ -137,6 +138,8 @@ const madeAt = (st: { birthtimeMs: number; mtimeMs: number }) => (st.birthtimeMs
  * trash for a week. Returns what happened.
  */
 export async function retireCopy(dir: string): Promise<"dropped" | "trashed" | "kept"> {
+  // A parked copy: its folder gone already, its record goes, its branch stays.
+  await forgetParked(dir).catch(() => false);
   if (await dropWorktree(dir, "committed").catch(() => false)) return "dropped";
   if (!(await lstat(dir).then(() => true, () => false))) return "dropped";
   await releaseStack(dir).catch(() => undefined);
@@ -223,6 +226,85 @@ export interface TidyResult {
   trashed: number;
   purged: number;
   files: number;
+  /** Lanes' copies parked (git.ts parkLane), and what their folders took. */
+  parked: number;
+  freed: number;
+  /** Made project folders with nothing in them, moved to the trash. */
+  projects: number;
+}
+
+/**
+ * The folders processes on this computer are running in, so a copy something still runs in (a dev server, a build an agent left)
+ * is never parked. `lsof` on a Mac, /proc on Linux; null when they can't be read (then nothing is parked). Windows has neither, and
+ * there only Friday's own (runners, background tasks) are known.
+ */
+async function processDirs(): Promise<string[] | null> {
+  if (process.platform === "win32") return [];
+  if (process.platform === "linux") {
+    const pids = (await readdir("/proc").catch(() => [] as string[])).filter((n) => /^\d+$/.test(n));
+    if (!pids.length) return null;
+    return (await Promise.all(pids.map((p) => readlink(`/proc/${p}/cwd`).catch(() => "")))).filter(Boolean);
+  }
+  const parse = (out: string) => out.split("\n").filter((l) => l.startsWith("n/")).map((l) => l.slice(1));
+  try {
+    return parse((await run("lsof", ["-a", "-d", "cwd", "-Fn", "-w"], { maxBuffer: 64 * 1024 * 1024, timeout: 30_000 })).stdout);
+  } catch (e) {
+    // lsof says 1 when some process couldn't be read; what it could read is still there.
+    const out = (e as { stdout?: string }).stdout;
+    return out ? parse(out) : null;
+  }
+}
+
+/** When a lane's copy was last used: its folder, its commits and checkouts (lastTouched), and Claude Code's conversation there. */
+async function laneTouched(dir: string, gitDir?: string): Promise<number> {
+  const conv = path.join(claudeProjects(), claudeKey(dir));
+  const files = await readdir(conv).catch(() => [] as string[]);
+  const times = await Promise.all([conv, ...files.slice(-200).map((f) => path.join(conv, f))].map((p) => stat(p).then((x) => x.mtimeMs, () => 0)));
+  return Math.max(await lastTouched(dir, gitDir), ...times);
+}
+
+/** Whether `p` is `dir` or inside it. */
+const within = (dir: string, p: string) => p === dir || p.startsWith(dir + path.sep);
+
+/** Where Friday makes a project folder for a session started with no folder (local-api.ts projectFolder). */
+export const projectsRoot = (): string => path.join(homedir(), "Friday", "Projects");
+const projectsTrash = () => path.join(trashRoot(), "projects");
+
+/**
+ * A project folder Friday made that nothing was ever put in: only its "Starting point" commit on its branches, and no commit
+ * anywhere in it (its checkpoints too) with a file in it; no copy of it; nothing in the folder but its .git, so no new file, ignored
+ * or not. 598 of them on his Mac, one for every
+ * automation run with no folder (Arun, 2026-12-05: "we need to really optimize for storage and disk space").
+ */
+export async function emptyProject(dir: string): Promise<boolean> {
+  const names = await readdir(dir).catch(() => null);
+  if (!names || names.length !== 1 || names[0] !== ".git") return false;
+  const g = (args: string[]) => run("git", ["-C", dir, ...args], { timeout: 15_000 }).then((r) => r.stdout.trim());
+  try {
+    // Friday's own checkpoints of a run (refs/friday/…) are commits too: kept, so long as every one of them holds no file either.
+    const [branches, subject, trees, empty, copies] = await Promise.all([g(["rev-list", "--branches"]), g(["log", "-1", "--format=%s"]), g(["log", "--all", "--format=%T"]), g(["hash-object", "-t", "tree", devNull]), g(["worktree", "list", "--porcelain"])]);
+    return branches.split("\n").filter(Boolean).length === 1 && subject === "Starting point" && trees.split("\n").every((t) => t === empty) && copies.split("\n").filter((l) => l.startsWith("worktree ")).length === 1;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A made project folder put away when it holds nothing (emptyProject) and no session uses it: to Friday's trash for a week, never
+ * deleted outright. `referenced` null: no session's folders are known, so only what `inUse` says. Only a folder straight under
+ * ~/Friday/Projects.
+ */
+export async function retireProject(dir: string, inUse: ReadonlySet<string>, referenced: ReadonlySet<string> | null): Promise<boolean> {
+  const at = path.resolve(dir);
+  if (path.dirname(at) !== projectsRoot()) return false;
+  const using = [...inUse, ...(referenced ?? [])].map((d) => path.resolve(d));
+  if (using.some((u) => within(at, u))) return false;
+  if (!(await emptyProject(at))) return false;
+  await mkdir(projectsTrash(), { recursive: true });
+  const to = path.join(projectsTrash(), `${path.basename(at)}-${Date.now()}`);
+  if (!(await rename(at, to).then(() => true, () => false))) return false;
+  await utimes(to, new Date(), new Date()).catch(() => undefined);
+  return true;
 }
 
 /**
@@ -231,13 +313,57 @@ export interface TidyResult {
  * the sessions that exist, for their screenshots (null: none are touched). `since`: when this app started; files a lane writes
  * as it starts (its MCP settings, its link to the other agents) from before then belong to lanes that have gone.
  */
-export async function tidy(o: { inUse: ReadonlySet<string>; referenced: ReadonlySet<string> | null; liveSids: ReadonlySet<string> | null; since: number; /** How old a copy must be before it counts as left behind (tests). */ graceMs?: number }): Promise<TidyResult> {
+export async function tidy(o: {
+  inUse: ReadonlySet<string>;
+  referenced: ReadonlySet<string> | null;
+  liveSids: ReadonlySet<string> | null;
+  since: number;
+  /** How old a copy must be before it counts as left behind (tests). */ graceMs?: number;
+  /** Of `referenced`, the folders whose every lane is offline and quiet two hours or more, as the sessions say: their copies may be parked. */
+  quiet?: ReadonlySet<string> | null;
+  /** How long a lane's copy must be unused before it is parked (tests). */ parkIdleMs?: number;
+}): Promise<TidyResult> {
   const grace = o.graceMs ?? DAY;
-  const res: TidyResult = { dropped: 0, trashed: 0, purged: 0, files: 0 };
+  const res: TidyResult = { dropped: 0, trashed: 0, purged: 0, files: 0, parked: 0, freed: 0, projects: 0 };
   const using = new Set([...o.inUse].map((d) => path.resolve(d)));
   const named = copiesNamed(o.referenced);
-  // Spares a quit app left, copies untouched three days with nothing only in them, the old snapshot indexes (git.ts).
-  res.dropped += await sweepWorktrees(undefined, using).catch(() => 0);
+  // Spares a quit app left, copies untouched three days with nothing only in them, the old snapshot indexes (git.ts). Not a copy a
+  // session names: that one is parked below, so it comes back when its session is opened, rather than gone with no word.
+  res.dropped += await sweepWorktrees(undefined, new Set([...using, ...(named ?? [])])).catch(() => 0);
+  // Lanes' copies a session names but nobody has used for two hours, with nothing in them that isn't on their branch: parked, the
+  // branch kept, the folder made again when the session is opened (Arun, 2026-12-05: "we need to really optimize for storage and
+  // disk space"). Never one an agent here is in, one a process runs in, or one with uncommitted or new files.
+  if (o.quiet?.size && o.referenced && named) {
+    const idleMs = o.parkIdleMs ?? PARK_IDLE_MS;
+    const quiet = copiesNamed(o.quiet)!;
+    const loud = copiesNamed(new Set([...o.referenced].filter((r) => !o.quiet!.has(path.resolve(r)))))!;
+    const busy = [...using];
+    const procs = quiet.size ? await processDirs() : null;
+    if (procs) {
+      busy.push(...procs.map((d) => path.resolve(d)));
+      for (const dir of await copies()) {
+        if (!quiet.has(dir) || loud.has(dir) || busy.some((b) => within(dir, b))) continue;
+        const { kind } = await kindOf(dir, using, named);
+        if (kind !== "named") continue;
+        if (Date.now() - (await laneTouched(dir, (await gitLink(dir))?.to)) < idleMs) continue;
+        const [bytes] = await sizeOf([dir]);
+        if ((await parkLane(dir, bytes).catch(() => "failed")) === "parked") {
+          res.parked++;
+          res.freed += bytes ?? 0;
+        }
+      }
+    }
+  }
+  // A parked copy no session names any more (its session deleted): its record goes, its ports are freed; its branch stays.
+  if (o.referenced && named) for (const p of await parkedLanes()) if (!named.has(path.resolve(p.dir))) await retireCopy(p.dir).then(() => res.files++, () => undefined);
+  // Project folders Friday made that nothing was put in, a day on, when no session uses them: to the trash.
+  if (o.referenced)
+    for (const name of await readdir(projectsRoot()).catch(() => [] as string[])) {
+      const dir = path.join(projectsRoot(), name);
+      const st = await stat(dir).catch(() => null);
+      if (!st?.isDirectory() || Date.now() - madeAt(st) < grace) continue;
+      if (await retireProject(dir, using, o.referenced).catch(() => false)) res.projects++;
+    }
   for (const dir of await copies()) {
     const { kind, age } = await kindOf(dir, using, named);
     // Its repository gone: a test's (in the temporary folder) deleted, anyone else's to the trash, an hour on.
@@ -262,6 +388,7 @@ export async function tidy(o: { inUse: ReadonlySet<string>; referenced: Readonly
   for (const [dir, days] of [
     [copiesTrash(), TRASH_DAYS],
     [transcriptsTrash(), TRASH_DAYS],
+    [projectsTrash(), TRASH_DAYS],
     [path.join(trashRoot(), "skills"), 30],
   ] as const) {
     for (const name of await readdir(dir).catch(() => [] as string[])) {
@@ -338,6 +465,9 @@ export interface Pile {
   id: PileId;
   bytes: number;
   count?: number;
+  /** Copies only: lanes' copies parked while idle (git.ts parkLane), and what their folders took before. */
+  parked?: number;
+  freed?: number;
 }
 
 /** The copies of a kind now, for an action on them. */
@@ -375,7 +505,7 @@ export async function measure(referenced: ReadonlySet<string> | null, inUse: Rea
   const isDue = (k: { kind: Kind; age: number }) => (k.kind === "leftover" && k.age >= DAY) || ((k.kind === "broken" || k.kind === "broken-temp") && k.age >= 60 * 60_000);
   // And what the trash holds past its week, which a clean-up empties too.
   const expired: string[] = [];
-  for (const dir of [copiesTrash(), transcriptsTrash()])
+  for (const dir of [copiesTrash(), transcriptsTrash(), projectsTrash()])
     for (const name of await readdir(dir).catch(() => [] as string[])) {
       const at = path.join(dir, name);
       const when = await trashedAt(at);
@@ -386,12 +516,13 @@ export async function measure(referenced: ReadonlySet<string> | null, inUse: Rea
   const transcripts = gone.length ? (await sizeOf(gone)).reduce((a, b) => a + b, 0) : 0;
   const due = sizes.reduce((a, b, i) => a + (isDue(kinds[i]!) ? b : 0), 0) + transcripts + (expired.length ? (await sizeOf(expired)).reduce((a, b) => a + b, 0) || expired.length : 0);
   const soon = sizes.reduce((a, b, i) => a + (pileOf(kinds[i]!.kind) === "leftover" && !isDue(kinds[i]!) ? b : 0), 0);
+  const parked = await parkedLanes();
   const h = home();
   const [trash, index, shots, logs, models] = await sizeOf([trashRoot(), path.join(h, "snapshot-index"), shotsDir(), path.join(h, "logs"), path.join(h, "models")]);
   const cache = browser ? (await sizeOf(browser.dirs)).reduce((a, b) => a + b, 0) : 0;
   const whole = (await sizeOf([h]))[0]!;
   const piles: Pile[] = [
-    { id: "copies", bytes: sum("copies"), count: count("copies") },
+    { id: "copies", bytes: sum("copies"), count: count("copies"), ...(parked.length ? { parked: parked.length, freed: parked.reduce((a, p) => a + (p.bytes || 0), 0) } : {}) },
     { id: "leftover", bytes: sum("leftover"), count: count("leftover") },
     { id: "older", bytes: sum("older"), count: count("older") },
     { id: "spares", bytes: sum("spares"), count: count("spares") },

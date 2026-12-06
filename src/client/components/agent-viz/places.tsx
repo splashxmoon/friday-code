@@ -93,7 +93,7 @@ function laneSteps(events: readonly SessionEvent[], lane: string): { lane: strin
 
 /**
  * The thread card's agent, opened: its monitor, live from the session (its step now, the steps it finished, a command it wants to
- * run with Run it and Don't, Stop). Answering is the same instruction the Agents hub sends.
+ * run, answered in the dock over the box, Stop). Answering is the same instruction the Agents hub sends.
  */
 export function SessionAgentMonitor({ a, state, events, me, send, may, head }: { a: HubLike & { tokens?: number }; state: SessionState; events: SessionEvent[]; me: Member; send: Send; may: boolean; /** As a row of the agent list: folded to its top part, with these in its head. */ head?: { headEnd?: ReactNode; pillWrap?: (pill: ReactNode) => ReactNode; words?: Partial<Record<VizStatus, string>> } }) {
   const now = useTick(a.status === "working" || !!a.ask, 1000);
@@ -101,11 +101,10 @@ export function SessionAgentMonitor({ a, state, events, me, send, may, head }: {
   const model = a.model ? (a.tool ? (ENGINE_MODEL_INFO[a.tool]?.find((x) => x.id === a.model)?.label ?? a.model) : a.model) : undefined;
   const p = hubMonitor(a, recent, { now, marks, names, ...(model ? { model } : {}) });
   const lane = a.lane !== MAIN_LANE ? { lane: a.lane } : {};
-  const answer = (approve: boolean) => void send({ type: "instruct", ...lane, text: approve ? (a.ask!.scope === "commands" ? "Yes, run it." : "Yes, go ahead.") : "No, don't.", approval: { id: a.ask!.id, approve }, quiet: true });
+  // Its ask is answered in the dock pinned over the box (DecisionDock): here only what it wants, never a second Run it (Arun, 2026-12-04).
   return (
     <AgentMonitor
       {...p}
-      {...(p.ask && may && a.ask ? { ask: { ...p.ask, onAllow: () => answer(true), onDecline: () => answer(false) } } : {})}
       {...(may ? { onCancel: () => void send({ type: "run.pause", ...lane }), cancelLabel: "Stop" } : {})}
       {...(head ? { collapse: "head" as const, folded: true, headEnd: head.headEnd, ...(head.pillWrap ? { pillWrap: head.pillWrap } : {}), words: { ...p.words, ...head.words } } : {})}
       className="viz-in-card"
@@ -156,10 +155,10 @@ export function WorkflowRelay({ run, runs }: { run: RoomRun; runs: RoomRun[] }) 
 }
 
 /** A reply's subagents as a crew: the agent that sent them off over each one, live (its card in the chat, Subagents.tsx). */
-export function ReplyCrew({ rows, lead }: { rows: { key: string; description: string; agentType?: string; state: "open" | "working" | "review" | "done" | "blocked"; start?: number; end?: number; summary?: string; doing?: string; steps?: number }[]; lead: { name: string; tool?: EngineTool } }) {
+export function ReplyCrew({ rows, lead }: { rows: { key: string; description: string; agentType?: string; state: "open" | "working" | "review" | "done" | "blocked"; start?: number; end?: number; summary?: string; doing?: string; steps?: number; model?: string }[]; lead: { name: string; tool?: EngineTool; model?: string } }) {
   const now = useTick(rows.some((r) => r.state === "working"), 1000);
   const STATE = { working: "running", review: "running", done: "done", blocked: "error", open: "stopped" } as const;
-  const tasks = rows.map((r) => ({ key: r.key, lane: "lead", description: r.description, ...(r.agentType ? { agentType: r.agentType } : {}), status: STATE[r.state], ...(r.summary ? { summary: r.summary } : {}), ...(r.doing ? { doing: r.doing } : {}), ...(r.steps ? { steps: r.steps } : {}), start: r.start ?? now, ...(r.end ? { end: r.end } : {}), seq: 0 }));
+  const tasks = rows.map((r) => ({ key: r.key, lane: "lead", description: r.description, ...(r.agentType ? { agentType: r.agentType } : {}), status: STATE[r.state], ...(r.summary ? { summary: r.summary } : {}), ...(r.doing ? { doing: r.doing } : {}), ...(r.steps ? { steps: r.steps } : {}), ...(r.model ? { model: r.model } : {}), start: r.start ?? now, ...(r.end ? { end: r.end } : {}), seq: 0 }));
   const { crewOf } = sessionCrews(tasks, () => lead, { now, marks, names });
   return <AgentCrew {...crewOf("lead")} titleIcon={<Icon name="gitFork" size={14} />} label={`${lead.name}'s subagents`} className="viz-in-tray" bare stacked wrap />;
 }

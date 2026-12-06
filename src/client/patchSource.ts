@@ -64,5 +64,44 @@ export function useFullFiles(files: DiffFile[], open = true): { files: DiffFile[
           }),
     [files, got, seqs],
   );
-  return { files: full, loading: want };
+  // A file the log could only keep part of: its whole diff read from the project as it is now, used when it is still the same
+  // change (same counts). Then it is shown whole, with no "cut short" (Arun, 2026-12-04: "why do we even have cut short").
+  const cut = useMemo(() => full.filter((f) => f.truncated && (f.additions || f.deletions)), [full]);
+  const [live, setLive] = useState<Map<string, DiffFile>>(() => new Map());
+  const wantLive = open && !!src && cut.some((f) => !live.has(liveKey(f)));
+  useEffect(() => {
+    if (!wantLive || !src) return;
+    let on = true;
+    void Promise.all(cut.filter((f) => !live.has(liveKey(f))).map((f) => wholeNow(src.sid, src.invite, f).then((w) => [liveKey(f), w] as const)))
+      .then((all) => on && setLive((m) => new Map([...m, ...all.filter((x): x is readonly [string, DiffFile] => !!x[1])])))
+      .catch(() => {});
+    return () => {
+      on = false;
+    };
+  }, [wantLive, src?.sid, src?.invite, cut.map(liveKey).join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const whole = useMemo(() => (!live.size ? full : full.map((f) => (f.truncated && live.has(liveKey(f)) ? live.get(liveKey(f))! : f))), [full, live]);
+  return { files: whole, loading: want };
+}
+
+const liveKey = (f: DiffFile) => `${f.repo ?? ""}:${f.path}:${f.additions}:${f.deletions}`;
+/** Read once per session and file and counts: a failed or different read is asked again only on the next open. */
+const liveRead = new Map<string, Promise<DiffFile | null>>();
+function wholeNow(sid: string, invite: string, f: DiffFile): Promise<DiffFile | null> {
+  const key = `${sid}:${liveKey(f)}`;
+  let p = liveRead.get(key);
+  if (!p) {
+    const one = (staged: boolean) =>
+      fetch(`/api/sessions/${encodeURIComponent(sid)}/repo?op=gitdiff&staged=${staged ? 1 : 0}&path=${encodeURIComponent(f.path)}${f.repo ? `&dir=${encodeURIComponent(f.repo)}` : ""}&invite=${encodeURIComponent(invite)}`, { credentials: "same-origin" })
+        .then((r) => (r.ok ? (r.json() as Promise<{ output?: string }>) : null))
+        .then((j) => {
+          const out = j?.output ? (JSON.parse(j.output) as { files?: DiffFile[] }) : null;
+          const w = out?.files?.find((x) => x.path === f.path);
+          return w && w.patch && !w.truncated && w.additions === f.additions && w.deletions === f.deletions ? { ...f, patch: w.patch, truncated: false } : null;
+        })
+        .catch(() => null);
+    p = one(false).then((w) => w ?? one(true));
+    p.then((w) => void (w || liveRead.delete(key)));
+    liveRead.set(key, p);
+  }
+  return p;
 }

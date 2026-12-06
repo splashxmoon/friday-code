@@ -4,7 +4,6 @@ import { EngineMark } from "./BrandMarks.js";
 import { FridayMark, Icon } from "./icons.js";
 import { openOutside } from "./openOutside.js";
 import { BlobFace } from "./teammate-face.js";
-import { teamColour } from "./teammate-block.js";
 import { REPO_URL, WHATS_NEW, notesUrl, type BentoArt } from "./whats-new.js";
 import "./whats-new-bento.css";
 
@@ -17,7 +16,7 @@ import "./whats-new-bento.css";
 export function BentoSheet({ onClose }: { onClose: () => void }) {
   const got = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    got.current?.focus();
+    got.current?.focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -89,139 +88,77 @@ export function BentoSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
-// The crew mates the tiles show: a face from the crew's own kind, and its colour where it works.
-const IVY = "v2:Ivy-7";
-const RIO = "v2:Rio-3";
-const KIT = "v2:Kit-5";
-const mate = (seed: string) => ({ ["--mate" as string]: teamColour(seed) });
+// The tiles' drawings: small pieces of the app as the release cover draws them (HQ release-covers/0.4.11).
+const CAPTAIN = "v2:Ivy-7";
+const tick = <span className="wnb-mk ok" aria-hidden="true"><Icon name="check" size={9} /></span>;
 
 function Art({ art }: { art: BentoArt }) {
-  if (art === "room")
+  if (art === "tabs")
     return (
-      <>
-        <div className="wnb-head">
-          <span>
-            <BlobFace seed={IVY} size={16} />
-            Ivy<em className="on">working</em>
-          </span>
-          <span>
-            <BlobFace seed={RIO} size={16} />
-            Rio<em>idle</em>
-          </span>
-          <span>
-            <BlobFace seed={KIT} size={16} />
-            Kit<em className="ask">needs you</em>
-          </span>
-        </div>
-        <div className="wnb-run">
-          <div className="wnb-who">
-            <BlobFace seed={IVY} size={16} />
-            Ivy
+      <div className="wnb-card wnb-win">
+        <div className="wnb-grp" style={{ flex: 0.62 }}>
+          <div className="wnb-bar">
+            <span className="wnb-tb on"><EngineMark tool="claude" size={11} />Dark mode</span>
           </div>
-          <p className="wnb-bub">The pricing page is done.</p>
-          <p className="wnb-bub">Want the FAQ next?</p>
+          <div className="wnb-bd">
+            <span className="wnb-bub me">Add a dark mode</span>
+            <div className="wnb-said"><b><EngineMark tool="claude" size={11} />Claude Code</b>Done: a toggle in the header.</div>
+          </div>
         </div>
-        <div className="wnb-mine">
-          <p className="wnb-bub me">Yes, add the FAQ</p>
-          <span>Seen by Ivy</span>
-        </div>
-      </>
-    );
-  if (art === "chrome")
-    return (
-      <div className="wnb-card wnb-chrome" style={mate(IVY)}>
-        <div className="wnb-tabs">
-          <span className="wnb-group">Launch room</span>
-          <span className="wnb-tab on">Pricing</span>
-          <span className="wnb-tab">Docs</span>
-        </div>
-        <div className="wnb-page">
-          <i style={{ width: "58%" }} />
-          <i style={{ width: "82%" }} />
-          <i style={{ width: "70%" }} />
-          <span className="wnb-ptr" style={mate(RIO)}>
-            <svg width="11" height="13" viewBox="0 0 11 13" aria-hidden="true">
-              <path d="M1 1l9 6.2-4 .6L4 12z" />
-            </svg>
-            <b>Rio</b>
-          </span>
-          <span className="wnb-ptr two">
-            <svg width="11" height="13" viewBox="0 0 11 13" aria-hidden="true">
-              <path d="M1 1l9 6.2-4 .6L4 12z" />
-            </svg>
-            <b>Ivy</b>
-          </span>
+        <div className="wnb-grp" style={{ flex: 1.6 }}>
+          <div className="wnb-bar">
+            <span className="wnb-tb">Thread <span className="wnb-n">2</span></span>
+            <span className="wnb-tb on"><Icon name="file" size={11} />theme.ts</span>
+            <span className="wnb-tb"><Icon name="globe" size={11} />localhost</span>
+            <span className="wnb-tb"><Icon name="terminal" size={11} />Terminal</span>
+          </div>
+          <div className="wnb-bd">
+            <div className="wnb-code"><i>1</i><em>export const</em> themes = {"{"}</div>
+            <div className="wnb-code ad"><i>2</i>  dark: <span className="s">"#141416"</span>,</div>
+            <div className="wnb-code ad"><i>3</i>  light: <span className="s">"#ffffff"</span>,</div>
+            <div className="wnb-code"><i>4</i>{"};"}</div>
+          </div>
         </div>
       </div>
     );
-  if (art === "accounts")
+  if (art === "checks")
     return (
-      <div className="wnb-card wnb-rows">
-        {(
-          [
-            ["claude", "you@work.dev", "Max", 62, "Resets 4 pm"],
-            ["codex", "you@home.dev", "Plus", 24, "Resets Fri"],
-          ] as const
-        ).map(([tool, email, plan, left, reset]) => (
-          <div key={tool} className="wnb-acct">
-            <div className="wnb-acct-top">
-              <EngineMark tool={tool} size={14} />
-              <b>{email}</b>
-              <span className="wnb-plan">{plan}</span>
-            </div>
-            <div className="wnb-meter">
-              <i style={{ width: `${left}%` }} />
-            </div>
-            <div className="wnb-acct-foot">
-              <span>{left}% left</span>
-              <span>{reset}</span>
-            </div>
-          </div>
-        ))}
+      <div className="wnb-card wnb-checks">
+        <div className="wnb-who"><EngineMark tool="claude" size={14} />Claude Code</div>
+        <p>Dark mode on every page.</p>
+        <div className="wnb-row">{tick}<b>Verified</b><span>14 tests</span></div>
+        <div className="wnb-row">{tick}<b>Walked</b><span>in a browser</span></div>
+        <div className="wnb-row">{tick}<b>Reviewed</b><span>by Codex</span></div>
       </div>
     );
-  if (art === "handoff")
+  if (art === "threadtab")
     return (
       <>
-        <div className="wnb-card wnb-reply">
-          <div className="wnb-who">
-            <BlobFace seed={RIO} size={16} />
-            Rio
-          </div>
-          <p>Checkout passes on Safari.</p>
-          <div className="wnb-hand">
-            <Icon name="arrowRight" size={11} />
-            Hand to Ivy
-          </div>
+        <div className="wnb-card wnb-rows wnb-agents">
+          <div className="wnb-hd">Agents <span>2</span></div>
+          <div className="wnb-row"><EngineMark tool="claude" size={14} /><b>Claude Code</b><span className="wnb-chip">Checked</span></div>
+          <div className="wnb-row"><EngineMark tool="codex" size={14} /><b>Codex</b><span className="wnb-chip">Done</span></div>
         </div>
-        <div className="wnb-card wnb-box">
-          <span className="wnb-at" style={mate(IVY)}>
-            @Ivy
-          </span>
-          <span className="wnb-quote">Checkout passes on Safari.</span>
-        </div>
+        <div className="wnb-add"><Icon name="plus" size={12} />Add agent</div>
       </>
+    );
+  if (art === "git")
+    return (
+      <div className="wnb-card wnb-git">
+        <div className="wnb-msg">Add a dark mode toggle</div>
+        <div className="wnb-split">
+          <span><Icon name="gitCommit" size={13} />Commit 3 files</span>
+          <span><Icon name="chevronDown" size={11} /></span>
+        </div>
+        <div className="wnb-next">then <b>Push</b> · <b>Create pull request</b></div>
+      </div>
     );
   return (
-    <div className="wnb-card wnb-rows wnb-lines">
-      <div className="wnb-line">
-        <BlobFace seed={IVY} size={16} breathing />
-        <span>Starting on “the FAQ”</span>
-        <em>8s</em>
-      </div>
-      <div className="wnb-line">
-        <BlobFace seed={RIO} size={16} breathing />
-        <span>Going over app.ts</span>
-        <em>21s</em>
-      </div>
-      <div className="wnb-line">
-        <BlobFace seed={KIT} size={16} breathing />
-        <span className="wnb-dots">
-          <i />
-          <i />
-          <i />
-        </span>
-      </div>
+    <div className="wnb-card wnb-rows wnb-capt">
+      <div className="wnb-hd"><BlobFace seed={CAPTAIN} size={18} /><b>web-app</b><em>Dark mode</em></div>
+      <div className="wnb-line">{tick}<span>Plan approved</span><em>9:02</em></div>
+      <div className="wnb-line"><span className="wnb-mk live" aria-hidden="true" /><span>Building</span><em>2 agents</em></div>
+      <div className="wnb-line"><span className="wnb-mk todo" aria-hidden="true" /><span>Release</span><em>your OK</em></div>
     </div>
   );
 }

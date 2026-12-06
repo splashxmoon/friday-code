@@ -13,8 +13,8 @@ import type { AppendGuard, AppendResult, SessionStore } from "../session/store.j
 import { liveMachine, MAIN_LANE, mayBorrow, SESSION_LANES, type ActorRef, type AgentSnapshot, type SkillBrief, type Lane, type LaneTrigger, type Attachment, type DiffFile, type EngineMode, type EventBody, type RepoCall, type SessionEvent, type ToolCall } from "../types.js";
 import { startCheckpoint } from "../rewind.js";
 import { buildContext } from "./context.js";
-import { fixedChars, messageChars, overflowOf, REPLY_ROOM, roomError, WindowBook } from "./window.js";
-import { activeCompaction, COMPACT_AT, cutFor, SUMMARY_SYSTEM } from "./compact.js";
+import { fitInstructions, fixedChars, messageChars, overflowOf, REPLY_ROOM, roomError, WindowBook } from "./window.js";
+import { activeCompaction, COMPACT_AT, cutFor, KEEP_SHARE, MIN_COMPACT, SUMMARY_SYSTEM } from "./compact.js";
 import { ProviderError, type Completion, type LLM } from "./llm.js";
 import { systemPrompt } from "./prompt.js";
 import { CURSOR_RULES_DIR, CURSOR_RULES_FILE, cursorRuleFiles, cursorRuleText, isMissing, RULE_FILES, rulesBlock } from "../project-rules.js";
@@ -204,6 +204,8 @@ export class AgentRuntime {
   private active = new Map<string, Slot>();
   /** Each own model's window and token ratio (window.ts): what a step on one may send. */
   private windows = new WindowBook((m) => this.llm.contextWindow?.(m) ?? Promise.resolve(null));
+  /** Per "sid|lane": the last cut whose summary won nothing back (compact). */
+  private noGain = new Map<string, number>();
   private idleWaiters: (() => void)[] = [];
   private closed = false;
   private maxSteps: number;
@@ -771,7 +773,7 @@ export class AgentRuntime {
       try {
         // Told about the repo only when one is genuinely reachable, so it
         // never offers to read code that isn't there.
-        const system = systemPrompt(
+        const fullSystem = systemPrompt(
           state.title,
           agent,
           repoWhere(state, lane),
@@ -787,15 +789,21 @@ export class AgentRuntime {
         // coding tool started as a process, could still go ahead. The next turn of the loop sees why it stopped. Asked of the log
         // as well as the controller: the bus that aborts it can arrive a moment after the pause is written.
         if (controller.signal.aborted || runOf(await this.store.state(sid), lane).status !== "running") continue;
-        const schemas = toolSchemas(tools);
-        const fixed = fixedChars(system, schemas);
         window = own ? await this.windows.window(model) : null;
+        // A small window gets shorter instructions and tool descriptions, so the conversation has room (window.ts fitInstructions).
+        const fit = own ? fitInstructions(fullSystem, toolSchemas(tools), window, this.windows.ratio(model)) : { system: fullSystem, schemas: toolSchemas(tools) };
+        const { system, schemas } = fit;
+        const fixed = fixedChars(system, schemas);
         // Past 75% of its window: the older turns compacted into a summary first, by the same model (compact.ts), rather than
         // forgotten. If that fails, the oldest turns are dropped as before, so the step still goes.
         const prefs = own ? await this.windows.prefs(model) : null;
         if (own && window && prefs?.whenFull === "compact") {
           const now = buildContext(events, { lane, memory: state.memory, compacted: compactedFor(events, lane) });
-          if (this.windows.tokens(model, fixed + messageChars(now)) > COMPACT_AT * window && (await this.compact(sid, lane, model, window, state.memory, controller.signal, prefs.summarizer).catch(() => false)))
+          const history = this.windows.tokens(model, messageChars(now));
+          // Only when the conversation itself is a real share of the window: past the mark on instructions alone, a summary wins nothing
+          // back, and each step wrote one (Arun's 8k model). The newest turns kept whole fill a third of what's left for history at most.
+          const room = this.windows.budget(model, window, fixed, prefs.reply) ?? 0;
+          if (this.windows.tokens(model, fixed) + history > COMPACT_AT * window && history > MIN_COMPACT * window && (await this.compact(sid, lane, model, window, state.memory, controller.signal, prefs.summarizer, Math.floor(room * KEEP_SHARE)).catch(() => false)))
             events = await this.store.events(sid);
         }
         const messages = buildContext(events, {
@@ -850,12 +858,13 @@ export class AgentRuntime {
       thoughts.flush();
       overflowed = false;
       // What the server counted the request as: how many characters make one of this model's tokens, from now on.
-      if (own) this.windows.counted(model, sentChars, completion.usage?.prompt);
+      // Not from a figure Friday estimated itself (a server that sent no usage): that would only teach it its own guess.
+      if (own) this.windows.counted(model, sentChars, completion.usage?.estimated ? undefined : completion.usage?.prompt);
 
       const committed = await this.append(
         sid,
         lane,
-        { type: "agent.message", text: completion.text, toolCalls: completion.toolCalls, reasoning: completion.reasoning, ...(completion.usage ? { tokens: completion.usage.total } : {}), ...(own && window ? { context: completion.usage?.prompt || this.windows.tokens(model, sentChars), window, instr: this.windows.tokens(model, fixedNow), reply: replyRoom } : {}) },
+        { type: "agent.message", text: completion.text, toolCalls: completion.toolCalls, reasoning: completion.reasoning, ...(completion.usage ? { tokens: completion.usage.total } : {}), ...(own && window ? { context: (!completion.usage?.estimated && completion.usage?.prompt) || this.windows.tokens(model, sentChars), window, instr: this.windows.tokens(model, fixedNow), reply: replyRoom } : {}) },
         guard,
       );
       if (!committed.ok) {
@@ -1042,10 +1051,14 @@ export class AgentRuntime {
    * 75% of its window, from Compact now, or /compact. The summary is written in pieces when the history is too big for one request,
    * each carrying the summary so far. False when there was too little to compact.
    */
-  async compact(sid: string, lane: string, model: string, window: number | null, memory?: { key: string; text: string }[], signal?: AbortSignal, summarizer = ""): Promise<boolean> {
+  async compact(sid: string, lane: string, model: string, window: number | null, memory?: { key: string; text: string }[], signal?: AbortSignal, summarizer = "", keepChars?: number): Promise<boolean> {
     const events = await this.store.events(sid);
-    const cut = cutFor(events, lane);
+    // The newest turns kept whole: as many as fit in `keepChars` (a share of the room for history), at least one, at most four.
+    const cut = cutFor(events, lane, undefined, keepChars ?? (window ? Math.floor(window * this.windows.ratio(model) * KEEP_SHARE * 0.6) : undefined));
     if (!cut) return false;
+    // A cut that was summarised before and won nothing back isn't summarised again until there's more to it.
+    const tried = this.noGain.get(`${sid}|${lane}`);
+    if (tried !== undefined && tried >= cut.upTo) return false;
     const before = this.windows.tokens(model, messageChars(buildContext(events, { lane, memory, compacted: compactedFor(events, lane) })));
     const older = buildContext(events.filter((e) => e.seq <= cut.upTo), { lane, memory, compacted: compactedFor(events, lane) });
     // As plain text: the model reads a transcript, not a conversation it has to answer, and a cut can't split a call from its result.
@@ -1077,6 +1090,11 @@ export class AgentRuntime {
     if (!summary) return false;
     const next = [...events, { seq: Number.MAX_SAFE_INTEGER, ts: Date.now(), sid, lane, actor: { kind: "agent", id: AGENT, name: "Friday" }, body: { type: "context.compacted", before, summary, upTo: cut.upTo, turns: cut.turns } } as unknown as SessionEvent];
     const after = this.windows.tokens(model, messageChars(buildContext(next, { lane, memory, compacted: compactedFor(next, lane) })));
+    // A summary as long as what it replaced (a model that rambles, or turns that were short already) isn't kept.
+    if (after >= before * 0.9) {
+      this.noGain.set(`${sid}|${lane}`, cut.upTo);
+      return false;
+    }
     const r = await this.append(sid, lane, { type: "context.compacted", before, after, ...(window ? { window } : {}), turns: cut.turns, summary, upTo: cut.upTo, model: writer });
     return r.ok;
   }

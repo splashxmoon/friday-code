@@ -277,12 +277,23 @@ async function realTarget(p: string): Promise<string> {
   return realpath(p).catch(() => p);
 }
 
+/**
+ * A name already given to another of the tool's accounts, the tool's own ("Main" until renamed) included, compared without case
+ * or spaces at its ends: two accounts called Work could not be told apart in any list or menu (the 2026-12-04 accounts audit).
+ */
+function nameTaken(list: ToolAccount[], name: string, except?: string): boolean {
+  const key = name.trim().toLowerCase();
+  const all = list.some((a) => a.id === DEFAULT_ACCOUNT) ? list : [{ id: DEFAULT_ACCOUNT, label: "Main" }, ...list];
+  return all.some((a) => a.id !== except && a.label.trim().toLowerCase() === key);
+}
+
 /** A new account of `tool`, named by the person: its folder made, ready to sign in to. */
 export async function addAccount(tool: AccountTool, label: string): Promise<ToolAccount> {
   const name = label.trim().slice(0, 40);
   if (!name) throw new Error("Give the account a name, like Work or Personal.");
   return updateStore(async (s) => {
     const list = (s[tool] ??= []);
+    if (nameTaken(list, name)) throw new Error(`You already have an account called ${name}. Give this one another name.`);
     const taken = new Set([DEFAULT_ACCOUNT, ...list.map((a) => a.id)]);
     let id = slug(name);
     for (let n = 2; taken.has(id); n++) id = `${slug(name).slice(0, 28)}-${n}`;
@@ -299,6 +310,7 @@ export async function renameAccount(tool: AccountTool, id: string, label: string
   if (!name) throw new Error("Give the account a name.");
   await updateStore((s) => {
     const list = (s[tool] ??= []);
+    if (nameTaken(list, name, id)) throw new Error(`You already have an account called ${name}.`);
     const a = list.find((x) => x.id === id);
     if (a) a.label = name;
     else if (id === DEFAULT_ACCOUNT) list.unshift({ id, label: name });
@@ -310,14 +322,38 @@ export async function renameAccount(tool: AccountTool, id: string, label: string
  * An added account gone, with its folder: its sign-in with it (a file for Codex; Claude Code's keychain item is the tool's to
  * remove, by signing out first, which local-api does). The links go, never what they point at. The default can't be removed.
  */
-export async function removeAccount(tool: AccountTool, id: string): Promise<void> {
+export async function removeAccount(tool: AccountTool, id: string, o: { then?: string } = {}): Promise<void> {
   if (id === DEFAULT_ACCOUNT) throw new Error("That's the tool's own sign-in. Sign out of it instead.");
   await updateStore((s) => {
     s[tool] = (s[tool] ?? []).filter((a) => a.id !== id);
-    // New sessions go back to the tool's own sign-in when the one they used is gone.
-    if (s.preferred?.[tool] === id) delete s.preferred[tool];
+    // New sessions go on to the account `then` names (afterRemoving) when the one they used is gone, else the tool's own sign-in.
+    if (s.preferred?.[tool] === id) {
+      if (o.then && o.then !== DEFAULT_ACCOUNT && o.then !== id && s[tool]!.some((a) => a.id === o.then)) s.preferred[tool] = o.then;
+      else delete s.preferred[tool];
+    }
   });
   if (ID.test(id)) await rm(accountDir(tool, id), { recursive: true, force: true });
+}
+
+/**
+ * Which account new sessions go on to once `removed`, the one they used, is taken off: the tool's own sign-in while it is signed
+ * in, else the first other account that is (`signedIn` says, null for "can't tell", taken as signed in), else the tool's own all
+ * the same. The person removed it, so this is a pick for the next session they start, shown at once, never a running agent moved.
+ */
+export function afterRemoving(all: ToolAccount[], removed: string, signedIn: Record<string, boolean | null>): string {
+  const left = all.filter((a) => a.id !== removed);
+  const ok = (a: ToolAccount) => signedIn[a.id] !== false;
+  return (left.find((a) => a.id === DEFAULT_ACCOUNT && ok(a)) ?? left.find(ok))?.id ?? DEFAULT_ACCOUNT;
+}
+
+/**
+ * The other account signed in as the same login, by its email (compared without case): adding Work twice, or signing an added
+ * account in as the tool's own, makes two rows that are one account and one limit (the 2026-12-04 accounts audit). Null when none.
+ */
+export function sameLoginAs<T extends { id: string; email?: string | null }>(rows: T[], id: string): T | null {
+  const me = rows.find((r) => r.id === id)?.email?.trim().toLowerCase();
+  if (!me) return null;
+  return rows.find((r) => r.id !== id && r.email?.trim().toLowerCase() === me) ?? null;
 }
 
 /** Ran out of usage, until `until` when its message said. */

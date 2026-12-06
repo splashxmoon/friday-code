@@ -1,6 +1,6 @@
 import { cloneElement, isValidElement, lazy, Suspense, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { ACCOUNT_TOOLS, AccountList, AccountRows } from "./Accounts.js";
-import { Meters, ToolsSummary, toolMeters, whoOf } from "./tool-meters.js";
+import { ACCOUNT_TOOLS, AccountList, AccountRows, accountsNeedingYou, useSignIns } from "./Accounts.js";
+import { Meters, toolMeters, whoOf } from "./tool-meters.js";
 import { ToolUpdateButton, useToolUpdates } from "./tool-updates.js";
 import { ENGINE_NAMES, ENGINE_TOOLS, type EngineTool } from "../types.js";
 
@@ -51,6 +51,54 @@ type RegistryRow = import("./RegistryPicker.js").RegistryRow;
 type Step = "idle" | "linking" | "signing";
 /** What is happening to one tool's sign-in. */
 type Acting = "out" | "switch" | "in";
+
+/**
+ * A tool with several accounts, its row folding them (Settings › Coding tools): open until the person folds it, and kept as they
+ * left it. It opened and shut by itself as the computer's answers came in (its `open` followed "one is signed out"), so pressing
+ * "Use for new" folded the list away (2026-12-04 audit, B4). Folded, its row says how many need the person; one newly needing them,
+ * or a sign-in under way, opens it.
+ */
+function AccountsFold({ tool, found, row, children }: { tool: EngineTool; found: LocalTool | null; row: (who: string) => ReactNode; children: ReactNode }) {
+  const signing = useSignIns(tool);
+  const n = found?.accounts?.length ?? 0;
+  const needs = accountsNeedingYou(found?.accounts, signing);
+  const waiting = [...signing.values()].some((s) => s.phase === "waiting");
+  const key = `mpa.accounts.fold.${tool}`;
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(key) !== "closed";
+    } catch {
+      return true;
+    }
+  });
+  const before = useRef(needs);
+  useEffect(() => {
+    if (!open && (needs > before.current || waiting)) setOpen(true);
+    before.current = needs;
+  }, [needs, waiting]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <details
+      className="cdt-multi"
+      open={open}
+      onToggle={(e) => {
+        const now = e.currentTarget.open;
+        if (now === open) return;
+        setOpen(now);
+        try {
+          localStorage.setItem(key, now ? "open" : "closed");
+        } catch {
+          // Not kept: it opens next time.
+        }
+      }}
+    >
+      <summary className="cdt-multi-sum">
+        <ul className="mb-tools">{row(!open && needs ? `${n} accounts · ${needs} need${needs === 1 ? "s" : ""} you` : `${n} accounts`)}</ul>
+        <Icon name="chevronDown" size={15} className="cdt-multi-chev" />
+      </summary>
+      {children}
+    </details>
+  );
+}
 
 /**
  * Whether a sign-in someone started is over: nothing on this computer needs one any more, or the tool they signed in to (by a page
@@ -441,7 +489,8 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
           <div className="truncate text-[13px] font-medium text-[var(--ink)]" title={here && machine.home ? machine.home : undefined}>
             {here ? machine.machine?.name || "This computer" : machine.mode === "checking" ? "Looking for this computer…" : linking ? "Connecting…" : isLocal() ? "Reconnecting…" : "Not connected"}
           </div>
-          {how && <div className="mt-0.5 text-[13px] leading-snug text-[var(--text-muted)]">{[here ? os : "", how].filter(Boolean).join(" · ")}</div>}
+          {/* Connected, only its system, how it stays connected on hover (the Settings redesign, 2026-12-04: less grey text). */}
+          {how && <div className="mt-0.5 text-[12px] leading-snug text-[var(--text-muted)]" title={here ? how : undefined}>{here ? os || how : how}</div>}
           {autoError && (connecting || auto === "failed") && <p className="mt-1 mb-0 text-[13px] text-[var(--text-muted)]">Last try didn’t work: {autoError}</p>}
           {err && (
             <p className="mt-1 mb-0 text-[13px] text-[var(--red)]" role="alert">
@@ -516,54 +565,52 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
               ...(tool === "acp" ? { acpLine, acpNote, onSetCommand: setCommand, registry } : {}),
             });
             const asTool = (tool: EngineTool): LocalTool => foundOf(tool) ?? { tool, name: "", path: null, loggedIn: null, source: null };
-            const several = shown.here.filter((t) => ACCOUNT_TOOLS.includes(t) && (foundOf(t)?.accounts?.length ?? 0) > 1 && foundOf(t)?.loggedIn !== false);
+            // Several accounts: the folding rows, whether or not the tool's own sign-in is signed in (it fell back to the one-line list
+            // when it wasn't, so the layout changed under a sign-in: 2026-12-04 audit).
+            const several = shown.here.filter((t) => ACCOUNT_TOOLS.includes(t) && (foundOf(t)?.accounts?.length ?? 0) > 1);
             const single = shown.here.filter((t) => !several.includes(t));
             return (
               <>
-                <ToolsSummary tools={shown.here.map(asTool)} limits={limitsRead} />
-                {several.length > 0 && (
-                  <section className="cdt-sec" aria-label="Tools with several accounts">
-                    <h3 className="cdt-lbl">
-                      Tools with several accounts <span>Pick which one new sessions use</span>
-                    </h3>
-                    {several.map((tool) => (
-                      <div key={tool} className="cdt-card">
-                        <ul className="mb-tools">
-                          <ToolRow {...rowProps(tool)} who={`${foundOf(tool)?.accounts?.length ?? 0} accounts`} quiet />
-                        </ul>
-                        <AccountRows identity={identity} tool={asTool(tool)} onChanged={refresh} />
-                      </div>
-                    ))}
-                  </section>
-                )}
-                {single.length > 0 && (
+                {/* How they stand is the page title's badge now (Settings redesign, 2026-12-04): ToolsReady in tool-meters.tsx. */}
+                {/* One card, a compact row per tool (the Settings redesign, Arun 2026-12-04): its mark, name and who it is, how much
+                    is left, its one action and a menu for the rest; a tool with several accounts opens to a row per account. */}
+                {shown.here.length > 0 && (
                   <section className="cdt-sec" aria-label="Coding tools on this computer">
-                    <h3 className="cdt-lbl">{several.length ? "More tools on this computer" : "On this computer"}</h3>
-                    <div className="cdt-card">
-                      <ul className="mb-tools cdt-list">
-                        {single.map((tool) => (
-                          <ToolRow
-                            {...rowProps(tool)}
-                            who={whoOf(asTool(tool), limitsRead)}
-                            meters={<Meters list={toolMeters(limitsRead, tool)} />}
-                            accounts={ACCOUNT_TOOLS.includes(tool) ? <AccountList identity={identity} tool={asTool(tool)} onChanged={refresh} /> : undefined}
-                          />
-                        ))}
-                      </ul>
+                    <div className="cdt-card cdt-one">
+                      {shown.here.map((tool) =>
+                        several.includes(tool) ? (
+                          <AccountsFold key={tool} tool={tool} found={foundOf(tool)} row={(who) => <ToolRow {...rowProps(tool)} who={who} quiet />}>
+                            <AccountRows identity={identity} tool={asTool(tool)} onChanged={refresh} />
+                          </AccountsFold>
+                        ) : (
+                          <ul key={tool} className="mb-tools cdt-list">
+                            <ToolRow
+                              {...rowProps(tool)}
+                              who={whoOf(asTool(tool), limitsRead)}
+                              meters={<Meters list={toolMeters(limitsRead, tool)} />}
+                              accounts={ACCOUNT_TOOLS.includes(tool) ? <AccountList identity={identity} tool={asTool(tool)} onChanged={refresh} /> : undefined}
+                            />
+                          </ul>
+                        ),
+                      )}
                     </div>
                   </section>
                 )}
+                {/* Folded, with how many (the Settings redesign, Arun 2026-12-04): seventeen tiles to install led the page. Open
+                    while one is being installed or signed in to, so that one is never hidden. */}
                 {shown.away.length > 0 && (
-                  <section className="cdt-sec" aria-label="More coding tools">
-                    <h3 className="cdt-lbl">
-                      More coding tools <span>Install one and it shows up above, ready to sign in</span>
-                    </h3>
+                  <details className="cdt-sec cdt-addtool" aria-label="More coding tools" open={shown.away.some((t) => installing === t || signInTool === t) || undefined}>
+                    <summary className="cdt-addtool-sum">
+                      <Icon name="chevronRight" size={14} className="cdt-addtool-chev" />
+                      <span>Add a coding tool</span>
+                      <span className="cdt-addtool-n">{shown.away.length}</span>
+                    </summary>
                     <ul className="mb-tools cdt-grid">
                       {shown.away.map((tool) => (
                         <ToolRow {...rowProps(tool)} />
                       ))}
                     </ul>
-                  </section>
+                  </details>
                 )}
               </>
             );

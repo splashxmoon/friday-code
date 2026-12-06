@@ -1242,7 +1242,7 @@ type AddStep = (col: number, alongside: boolean, kind?: StepKind, mate?: string)
  * The widths are workflows.css's .wf-node and .wf-node-trigger.
  */
 const STEP_W = 248;
-const END_W = 248;
+const END_W = 224;
 const COL_GAP = 96;
 /** Room between cards one above another: a card's caps tag sits over its top edge. */
 const ROW_GAP = 36;

@@ -1,11 +1,12 @@
 import { iosFolders } from "./ios-folders.js";
 import { dragEnds } from "./drag-end.js";
-import { WithPatches } from "./patchSource.js";
+import { useFullFiles, WithPatches } from "./patchSource.js";
 import { Activity as Keep, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { mateOn, openThread, ThreadInPanel, useOpenThread } from "./Teammates.js";
 import { ALL, useFocusedAgent } from "./agentFocus.js";
 import { RoomProfile } from "./TeamControls.js";
 import "./panels.css";
+import "./side-panels.css";
 // The Pull request panel loads when it is first opened: most sessions never open one (bundle budget, client-bundle.test.ts).
 const PrPanel = lazy(() => import("./PrPanel.js").then((m) => ({ default: m.PrPanel })));
 const WorkShelf = lazy(() => import("./Work.js").then((m) => ({ default: m.WorkShelf })));
@@ -13,6 +14,20 @@ const MateSettingsBody = lazy(() => import("./TeammatePage.js").then((m) => ({ d
 // A crew mate's screen (MateScreen.tsx), loaded once one shows: only the desktop app draws them.
 const MateScreenPane = lazy(() => import("./MateScreen.js").then((m) => ({ default: m.MateScreenPane })));
 const CanvasPane = lazy(() => import("./canvas-pane.js").then((m) => ({ default: m.CanvasPane })));
+const VerifyPane = lazy(() => import("./VerifyPane.js").then((m) => ({ default: m.VerifyPane })));
+// The Changes tab's commit box and conflicts bar (GitFlow.tsx), loaded once the tab shows; the thread card's row shares the chunk.
+const LazyCommitBox = lazy(() => import("./GitFlow.js").then((m) => ({ default: m.CommitBox })));
+const LazyConflictBar = lazy(() => import("./GitFlow.js").then((m) => ({ default: m.ConflictBar })));
+const CommitBox = (p: Parameters<typeof LazyCommitBox>[0]) => (
+  <Suspense fallback={null}>
+    <LazyCommitBox {...p} />
+  </Suspense>
+);
+const ConflictBar = (p: Parameters<typeof LazyConflictBar>[0]) => (
+  <Suspense fallback={null}>
+    <LazyConflictBar {...p} />
+  </Suspense>
+);
 /** A crew mate's settings as a side panel tab (TeammatePage.tsx MateSettingsBody). */
 const MateSettingsPane = ({ identity, lane }: { identity: Parameters<typeof MateSettingsBody>[0]["identity"]; lane: string }) => (
   <Suspense fallback={null}>
@@ -25,6 +40,9 @@ import type { SessionState } from "../session/projection.js";
 import type { Member, SessionEvent } from "../types.js";
 import type { Send } from "./useSession.js";
 import { MAIN_LANE } from "../types.js";
+import { reviewVia } from "./Activity.js";
+import { patchLines } from "./patchLines.js";
+import { DiffView } from "./DiffView.js";
 import { driverOf } from "../session/projection.js";
 import { api } from "./api.js";
 import { FilesPanel } from "./Engine.js";
@@ -38,7 +56,7 @@ import { UsagePanel } from "./UsagePanel.js";
 import { isLocal } from "./edition.js";
 import { RulesPanel } from "./RulesPanel.js";
 import { commandsIn, TerminalPanel } from "./Terminal.js";
-import { TreePanel } from "./Tree.js";
+import { FileView, listPaths, TreePanel } from "./Tree.js";
 import { GitPanel } from "./GitPanel.js";
 import type { Identity } from "./storage.js";
 import { ContextMenu, isTyping, MenuButton, relTime } from "./ui.js";
@@ -47,6 +65,7 @@ import { listYield, rowLeftWithList } from "./list-yield.js";
 import { isWorkSid } from "./WorkMode.js";
 import { openArtifact } from "./artifact-open.js";
 import { closeCanvas, useCanvas } from "./canvas-open.js";
+import { closeVerify, useVerify } from "./verify-open.js";
 import { hideScreen, onScreenNow, onShowScreen, screenHidden, screensOn, useScreens } from "./screen-store.js";
 
 /**
@@ -74,10 +93,12 @@ export type Tab =
   | "screen"
   // What an agent showed, full size, to point at (canvas-pane.tsx; spec 18).
   | "canvas"
+  // A run's check, live (VerifyPane.tsx; verdict.ts).
+  | "verify"
   ;
 
 export const TAB_LABEL: Record<Tab, string> = {
-  agents: "Agents", mate: "Profile", room: "Profile", thread: "Thread", screen: "Screen", canvas: "Canvas", overview: "Tasks", tree: "Files", files: "Changes", git: "Git", pr: "Pull request", terminal: "Terminal", preview: "Preview", usage: "Usage", rules: "Rules",
+  agents: "Agents", mate: "Profile", room: "Profile", thread: "Thread", screen: "Screen", canvas: "Canvas", verify: "Check", overview: "Tasks", tree: "Files", files: "Changes", git: "Git", pr: "Pull request", terminal: "Terminal", preview: "Preview", usage: "Usage", rules: "Rules",
   ...(isLocal() ? { preview: "Browser" } : {}), // the agents browse in it too (local/desktop-browser.ts)
 };
 /** The panels in the side panel's card, in the order people reach for them. */
@@ -91,7 +112,7 @@ const GONE: ReadonlySet<Tab> = new Set<Tab>(["agents", "rules", ...(isLocal() ? 
  *  of the panels we have, be smart"). A Git tab kept from before, or asked for anywhere, opens Changes on its Git view. */
 const MERGED: Partial<Record<Tab, Tab>> = { git: "files" };
 /** Tabs that come and go with what they show: opened from the chat, never from the + menu, never brought back after a reload. */
-const PASSING: ReadonlySet<Tab> = new Set<Tab>(["canvas"]);
+const PASSING: ReadonlySet<Tab> = new Set<Tab>(["canvas", "verify"]);
 const offered = (t: string): t is Tab => t in TAB_LABEL && !GONE.has(t as Tab) && !MERGED[t as Tab] && !PASSING.has(t as Tab);
 const PANEL_ORDER: Tab[] = ["overview", "files", "pr", "terminal", "preview", "tree", ...(isLocal() ? [] : (["usage"] as Tab[]))];
 /** What each panel holds, under its name in the card. */
@@ -111,11 +132,12 @@ const PANEL_SAYS: Record<Tab, string> = {
   thread: "A side thread with one crew mate",
   screen: "The page a crew mate is browsing, live",
   canvas: "What an agent showed, full size",
+  verify: "A run's check, as it runs",
   rules: "Instructions every agent follows",
   ...(isLocal() ? { preview: "Your pages and the web, where the agents browse too" } : {}),
 };
 const TAB_ICON: Record<Tab, IconName> = {
-  agents: "agent", mate: "user", room: "users", thread: "chat", screen: "webBrowser", canvas: "image", overview: "list", tree: "folderOpen", files: "file", git: "gitBranch", pr: "gitPullRequest", terminal: "terminalSquare", preview: "play", usage: "chart", rules: "book",
+  agents: "agent", mate: "user", room: "users", thread: "chat", screen: "webBrowser", canvas: "image", verify: "check", overview: "list", tree: "folderOpen", files: "file", git: "gitBranch", pr: "gitPullRequest", terminal: "terminalSquare", preview: "play", usage: "chart", rules: "book",
   ...(isLocal() ? { preview: "webBrowser" as IconName } : {}),
 };
 
@@ -175,7 +197,7 @@ function useTabRow(tab: string, count: number) {
   return setRow;
 }
 
-function SizedBody({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function SizedBody({ children, className = "" }: { children: ReactNode; className?: string }) {
   const el = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = el.current;
@@ -424,6 +446,7 @@ export function Workbench({
     onPick?.(t);
   };
   const closeTab = (t: Tab) => {
+    if (t === "verify") closeVerify(sid);
     const i = tabs.indexOf(t);
     const rest = tabs.filter((x) => x !== t);
     keepTabs(rest);
@@ -476,21 +499,22 @@ export function Workbench({
   const screenLane = (screenPick && screenRecs.some((r) => r.lane === screenPick) ? screenPick : null) ?? (mateHere ? (lane ?? null) : (screenRecs[0]?.lane ?? null));
   // What an agent showed, open full size (canvas-pane.tsx): a tab while it is open.
   const canvasHere = !!useCanvas(sid);
+  const verifyHere = !!useVerify(sid);
   if (mateHere) (order = ["mate"]), (tabs = ["mate", ...crewExtra, ...(canvasHere ? (["canvas"] as Tab[]) : [])]);
   // The room's open thread, a tab of its own while it is open.
   const openTh = useOpenThread();
   const threadHere = roomHere && openTh?.sid === sid;
   if (roomHere) (order = ["room"]), (tabs = ["room", ...(threadHere ? (["thread"] as Tab[]) : []), ...crewExtra, ...(canvasHere ? (["canvas"] as Tab[]) : [])]);
-  else if (!mateHere) tabs = tabs.filter((t) => t !== "mate" && t !== "room" && t !== "thread" && t !== "screen" && (t !== "canvas" || canvasHere));
+  else if (!mateHere) tabs = tabs.filter((t) => t !== "mate" && t !== "room" && t !== "thread" && t !== "screen" && (t !== "canvas" || canvasHere) && (t !== "verify" || verifyHere));
   useEffect(() => {
     // A screen tab with no screen left to show (the window reloaded): back to the profile.
     if (tab === "screen" && !screenLane && (mateHere || roomHere)) onPick?.(mateHere ? "mate" : "room");
     else if (mateHere && tab !== "mate" && tab !== "tree" && tab !== "preview" && tab !== "screen" && !(tab === "canvas" && canvasHere)) onPick?.("mate");
     else if (roomHere && tab !== "room" && tab !== "tree" && tab !== "preview" && tab !== "screen" && !(tab === "thread" && threadHere) && !(tab === "canvas" && canvasHere)) onPick?.("room");
-    else if (!mateHere && !roomHere && (tab === "mate" || tab === "room" || tab === "thread" || tab === "screen" || (tab === "canvas" && !canvasHere))) onPick?.(tabs.find((t) => t !== "canvas") ?? order[0]!);
+    else if (!mateHere && !roomHere && (tab === "mate" || tab === "room" || tab === "thread" || tab === "screen" || (tab === "canvas" && !canvasHere) || (tab === "verify" && !verifyHere))) onPick?.(tabs.find((t) => t !== "canvas" && t !== "verify") ?? order[0]!);
     if ((mateHere || roomHere) && split) setSplit(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mateHere, roomHere, threadHere, tab, split, screenLane, canvasHere]);
+  }, [mateHere, roomHere, threadHere, tab, split, screenLane, canvasHere, verifyHere]);
   every = order;
   // Its one panel is the Browser (Arun, 2026-10-27: "get rid of the plus buttons and logic for the side panel stuff it should only
   // be browser"): whatever else was open goes, and anything asking for another panel gets the Browser.
@@ -1128,6 +1152,21 @@ export function Workbench({
           <MateScreenPane sid={sid} invite={invite} lane={screenLane} events={events} headSlot={which === tab ? headSlot : null} shown={on} />
         </Suspense>
       ) : null;
+    if (which === "verify")
+      return (
+        <Suspense fallback={null}>
+          <VerifyPane
+            sid={sid}
+            invite={invite}
+            state={state}
+            events={events}
+            // The review's "Send the issues back": to the agent for whoever drives it, as a suggestion for whoever may suggest.
+            steer={(l) => ((via) => (via ? (text: string) => void send({ type: via, text, ...(l !== MAIN_LANE ? { lane: l } : {}) }) : null))(reviewVia(state, me, l))}
+            // Who reviews (ReviewWith.tsx): Settings' choice at the top, and this run's, for the owner on this computer.
+            pick={isLocal() && me.role === "owner" && invite ? { invite, identity } : undefined}
+          />
+        </Suspense>
+      );
     if (which === "canvas")
       return (
         <Suspense fallback={null}>
@@ -1174,6 +1213,8 @@ export function Workbench({
             </WithPatches>
           }
           git={<GitPanel state={state} sid={sid} invite={invite} send={send} me={me} {...(lane ? { lane } : {})} />}
+          top={<ConflictBar state={state} events={events} sid={sid} invite={invite} send={send} me={me} {...(lane ? { lane } : {})} />}
+          foot={<CommitBox state={state} events={events} sid={sid} invite={invite} send={send} me={me} {...(lane ? { lane } : {})} />}
         />
       );
     if (which === "pr")
@@ -1421,7 +1462,7 @@ function setChangesView(sid: string, v: "agents" | "git"): void {
  * history), one panel with the two as views of it. They were two tabs that each listed changed files and each had a Commit
  * (Arun, 2026-11-16: "combine some of the panels we have, be smart"). The view is kept per session.
  */
-function ChangesPanel({ sid, count, agents, git }: { sid: string; count: number; agents: ReactNode; git: ReactNode }) {
+export function ChangesPanel({ sid, count, agents, git, top, foot }: { sid: string; count: number; agents: ReactNode; git: ReactNode; /** Over both views: the conflicts bar (GitFlow.tsx). */ top?: ReactNode; /** Under both views: the commit box (GitFlow.tsx; Arun, 2026-12-05: "an inline commit box in the Changes tab, replacing the modal"). */ foot?: ReactNode }) {
   const [view, setView] = useState<"agents" | "git">(() => {
     try {
       return localStorage.getItem(VIEW_KEY(sid)) === "git" ? "git" : "agents";
@@ -1456,11 +1497,13 @@ function ChangesPanel({ sid, count, agents, git }: { sid: string; count: number;
           Git
         </button>
       </div>
+      {top}
       {[...seen].map((v) => (
         <div key={v} className="chg-body" hidden={v !== view}>
           {v === "agents" ? agents : git}
         </div>
       ))}
+      {foot}
     </div>
   );
 }
@@ -1539,3 +1582,11 @@ function drag(
   grip.addEventListener("pointerup", held.stop);
   grip.addEventListener("pointercancel", held.stop);
 }
+
+/**
+ * The side panel's pieces a coding thread's tab groups show as tabs (TabGroups.tsx, tab-bodies.tsx), handed over by the session
+ * screen rather than imported there: imported from the tab groups' own chunk, each would be split out of the session screen's
+ * chunk into one of its own, and the session's first load grew by the cost of the split (client-bundle.test.ts).
+ */
+export const TAB_KIT = { SizedBody, ChangesPanel, CommitBox, ConflictBar, FileView, listPaths, FilesPanel, GitPanel, PreviewPanel, TerminalPanel, WithPatches, useFullFiles, DiffView, patchLines, reviewVia, TreePanel, TasksPanel, usePreviewInfo, useBackgroundTasks, hostApi, api };
+export type TabKit = typeof TAB_KIT;

@@ -1,15 +1,14 @@
 import { useEffect, useState } from "react";
-import { SettingsRow } from "@/components/dass";
-import { Switch as Toggle } from "@/components/ui/switch";
 import { isLocal } from "./edition.js";
 import { Switch } from "./ui.js";
 
 /**
  * Keeping this computer awake while an agent runs on it (the desktop app, from 0.1.50). Idle sleep only: closing the lid
- * still sleeps it, which is what an always-on machine is for. `row`: one row of Settings › Computer's "This computer" group,
- * not a card of its own (Arun, 2026-11-04: "design this better").
+ * still sleeps it, which is what an always-on machine is for.
  */
-export function KeepAwakeRow({ row = false }: { row?: boolean }) {
+
+/** Whether this computer is kept awake while agents run, and whether one is running now; null outside the desktop app. */
+export function useKeepAwake(): { on: boolean; running: boolean; set: (on: boolean) => void } | null {
   const desk = typeof window !== "undefined" ? window.fridayDesktop : undefined;
   const [state, setState] = useState<{ on: boolean; running: boolean } | null>(null);
   useEffect(() => {
@@ -24,18 +23,18 @@ export function KeepAwakeRow({ row = false }: { row?: boolean }) {
     };
   }, [desk]);
   if (!desk?.keepAwake || !state) return null;
-  const set = (on: boolean) => void desk.setKeepAwake?.(on).then(() => setState((s) => (s ? { ...s, on } : s)));
-  if (row)
-    return (
-      // Its words under the computer's name in the row above, past that row's mark.
-      <SettingsRow
-        className="pl-11"
-        label="Keep awake while agents run"
-        hint={`${state.on && state.running ? "An agent is running, so it won't sleep when idle." : "It won't sleep when idle while an agent runs here."} ${isLocal() ? "Closing the lid still sleeps it." : "Closing the lid still does: for that, add an always-on machine."}`}
-      >
-        <Toggle aria-label="Keep this computer awake while agents run" checked={state.on} onCheckedChange={set} />
-      </SettingsRow>
-    );
+  return { ...state, set: (on: boolean) => void desk.setKeepAwake?.(on).then(() => setState((s) => (s ? { ...s, on } : s))) };
+}
+
+/**
+ * Keeping this computer awake while an agent runs on it, as a card of its own. Settings' row (Devices › This computer) is
+ * settings/rows.tsx's KeepAwakeSetRow, so this file, which the app's first screen reaches, stays free of Settings' kit.
+ */
+export function KeepAwakeRow() {
+  const k = useKeepAwake();
+  if (!k) return null;
+  const state = k;
+  const set = k.set;
   return (
     <div className="set-card">
       <div className="set-row">

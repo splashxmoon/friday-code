@@ -97,6 +97,11 @@
 /* ── A finished-work toast ("Like Friday?") sits over the message box rather than on it: the tool picker and send are at the box's
    right edge now, where the toast's corner was. */
 body:has(.session-view .composer-dock) .done-toasts { bottom: 124px; }
+/* The same for the corner they live in now (DoneToasts.tsx .done-corner), which sat over the send button with the side panel closed
+   and over the Changes tab's commit button beside the chat (0.4.11 release sweep, 2026-12-05). */
+body:has(.session-view .composer-dock) .done-corner { bottom: 132px; }
+/* A decision waiting over the box is never covered: the corner's cards wait until it is answered (it sat on a choice at 420). */
+body:has(.composer-dock .dkd .dkc) .done-corner { display: none; }
 /* The chat never scrolls sideways: what runs past its width is clipped where it is, never a scrollbar under the reply (Arun,
    2026-11-27: "THERE SHOULD BE NO HORINZTONAL SCROLL BAR IN THE CODING SESSIONS TOO"). */
 .session-view [data-slot="session.feed"], .session-view [data-slot="session.feed"] > * { overflow-x: clip; }

@@ -17,6 +17,7 @@ import { bootPage, bootPageUrl } from "./boot-page.js";
 import { CrashGuard, errorPage, errorPageUrl, goneWords } from "./crash-recovery.js";
 import { registerBrowser } from "./desktop-browser.js";
 import { registerTray } from "./desktop-tray.js";
+import { registerPointCapture } from "./desktop-point.js";
 import { registerHosts } from "./desktop-hosts.js";
 import { registerScreen } from "../desktop-screen.js";
 import { registerTerminal, stopTerminals } from "../desktop-terminal.js";
@@ -29,7 +30,7 @@ import { refusesFrameNavigation } from "../frame-guard.js";
 import { startLocal, type Started } from "./start.js";
 import { KEY_HEADER, keyCookie } from "./local-key.js";
 import { setWindowOpener } from "./window-opener.js";
-import { capturePreview, recordClip } from "../desktop-capture.js";
+import { capturePreview, recordClip, recordWalk } from "../desktop-capture.js";
 import { useInProcessCapture } from "../runner/screenshot.js";
 import { VSCODE_HELP, VSCODE_MENUS, type VsMenuItem } from "../vscode-menu.js";
 
@@ -413,7 +414,7 @@ async function begin(): Promise<boolean> {
     // Using this computer (any input in the last two minutes): what an agent needs shows here, and the phone isn't buzzed too.
     // The preview check's pictures and proof clips, taken by this app's own offscreen windows: Friday's runner runs in this process, so
     // it is handed them rather than asking over a channel (runner/screenshot.ts; Arun, 2026-11-21: "not working....").
-    useInProcessCapture({ capture: (shot) => capturePreview(shot), clip: (ask) => recordClip(ask) });
+    useInProcessCapture({ capture: (shot) => capturePreview(shot), clip: (ask) => recordClip(ask), walk: (ask) => recordWalk(ask) });
     friday = await startLocal({ atComputer: () => powerMonitor.getSystemIdleTime() < 120 });
     await letIn(friday);
   } catch (e) {
@@ -564,6 +565,8 @@ else {
     },
     trusted: fromApp,
   });
+  // Point at it's pictures (desktop-point.ts).
+  registerPointCapture(fromApp);
   // A thread asked for from outside the window (window-opener.ts: Slack's Open in Friday): the window comes forward on it.
   setWindowOpener((sid, invite) => {
     if (!friday) return false;

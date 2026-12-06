@@ -11,7 +11,7 @@ import type { DiffFile } from "../types.js";
 import { mergeFeedback, parsePrUrl, type PrComment } from "../pr-feedback.js";
 import { failedChecks, tailLog, type CheckFailure } from "../pr-checks.js";
 import { authEnv } from "./github.js";
-import { releaseStack, setupStack } from "./stack.js";
+import { releaseStack, setupStack, stackFor } from "./stack.js";
 import { folderOwnDb } from "./environment.js";
 import { contains } from "../folder-key.js";
 
@@ -425,6 +425,94 @@ async function ignoreLink(dir: string): Promise<void> {
   await writeFile(file, `${had}${had && !had.endsWith("\n") ? "\n" : ""}# Friday: the node_modules link in its copies of this folder\n/node_modules\n`, "utf8");
 }
 
+/** The dependency folders a copy links from its folder rather than installs again. */
+const LINKED_DEPS = new Set(["node_modules", ".venv", "venv"]);
+/** How far down they are looked for (`a/b/c/node_modules` at most), and through how many folders. */
+const DEPS_MAX_DEPTH = 3;
+const DEPS_MAX_DIRS = 2000;
+
+/**
+ * Every dependency folder git ignores in `root`, at the top and up to three levels down, linked into the copy at `dir` where the
+ * copy has nothing there (Arun, 2026-12-05: "we need to really optimize for storage and disk space"). Only the top's node_modules
+ * was linked, so a monorepo's server/node_modules was installed again in every copy: 5.3 GB across 11 copies on his Mac. Read
+ * level by level as envFiles is, never into .git, a nested repository, a dependency folder or anything git ignores, never through
+ * a link. Something already in the copy (a real install) is left as it is. Each link is kept out of git's view in the
+ * repository's own exclude list, so an agent adding everything never commits it. Returns the links made, relative to `dir`.
+ */
+export async function linkDeps(root: string, dir: string): Promise<string[]> {
+  const found: string[] = [];
+  let level = [""];
+  let seen = 0;
+  for (let depth = 0; level.length; depth++) {
+    const next: string[] = [];
+    for (const rel of level) {
+      const entries = await readdir(path.join(root, rel), { withFileTypes: true }).catch(() => []);
+      if (rel && entries.some((e) => e.name === ".git")) continue;
+      for (const e of entries) {
+        const p = rel ? `${rel}/${e.name}` : e.name;
+        if (LINKED_DEPS.has(e.name) && (e.isDirectory() || e.isSymbolicLink())) found.push(p);
+        else if (e.isDirectory() && !e.name.startsWith(".")) next.push(p);
+      }
+    }
+    next.splice(Math.max(0, DEPS_MAX_DIRS - seen));
+    seen += next.length;
+    if (!next.length || depth + 1 > DEPS_MAX_DEPTH) break;
+    const out = await gitEnv(root, ["check-ignore", "-z", "--stdin"], {}, { input: next.map((d) => `${d}/`).join("\0"), timeout: 15_000 }).catch(() => "");
+    const ignored = new Set(out.split("\0").filter(Boolean).map((d) => d.replace(/\/$/, "")));
+    level = next.filter((d) => !ignored.has(d));
+  }
+  if (!found.length) return [];
+  const out = await gitEnv(root, ["check-ignore", "-z", "--stdin"], {}, { input: found.map((d) => `${d}/`).join("\0"), timeout: 15_000 }).catch(() => "");
+  const ignored = new Set(out.split("\0").filter(Boolean).map((d) => d.replace(/\/$/, "")));
+  const made: string[] = [];
+  for (const rel of found) {
+    if (!ignored.has(rel)) continue;
+    const to = path.join(dir, rel);
+    if (await lstat(to).then(() => true, () => false)) continue;
+    if (!(await lstat(path.dirname(to)).then((s) => s.isDirectory(), () => false))) continue;
+    const from = path.join(root, rel);
+    await symlink(await realpath(from).catch(() => from), to, "junction").then(() => made.push(rel), () => {});
+  }
+  if (made.length) await excludeLinks(dir, made).catch(() => {});
+  return made;
+}
+
+/** Links `linkDeps` made that git shows as new files (`node_modules/` matches a folder, not a link), put in the exclude list. */
+async function excludeLinks(dir: string, rels: string[]): Promise<void> {
+  const shown = new Set((await git(dir, ["status", "--porcelain", "-z", "--untracked-files=normal", "--", ...rels]).catch(() => "")).split("\0").filter((l) => l.startsWith("?? ")).map((l) => l.slice(3).replace(/\/$/, "")));
+  const lines = rels.filter((r) => shown.has(r)).map((r) => `/${r}`);
+  if (!lines.length) return;
+  const common = path.resolve(dir, (await git(dir, ["rev-parse", "--git-common-dir"])).trim());
+  const file = path.join(common, "info", "exclude");
+  const had = await readFile(file, "utf8").catch(() => "");
+  const have = new Set(had.split(/\r?\n/));
+  const add = lines.filter((l) => !have.has(l));
+  if (!add.length) return;
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, `${had}${had && !had.endsWith("\n") ? "\n" : ""}# Friday: dependency links in its copies of this folder\n${add.join("\n")}\n`, "utf8");
+}
+
+/** The dependency links in a copy (linkDeps), taken out as links and never followed. False when one won't come out. */
+async function unlinkDeps(top: string): Promise<boolean> {
+  let level = [""];
+  let seen = 0;
+  for (let depth = 0; level.length && depth <= DEPS_MAX_DEPTH; depth++) {
+    const next: string[] = [];
+    for (const rel of level) {
+      for (const e of await readdir(path.join(top, rel), { withFileTypes: true }).catch(() => [])) {
+        const p = path.join(top, rel, e.name);
+        if (LINKED_DEPS.has(e.name) && e.isSymbolicLink()) {
+          await unlink(p).catch(() => rmdir(p)).catch(() => {});
+          if (await lstat(p).then(() => true, () => false)) return false;
+        } else if (e.isDirectory() && !e.name.startsWith(".") && !LINKED_DEPS.has(e.name)) next.push(path.join(rel, e.name));
+      }
+    }
+    level = next.slice(0, Math.max(0, DEPS_MAX_DIRS - seen));
+    seen += level.length;
+  }
+  return true;
+}
+
 /** What a folder with no .gitignore keeps out of its first commit: dependencies, builds, caches, secrets, the OS's own files. */
 const START_EXCLUDE = [
   "node_modules/",
@@ -533,6 +621,8 @@ export async function addWorktree(cwd: string, name?: string, carry = false, on?
     await symlink(await realpath(modules).catch(() => modules), link, "junction").catch(() => {});
     await ignoreLink(dir).catch(() => {});
   }
+  // And every other dependency folder git ignores, a package's own and a Python environment, linked the same way.
+  await linkDeps(root, dir).catch(() => []);
   // What git leaves behind that the app needs to run: `.env` and the like. Never in the way of the copy being made. The
   // `.env` files are found by directory reads that skip what git ignores, done here; what a `.worktreeinclude` names takes a walk of every ignored
   // file (all of node_modules, 3-7s), so that is handed back to run once the lane is there, and only its first turn waits.
@@ -896,12 +986,199 @@ export async function dropWorktree(dir: string, force: boolean | "committed" = t
     await unlink(link).catch(() => rmdir(link)).catch(() => {});
     if (await lstat(link).then(() => true, () => false)) return false;
   }
+  if (!(await unlinkDeps(real))) return false;
   // Its kept snapshot index is named for the top as git spells it, so that is asked for while git can still answer.
   const top = await git(real, ["rev-parse", "--show-toplevel"]).then((s) => s.trim(), () => null);
   // Retried: on Windows a file git, an editor or a virus scan still holds for a moment fails the delete with EBUSY (CI, 2026-11-02).
   await inWorktreeLine(real, () => git(real, ["worktree", "remove", "--force", real])).catch(() => rm(real, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   if (top) for (const f of [keptIndex(top), `${keptIndex(top)}.exclude`]) await rm(f, { force: true }).catch(() => {});
   return true;
+}
+
+/**
+ * Parked lanes (Arun, 2026-12-05: "we need to really optimize for storage and disk space"): a lane's copy that a session still
+ * names but nobody has used in hours, its folder taken away and its branch kept, so it costs nothing on disk until someone opens
+ * it again, when restoreLane makes it again at the same path. One small record per copy, named for its folder, says the folder
+ * is gone on purpose and how to bring it back: its branch and repository, and its ignored .env files as they were (ports moved
+ * for its stack, keys the agent added), since those are on no branch.
+ */
+export interface ParkedLane {
+  dir: string;
+  branch: string;
+  head: string;
+  /** The repository's own folder (where `git worktree add` runs) and its git folder. */
+  root: string;
+  common: string;
+  at: number;
+  /** What its folder took, for Settings › Storage. */
+  bytes: number;
+  made: boolean;
+  env: Record<string, string>;
+}
+const parkedRoot = () => path.join(path.resolve(process.env.FRIDAY_HOME || path.join(homedir(), ".friday")), "parked");
+const parkedFile = (top: string) => path.join(parkedRoot(), `${path.basename(top)}.json`);
+/** Park and restore of one copy, one at a time: a session opened while tidy parks it waits for that, then brings it back. */
+const laneLine = new Map<string, Promise<unknown>>();
+function inLaneLine<T>(top: string, fn: () => Promise<T>): Promise<T> {
+  const before = laneLine.get(top) ?? Promise.resolve();
+  const p = before.then(fn, fn);
+  const tail = p.catch(() => undefined);
+  laneLine.set(top, tail);
+  void tail.then(() => laneLine.get(top) === tail && laneLine.delete(top));
+  return p;
+}
+/** Copies this process started an agent in or brought back, and when: never parked within PARK_IDLE_MS of that. */
+const laneSeen = new Map<string, number>();
+export const PARK_IDLE_MS = 2 * 60 * 60_000;
+
+/** The record of a parked copy, by any path in it. */
+export async function parkedLane(dir: string): Promise<ParkedLane | null> {
+  const top = ownTop(dir);
+  if (!top || RACE_DIR.test(top)) return null;
+  return readFile(parkedFile(top), "utf8").then((t) => JSON.parse(t) as ParkedLane, () => null);
+}
+/** Every parked copy's record. */
+export async function parkedLanes(): Promise<ParkedLane[]> {
+  const out: ParkedLane[] = [];
+  for (const f of await readdir(parkedRoot()).catch(() => [] as string[])) {
+    if (!f.endsWith(".json")) continue;
+    const r = await readFile(path.join(parkedRoot(), f), "utf8").then((t) => JSON.parse(t) as ParkedLane, () => null);
+    if (r?.dir) out.push(r);
+  }
+  return out;
+}
+/** A parked copy's record gone, its branch kept: its session was deleted (storage.ts). */
+export async function forgetParked(dir: string): Promise<boolean> {
+  const top = ownTop(dir);
+  if (!top || !(await parkedLane(top))) return false;
+  await rm(parkedFile(top), { force: true });
+  return true;
+}
+
+/**
+ * A lane's copy put away with its branch kept. Only one with nothing that isn't on its branch: no change and no new file, on a
+ * branch (not detached), and no database copy of its own (stack.ts), whose rows are on no branch. The caller says it is idle.
+ * Returns what happened: "parked", or why not.
+ */
+export async function parkLane(dir: string, bytes = 0): Promise<"parked" | "not-ours" | "detached" | "dirty" | "own-db" | "failed"> {
+  const top = ownTop(dir);
+  if (!top || RACE_DIR.test(top) || !(await lstat(top).then((s) => s.isDirectory(), () => false))) return "not-ours";
+  return inLaneLine(top, async () => {
+    if (Date.now() - (laneSeen.get(top) ?? 0) < PARK_IDLE_MS) return "not-ours";
+    if (await isSpareCopy(top)) return "not-ours";
+    const branch = (await git(top, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")).trim();
+    if (!branch || branch === "HEAD") return "detached";
+    // Untracked files included; the dependency links are Friday's own (a link at the top of an older copy shows as `?? node_modules`).
+    const status = (await git(top, ["status", "--porcelain", "-z", "--untracked-files=all"]).catch(() => null));
+    if (status === null) return "failed";
+    const lines = status.split("\0").filter(Boolean);
+    for (const l of lines) {
+      const rel = l.slice(3).replace(/\/$/, "");
+      if (l.startsWith("?? ") && LINKED_DEPS.has(path.basename(rel)) && (await lstat(path.join(top, rel)).then((s) => s.isSymbolicLink(), () => false))) continue;
+      return "dirty";
+    }
+    if (stackFor(top)?.db) return "own-db";
+    const [head, common] = await Promise.all([
+      git(top, ["rev-parse", "HEAD"]).then((s) => s.trim()),
+      git(top, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).then((s) => path.resolve(s.trim())),
+    ]).catch(() => ["", ""]);
+    if (!head || !common) return "failed";
+    const root = path.basename(common) === ".git" ? path.dirname(common) : common;
+    // Its ignored .env files, as they are now: brought back as they were rather than copied from the folder again.
+    const env: Record<string, string> = {};
+    const names = await envFiles(top).catch(() => [] as string[]);
+    const ignored = names.length ? (await gitEnv(top, ["check-ignore", "-z", "--stdin"], {}, { input: names.join("\0"), timeout: 15_000 }).catch(() => "")).split("\0").filter(Boolean) : [];
+    for (const rel of ignored.slice(0, INCLUDE_MAX_FILES)) {
+      const st = await lstat(path.join(top, rel)).catch(() => null);
+      if (st?.isFile() && st.size < INCLUDE_MAX_BYTES) env[rel] = await readFile(path.join(top, rel), "utf8");
+    }
+    const rec: ParkedLane = { dir: top, branch, head, root, common, at: Date.now(), bytes, made: await madeHere(top), env };
+    await mkdir(parkedRoot(), { recursive: true });
+    await writeFile(parkedFile(top), JSON.stringify(rec, null, 2), { mode: 0o600 });
+    const undo = async () => {
+      await rm(parkedFile(top), { force: true }).catch(() => {});
+      await linkDeps(root, top).catch(() => []);
+      return "failed" as const;
+    };
+    // The links first, as links, so nothing reaches into the folder's own dependencies.
+    const top0 = path.join(top, "node_modules");
+    if (await lstat(top0).then((s) => s.isSymbolicLink(), () => false)) await unlink(top0).catch(() => rmdir(top0)).catch(() => {});
+    if (!(await unlinkDeps(top))) return undo();
+    const removed = await inWorktreeLine(top, () => git(top, ["worktree", "remove", "--force", top])).then(() => true, () => false);
+    if (!removed) return undo();
+    // Its branch, checked: what it had is there whatever became of the folder.
+    const kept = (await git(root, ["rev-parse", "--verify", "-q", `refs/heads/${branch}`]).catch(() => "")).trim();
+    if (kept !== head) await writeFile(parkedFile(top), JSON.stringify({ ...rec, head: kept || head }, null, 2), { mode: 0o600 });
+    laneSeen.delete(top);
+    return "parked";
+  });
+}
+
+/**
+ * A parked copy made again where it was, on its branch, before anything runs in it: its dependency links, its .env files as they
+ * were and what .worktreeinclude names, its stack. Also a copy cleared before copies were parked (the three-day sweep), found by
+ * the branch its folder's id names in the folder it was a copy of (`copyOf`). Null when `dir` is no copy of Friday's or has no
+ * record and no branch to come back from; the folder's path once it is there. Marks the copy as used now, so it isn't parked again
+ * for a while. Throws when the branch can't be checked out (somebody has it checked out elsewhere).
+ */
+export async function restoreLane(dir: string, copyOf?: string): Promise<string | null> {
+  const top = ownTop(dir);
+  if (!top || RACE_DIR.test(top)) return null;
+  laneSeen.set(top, Date.now());
+  return inLaneLine(top, async () => {
+    laneSeen.set(top, Date.now());
+    const there = await lstat(top).then(() => true, () => false);
+    let rec = await parkedLane(top);
+    if (there) {
+      if (rec) await rm(parkedFile(top), { force: true }).catch(() => {});
+      return null;
+    }
+    if (!rec && copyOf) {
+      // Cleared without a record: its branch, `friday/<name>-<id>`, by the id at the end of its folder's name.
+      const id = /-([0-9a-f]{8})$/.exec(top)?.[1];
+      const from = await git(copyOf, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).then((s) => path.resolve(s.trim()), () => "");
+      const refs = id && from ? (await git(from, ["for-each-ref", "--format=%(refname:short)", `refs/heads/friday/*-${id}`]).catch(() => "")).split("\n").filter(Boolean) : [];
+      if (refs.length === 1) {
+        const root = path.basename(from) === ".git" ? path.dirname(from) : from;
+        rec = { dir: top, branch: refs[0]!, head: "", root, common: from, at: 0, bytes: 0, made: true, env: {} };
+      }
+    }
+    if (!rec) return null;
+    await git(rec.root, ["worktree", "prune"]).catch(() => "");
+    await mkdir(path.dirname(top), { recursive: true });
+    await worktreeAdd(rec.root, ["-q", top, rec.branch], 120_000).catch((e: Error) => {
+      throw new Error(`Couldn't bring back its folder on ${rec!.branch}: ${e.message}`);
+    });
+    if (rec.made) await markMadeHere(top).catch(() => {});
+    await linkDeps(rec.root, top).catch(() => []);
+    const env: string[] = [];
+    for (const [rel, text] of Object.entries(rec.env ?? {})) {
+      const to = path.join(top, rel);
+      if (!contains(top, to) || (await lstat(to).then(() => true, () => false))) continue;
+      await mkdir(path.dirname(to), { recursive: true });
+      await writeFile(to, text).then(() => env.push(rel), () => {});
+    }
+    const got = await copyIncluded(rec.root, top).catch(() => [] as string[]);
+    await setupStack(rec.root, top, [...env, ...got], { ownDb: folderOwnDb(rec.root) }).catch(() => undefined);
+    await rm(parkedFile(top), { force: true }).catch(() => {});
+    laneSeen.set(top, Date.now());
+    return top;
+  });
+}
+
+/** linkDeps for a copy that is already there (a lane reattached): only what is missing, a real install left as it is. */
+export async function relinkDeps(dir: string): Promise<string[]> {
+  const top = ownTop(dir);
+  if (!top || !(await lstat(top).then((s) => s.isDirectory(), () => false))) return [];
+  const common = path.resolve((await git(top, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim());
+  const root = path.basename(common) === ".git" ? path.dirname(common) : common;
+  return root === top ? [] : linkDeps(root, top);
+}
+
+/** A copy an agent is starting in, or was just looked at: not parked for PARK_IDLE_MS from now. */
+export function laneUsed(dir: string): void {
+  const top = ownTop(dir);
+  if (top) laneSeen.set(top, Date.now());
 }
 
 /**
@@ -1936,7 +2213,8 @@ export async function commitAll(cwd: string, message: string, branch?: string, o
         }
         if (made) await git(root, ["branch", "-q", "-D", made]).catch(() => {});
       }
-      throw new Error(why);
+      // git's whole answer rides along, for the Changes tab's Show output and Fix it (git-flow.ts, Arun, 2026-12-05: "1-5").
+      throw Object.assign(new Error(why), { output: m.slice(-8000) });
     }
     // The person's other staged changes, staged again; the paths just committed match the commit. The commit is made by
     // now, so this can't fail it: at worst nothing is left staged, which is how it always was.
@@ -2000,7 +2278,7 @@ export interface Published {
  * isn't, GitHub's own compare page is the next best thing: one click there,
  * with the branch already picked, instead of an error.
  */
-export async function publish(cwd: string, opts: { pr: boolean; title: string; body?: string; /** Open the pull request onto this branch instead of the default one: a stacked pull request (Arun, 2026-10-25, tier 2). */ base?: string }): Promise<Published> {
+export async function publish(cwd: string, opts: { pr: boolean; title: string; body?: string; /** The pull request opens as a draft. */ draft?: boolean; /** Open the pull request onto this branch instead of the default one: a stacked pull request (Arun, 2026-10-25, tier 2). */ base?: string }): Promise<Published> {
   const root = (await git(cwd, ["rev-parse", "--show-toplevel"]).catch(() => "")).trim();
   if (!root) throw new Error("This folder isn't a git repository.");
   const branch = (await git(root, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
@@ -2038,7 +2316,7 @@ export async function publish(cwd: string, opts: { pr: boolean; title: string; b
   const { url: created, why } = await new Promise<{ url: string | null; why: string }>((resolve) => {
     execFile(
       "gh",
-      ["pr", "create", "--head", branch, "--base", base, "--title", opts.title.slice(0, 250), "--body-file", bodyFile],
+      ["pr", "create", "--head", branch, "--base", base, "--title", opts.title.slice(0, 250), "--body-file", bodyFile, ...(opts.draft ? ["--draft"] : [])],
       { cwd: root, timeout: 60_000, env: { ...process.env, ...auth, GH_PROMPT_DISABLED: "1" }, windowsHide: true },
       (err, stdout, stderr) => {
         const out = `${stdout}\n${stderr}`;

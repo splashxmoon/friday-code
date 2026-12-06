@@ -23,21 +23,21 @@ export interface WhatsNewNotes {
 }
 
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
-export type BentoArt = "room" | "chrome" | "accounts" | "handoff" | "liveline";
+export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain";
 
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.10",
-  title: "Your crew, calmer and in your Chrome",
-  summary: "Calmer crew rooms, crew mates working in your own Chrome, and coding tools shown by account.",
+  version: "0.4.11",
+  title: "Everything side by side",
+  summary: "Chat, files, the browser and a terminal as tabs, every run checked, and a Captain for each project.",
   bento: {
-    headline: "Your crew, calmer and in your Chrome.",
-    also: ["Memory crash on launch fixed", "Windows and Linux drawers fixed", "Account emails on the usage card", "A simpler room list"],
+    headline: "Everything side by side.",
+    also: ["A new Friday logo", "Settings in eight pages", "Run your own local model", "Decisions pinned over the box"],
     tiles: [
-      { art: "room", title: "Calmer crew rooms", line: "One face per run of replies, live status up top, and Seen by." },
-      { art: "chrome", title: "Your crew in your Chrome", line: "Mates work in one tab together." },
-      { art: "accounts", title: "Coding tools by account", line: "Email, plan, what's left, the reset." },
-      { art: "handoff", title: "Hand a reply to a mate", line: "@-named, with the reply quoted." },
-      { art: "liveline", title: "See what each mate is on", line: "The step, and for how long." },
+      { art: "tabs", title: "Tabs, side by side", line: "Chat, files, the browser and a terminal, split how you like." },
+      { art: "checks", title: "Every run checked", line: "Tests, a walk, a review if asked." },
+      { art: "threadtab", title: "The Thread tab", line: "Every agent here, one click to add." },
+      { art: "git", title: "Git in one button", line: "One button knows the next step." },
+      { art: "captain", title: "A Captain per project", line: "Set a goal, it keeps work going." },
     ],
   },
 };

@@ -39,63 +39,67 @@
 .wnb-who { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
 .wnb-who span { overflow: hidden; color: var(--text-muted); font-weight: 400; text-overflow: ellipsis; }
 
-/* A crew room: each mate's word in the head, a run of replies under one face, the person's own words dark, Seen by */
-.wnb-head { display: flex; gap: 14px; padding-bottom: 9px; margin-bottom: 9px; border-bottom: 1px solid var(--border); white-space: nowrap; }
-.wnb-head > span { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-size: 12px; font-weight: 500; }
-.wnb-head em { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: 11.5px; font-style: normal; font-weight: 400; }
-.wnb-head em.on::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
-.wnb-head em.ask { color: var(--amber, #b7791f); }
-.wnb-run { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
-.wnb-run .wnb-who { margin-bottom: 2px; }
-.wnb-bub { margin: 0 0 0 23px; padding: 5px 10px; border-radius: 11px; background: color-mix(in srgb, var(--ink) 6%, var(--card)); color: var(--ink-2); font-size: 11.5px; line-height: 16px; white-space: nowrap; }
-.wnb-mine { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; margin-top: 4px; }
-.wnb-bub.me { margin: 0; background: var(--ink); color: var(--card); }
-.wnb-mine span { color: var(--text-muted); font-size: 10.5px; }
-
-/* Your Chrome: the room's tab group, and two mates' pointers on one page */
-.wnb-chrome { overflow: hidden; }
-.wnb-tabs { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 7px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--ink) 3%, var(--card)); white-space: nowrap; }
-.wnb-group { height: 17px; padding: 0 6px; border-radius: 5px; background: var(--mate); color: #fff; font-size: 10px; font-weight: 600; line-height: 17px; }
-.wnb-tab { height: 20px; padding: 0 8px; border-radius: 5px; color: var(--text-muted); font-size: 11px; line-height: 20px; }
-.wnb-tab.on { background: var(--card); color: var(--ink); box-shadow: inset 0 -2px 0 var(--mate), 0 0 0 .5px var(--border-strong); }
-.wnb-page { position: relative; display: flex; flex-direction: column; gap: 7px; height: 86px; padding: 13px 12px; }
-.wnb-page i { height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 12%, transparent); }
-.wnb-page i:first-child { height: 7px; background: color-mix(in srgb, var(--ink) 55%, transparent); }
-.wnb-ptr { position: absolute; left: 46%; top: 36px; display: flex; align-items: flex-start; gap: 1px; color: var(--mate); }
-.wnb-ptr svg { fill: currentColor; stroke: #fff; stroke-width: 1; }
-.wnb-ptr b { margin-top: 10px; height: 14px; padding: 0 4px; border-radius: 0 4px 4px 4px; background: var(--mate); color: #fff; font-size: 9.5px; font-weight: 600; line-height: 14px; }
-.wnb-ptr.two { left: 18%; top: 52px; }
-
-/* Coding tools by account */
+/* Verdict marks, as the checks draw them */
+.wnb-mk { display: grid; flex: none; place-items: center; width: 15px; height: 15px; border-radius: 50%; }
+.wnb-mk.ok { background: var(--green); color: #fff; }
+.wnb-mk.live { box-shadow: inset 0 0 0 1.5px var(--blue, #2563eb); }
+.wnb-mk.live::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--blue, #2563eb); }
+.wnb-mk.todo { box-shadow: inset 0 0 0 1.4px var(--border-strong); }
 .wnb-rows { overflow: hidden; }
-.wnb-acct { padding: 8px 11px 7px; }
-.wnb-acct + .wnb-acct { border-top: 1px solid var(--border); }
-.wnb-acct-top { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
-.wnb-acct-top b { overflow: hidden; color: var(--ink); font-size: 11.5px; font-weight: 500; text-overflow: ellipsis; }
-.wnb-plan { margin-left: auto; height: 16px; padding: 0 5px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--text-muted); font-size: 10px; line-height: 16px; }
-.wnb-meter { height: 4px; margin-top: 7px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 10%, transparent); overflow: hidden; }
-.wnb-meter i { display: block; height: 100%; border-radius: 2px; background: var(--green); }
-.wnb-acct-foot { display: flex; justify-content: space-between; margin-top: 4px; color: var(--text-muted); font-size: 10.5px; white-space: nowrap; }
+.wnb-hd { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; border-bottom: 1px solid var(--border); color: var(--ink); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.wnb-hd span, .wnb-hd em { color: var(--text-muted); font-style: normal; font-weight: 400; }
+.wnb-hd em { margin-left: auto; overflow: hidden; font-size: 11.5px; text-overflow: ellipsis; }
+.wnb-row { display: flex; align-items: center; gap: 8px; height: 30px; overflow: hidden; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.wnb-row b { color: var(--ink); font-weight: 500; }
+.wnb-row > span:last-child:not(.wnb-chip) { overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; }
 
-/* Hand a reply to a mate */
-.wnb-reply { padding: 9px 11px; }
-.wnb-reply p { margin: 4px 0 0; color: var(--ink-2); font-size: 11.5px; line-height: 1.45; white-space: nowrap; }
-.wnb-hand { display: inline-flex; align-items: center; gap: 5px; margin-top: 7px; height: 20px; padding: 0 7px; border-radius: 5px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); font-size: 11px; font-weight: 500; }
-.wnb-box { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 8px 10px; white-space: nowrap; overflow: hidden; }
-.wnb-at { flex: none; color: var(--mate); font-size: 11.5px; font-weight: 600; }
-.wnb-quote { overflow: hidden; padding-left: 6px; border-left: 2px solid var(--border-strong); color: var(--text-muted); font-size: 11px; text-overflow: ellipsis; }
+/* Tabs side by side: a small window of two groups, each with its own tab bar */
+.wnb-win { display: flex; height: 150px; overflow: hidden; }
+.wnb-grp { display: flex; flex-direction: column; min-width: 0; }
+.wnb-grp + .wnb-grp { border-left: 1px solid var(--border); }
+.wnb-bar { display: flex; flex: none; height: 27px; overflow: hidden; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--ink) 3%, var(--card)); }
+.wnb-tb { display: flex; align-items: center; gap: 4px; padding: 0 6px; border-right: 1px solid var(--border); color: var(--text-muted); font-size: 10.5px; white-space: nowrap; }
+.wnb-tb.on { background: var(--card); color: var(--ink); font-weight: 500; }
+.wnb-n { display: grid; place-items: center; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink-2); font-size: 9.5px; font-weight: 600; }
+.wnb-bd { display: flex; flex: 1; flex-direction: column; gap: 6px; min-width: 0; padding: 9px 11px; color: var(--ink-2); font-size: 11px; }
+.wnb-bub { align-self: flex-end; padding: 5px 10px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 6%, var(--card)); color: var(--ink); font-size: 11px; line-height: 15px; white-space: nowrap; }
+.wnb-said { line-height: 1.4; }
+.wnb-said b { display: flex; align-items: center; gap: 5px; margin-bottom: 2px; color: var(--ink); font-weight: 500; }
+.wnb-bd:has(.wnb-code) { gap: 0; }
+.wnb-code { overflow: hidden; color: var(--ink-2); font: 10.5px/17px var(--mono, ui-monospace, Menlo, monospace); white-space: pre; }
+.wnb-code i { display: inline-block; width: 16px; color: var(--text-muted); font-style: normal; }
+.wnb-code em { color: #7a5af0; font-style: normal; }
+.wnb-code .s { color: var(--green); }
+.wnb-code.ad { margin: 0 -11px; padding: 0 11px; background: color-mix(in srgb, var(--green) 10%, transparent); }
 
-/* What each mate is on: the step in words and how long, three dots in its first moments */
-.wnb-line { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 11px; color: var(--ink-2); font-size: 11.5px; white-space: nowrap; }
+/* Every run checked: the reply's card with its three checks */
+.wnb-checks { padding: 10px 12px 2px; }
+.wnb-checks p { margin: 5px 0 6px; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.wnb-checks .wnb-row { border-top: 1px solid var(--border); }
+
+/* The Thread tab: its agents, then Add agent */
+.wnb-agents .wnb-row { gap: 7px; height: 34px; padding: 0 10px; font-size: 11.5px; }
+.wnb-agents .wnb-row + .wnb-row { border-top: 1px solid var(--border); }
+.wnb-chip { display: inline-flex; align-items: center; gap: 5px; height: 18px; margin-left: auto; padding: 0 6px; border-radius: 5px; background: color-mix(in srgb, var(--green) 12%, transparent); color: var(--green); font-size: 10.5px; font-weight: 500; }
+.wnb-chip::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.wnb-add { display: flex; align-items: center; justify-content: center; gap: 5px; height: 28px; margin-top: 8px; border-radius: 7px; background: var(--card); box-shadow: 0 0 0 .5px var(--border-strong); color: var(--ink); font-size: 12px; font-weight: 500; }
+
+/* Git in one button: the message, the one button, what comes next */
+.wnb-git { display: flex; flex-direction: column; gap: 8px; padding: 10px 11px; }
+.wnb-msg { overflow: hidden; padding: 6px 9px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--ink); font-size: 11.5px; white-space: nowrap; }
+.wnb-split { display: flex; }
+.wnb-split span { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; background: var(--ink); color: var(--card); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.wnb-split span:first-child { border-radius: 7px 0 0 7px; }
+.wnb-split span:last-child { padding: 0 8px; border-left: 1px solid color-mix(in srgb, var(--card) 25%, transparent); border-radius: 0 7px 7px 0; }
+.wnb-next { color: var(--text-muted); font-size: 11px; white-space: nowrap; }
+.wnb-next b { color: var(--ink-2); font-weight: 500; }
+
+/* A Captain per project: its goal and where the work stands */
+.wnb-capt .wnb-hd { height: 34px; }
+.wnb-line { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; color: var(--ink-2); font-size: 11.5px; white-space: nowrap; }
 .wnb-line + .wnb-line { border-top: 1px solid var(--border); }
 .wnb-line > span { overflow: hidden; text-overflow: ellipsis; }
-.wnb-line em { margin-left: auto; color: var(--text-muted); font-size: 11px; font-style: normal; font-variant-numeric: tabular-nums; }
-.wnb-dots { display: inline-flex; gap: 3px; }
-.wnb-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--text-muted); animation: wnb-dot 1.2s ease-in-out infinite; }
-.wnb-dots i:nth-child(2) { animation-delay: .15s; }
-.wnb-dots i:nth-child(3) { animation-delay: .3s; }
-@keyframes wnb-dot { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .wnb-dots i { animation: none; opacity: .6; } }
+.wnb-line em { margin-left: auto; color: var(--text-muted); font-size: 11px; font-style: normal; }
 
 /* The close: over the top-right tile's corner, on the dialog's own surface so it reads as the dialog's. */
 .wnb-x { right: 16px; top: 16px; background: var(--ch-pop, var(--card)); box-shadow: 0 0 0 .5px var(--border-strong), 0 1px 2px rgb(0 0 0 / .06); }

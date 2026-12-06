@@ -5,6 +5,7 @@ import { isOwnModel } from "../own-model-id.js";
 import { ownName, useOwnModels } from "./ownModelStore.js";
 import { ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, ungated, type EngineEffort, type EngineTool, type Thinking } from "../types.js";
 import { gateOpen } from "./model-gates.js";
+import { localWord, startForUse, useLocalRunning } from "./localModelStore.js";
 import { useRailLimits } from "./gauge.js";
 import type { Plan } from "../plan-types.js";
 import { EngineMark, VendorMark } from "./BrandMarks.js";
@@ -23,7 +24,7 @@ import "./model-picker.css";
  * Friday's; in the local edition only the person's own models, so Friday Code is offered once they have set one up.
  */
 const fridaySide: {
-  useOwnModels: (identity?: Identity) => { choice: string; name: string; model: string; local?: boolean }[];
+  useOwnModels: (identity?: Identity) => { choice: string; name: string; model: string; local?: boolean; launch?: string }[];
   vendorOf: (id: string) => string | undefined;
   thinkingLabel: (t: Thinking) => string;
   label: (id: string) => string;
@@ -36,7 +37,7 @@ const fridaySide: {
 Object.assign(fridaySide, { useOwnModels, label: (id: string) => (isOwnModel(id) ? ownName(id) : id || "Default"), isOwn: isOwnModel });
 
 /** One of your own models as the picker shows it: the exact model, where it runs and on whose key. */
-type OwnRow = { choice: string; name: string; model: string; local?: boolean; provider?: string; baseUrl?: string };
+type OwnRow = { choice: string; name: string; model: string; local?: boolean; provider?: string; baseUrl?: string; /** A model file Friday starts itself (runner/local-launch.ts). */ launch?: string };
 const SOURCE: Record<string, string> = { openai: "OpenAI", anthropic: "Anthropic", google: "Google Gemini", gemini: "Google Gemini", groq: "Groq", deepseek: "DeepSeek", mistral: "Mistral", xai: "xAI", together: "Together", ollama: "Ollama", lmstudio: "LM Studio", llamacpp: "llama.cpp", vllm: "vLLM" };
 /**
  * Where one of your own models runs, in the words you'd use for it (Arun, 2026-11-18: "properly displaying the mdoels from the keys
@@ -309,6 +310,8 @@ export function AgentModelPicker({
     }, [acctOpen]);
     // What the rail shows (Favourites, your keys and local models, or the chosen tool's models) and your starred models.
     const [browse, setBrowse] = useState<"fav" | "own" | "more" | EngineTool | "">(engine);
+    // Local models Friday starts itself: which are running, while the picker is open ("Start and use" on the rest).
+    const localNow = useLocalRunning(identity, own.some((m) => !!m.launch));
     const [favs, setFavs] = useState<Set<string>>(loadFavs);
     // A model of another tool picked (a favourite, a search hit): set once that tool is the agent.
     const pending = useRef<{ t: EngineTool; id: string } | null>(null);
@@ -568,6 +571,9 @@ export function AgentModelPicker({
     /** A model of any tool, or one of your own: chosen now, or once its tool is (a favourite of another tool, a search hit). */
     const take = (t: string, id: string) => {
       if (t === "") {
+        // A local model Friday runs, stopped: started now ("Start and use"); a message sent meanwhile waits for it.
+        const m = own.find((x) => x.choice === id);
+        if (m?.launch && identity && localNow.get(m.launch)?.phase !== "running" && localNow.get(m.launch)?.phase !== "starting") startForUse(identity, m.launch, m.name);
         if (engine) pickFriday();
         return void (onFridayModel(id), setOpen(false));
       }
@@ -606,7 +612,7 @@ export function AgentModelPicker({
     const ownGroups = () => {
       const by = new Map<string, OwnRow[]>();
       for (const m of own) by.set(whereOf(m), [...(by.get(whereOf(m)) ?? []), m]);
-      return [...by].map(([where, ms]) => group(where, ms.map((m) => line("", m.choice, m.model, m.name && m.name !== m.model && m.name !== sourceOf(m) ? m.name : "", ownOn(m.choice), null, `${m.model} ${m.name} ${where}`)), `own:${where}`));
+      return [...by].map(([where, ms]) => group(where, ms.map((m) => line("", m.choice, m.model, (m.launch && localWord(localNow.get(m.launch))) || (m.name && m.name !== m.model && m.name !== sourceOf(m) ? m.name : ""), ownOn(m.choice), null, `${m.model} ${m.name} ${where}`)), `own:${where}`));
     };
     const ownList = (all: boolean) => (
       <>

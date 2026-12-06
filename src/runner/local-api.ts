@@ -1,4 +1,5 @@
 import { computerAllow, computerStatus, setComputerUse } from "./computer.js";
+import { cleanCrewRules, type CrewRules } from "../captain-prefs.js";
 import { accountEmail, readLimits } from "./limits.js";
 import { findApp, forgetLoginStatus, loginStatusQuick } from "./adapters.js";
 import { isUnknown, orElse, probeTool } from "./tool-probe.js";
@@ -9,9 +10,9 @@ import path from "node:path";
 import { ENGINE_NAMES, ENGINE_TOOLS, TOOL_INFO, toolList, type EngineMode, type EngineTool } from "../types.js";
 import { ADAPTERS, ANTIGRAVITY_MODELS, antigravityModels, childEnv, findBin, formatCommandLine, isClaudeAppBundled, launcher, loginStatus, noteSignInStarted, readCustomAcp, runCli, saveCustomAcp } from "./adapters.js";
 import { discoverAgentFiles, parseModelList } from "./agent-files.js";
-import { appStarted, clearBrowserCaches, dropShots, emptyTrash, measure, retireCopy, retireOlder, tidy } from "./storage.js";
+import { appStarted, clearBrowserCaches, dropShots, emptyTrash, measure, projectsRoot, retireCopy, retireOlder, retireProject, tidy } from "./storage.js";
 import { worktreeRoot } from "./git.js";
-import { addWorktree, branchesOf, dropSpares, dropWorktree, markMadeHere, fetchBranch, primeSpares, remoteBranchesOf, repoInfo, repoItems, repoWatch, startRepo, worktreeState } from "./git.js";
+import { addWorktree, branchesOf, dropSpares, dropWorktree, markMadeHere, fetchBranch, laneUsed, parkedLane, primeSpares, relinkDeps, remoteBranchesOf, repoInfo, repoItems, repoWatch, restoreLane, startRepo, worktreeState } from "./git.js";
 import { listCliSessions } from "./imports.js";
 import { installFromRegistry, registryRows } from "./acp-registry.js";
 import { acpSignInState, callbackFromElsewhere, cancelAcpSignIn, forgetProof, settleSignIn, startAcpSignIn } from "./acp-signin.js";
@@ -26,18 +27,21 @@ import { findWork, shownFile, workKind, workType } from "../work-files.js";
 import { installSkill } from "./tool-commands.js";
 import { ideOp } from "./ide-ops.js";
 import { stackOp } from "./stack-pr.js";
+import { landOp } from "./land.js";
+import { releaseOp } from "./release.js";
 import { copyIn, duplicateSkill, readLibrary, readSkill, readSkillAt, readSkillFile, removeAt, removeSkill, saveSkill, writeFolders } from "./skill-library.js";
-import { listBackground, startBackground, stopBackground } from "./background.js";
+import { listBackground, runningDirs, startBackground, stopBackground } from "./background.js";
 import { listServers, stopServer } from "./ports.js";
 import { clipBefore, clipPage, lookAtPage, planCheck } from "./preview-check.js";
+import { walkContext, walkWeb } from "./walk.js";
 import { prProof } from "./pr-proof.js";
 import { fetchPreview, NOT_LISTENING, previewOptions, previewStatusLive, startPreview, stopPreview } from "./preview.js";
 import { iosInput, iosRun, iosScreen, iosStatus, iosStop, type IosInput } from "./ios.js";
 import { iosLiveUrl } from "./ios-live.js";
 import { readRules, writeRules, type RulesOp } from "./repo-rules.js";
 import { folderSetup, saveEnvironment } from "./environment.js";
-import { cancelLogin, finishLogin, openInTerminal, shellLine, startLogin } from "./terminal.js";
-import { accountDir, accountEnv, addAccount, DEFAULT_ACCOUNT, getAccount, hasAccounts, isOut, listAccounts, preferredAccount, removeAccount, renameAccount, setPreferredAccount, type AccountTool } from "./accounts.js";
+import { cancelLogin, finishLogin, loginProgress, openInTerminal, pendingLogins, shellLine, startLogin } from "./terminal.js";
+import { accountDir, accountEnv, addAccount, afterRemoving, DEFAULT_ACCOUNT, getAccount, hasAccounts, isOut, listAccounts, preferredAccount, removeAccount, renameAccount, sameLoginAs, setPreferredAccount, type AccountTool } from "./accounts.js";
 import { browse, cloneRepo, defaultCloneRoot, describe, findByName, ghBin, githubRepos, issues, pullRequests, recentReposCached, teamPullRequests } from "./workspace.js";
 import { githubCancel, githubConnect, githubDisconnect, githubStatus } from "./github.js";
 import { prOpen } from "./pr-ide.js";
@@ -47,6 +51,8 @@ import { readRepo } from "./repo-read.js";
 import { stopVscode, vscodeCancel, vscodeCommand, vscodeInstall, vscodeMarketplace, vscodeOpen, vscodeRemove, vscodeSetMarketplace, vscodeStart, vscodeStatus, vscodeTheme } from "./vscode.js";
 import { changedSince, citedLines, codeGraph, lineCounts, readForPage, surveyRepo } from "./dive.js";
 import { ownContext, ownContextSave } from "./own-context.js";
+import { installLlama, listLocal, logOf, refreshFiles, removeLocal, revealLocal, runningLocal, saveStartOptions, setDefault as setLocalDefault, startLocal, startOptions, stopLocal, useLocal } from "./local-launch.js";
+import { hfCancel, hfDiscard, hfDismiss, hfDownload, hfFiles, hfSearch, recommended } from "./hf.js";
 import { addOwnModels, detectLocal, discoverModels, listOwnModels, ownComplete, ownVision, ownWindow, removeOwnModel, saveOwnModel, testOwnModel } from "./own-models.js";
 import { sandboxStateDir } from "./sandbox.js";
 import { buildImage, clearIdle, clearSandbox, docker, dockerState, loginHere, loginState, removeOldImages, sandboxOf, saveSetupFrom, shellIn, stopAll, saveToken, saveVar, sandboxStatus, setResources, setupView, signIns, signInInside, startDocker, stopDocker, stopSandbox, variables } from "./sandbox-manage.js";
@@ -98,6 +104,8 @@ export interface HostContext {
   log?: (line: string) => void;
   /** Word back to whoever asked, before the answer: the agent builder's text as the CLI writes it. */
   progress?: (value: unknown) => void;
+  /** The asker stopped waiting (a run's Stop): a call that can end early does, an own model's request among them. */
+  signal?: AbortSignal;
 }
 
 export const HOST_METHODS = [
@@ -139,6 +147,26 @@ export const HOST_METHODS = [
   // A local model's context: what each window would cost here, and its choices and window changed (own-context.ts).
   "models.own.context",
   "models.own.context.save",
+  // Local models Friday starts itself (local-launch.ts), and getting one from Hugging Face (hf.ts).
+  "models.local.list",
+  "models.local.running",
+  "models.local.start",
+  "models.local.stop",
+  "models.local.log",
+  "models.local.options",
+  "models.local.options.save",
+  "models.local.default",
+  "models.local.use",
+  "models.local.reveal",
+  "models.local.remove",
+  "models.local.engine.install",
+  "models.local.hf.search",
+  "models.local.hf.files",
+  "models.local.hf.download",
+  "models.local.hf.cancel",
+  "models.local.hf.discard",
+  "models.local.hf.dismiss",
+  "models.local.recommended",
   "llm.complete",
   "skills.install",
   // The Skills page (skill-library.ts): the person's skills in ~/.agents/skills, and each coding tool's to copy from.
@@ -163,6 +191,8 @@ export const HOST_METHODS = [
   "login.cancel",
   // Where a sign-in Friday is carrying out stands (Antigravity's, agy-signin.ts), for the page waiting on it.
   "login.state",
+  // Where a sign-in run here stands (terminal.ts loginProgress): waiting, signed in, failed and why, or out of time.
+  "login.progress",
   "login.verify",
   // A browser sign-in finished on another device: the address its browser ended on (acp-signin.ts callbackFromElsewhere).
   "login.callback",
@@ -234,6 +264,9 @@ export const HOST_METHODS = [
   // A proof clip of a page the check looked at, walked through what changed, and the same page before the change (runner/preview-check.ts).
   "preview.check.clip",
   "preview.check.before",
+  // A web walk of a check (runner/walk.ts, spec 19): one width walked and recorded, and the project's e2e specs read for its planner.
+  "walk.run",
+  "walk.context",
   // A proof clip's GIF into a pull request's description, kept on the repository's friday-proof branch (runner/pr-proof.ts).
   "pr.proof",
   "background.stop",
@@ -283,8 +316,10 @@ async function scratchFolder(sid: string, lane: string): Promise<string> {
  * What a removed agent leaves behind on this computer, cleared: its separate copy, unless it has uncommitted changes (its
  * branch stays, so what was committed is kept), or its scratch folder, and the session's folder of those once it is empty.
  */
-async function clearAfter(sid: string, cwd: string, made: { copy: boolean; scratch: boolean }): Promise<void> {
+async function clearAfter(sid: string, cwd: string, made: { copy: boolean; scratch: boolean; project?: boolean }, inUse: ReadonlySet<string> = new Set()): Promise<void> {
   if (made.copy) await dropWorktree(cwd, "committed").catch(() => false);
+  // A project folder made for it that nothing was ever put in, to the trash (storage.ts retireProject).
+  if (made.project) await retireProject(cwd, inUse, null).catch(() => false);
   if (!made.scratch) return;
   const sessions = path.join(homedir(), "Friday", "sessions");
   // Only ever a folder scratchFolder made, never one somebody chose.
@@ -348,6 +383,20 @@ export async function projectFolder(ask: string, who: { name: string }, root = p
   throw new Error(`Couldn't make a new folder for this in ${root}.`);
 }
 
+/**
+ * An automation's own project folder, shared by its runs (app.ts runAutomation): made, and made a repository, when it isn't there
+ * yet. Only a folder straight under ~/Friday/Projects. One an agent here is still working in (a run before this one) gets a new
+ * folder for this run, as every run had before.
+ */
+export async function keptProject(dir: string, ask: string, ctx: Pick<HostContext, "runners" | "user">): Promise<string> {
+  const root = projectsRoot();
+  const busy = [...working(ctx as HostContext)].some((w) => w === dir || w.startsWith(dir + path.sep));
+  if (path.dirname(dir) !== root || busy || !projectName(path.basename(dir)) || path.basename(dir).startsWith(".")) return projectFolder(ask, ctx.user, root);
+  await mkdir(dir, { recursive: true });
+  await startRepo(dir, ctx.user);
+  return dir;
+}
+
 /** A sign-in's key, so two accounts of one tool can't take each other's code. */
 const loginKey = (tool: EngineTool, account?: string) => (account ? `${tool}:${account}` : tool);
 
@@ -360,12 +409,11 @@ async function accountParam(tool: EngineTool, v: unknown): Promise<string | unde
 }
 
 /** A tool's accounts for its row: only when it has more than one, unless `always`. */
-async function accountRows(tool: AccountTool, bin: string, always = false): Promise<{ accounts?: { id: string; label: string; loggedIn: boolean | null; out?: boolean; outUntil?: number | null; preferred?: true; email?: string }[] }> {
+async function accountRows(tool: AccountTool, bin: string, always = false): Promise<{ accounts?: { id: string; label: string; loggedIn: boolean | null; out?: boolean; outUntil?: number | null; preferred?: true; email?: string; sameAs?: string }[] }> {
   const all = await listAccounts(tool);
   if (all.length < 2 && !always) return {};
   const pick = await preferredAccount(tool);
-  return {
-    accounts: await Promise.all(
+  const rows = await Promise.all(
       all.map(async (a) => ({
         id: a.id,
         label: a.label,
@@ -374,10 +422,17 @@ async function accountRows(tool: AccountTool, bin: string, always = false): Prom
         // Who it is signed in as, from the tool's own file (Arun, 2026-11-26: "show the email for the accounts as well"), so two
         // accounts are told apart by more than the names given them, before their usage has been read.
         ...(await accountEmail(tool, a.id === DEFAULT_ACCOUNT ? null : accountDir(tool, a.id)).then((e) => (e ? { email: e } : {}), () => ({}))),
-        loggedIn: await loginStatusQuick(tool, bin, 1_500, a.id === DEFAULT_ACCOUNT ? undefined : a.id),
+        // Looked at again a minute after it last said "signed in", not ten: a login that expired shows as one soon after.
+        loggedIn: await loginStatusQuick(tool, bin, 1_500, a.id === DEFAULT_ACCOUNT ? undefined : a.id, 60_000),
         ...(isOut(a) ? { out: true, outUntil: a.outUntil ?? null } : {}),
       })),
-    ),
+  );
+  // Two signed in as one login (the same email): said on the later one, so the person can remove it or sign it in as another.
+  return {
+    accounts: rows.map((r, i) => {
+      const twin = r.loggedIn !== false ? sameLoginAs(rows.filter((x) => x.loggedIn !== false), r.id) : null;
+      return twin && rows.indexOf(twin) < i ? { ...r, sameAs: twin.label } : r;
+    }),
   };
 }
 
@@ -408,9 +463,20 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
   const isDir = (p: string) => stat(p).then((s) => s.isDirectory(), () => false);
 
   // Code, the built-in IDE (src/ide-contract.ts): its files, search and source control, all by `ide.<name>` (ide-ops.ts).
+  // A parked lane's folder made again when someone looks into it (its files, Code, its rules or environment), never made as a
+  // plain folder in its place, which would stand in the way of bringing it back (git.ts parkLane).
+  const wake = async (p: unknown) => {
+    if (typeof p !== "string" || !p.trim()) return;
+    const d = at(p);
+    if (!(await isDir(d)) && (await parkedLane(d))) await restoreLane(d);
+  };
+  if (method.startsWith("ide.") || method === "tree" || method === "rules.read" || method === "rules.write" || method.startsWith("env.")) await wake(params.root ?? params.path ?? params.cwd);
   if (method.startsWith("ide.")) return ideOp(method, params);
   // Stacked pull requests (src/stack-plan.ts): the card's preview and "Make the stack", and the IDE's Stack view (stack-pr.ts).
   if (method.startsWith("stack.")) return stackOp(method, params);
+  // Land it and Release (land-plan.ts, release-gates.ts): branches landed as one build, and a release checklist as gates.
+  if (method.startsWith("land.")) return landOp(method, params);
+  if (method.startsWith("release.")) return releaseOp(method, params);
 
   switch (method) {
     case "tools": {
@@ -459,6 +525,10 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       return (await import("./machine-facts.js")).machineFacts(ctx.runners.size);
     case "folders":
       return { home, cloneRoot: defaultCloneRoot(), recent: await recentReposCached() };
+    // A new folder for a project you made, so its Captain has somewhere to work: ~/Friday/Projects/<its name>, as a session started
+    // with no folder gets (Arun, 2026-12-05: "Build it", projects + Captains mock, "Make a new one").
+    case "folder.new":
+      return { folder: await projectFolder(str(params.name, 120) || "project", ctx.user) };
     // Computer use on this computer (computer.ts): off until its owner turns it on, and what the system still needs for it.
     case "computerUse":
       return computerStatus();
@@ -483,6 +553,8 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     }
     case "describe": {
       const p = at(params.path);
+      // A parked lane, asked about by a session being opened (`parked`): there to come back, which its start does.
+      if (params.parked !== undefined && !(await isDir(p)) && (await parkedLane(p))) return { path: p, parked: true };
       if (!(await isDir(p))) throw new Error(`There's no folder at ${p}.`);
       // Whether it has uncommitted work is four git processes, so only for whoever asks (`dirty`): every other look at a
       // folder (finding the session's code, the picker's recent folders) paid for it and never read it.
@@ -589,6 +661,45 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       return discoverModels({ baseUrl: str(params.baseUrl, 300), apiKey: str(params.apiKey, 500), id: str(params.id, 20) });
     case "models.own.detect":
       return detectLocal();
+    // Local models Friday starts itself (local-launch.ts): only files in the places it looks, on this computer's own address.
+    case "models.local.list":
+      return listLocal({ fresh: params.fresh === true });
+    case "models.local.running":
+      return runningLocal();
+    case "models.local.start":
+      return startLocal({ id: str(params.id, 300), ...(params.opts !== undefined ? { opts: params.opts } : {}), force: params.force === true, wait: params.wait === true, ...(ctx.signal ? { signal: ctx.signal } : {}) });
+    case "models.local.stop":
+      return stopLocal({ id: str(params.id, 300) });
+    case "models.local.log":
+      return logOf({ id: str(params.id, 300), after: Number(params.after) || 0 });
+    case "models.local.options":
+      return startOptions({ id: str(params.id, 300), ...(Number.isInteger(params.ctx) ? { ctx: params.ctx as number } : {}) });
+    case "models.local.options.save":
+      return saveStartOptions({ id: str(params.id, 300), opts: params.opts });
+    case "models.local.default":
+      return setLocalDefault({ id: str(params.id, 300) });
+    case "models.local.use":
+      return useLocal({ id: str(params.id, 300), start: params.start !== false, ...(ctx.signal ? { signal: ctx.signal } : {}) });
+    case "models.local.reveal":
+      return revealLocal({ id: str(params.id, 300) });
+    case "models.local.remove":
+      return removeLocal({ id: str(params.id, 300) });
+    case "models.local.engine.install":
+      return installLlama();
+    case "models.local.hf.search":
+      return hfSearch({ q: str(params.q, 100) });
+    case "models.local.hf.files":
+      return hfFiles({ repo: str(params.repo, 200) });
+    case "models.local.hf.download":
+      return hfDownload({ repo: str(params.repo, 200), file: str(params.file, 300) }, refreshFiles);
+    case "models.local.hf.cancel":
+      return hfCancel({ id: str(params.id, 300) });
+    case "models.local.hf.discard":
+      return hfDiscard({ id: str(params.id, 300) });
+    case "models.local.hf.dismiss":
+      return hfDismiss({ id: str(params.id, 300) });
+    case "models.local.recommended":
+      return recommended();
     // A step of Friday's agent on one of those models: asked by the server, answered here, the text passed back as it comes.
     case "llm.complete": {
       let gathered = "";
@@ -609,6 +720,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
             messages: Array.isArray(params.messages) ? (params.messages as never) : [],
             tools: Array.isArray(params.tools) ? (params.tools as never) : [],
             ...(str(params.reasoningEffort, 10) ? { reasoningEffort: str(params.reasoningEffort, 10) } : {}),
+            ...(ctx.signal ? { signal: ctx.signal } : {}),
           },
           ctx.progress ? { delta: (t) => ((gathered += t), soon()), reasoning: (t) => ((thought += t), soon()) } : {},
         );
@@ -692,7 +804,16 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       const terminal = () => inTerminal(argv, env);
       // The tools spoken to over ACP sign in their own ways (a device code typed on the vendor's site, a choice of provider, the
       // tool itself asking as it starts), none of them a code pasted back here: their own terminal shows whatever they ask.
-      if (ADAPTERS[tool].interactive || !ADAPTERS[tool].login.length) return terminal();
+      // Codex is the exception off the page that draws a terminal (its account rows, the sign-in notice): `codex login` prints its
+      // page and finishes by itself over its own local callback, so it is run here, its page handed back and how it ends followed
+      // (login.progress), rather than a Terminal window the account's row couldn't follow (the 2026-12-04 accounts audit).
+      const quiet = tool === "codex" && params.inApp !== true;
+      if ((ADAPTERS[tool].interactive && !quiet) || !ADAPTERS[tool].login.length) return terminal();
+      // One Codex sign-in at a time: each waits on the same local port (1455), so a second one fails, or takes the first's page.
+      if (quiet) {
+        const other = pendingLogins(tool).find((k) => k !== loginKey(tool, account));
+        if (other) throw new Error("Another Codex sign-in is still open. Finish it in its page, or cancel it, then sign in to this one.");
+      }
       // A sign-in is a web page, so hand back the link. Only if the CLI
       // prints none does this fall back to opening a terminal.
       const started = await startLogin(loginKey(tool, account), argv, { env: { ...childEnv(), ...how.env, ...env } });
@@ -701,6 +822,9 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       // here is the second browser people were getting — and the sign-in stays
       // running until "login.code" hands it what they pasted.
       if (started.url) return { url: started.url, command: started.command, opened: true, needsCode: true };
+      // It printed no page in time: the terminal's sign-in is the one to finish, so the quiet one started here goes rather than
+      // racing it for the same sign-in (and being reported on as if it were the one).
+      cancelLogin(loginKey(tool, account));
       return terminal();
     }
     // A coding tool's install line, run in a Terminal window of the person's own when they press Run in Terminal beside it:
@@ -733,6 +857,15 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       const tool = str(params.tool, 20) as EngineTool;
       return { state: ENGINE_TOOLS.includes(tool) ? acpSignInState(tool) : null };
     }
+    case "login.progress": {
+      const tool = str(params.tool, 20) as EngineTool;
+      if (!ENGINE_TOOLS.includes(tool)) throw new Error("Unknown coding agent.");
+      const account = await accountParam(tool, params.account).catch(() => undefined);
+      const p = loginProgress(loginKey(tool, account));
+      // Signed in: what was learned of its sign-in is out of date now, so the next look at the tools asks again.
+      if (p.state === "done" && p.fresh) forgetLoginStatus();
+      return { state: p.state, ...(p.reason ? { reason: p.reason } : {}) };
+    }
     // A sign-in that ran in a terminal is over: proven by a conversation that opens, for a tool spoken to over ACP (T3 Code's
     // way), and by the tool's own check for the others.
     case "login.verify": {
@@ -742,8 +875,10 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       if (!bin) throw new Error(`${ENGINE_NAMES[tool]} isn't installed on this machine.`);
       forgetLoginStatus();
       const a = ADAPTERS[tool];
-      if (!a.interactive || a.dialect || a.perTurn) {
-        const now = await loginStatus(tool, bin);
+      // One of its accounts (accounts.ts), when the sign-in was for one: asked as that account, not as the tool's own sign-in.
+      const account = await accountParam(tool, params.account);
+      if (!a.interactive || a.dialect || a.perTurn || account) {
+        const now = await loginStatus(tool, bin, account);
         return now === false ? { ok: false, error: `${ENGINE_NAMES[tool]} still says it isn't signed in.` } : { ok: true };
       }
       const r = await openConversation(tool, bin, 45_000);
@@ -799,8 +934,14 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       if (!(await findBin(tool))) throw new Error(`${ENGINE_NAMES[tool]} isn't installed on this machine.`);
       const account = await addAccount(tool, str(params.label, 40));
       forgetLoginStatus();
-      const login = (await callHost("login", { tool, account: account.id }, ctx)) as Record<string, unknown>;
-      return { account, login };
+      // Added either way: a sign-in that couldn't start is said on its row, with Try again, rather than as an error over a form
+      // whose account was made all the same (the 2026-12-04 accounts audit).
+      try {
+        const login = (await callHost("login", { tool, account: account.id, ...(params.inApp === true ? { inApp: true } : {}) }, ctx)) as Record<string, unknown>;
+        return { account, login };
+      } catch (e) {
+        return { account, login: null, loginError: (e as Error).message };
+      }
     }
     case "accounts.rename": {
       const tool = str(params.tool, 20) as EngineTool;
@@ -825,9 +966,18 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       if (using) throw new Error(`An agent in a session is running on that account. Stop it first.`);
       const bin = await findBin(tool);
       if (bin) await runCli(bin, ADAPTERS[tool].logout, 20_000, accountEnv(tool, id)).catch(() => null);
-      await removeAccount(tool, id);
+      // The one new sessions used: they go on to the tool's own sign-in while it is signed in, else another that is (afterRemoving).
+      let then: string | undefined;
+      if ((await preferredAccount(tool)) === id && bin) {
+        const all = await listAccounts(tool);
+        const signedIn: Record<string, boolean | null> = {};
+        for (const a of all) if (a.id !== id) signedIn[a.id] = await loginStatusQuick(tool, bin, 3_000, a.id === DEFAULT_ACCOUNT ? undefined : a.id).catch(() => null);
+        then = afterRemoving(all, id, signedIn);
+      }
+      cancelLogin(loginKey(tool, id));
+      await removeAccount(tool, id, then ? { then } : {});
       forgetLoginStatus();
-      return { ok: true };
+      return { ok: true, ...(then ? { preferred: then } : {}) };
     }
     // MCP servers set up once for every coding tool here (connections.ts). The page is never sent their keys, only their names.
     case "connections": {
@@ -933,11 +1083,20 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       const project = noFolder ? str(params.project, 400) : "";
       // Only somewhere to stand, not anybody's code: no spare copies, no setup run.
       const scratch = noFolder && !project;
-      let cwd = project ? await projectFolder(project, ctx.user) : noFolder ? await scratchFolder(sid, str(params.lane, 40) || str(params.newLane, 40)) : at(params.cwd);
+      let cwd = project ? (str(params.projectDir, 600) ? await keptProject(at(params.projectDir), project, ctx) : await projectFolder(project, ctx.user)) : noFolder ? await scratchFolder(sid, str(params.lane, 40) || str(params.newLane, 40)) : at(params.cwd);
       // A teammate's own folder on this computer, started from another computer's Friday (local/computers.ts): made if it isn't
       // there yet, as that Friday makes one on its own computer. Under ~/Friday only: nothing else is made from afar.
       if (params.makeDir === true && cwd.startsWith(path.join(homedir(), "Friday") + path.sep) && !(await isDir(cwd))) await mkdir(cwd, { recursive: true });
+      // A lane's copy put away while idle (git.ts parkLane) made again on its branch before its tool starts, when someone opens its
+      // session or asks it to go on (Arun, 2026-12-05: "we need to really optimize for storage and disk space"). Not for a quiet
+      // start nobody asked for (the lanes brought back at launch): those stay parked until their session is opened (`restore`).
+      if (!noFolder && !params.worktree && (params.ifOffline !== true || params.restore === true) && !(await isDir(cwd))) await restoreLane(cwd, str(params.copyOf, 600) ? at(params.copyOf) : undefined);
       if (!(await isDir(cwd))) throw new Error(`There's no folder at ${cwd}.`);
+      // Started in one of its own copies: not parked for a while, and a dependency folder made since it was cut linked in.
+      if (!noFolder && !params.worktree) {
+        laneUsed(cwd);
+        void relinkDeps(cwd).catch(() => undefined);
+      }
       // A racing agent works in a checkout of its own, cut from the folder as it is now.
       let raceBranch = "";
       // The copy's repository as it was made, and what its .worktreeinclude names, still to come (addWorktree).
@@ -1001,6 +1160,11 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         // Full access is what a person's full mode is (runner.ts autoGuarded); a Captain's own agent, acting on its own, is held to the
         // go-ahead list as a crew mate is (`guard`).
         // A restart that doesn't say (a model or account switch, a reconnect) keeps what the lane had.
+        // A Captain's crew mate's rules (captain-prefs.ts); a restart that doesn't say keeps what the lane had.
+        ...((): { rules?: CrewRules } => {
+          const r = params.rules === undefined ? ctx.runners.get(`${sid}|${str(params.lane, 40) || "main"}`)?.crewRules : cleanCrewRules(params.rules);
+          return r ? { rules: r } : {};
+        })(),
         ...(params.guard === true || (params.guard === undefined && !str(params.keepAs, 40) && ctx.runners.get(`${sid}|${str(params.lane, 40) || "main"}`)?.guarded) ? { guard: true } : {}),
         // In a Docker sandbox (sandbox.ts); a restart that doesn't say keeps what the lane had.
         ...((): { sandbox?: { network: boolean } } => {
@@ -1052,7 +1216,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         if (!ctx.runners.size) void dropSpares();
         // The agent removed, or its session deleted (4004): what was made on this computer for it goes too (Arun, 2026-10-25:
         // "make sure deleting sessions and stuff clears up storage on the machine too").
-        if (end.code === 4004) void clearAfter(sid, cwd, { copy: !!made || !!copyOf, scratch });
+        if (end.code === 4004) void clearAfter(sid, cwd, { copy: !!made || !!copyOf, scratch, project: !!project && !made }, working(ctx));
       });
       // A spare copy of the folder, made in the background now the lane is there, for whoever brings a second tool to it.
       if (!params.worktree && !scratch) void primeSpares(cwd);
@@ -1181,6 +1345,10 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       return planCheck(at(params.cwd), Array.isArray(params.files) ? params.files.filter((f): f is string => typeof f === "string").map((f) => f.slice(0, 500)) : []);
     case "preview.check.look":
       return lookAtPage(str(params.url, 2000));
+    case "walk.run":
+      return walkWeb(params);
+    case "walk.context":
+      return walkContext(at(params.cwd), Array.isArray(params.pages) ? params.pages.filter((p): p is string => typeof p === "string").map((p) => p.slice(0, 300)).slice(0, 6) : []);
     case "pr.proof":
       return prProof({
         cwd: at(params.cwd),
@@ -1243,13 +1411,19 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     case "storage.measure":
       return await measure(paths(params.referenced), working(ctx));
     case "storage.tidy":
-      return await tidy({ inUse: working(ctx), referenced: paths(params.referenced), liveSids: Array.isArray(params.liveSids) ? new Set(params.liveSids.filter((x): x is string => typeof x === "string")) : null, since: appStarted });
+      // `quiet`: the folders whose lanes the sessions say are offline and quiet, whose copies may be parked; with the folders
+      // commands run in here among those in use.
+      return await tidy({ inUse: new Set([...working(ctx), ...runningDirs().map((d) => path.resolve(d))]), referenced: paths(params.referenced), quiet: paths(params.quiet), liveSids: Array.isArray(params.liveSids) ? new Set(params.liveSids.filter((x): x is string => typeof x === "string")) : null, since: appStarted });
     case "storage.retire": {
       // A deleted session's copies (its lanes' folders under the worktrees folder only), and its screenshots.
       const own = (paths(params.paths) ?? new Set<string>()).values();
       const root = worktreeRoot();
       const out: Record<string, string> = {};
-      for (const p of own) if (p.startsWith(root + path.sep) && !working(ctx).has(p)) out[p] = await retireCopy(p);
+      for (const p of own) {
+        if (p.startsWith(root + path.sep) && !working(ctx).has(p)) out[p] = await retireCopy(p);
+        // A project folder made for it with nothing ever put in it, to the trash (storage.ts retireProject).
+        else if (path.dirname(p) === projectsRoot() && (await retireProject(p, working(ctx), null).catch(() => false))) out[p] = "trashed";
+      }
       const shots = str(params.sid, 40) ? await dropShots(str(params.sid, 40)) : 0;
       return { copies: out, shots };
     }

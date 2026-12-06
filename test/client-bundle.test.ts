@@ -116,7 +116,22 @@ for (const edition of ["hosted", "local"] as const) {
     // To 452 on Dec 2 2026 for 0.4.10, measured on the release branch: the crew room's calmer head and its live line, the Coding
     // tools page around each account and the account emails on the usage card, and Friday for Chrome's Settings row (450.3 hosted,
     // 451.0 local).
-    const FIRST = 452;
+    // To 454 on Dec 2 2026 for decisions pinned over the box: the projection reads an open decision off an agent's last message
+    // (decisions.ts, its heuristic's patterns), so every window counts it the same; the dock itself is in the session's chunk (452.8
+    // hosted, 453.5 local).
+    // To 455 on Dec 2 2026 for Point at it's key (point-key.ts and ⌘K's Point at it; the overlay loads on its own): 454.5 local, from
+    // 453.5.
+    // To 457 on Dec 5 2026: already 456.7 local and 455.7 hosted at 87fb2489, before tab groups, which add nothing here but a row of
+    // the shortcuts list (455.8 hosted with them). To 459 the same day for every project getting a Captain (Arun: "Build it"): the
+    // sidebar's project cards carry the rocket, the "Where does it live?" menu and the Captain match by project (458.1 local).
+    // To 460 on Dec 5 2026 for menus' disabled items reading as disabled (chrome.css) and the tab groups' menus showing only what
+    // can be done: 459.1 local, from 459.0.
+    // Also on Dec 5 2026, the Changes tab's git flow (Arun: "1-5", then "ok looks good"): install-next at 8636b092 was already
+    // 459.1 local; the flow adds 0.1 (a failure's git output carried back with a command's answer, useSession.ts). Its box, bar,
+    // thread card row and PR form load on their own (459.2 local, 458.1 hosted).
+    // To 461 at release 0.4.11 (cb9018f8, 460.0 local, 459.1 hosted): today's fixes that live in the first screen, the per-repo
+    // Commit in the changes tree, the file tab's Open in Code and its line, and Make's logo asked for where it exists.
+    const FIRST = 461;
     assert.ok(kb < FIRST, `The first screen downloads ${kb.toFixed(1)} KB brotli of app.js and its static imports, ${(kb - FIRST).toFixed(1)} KB over its ${FIRST} KB budget: something now loads with the app that could wait. Load it lazily (lazy-answer.tsx, React.lazy) or say why above and raise the budget. Its biggest modules as built: ${first.biggest}.`);
     // A session link waits on the session screen too: CodeMirror (~150 KB packed) loads with the first file opened, not here
     // (mirror-editor.tsx). Nov 4 2026, merged with build/e2e-hardening: 890 KB hosted (1,048 KB before; Oct 22: 710 KB).
@@ -172,7 +187,24 @@ for (const edition of ["hosted", "local"] as const) {
     // To 968 on Dec 2 2026 for the pickers' gate for a model only some accounts have (model-gates.ts) (967.5 local).
     // To 971 on Dec 2 2026 for 0.4.10, measured on the release branch: the crew room's gaps (a mate's live line and its time, Seen by,
     // hand a reply to another mate) and the reply actions' row (969.0 hosted, 969.6 local).
-    const SESSION = 971;
+    // To 973 on Dec 2 2026 for proof everywhere (Arun: "build it into my build"): finding a run's verdict and saying it in the reply,
+    // the thread card and the side panel's Check tab; the evidence card, the check's panel and the audit load as chunks of their own
+    // (971.4 local, under 971 hosted).
+    // To 975 on Dec 2 2026 for decisions pinned over the box: the open-decision reader in the projection (as the first load above)
+    // and the feed's thin line where a pinned card was; the dock itself is a chunk of its own (973.3 hosted, 973.8 local).
+    // To 979 on Dec 2 2026 with both in one build, proof everywhere and decisions pinned, plus a subagent's model (977.5 hosted, 978.0 local).
+    // To 980 on Dec 2 2026 for the same Point at it key, which every first load carries (979.2 local).
+    // To 988 on Dec 5 2026 for tab groups (Arun: "Build it"): already 986.4 local at 87fb2489; the groups load on their own
+    // (TabGroups.tsx, tab-bodies.tsx) and are handed the side panel's pieces (Workbench.tsx TAB_KIT), so the session screen carries
+    // only what opens a tab (987.2 local). To 990 the same day with every project getting a Captain and the disk tidy (988.8 local).
+    // To 993 on Dec 5 2026 for the layout step (Arun: "the layout stuff with the new tab groups just like orca does it"): the side
+    // panel's views open as tabs, which the session screen hands on (SessionView.tsx), and a terminal splits inside its tab
+    // (Terminal.tsx); the views menu, seams and tab bodies load with the groups (992.0 local, 991.0 hosted). To 994 the same day
+    // for the new logo (Arun: "i also want to update the logo as well!"): each theme draws its own petals (friday-mark.ts), traced
+    // from his two files, and the first launch flies in four of them (993.2 local). To 996 the same day for browser pages as tabs
+    // (Arun: "make it easier for handling multiple yk urls"), the check moving live after a review or a send-back, and the side
+    // panel button that opens and closes in one press (994.2 local).
+    const SESSION = 996;
     assert.ok(session.kb < SESSION, `A session link downloads ${session.kb.toFixed(1)} KB brotli before it can draw, ${(session.kb - SESSION).toFixed(1)} KB over its ${SESSION} KB budget: something now loads with the session screen that could wait for the card or panel that shows it. Its biggest modules as built: ${session.biggest}.`);
   });
 }

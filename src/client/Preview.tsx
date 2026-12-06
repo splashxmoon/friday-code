@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import "./browser.css";
 import { createPortal } from "react-dom";
 import { BrowserStart } from "./WorkRail.js";
@@ -8,6 +8,7 @@ import { api, uploadFile } from "./api.js";
 import type { Send } from "./useSession.js";
 import { hostApi, linkToken, useMachine } from "./local.js";
 import { addToComposer, describePick, POINT_CANCEL, POINT_SCRIPT, type Pick } from "./point.js";
+import { isLocal } from "./edition.js";
 import { openOutside } from "./openOutside.js";
 import { isLocalUrl, takeIosAsk, takePendingPreview, throughFriday, type PreviewTarget } from "./previewBus.js";
 import type { Identity } from "./storage.js";
@@ -120,6 +121,8 @@ interface Tab {
   seen?: string;
   /** The page didn't come: nothing answered at that address. */
   down?: boolean;
+  /** The page's own title, once it has said it: a Browser tab in a tab group is named by it (TabGroups.tsx). */
+  title?: string;
   /**
    * Where this tab has been and where Back left, for Back and Forward where the page's own history can't be read: the web
    * build's iframe. They were always disabled there (QA, 2026-10-28; Arun: "TEST EVERYTHING… EVERY INTERACTION").
@@ -285,7 +288,21 @@ function PreviewPanelDrawn({
   iosElsewhere,
   work = false,
   suggest = [],
+  onPage,
+  page,
 }: {
+  /**
+   * One page, the browser tab's own (TabGroups.tsx; Arun, 2026-12-05: each page its own tab in the main tab bar): no row of pages
+   * here, no pages kept here (the tab keeps its address), and no address taken from the conversation (the groups pick the tab for
+   * it). `id`: the tab's page, for the agents' browser; `url`: where it opens; `ask`: changed, the page goes to `url`.
+   */
+  page?: { id: string; url?: string; ask?: number };
+  /**
+   * The page in front, its address and title, as they change: a Browser tab in a tab group is named by it (TabGroups.tsx, 2026-12-05).
+   * Given, the browser is that tab: Web and iOS sit in its address bar (no row of page tabs for one page), and in a narrow group the
+   * bar's less used buttons fold into its ···, so the address keeps its room.
+   */
+  onPage?: (page: { url: string; title: string; raw?: string }) => void;
   /** A Work session's: a browser for the web, not a preview of a project (WorkRail BrowserStart). */
   work?: boolean;
   /** The pages the agents read, for an empty tab's start page. */
@@ -505,8 +522,9 @@ function PreviewPanelDrawn({
    * another. Each keeps its own address; the project's own is where the first
    * one starts, and follows the dev server when that comes up.
    */
-  const [saved] = useState(() => (sid ? savedPreview(sid) : null));
-  const [tabs, setTabs] = useState<Tab[]>(() => (saved ? saved.tabs.map((url) => ({ id: nextId(), url })) : [{ id: nextId(), url: "" }]));
+  const [saved] = useState(() => (sid && !page ? savedPreview(sid) : null));
+  // A tab sent somewhere starts empty and goes there (below), through Friday where it has to.
+  const [tabs, setTabs] = useState<Tab[]>(() => (page ? [{ id: page.id, url: page.ask ? "" : (page.url ?? "") }] : saved ? saved.tabs.map((url) => ({ id: nextId(), url })) : [{ id: nextId(), url: "" }]));
   const [at, setAt] = useState(saved?.at ?? 0);
   // The `at` of the last address from the conversation this panel opened (previewBus), kept with the tabs.
   const took = useRef(saved?.took ?? 0);
@@ -514,8 +532,10 @@ function PreviewPanelDrawn({
   const views = useRef(new Map<string, WebviewEl>());
   const active = tabs[Math.min(at, tabs.length - 1)];
   // The tab showing, which an agent's browser works in when it hasn't one of its own yet; and none once the panel goes.
-  useEffect(() => void (sid && active && window.fridayDesktop?.browser?.active(sid, active.id)), [sid, active?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => void (sid && window.fridayDesktop?.browser?.gone(sid)), [sid]);
+  // A browser tab of its own says so while it is in sight: there are several, and the one in front is the one the agent sees.
+  useEffect(() => void (sid && active && (!page || onScreen) && window.fridayDesktop?.browser?.active(sid, active.id)), [sid, active?.id, onScreen]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Closed, a browser tab takes its own page out, never the other tabs' (gone is every page of the session).
+  useEffect(() => () => void (sid && (page ? window.fridayDesktop?.browser?.tab(sid, page.id, 0) : window.fridayDesktop?.browser?.gone(sid))), [sid]); // eslint-disable-line react-hooks/exhaustive-deps
   const desktopView = typeof window !== "undefined" && !!window.fridayDesktop;
 
   // The first tab follows the project until somebody sends it somewhere else.
@@ -528,7 +548,7 @@ function PreviewPanelDrawn({
   useEffect(() => setRefused(""), [at]);
 
   useEffect(() => {
-    if (!sid) return;
+    if (!sid || page) return;
     try {
       // Where each page has got to, so a route survives; "" for a tab following the project.
       localStorage.setItem(PREVIEW(sid), JSON.stringify({ tabs: tabs.map((t) => (t.url ? (t.seen ?? t.url) : "")), at, took: took.current }));
@@ -539,6 +559,12 @@ function PreviewPanelDrawn({
 
   const shown = active?.url ?? "";
   const view = () => (active ? views.current.get(active.id) : undefined);
+  // Said to a tab group's tab, as it changes.
+  const pageUrl = addressOf(active?.seen ?? (active?.url || src));
+  const pageTitle = active?.down ? "" : (active?.title ?? "");
+  // And where it is as kept: none while it follows the project.
+  const pageRaw = active?.url ? (active.seen ?? active.url) : "";
+  useEffect(() => void onPage?.({ url: pageUrl, title: pageTitle, ...(pageRaw ? { raw: pageRaw } : {}) }), [pageUrl, pageTitle, pageRaw]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setUrl = (url: string) =>
     setTabs((t) => t.map((tab, i) => (i === Math.min(at, t.length - 1) ? moved(tab, url, src) : tab)));
@@ -554,7 +580,7 @@ function PreviewPanelDrawn({
     wired.current.add(el);
     el.addEventListener("did-navigate", (e: ViewEvent) => patch(id, { seen: e.url, down: false }));
     el.addEventListener("did-navigate-in-page", (e: ViewEvent) => e.isMainFrame && patch(id, { seen: e.url }));
-    el.addEventListener("page-title-updated", (e: ViewEvent) => e.title === NOTHING_ANSWERED && patch(id, { down: true }));
+    el.addEventListener("page-title-updated", (e: ViewEvent) => (e.title === NOTHING_ANSWERED ? patch(id, { down: true }) : patch(id, { title: e.title ?? "" })));
     // -3 is a load given up for another one, which is not the page failing.
     el.addEventListener("did-fail-load", (e: ViewEvent) => e.isMainFrame && e.errorCode !== -3 && patch(id, { seen: e.validatedURL, down: true }));
     el.addEventListener("dom-ready", () => sid && window.fridayDesktop?.browser?.tab(sid, id, (el as WebviewEl & { getWebContentsId(): number }).getWebContentsId())); // which webview is this session's tab, for the agents' browser tool (local/desktop-browser.ts)
@@ -640,6 +666,8 @@ function PreviewPanelDrawn({
   const goRef = useRef(go);
   goRef.current = go;
   useEffect(() => {
+    // A browser tab of its own is sent its address by its tab (below).
+    if (page) return;
     const show = () => {
       const p = sid ? takePendingPreview(sid, took.current) : null;
       if (!p) return;
@@ -650,6 +678,15 @@ function PreviewPanelDrawn({
     addEventListener("friday:preview-open", show);
     return () => removeEventListener("friday:preview-open", show);
   }, []);
+
+  // A browser tab sent to an address (tab-layout.ts openPage): there, as an address typed in its bar is. Before it is drawn, so a tab
+  // made for a page never shows its start page first.
+  const tookAsk = useRef(0);
+  useLayoutEffect(() => {
+    if (!page?.ask || page.ask === tookAsk.current) return;
+    tookAsk.current = page.ask;
+    if (page.url) goRef.current(page.url, "here");
+  }, [page?.ask]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Point at something in the page and it lands in the message box, described.
   const [pointing, setPointing] = useState(false);
@@ -720,7 +757,14 @@ function PreviewPanelDrawn({
       // Somebody who isn't the one telling the agent what to do (a designer, a PM, a teammate watching) leaves a note on it
       // instead, which goes to whoever is driving as a suggestion pinned to that element.
       if (got && asNote && send) setPicked(got);
-      else if (got) {
+      else if (got && isLocal()) {
+        // Point at it's card (point-it.tsx; Arun, 2026-12-02): a picture of it from the tab's own page, a note, and who gets it.
+        const v = view() as { getWebContentsId?: () => number } | undefined;
+        const cap = (window as { fridayDesktop?: { pointCapture?: (r: { x: number; y: number; width: number; height: number }, wc?: number) => Promise<string | null> } }).fridayDesktop?.pointCapture;
+        const pad = 8;
+        const shot = cap && v?.getWebContentsId && got.x !== undefined && got.y !== undefined ? await cap({ x: Math.max(0, got.x - pad), y: Math.max(0, got.y - pad), width: got.width + pad * 2, height: got.height + pad * 2 }, v.getWebContentsId()).catch(() => null) : null;
+        (await import("./point-it.js")).showPointCard(got, shot);
+      } else if (got) {
         addToComposer(describePick(got));
         setPointNote("Added to your message.");
       }
@@ -894,8 +938,8 @@ function PreviewPanelDrawn({
                 whether or not the project's server is up: somebody who wants
                 another page, or a different address, shouldn't have to wait
                 for it. The server's own state is shown inside the empty tab. */}
-            <div className="bw-tabs" role="tablist" aria-label="Pages" onKeyDown={tabListKeys}>
-              {iosHere && <span className="bw-kinds" ref={setKindSlot} />}
+            {!page && <div className="bw-tabs" role="tablist" aria-label="Pages" onKeyDown={tabListKeys}>
+              {iosHere && !onPage && <span className="bw-kinds" ref={setKindSlot} />}
               {tabs.map((t, i) => (
                 <span key={t.id} className={`bw-tab ${i === at ? "on" : ""}`}>
                   <button type="button" role="tab" aria-selected={i === at} tabIndex={i === at ? 0 : -1} className="bw-tab-name" title={addressOf(t.seen ?? t.url) || "New tab"} onClick={() => setAt(i)}>
@@ -913,7 +957,7 @@ function PreviewPanelDrawn({
               <button type="button" className="icon-btn tiny" title="Open a new tab" aria-label="Open a new tab" onClick={() => openTab()}>
                 <Icon name="plus" size={13} />
               </button>
-            </div>
+            </div>}
 
             <form
               className="browser-bar"
@@ -933,7 +977,7 @@ function PreviewPanelDrawn({
                 <Icon name="navReload" size={15} />
               </button>
               </span>
-              <button type="button" className={`icon-btn tiny ${pointing ? "on" : ""}`} title={pointing ? "Stop pointing (Esc)" : asNote ? "Leave a note on something in the page" : "Point at something in the page"} aria-label={asNote ? "Leave a note on something in the page" : "Point at something in the page"} aria-pressed={pointing} onClick={() => void point()}>
+              <button type="button" className={`icon-btn tiny bw-fold ${pointing ? "on" : ""}`} title={pointing ? "Stop pointing (Esc)" : asNote ? "Leave a note on something in the page" : "Point at something in the page"} aria-label={asNote ? "Leave a note on something in the page" : "Point at something in the page"} aria-pressed={pointing} onClick={() => void point()}>
                 <Icon name="navPoint" size={15} />
               </button>
               {/* What the address is, at its start: this computer's own server, or the web. */}
@@ -949,29 +993,49 @@ function PreviewPanelDrawn({
                 onFocus={(e) => e.currentTarget.select()}
               />
               {src && shown !== src && (
-                <button type="button" className="icon-btn tiny" title="Back to the project" aria-label="Back to the project" onClick={() => setUrl(src)}>
+                <button type="button" className="icon-btn tiny bw-fold" title="Back to the project" aria-label="Back to the project" onClick={() => setUrl(src)}>
                   <Icon name="play" size={13} />
                 </button>
               )}
               {/* The page's own tools, together at the end of the address bar: what the agent sees, the servers (switch, start,
                   stop), stopping this one, and opening the page in your own browser. */}
               {canShoot && info && (
-                <button type="button" className="icon-btn tiny" title="Send a screenshot of this page to the agent" aria-label="Send a screenshot to the agent" onClick={() => void shoot()} disabled={!src || shooting}>
+                <button type="button" className="icon-btn tiny bw-fold" title="Send a screenshot of this page to the agent" aria-label="Send a screenshot to the agent" onClick={() => void shoot()} disabled={!src || shooting}>
                   <Icon name="eye" size={15} />
                 </button>
               )}
-              <span className="bw-servers">
+              <span className="bw-servers bw-fold">
                 <MenuButton label="Local servers" items={serverMenu} icon="server" className="icon-btn tiny" end width={300} />
                 {ours.length > 0 && <i className="bw-servers-n" aria-hidden>{ours.length}</i>}
               </span>
               {info && (
-                <button type="button" className="icon-btn tiny" title={`Stop ${info.command}`} aria-label="Stop the preview's server" onClick={() => void stop()} disabled={busy === "stop"}>
+                <button type="button" className="icon-btn tiny bw-fold" title={`Stop ${info.command}`} aria-label="Stop the preview's server" onClick={() => void stop()} disabled={busy === "stop"}>
                   <Icon name="stop" size={14} />
                 </button>
               )}
-              <button type="button" className="icon-btn tiny" title="Open in your browser" aria-label="Open in your browser" onClick={openShown} disabled={!shown && !info?.url}>
+              <button type="button" className="icon-btn tiny bw-fold" title="Open in your browser" aria-label="Open in your browser" onClick={openShown} disabled={!shown && !info?.url}>
                 <Icon name="external" size={15} />
               </button>
+              {/* In a tab of its own: Web and iOS at the bar's end, and its ··· holding what a narrow group folds away. */}
+              {iosHere && onPage && <span className="bw-kinds bw-fold" ref={setKindSlot} />}
+              {onPage && (
+                <MenuButton
+                  label="More browser actions"
+                  className="icon-btn tiny bw-more"
+                  end
+                  width={260}
+                  items={(): MenuItem[] => [
+                    { label: asNote ? "Leave a note on something" : "Point at something", icon: "navPoint", checked: pointing, onSelect: () => void point() },
+                    iosHere && { label: kind === "ios" ? "Show the web page" : "Show the iOS app", icon: kind === "ios" ? "globe" : "phone", onSelect: () => showKind(kind === "ios" ? "web" : "ios") },
+                    canShoot && info && { label: "Send a screenshot to the agent", icon: "eye", disabled: !src || shooting, onSelect: () => void shoot() },
+                    !!src && shown !== src && { label: "Back to the project", icon: "play", onSelect: () => setUrl(src) },
+                    { label: "Open in your browser", icon: "external", disabled: !shown && !info?.url, onSelect: openShown },
+                    info && { label: "Stop the server", icon: "stop", disabled: busy === "stop", onSelect: () => void stop() },
+                    { heading: "Local servers" },
+                    ...serverMenu(),
+                  ]}
+                />
+              )}
             </form>
 
             {picked && (
@@ -1073,7 +1137,8 @@ function PreviewPanelDrawn({
                     // Friday's own "Nothing answered" page on this origin can be read; on a preview site of its own it says so once
                     // loaded (the listener above), after this has cleared it.
                     try {
-                      patch(t.id, { down: e.currentTarget.contentDocument?.title === NOTHING_ANSWERED });
+                      const title = e.currentTarget.contentDocument?.title ?? "";
+                      patch(t.id, { down: title === NOTHING_ANSWERED, title: title === NOTHING_ANSWERED ? "" : title });
                     } catch {
                       patch(t.id, { down: false });
                     }

@@ -5,6 +5,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, type EngineTool, type SessionEvent } from "./types.js";
 import { PARALLEL_MAX, type Mission } from "./missions.js";
+import { cleanPrefs, crewRanked, crossOn, dayOff, planMaxOf, planSizeText, rulesText, twinsOn, PLAN_MAX_DEFAULT, type CaptainPrefs } from "./captain-prefs.js";
 
 /**
  * The project Manager (spec 14; Arun, 2026-11-24: "crew mates that live in coding sessions… help manage the coding sessions", then
@@ -200,8 +201,12 @@ export interface ManagerThread {
 }
 export interface Manager {
   id: string;
-  /** Its project: the folder on this computer, as Friday keys it, and the name the sidebar shows. */
-  project: { key: string; name: string; folder: string };
+  /**
+   * Its project: the folder on this computer, as Friday keys it, and the name the sidebar shows. `projectId` is the project you
+   * made in the sidebar it was added from, so it belongs to that card and no other (Arun, 2026-12-05: "Build it", projects +
+   * Captains mock); one added from a repo's card, or before this, has none and is matched by its folder.
+   */
+  project: { key: string; name: string; folder: string; projectId?: string };
   /** Its face (teammate-face.tsx seed). */
   look: string;
   on: boolean;
@@ -237,6 +242,8 @@ export interface Manager {
    * default), committed to a friday/ branch on this Mac, that branch pushed, or a pull request opened. Never merged.
    */
   ship?: ShipHow;
+  /** Its own settings beyond these (captain-prefs.ts): the crew's tools and models, roles, what the crew may run, checks, shipping, spend. */
+  prefs?: CaptainPrefs;
   /** The coding tool it runs on, and its everyday model and the one it steps up to. */
   tool: EngineTool;
   model: string;
@@ -369,8 +376,9 @@ const SAME_ODDS = 0.05;
  *    gives way to one that isn't, then the one you use most there wins.
  * Null when no tool can take work.
  */
-export function pickThreadTool(ranked: readonly RankedTool[], m: Pick<Manager, "threadTool" | "project"> & { threads?: readonly ManagerThread[] }, task: string): { tool: EngineTool; model?: string; why: string; set?: true } | null {
-  const ok = ranked.filter((r) => !r.out);
+export function pickThreadTool(ranked: readonly RankedTool[], m: Pick<Manager, "threadTool" | "project"> & { threads?: readonly ManagerThread[]; prefs?: CaptainPrefs | undefined }, task: string): { tool: EngineTool; model?: string; why: string; set?: true } | null {
+  // Only the tools its settings let the crew use, on the models set there (CaptainPrefs.tools).
+  const ok = crewRanked(ranked, m.prefs).filter((r) => !r.out);
   if (!ok.length) return null;
   const withModel = (r: RankedTool, why: string) => ({ tool: r.tool, ...(r.model ? { model: r.model } : {}), why });
   const label = (t: EngineTool) => ENGINE_NAMES[t] ?? t;
@@ -440,19 +448,27 @@ const CHECKER = /test|review|qa\b|check|verif|audit|critic|security/i;
  */
 export function pickCrewTool(
   ranked: readonly RankedTool[],
-  m: Pick<Manager, "threadTool"> & Partial<Pick<Manager, "wins">>,
-  task: { role: string; tool?: EngineTool | undefined },
-  ctx: { busy?: Partial<Record<EngineTool, number>>; wrote?: readonly EngineTool[]; limited?: readonly EngineTool[]; rival?: EngineTool } = {},
+  m: Pick<Manager, "threadTool"> & Partial<Pick<Manager, "wins">> & { prefs?: CaptainPrefs | undefined },
+  task: { role: string; tool?: EngineTool | undefined; /** Its role's tool in its settings (CaptainPrefs.roles): one tool, or "other" than the one that wrote what it checks. */ pin?: EngineTool | "other" | undefined },
+  ctx: { busy?: Partial<Record<EngineTool, number>>; wrote?: readonly EngineTool[]; limited?: readonly EngineTool[]; rival?: EngineTool; /** A tool it already failed on: never this one while another is ready. */ avoid?: EngineTool } = {},
 ): { tool: EngineTool; model?: string; why: string; set?: true } | null {
-  const ready = ranked.filter((r) => !r.out);
+  // Only the tools its settings let the crew use, on the models set there, in the person's order when it picks by order.
+  const p = m.prefs;
+  const all = crewRanked(ranked, p).filter((r) => !r.out);
+  const ready = ctx.avoid && all.some((r) => r.tool !== ctx.avoid) ? all.filter((r) => r.tool !== ctx.avoid) : all;
   if (!ready.length) return null;
   const roomy = ready.filter((r) => !ctx.limited?.includes(r.tool));
-  const ok = roomy.length ? roomy : ready;
+  // Near a limit, the step moves to another ready tool; set to wait, the tool near its limit is kept and the step waits for it.
+  const ok = p?.nearLimit === "wait" ? ready : roomy.length ? roomy : ready;
   const label = (t: EngineTool) => ENGINE_NAMES[t] ?? t;
   const withModel = (r: RankedTool, why: string) => ({ tool: r.tool, ...(r.model ? { model: r.model } : {}), why });
   if (m.threadTool) {
     const set = ok.find((r) => r.tool === m.threadTool);
     if (set) return { ...withModel(set, "set in its settings"), set: true };
+  }
+  if (task.pin && task.pin !== "other") {
+    const pinned = ok.find((r) => r.tool === task.pin);
+    if (pinned) return { ...withModel(pinned, `set for ${task.role} in its settings`), set: true };
   }
   if (task.tool) {
     const asked = ok.find((r) => r.tool === task.tool);
@@ -464,9 +480,20 @@ export function pickCrewTool(
     const other = ok.find((r) => r.tool !== ctx.rival && (r.success === null || top.success === null || r.success >= top.success - 0.25));
     if (other) return withModel(other, `a second attempt, on another tool than ${label(ctx.rival)}`);
   }
-  const close = ok.filter((r) => r === top || (r.success !== null && top.success !== null ? r.success >= top.success - CREW_ODDS : r.success === null && top.success === null));
   const busy = (t: EngineTool) => ctx.busy?.[t] ?? 0;
-  const checks = CHECKER.test(task.role);
+  // A check on another tool than the one that wrote it, unless its settings say not to (CaptainPrefs.crossReview).
+  const checks = task.pin === "other" || (crossOn(p) && CHECKER.test(task.role));
+  // Your order: the first ready tool on your list, a check passed to the next one when the first wrote what it checks.
+  if (p?.pick === "order") {
+    const first = ok.find((r) => !(checks && ctx.wrote?.includes(r.tool))) ?? top;
+    return withModel(first, first === top ? "first on your list" : `next on your list: ${label(top.tool)} wrote what it checks`);
+  }
+  // Spread: the least busy ready tool, whatever its odds, ties to the better fit.
+  if (p?.pick === "spread") {
+    const least = [...ok].map((r, i) => ({ r, v: busy(r.tool) + (checks && ctx.wrote?.includes(r.tool) ? 0.5 : 0) + i * 0.001 })).sort((a, b) => a.v - b.v)[0]!.r;
+    return withModel(least, busy(least.tool) ? `spread across tools: ${busy(least.tool)} of the crew on it` : "spread across tools: none of the crew on it yet");
+  }
+  const close = ok.filter((r) => r === top || (r.success !== null && top.success !== null ? r.success >= top.success - CREW_ODDS : r.success === null && top.success === null));
   const second = (t: EngineTool) => checks && !!ctx.wrote?.length && ctx.wrote.includes(t);
   const edge = (t: EngineTool) => winEdge(m, t);
   const value = (r: RankedTool, i: number) => (r.success ?? 0) + edge(r.tool) - 0.06 * busy(r.tool) - (second(r.tool) ? 0.08 : 0) - 0.01 * i;
@@ -493,7 +520,8 @@ export function cleanManager(body: unknown, had: Manager | null, key: (folder: s
   if (!project) {
     const folder = words(b.folder, 1000);
     if (!folder || !path.isAbsolute(folder)) return "Pick the project's folder for its Captain.";
-    project = { key: key(folder), name: words(b.name, 120) || projectName(folder), folder };
+    const projectId = typeof b.projectId === "string" && /^[\w-]{1,64}$/.test(b.projectId) ? b.projectId : "";
+    project = { key: key(folder), name: words(b.name, 120) || projectName(folder), folder, ...(projectId ? { projectId } : {}) };
   }
   const level = b.level === undefined ? (had?.level ?? MANAGER_DEFAULTS.level) : b.level;
   if (!MANAGER_LEVELS.includes(level as ManagerLevel)) return "Its level is Watch, Help or Run.";
@@ -523,6 +551,16 @@ export function cleanManager(body: unknown, had: Manager | null, key: (folder: s
   const asked = b.stepUp !== undefined ? words(b.stepUp, 80) : had && had.tool === tool ? had.stepUp : toolDefault;
   // Stepping up to the model it's already on is no step-up.
   const stepUp = asked === model ? "" : asked;
+  const prefs = b.prefs === undefined ? had?.prefs : cleanPrefs(b.prefs, had?.prefs);
+  if (typeof prefs === "string") return prefs;
+  // What it learned, forgotten from its settings: one line by its words, or all of it.
+  const notes = ((n) => {
+    if (!n || b.forget === undefined) return n;
+    if (b.forget === "all") return undefined;
+    const line = typeof b.forget === "string" ? b.forget : "";
+    const kept = { learned: n.learned.filter((x) => x !== line), next: n.next.filter((x) => x.text !== line) };
+    return kept.learned.length || kept.next.length ? kept : undefined;
+  })(had?.notes);
   return {
     id: had?.id ?? `mgr_${randomBytes(5).toString("hex")}`,
     project,
@@ -547,7 +585,8 @@ export function cleanManager(body: unknown, had: Manager | null, key: (folder: s
     log: had?.log ?? [],
     ...(had?.wakes ? { wakes: had.wakes } : {}),
     ...(had?.steppedUntil ? { steppedUntil: had.steppedUntil } : {}),
-    ...(had?.notes ? { notes: had.notes } : {}),
+    ...(notes ? { notes } : {}),
+    ...(prefs ? { prefs } : {}),
     ...(had?.ready ? { ready: had.ready } : {}),
     ...(had?.misses ? { misses: had.misses } : {}),
     ...(had?.away ? { away: had.away } : {}),
@@ -575,7 +614,9 @@ export const dayOf = (now: number) => new Date(now).toLocaleDateString("en-CA");
 const minutesOf = (now: number) => ((d) => d.getHours() * 60 + d.getMinutes())(new Date(now));
 
 /** Whether it's the Manager's quiet hours now (a span past midnight included). */
-export function inQuiet(m: Pick<Manager, "quiet">, now = Date.now()): boolean {
+export function inQuiet(m: Pick<Manager, "quiet"> & { prefs?: CaptainPrefs | undefined }, now = Date.now()): boolean {
+  // A day it doesn't work is quiet all day (CaptainPrefs.days).
+  if (dayOff(m.prefs, now)) return true;
   if (!m.quiet) return false;
   const t = minutesOf(now);
   const { from, to } = m.quiet;
@@ -685,7 +726,16 @@ export function logged(m: Manager, act: ManagerAct): Manager {
 }
 
 /** Whether a wake should run on its step-up model: a hard one, or any wake while a step-up is still on. */
-export const stepsUp = (m: Pick<Manager, "steppedUntil">, w: Pick<Wake, "hard">, now = Date.now()) => w.hard || (m.steppedUntil ?? 0) > now;
+/**
+ * Whether a wake runs on its step-up model: a hard one, or within its stepped-up time after one (CaptainPrefs.stepWhen "hard", the
+ * rule before it could be set); only a stuck or stopped step's ("fails"); or never.
+ */
+export const stepsUp = (m: Pick<Manager, "steppedUntil"> & { prefs?: CaptainPrefs | undefined }, w: Pick<Wake, "hard"> & { kind?: WakeKind }, now = Date.now()) => {
+  const when = m.prefs?.stepWhen ?? "hard";
+  if (when === "never") return false;
+  if (when === "fails") return (w.hard && (w.kind === "stuck" || w.kind === "stopped")) || (m.steppedUntil ?? 0) > now;
+  return w.hard || (m.steppedUntil ?? 0) > now;
+};
 
 /** The task to start next, on Run with queued starts on, out of quiet hours, when nothing in the project is running. */
 export function nextQueued(m: Manager, running: number, now = Date.now()): ManagerTask | null {
@@ -1059,6 +1109,8 @@ export interface PlanTask {
   picked?: true;
   /** The attempt not picked (or that failed while its twin finished): done, never brought in, nothing waits on it. */
   lost?: true;
+  /** Failed on this tool and run once more on another (Captain settings › After its tries: "Try another tool"): never on it again. */
+  swapped?: EngineTool;
 }
 export interface Plan {
   id: string;
@@ -1067,6 +1119,8 @@ export interface Plan {
   at: number;
   status: "draft" | "running" | "done" | "cancelled";
   tasks: PlanTask[];
+  /** Paused by the person (when): agents finish the step they're on and nothing new starts until it's resumed. */
+  paused?: number;
   /** How many times the Captain revised what was left after a failure (REVISIONS_MAX at most). */
   revision?: number;
   /** Its revisions: when, why, and the tasks dropped. */
@@ -1095,7 +1149,8 @@ export interface Plan {
   captainUsd?: number;
 }
 
-export const PLAN_TASKS_MAX = 8;
+/** The most steps in a plan unless its Captain says otherwise (CaptainPrefs.planMax). */
+export const PLAN_TASKS_MAX = PLAN_MAX_DEFAULT;
 export const PLANS_KEEP = 12;
 export const AGENTS_KEEP = 24;
 /** A task's runs before it's failed: the first, and one retry with the error. */
@@ -1128,7 +1183,7 @@ const roleOf = (s: string) => ((w) => (w ? (roleCanon(w) ?? w.replace(/\b\w/g, (
  * 2", a heading. Without a "Plan:" line, numbered lines that name a role in brackets count. A task waits only for earlier ones
  * (so a plan can't wait on itself), and there are at most PLAN_TASKS_MAX. `rest` is the reply without the plan, for its chat.
  */
-export function parsePlan(text: string): { title: string; tasks: { text: string; role: string; after: number[]; tool?: EngineTool; twice?: true }[]; rest: string } {
+export function parsePlan(text: string, max = PLAN_TASKS_MAX): { title: string; tasks: { text: string; role: string; after: number[]; tool?: EngineTool; twice?: true }[]; rest: string } {
   const lines = text.replace(/\r/g, "").split("\n");
   const headAt = lines.findIndex((l) => /^(?:#+\s*)?plan\s*(?::.*)?$/i.test(tidyLine(l).replace(/^[-*]\s*/, "")));
   const title = headAt < 0 ? "" : words(tidyLine(lines[headAt]!).replace(/^(?:#+\s*)?plan\s*:?\s*/i, ""), 120);
@@ -1151,7 +1206,7 @@ export function parsePlan(text: string): { title: string; tasks: { text: string;
   const numbers = new Map<number, number>();
   const tasks: { text: string; role: string; after: number[]; tool?: EngineTool; twice?: true }[] = [];
   for (const f of found) {
-    if (tasks.length >= PLAN_TASKS_MAX) break;
+    if (tasks.length >= max) break;
     let body = f.body.trim();
     let after: number[] = [];
     // "(two tries)": a risky step run twice, a judge picking the better (withTwins).
@@ -1215,8 +1270,9 @@ export const TWINS_MAX = 2;
  * where one is as good, each in its own copy, and a Code Reviewer after both that reads the two diffs and picks one. What waited on
  * the step waits on all three, so it starts on the picked attempt's work. At most TWINS_MAX, and only while the plan has room.
  */
-export function withTwins<T extends { text: string; role: string; after: number[]; tool?: EngineTool | undefined; twice?: true }>(tasks: readonly T[]): { text: string; role: string; after: number[]; tool?: EngineTool; twinOf?: number; judges?: [number, number]; title?: string }[] {
-  let room = PLAN_TASKS_MAX - tasks.length;
+export function withTwins<T extends { text: string; role: string; after: number[]; tool?: EngineTool | undefined; twice?: true }>(tasks: readonly T[], o: { max?: number; on?: boolean } = {}): { text: string; role: string; after: number[]; tool?: EngineTool; twinOf?: number; judges?: [number, number]; title?: string }[] {
+  // Two tries turned off in its settings: a "(two tries)" step runs once (CaptainPrefs.twins).
+  let room = o.on === false ? 0 : (o.max ?? PLAN_TASKS_MAX) - tasks.length;
   let twins = 0;
   const out: { text: string; role: string; after: number[]; tool?: EngineTool; twinOf?: number; judges?: [number, number]; title?: string }[] = [];
   const map: number[][] = [];
@@ -1341,9 +1397,9 @@ export function criteriaChecksOf(text: string): Record<string, string> {
  * A draft's tasks as the person edited them before Start: [{id?, text, role?, after?}], in order. Ids they kept stay; a new one
  * gets its own; `after` keeps only earlier tasks. Why not, as a string.
  */
-export function editTasks(plan: Plan, input: unknown): PlanTask[] | string {
+export function editTasks(plan: Plan, input: unknown, max = PLAN_TASKS_MAX): PlanTask[] | string {
   if (!Array.isArray(input) || !input.length) return "A plan needs at least one task.";
-  if (input.length > PLAN_TASKS_MAX) return `A plan holds at most ${PLAN_TASKS_MAX} tasks.`;
+  if (input.length > max) return `A plan holds at most ${max} tasks.`;
   const out: PlanTask[] = [];
   for (const raw of input as Record<string, unknown>[]) {
     const text = words(raw?.text, 2000);
@@ -1399,7 +1455,7 @@ export function settleTwins(tasks: PlanTask[]): PlanTask[] {
 
 /** The tasks that may start now: queued, everything they wait for done, up to `cap` running at once (PARALLEL_MAX). */
 export function readyTasks(plan: Plan, cap = PARALLEL_MAX): PlanTask[] {
-  if (plan.status !== "running") return [];
+  if (plan.status !== "running" || plan.paused) return [];
   // A task that ran in a copy counts as done for what waits on it once its work is in the project folder (bringTogether).
   // A judge's copy holds only what it tried: it counts as done as it is.
   const done = new Set(plan.tasks.filter((t) => t.status === "done" && (!t.copy || t.applied || t.skipped || t.lost || t.judge)).map((t) => t.id));
@@ -1558,14 +1614,14 @@ export function agentModel(tool: EngineTool, routed: string | undefined, role = 
 }
 
 /** A fresh agent for a role: a first name of its own no agent here has (its role beside it), its own face, on the tool picked for its task. */
-export function newAgent(m: Pick<Manager, "agents" | "project">, role: string, tool: EngineTool, model: string | undefined, now: number): CaptainAgent {
+export function newAgent(m: Pick<Manager, "agents" | "project">, role: string, tool: EngineTool, model: string | undefined, now: number, brief?: string): CaptainAgent {
   const names = new Set((m.agents ?? []).map((a) => a.name.toLowerCase()));
   // Picked from the project and role, so it doesn't read as the same few names in every project; the next free one after it.
   const start = [...`${m.project.name}:${role}:${names.size}`].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % CREW_NAMES.length;
   let name = "";
   for (let i = 0; i < CREW_NAMES.length && !name; i++) if (!names.has(CREW_NAMES[(start + i) % CREW_NAMES.length]!.toLowerCase())) name = CREW_NAMES[(start + i) % CREW_NAMES.length]!;
   for (let n = 2; !name; n++) if (!names.has(`${CREW_NAMES[start]!} ${n}`.toLowerCase())) name = `${CREW_NAMES[start]!} ${n}`;
-  return { id: `ag_${randomBytes(4).toString("hex")}`, name, role, look: `agent:${m.project.name}:${name.toLowerCase()}`, tool, ...(model ? { model } : {}), brief: roleBrief(role), status: "idle", made: now };
+  return { id: `ag_${randomBytes(4).toString("hex")}`, name, role, look: `agent:${m.project.name}:${name.toLowerCase()}`, tool, ...(model ? { model } : {}), brief: brief || roleBrief(role), status: "idle", made: now };
 }
 
 /** Its record with one agent put in its roster; null when it isn't there or is already in it. */
@@ -1576,7 +1632,7 @@ export function saveAgent(m: Manager, id: string): Manager | null {
 }
 
 /** What a task's agent is told: its task, its role, what the project has taught, what the tasks before it did, and how to report. */
-export function taskBrief(m: Pick<Manager, "project" | "notes">, plan: Plan, task: PlanTask, agent: Pick<CaptainAgent, "name" | "role" | "brief">, ask: string, copy: boolean, goal?: Pick<Goal, "notebook">): string {
+export function taskBrief(m: Pick<Manager, "project" | "notes"> & { prefs?: CaptainPrefs | undefined }, plan: Plan, task: PlanTask, agent: Pick<CaptainAgent, "name" | "role" | "brief">, ask: string, copy: boolean, goal?: Pick<Goal, "notebook">): string {
   const earlier = plan.tasks.filter((t) => t.status === "done" && t.id !== task.id && t.result);
   return [
     `[Captain] You're ${agent.name}, the ${agent.role} on "${m.project.name}". ${agent.brief}`,
@@ -1587,6 +1643,7 @@ export function taskBrief(m: Pick<Manager, "project" | "notes">, plan: Plan, tas
     "Work on your own to the end: read before you change, make a short plan, then do it. If your tool can run subagents (Claude Code's Task tool, Codex's agents), use them for the wide parts, like searching the codebase, reading docs, and reviewing your own diff with fresh eyes, and keep your own context for the change itself.",
     "Before you finish, prove it: run the type check, tests and linter that cover what you changed, fix what fails, and if you changed something on screen, run it and look. Don't claim what you didn't run.",
     earlier.length ? `What the others did so far:\n${earlier.map((t) => `- ${t.role}, "${t.text.slice(0, 120)}": ${t.result}`).join("\n")}` : "",
+    rulesText(m.prefs),
     notesText(m, 4),
     notebookText(goal),
     task.twin ? "Another agent is trying this same step on its own, in another copy; a reviewer picks the better of the two. Do your best version, and don't look for theirs." : "",
@@ -1602,14 +1659,15 @@ export function taskBrief(m: Pick<Manager, "project" | "notes">, plan: Plan, tas
  * Copies to bring into the project folder now: done tasks that ran in a copy and aren't in yet, that a queued task now free to start
  * waits on, or all of them once nothing else is left to run (before the final check).
  */
-export function toBring(plan: Plan): PlanTask[] {
+export function toBring(plan: Plan, each = false): PlanTask[] {
   // Never a skipped step's half-done copy, nor one that already failed to come over (the audit, 2026-11-28).
   // Of two attempts, only the one picked, once the judge has picked (withTwins).
   const out = plan.tasks.filter((t) => t.status === "done" && t.copy && !t.applied && !t.skipped && !t.bringFailed && !t.lost && !t.judge && (!t.twin || t.picked));
   if (!out.length) return [];
   const live = plan.tasks.some((t) => t.status === "running" || t.status === "checking");
   const queued = plan.tasks.filter((t) => t.status === "queued");
-  if (!queued.length && !live) return out;
+  // As each passes (CaptainPrefs.bring "each"): every finished copy now, not only the ones a next step needs.
+  if (each || (!queued.length && !live)) return out;
   // Only for a task about to be free to start: everything it waits on done, so its copies come over together.
   const due = (id: string) => plan.tasks.find((t) => t.id === id)?.status === "done";
   return out.filter((t) => queued.some((q) => q.after.includes(t.id) && q.after.every(due)));
@@ -1644,7 +1702,54 @@ export function revisePlan(plan: Plan, tasks: readonly { text: string; role: str
   return { ...rest, tasks: [...kept, ...fresh], revision: rev, history: [...(plan.history ?? []), { at: now, why: clip(why, 400), dropped }] };
 }
 
-/** A plan's counts, for the page: so it never works them out. `done` includes the skipped, counted again in `skipped`. */
+/**
+ * A running plan's steps that haven't started, changed by the person while the rest works (Arun, 2026-12-04: "easy stopping and
+ * editing the goals"). `tasks` is the new list of not-started steps, in order: one with an id keeps it (its words and tool changed),
+ * one without is added, and a not-started step left out is dropped (what waited on it no longer does). Started steps never change.
+ * A new step waits on the copies not yet brought together, as a revision's do, so it starts on the work done so far. Null when the
+ * plan is over, or nothing changed.
+ */
+export function editPlan(plan: Plan, edits: readonly { id?: string; text: string; tool?: EngineTool | undefined }[], now: number): Plan | null {
+  if (plan.status !== "running" && plan.status !== "draft") return null;
+  const open = (t: PlanTask) => t.status === "queued" || t.status === "blocked";
+  const keep = new Map(edits.filter((e) => e.id).map((e) => [e.id!, e]));
+  const dropped = new Set(plan.tasks.filter((t) => open(t) && !keep.has(t.id)).map((t) => t.id));
+  const pending = plan.tasks.filter((t) => (t.status === "running" || t.status === "checking" || t.status === "done") && t.copy && !t.applied && !t.skipped && !t.lost && !t.judge && !t.bringFailed).map((t) => t.id);
+  let changed = dropped.size > 0;
+  const tasks: PlanTask[] = [];
+  const edited: PlanTask[] = [];
+  for (const t of plan.tasks) {
+    if (dropped.has(t.id)) continue;
+    const e = open(t) ? keep.get(t.id) : undefined;
+    const after = t.after.filter((a) => !dropped.has(a));
+    if (!e) {
+      tasks.push(after.length === t.after.length ? t : { ...t, after });
+      if (after.length !== t.after.length) changed = true;
+      continue;
+    }
+    const text = e.text.trim().slice(0, 2000) || t.text;
+    const tool = e.tool === undefined ? t.tool : e.tool;
+    if (text !== t.text || tool !== t.tool || after.length !== t.after.length) changed = true;
+    const { title: _t, tool: _o, ...rest } = t;
+    const title = taskTitle(text);
+    edited.push({ ...rest, text, after, ...(title ? { title } : {}), ...(tool ? { tool } : {}) });
+  }
+  // The steps you edited in the order you put them (dragged), after the ones already under way.
+  const order = edits.filter((e) => e.id).map((e) => e.id!);
+  edited.sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
+  if (edited.map((t) => t.id).join() !== plan.tasks.filter((t) => keep.has(t.id) && open(t)).map((t) => t.id).join()) changed = true;
+  tasks.push(...edited);
+  const added = edits.filter((e) => !e.id && e.text.trim());
+  added.forEach((e, i) => {
+    const text = e.text.trim().slice(0, 2000);
+    const title = taskTitle(text);
+    tasks.push({ id: `e${now.toString(36).slice(-5)}_${i + 1}`, text, role: ROLE_DEFAULT, after: [...pending], status: "queued", tries: 0, ...(title ? { title } : {}), ...(e.tool ? { tool: e.tool } : {}) });
+  });
+  if (!changed && !added.length) return null;
+  return withBlocked({ ...plan, tasks });
+}
+
+/** A plan's counts, for the page/** A plan's counts, for the page: so it never works them out. `done` includes the skipped, counted again in `skipped`. */
 export function planProgress(plan: Plan): { total: number; done: number; running: number; checking: number; queued: number; failed: number; blocked: number; skipped: number } {
   const n = (s: PlanTask["status"]) => plan.tasks.filter((t) => t.status === s).length;
   return { total: plan.tasks.length, done: n("done"), running: n("running"), checking: n("checking"), queued: n("queued"), failed: n("failed"), blocked: n("blocked"), skipped: plan.tasks.filter((t) => t.skipped).length };
@@ -2013,13 +2118,16 @@ const REVIEWS = /review|test|qa\b|security|audit/i;
  * advanced high level productivity and accuracy"): a Code Reviewer waits on every step and looks over the whole, and pickCrewTool
  * gives it a different tool from the ones that wrote it.
  */
-export function withReview<T extends { text: string; role: string; after: number[] }>(tasks: readonly T[], ask = ""): (T | { text: string; role: string; after: number[] })[] {
+export function withReview<T extends { text: string; role: string; after: number[] }>(tasks: readonly T[], ask = "", o: { max?: number; add?: "auto" | "always" | "never" } = {}): (T | { text: string; role: string; after: number[] })[] {
   const out: (T | { text: string; role: string; after: number[] })[] = [...tasks];
+  const max = o.max ?? PLAN_MAX_DEFAULT;
+  // Never adds a step of its own (CaptainPrefs.addReview): the plan runs as the Captain wrote it.
+  if (o.add === "never") return out;
   const builders = tasks.flatMap((t, i) => (BUILDS.test(t.role) && !REVIEWS.test(t.role) ? [i] : []));
   // A change that touches sign-in, secrets, payments or input gets a Security Engineer's pass on it (Phase 3), if nobody has one.
-  if (builders.length && SENSITIVE.test(`${ask}\n${tasks.map((t) => t.text).join("\n")}`) && !tasks.some((t) => /security/i.test(t.role)) && out.length < PLAN_TASKS_MAX)
+  if (builders.length && SENSITIVE.test(`${ask}\n${tasks.map((t) => t.text).join("\n")}`) && !tasks.some((t) => /security/i.test(t.role)) && out.length < max)
     out.push({ text: "Security pass on the whole change: read every step's diff for auth and permission gaps, secrets in code or logs, injection, unsafe input and output, and risky dependencies; fix what you find with the smallest change and say how you checked each.", role: "Security Engineer", after: builders });
-  if (builders.length >= 2 && !tasks.some((t) => REVIEWS.test(t.role)) && out.length < PLAN_TASKS_MAX)
+  if (builders.length >= (o.add === "always" ? 1 : 2) && !tasks.some((t) => REVIEWS.test(t.role)) && out.length < max)
     out.push({ text: "Review the whole change: read every step's diff together, fix bugs, missed cases and security problems you find with the smallest change, and run the project's checks on the result.", role: "Code Reviewer", after: tasks.map((_, i) => i) });
   return out;
 }
@@ -2027,18 +2135,25 @@ export function withReview<T extends { text: string; role: string; after: number
 const SENSITIVE = /\b(auth|authenticat\w*|authoriz\w*|log ?in|sign[- ]?in|sign[- ]?up|passwords?|(?:access|refresh|auth|bearer|csrf) tokens?|secrets?|cookies?|oauth|jwt|encrypt\w*|decrypt\w*|permissions?|rbac|payments?|checkout|invoic\w*|uploads?|sql|sanitiz\w*|xss|csrf|cors|api keys?|webhooks?)\b/i;
 
 /** What the Captain is told when the person speaks to it on the new flow: answer, or answer work with a plan. */
-export function planSayText(m: Pick<Manager, "project" | "agents" | "autonomy" | "level" | "threadTool">, text: string, tools: readonly RankedTool[] = []): string {
+export function planSayText(m: Pick<Manager, "project" | "agents" | "autonomy" | "level" | "threadTool"> & { prefs?: CaptainPrefs | undefined }, text: string, tools: readonly RankedTool[] = []): string {
   const roles = [...new Set((m.agents ?? []).filter((a) => a.saved).map((a) => a.role))];
-  const ready = m.threadTool ? [] : tools.filter((r) => !r.out);
+  const ready = m.threadTool ? [] : crewRanked(tools, m.prefs).filter((r) => !r.out);
+  const max = planMaxOf(m.prefs);
+  // The person's own roles (CaptainPrefs.roles), with what each does when it isn't one Friday knows.
+  const own = (m.prefs?.roles ?? []).filter((r) => !roleCanon(r.name));
   const start = autonomyOf(m) === "ask" ? "The person reads your plan and starts it." : "Friday starts your plan as soon as you reply.";
   return [
     `[Captain message] The person says, about "${m.project.name}":\n${words(text, 4000)}`,
     `You lead this project's work like a staff engineer running a team: your agents write the code, not you, and the work should come back finished and proven while the person is away. If they're asking for work to be done, read enough of the code to plan it well, then reply with a line "Reply: <one short sentence on how you'll go about it>", a line "Done when: <how anyone can tell it's finished, checkable: tests that pass, a page that does X, numbers>", a "Criteria:" list with one bullet per thing that must be true, each with the command that proves it where one can ("- refunds are listed (check: \`npm test -- refunds\`)": Friday runs those itself on the finished work, so only a test, type check, lint, build or read command), a line "Plan: <a short name for it>" and one numbered line per task: the specialist it needs in brackets, a short title of a few words and a colon, what to do (naming the files or area), and at the end the earlier tasks it must wait for:\n1. [Backend Engineer] Reconnect: write the reconnect logic in src/ws.ts\n2. [Test Engineer] Reconnect tests: cover dropped and slow connections (after 1)\n3. [Security Engineer] Socket auth: check the reconnect can't skip the token check (after 1)`,
-    `Specialists you can put on a task: ${rolesText()}. Pick the one a real team would; a big or risky change gets a Code Reviewer, Test Engineer or Security Engineer after the builders. For a step that's risky and easy to get subtly wrong (a migration, concurrency, auth, a bug with an unclear cause), add "(two tries)" at the end of its line: two agents try it on different tools and a reviewer picks the better one. At most two such steps. Start with a Researcher when you don't know the code well enough to plan.`,
-    `At most ${PLAN_TASKS_MAX} tasks, each one clear instruction an agent can act on alone, naming the files or area when you know them. Tasks that wait for nothing run at once, each in its own copy of the project. One task is fine for a small job; don't over-split. ${roles.length ? `Saved agents you can reuse by role: ${roles.join(", ")}. ` : ""}${start}`,
+    `Specialists you can put on a task: ${rolesText()}${own.length ? `, and the person's own: ${own.map((r) => (r.brief ? `${r.name} (${clip(r.brief, 160)})` : r.name)).join(", ")}` : ""}. Pick the one a real team would; a big or risky change gets a Code Reviewer, Test Engineer or Security Engineer after the builders.${twinsOn(m.prefs) ? ` For a step that's risky and easy to get subtly wrong (a migration, concurrency, auth, a bug with an unclear cause), add "(two tries)" at the end of its line: two agents try it on different tools and a reviewer picks the better one. At most two such steps.` : ""} Start with a Researcher when you don't know the code well enough to plan.`,
+    planSizeText(m.prefs),
+    `At most ${max} tasks, each one clear instruction an agent can act on alone, naming the files or area when you know them. Tasks that wait for nothing run at once, each in its own copy of the project. One task is fine for a small job; don't over-split. ${roles.length ? `Saved agents you can reuse by role: ${roles.join(", ")}. ` : ""}${start}`,
     ...(ready.length > 1 ? [crewToolsText(ready)] : []),
+    rulesText(m.prefs),
     `If it's a question, answer it after "Reply:" with no plan; read the sessions or the code if you need to. Never approve anything only they may approve.`,
-  ].join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 /** The coding tools ready for a plan, best first, and how to choose one per task: for the Captain's planning turns. */

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ENGINE_NAMES, ENGINE_TOOLS, type EngineTool } from "../types.js";
 import { NEW_THREAD, NEW_THREAD_ON_OPEN, ThreadsCtx, type ThreadsData } from "./threads-data.js";
@@ -65,10 +65,35 @@ function Ring({ d, sid, active }: { d: ThreadsData; sid: string; active: boolean
 }
 
 /**
+ * The strip as the start of a tab group's bar (TabGroups.tsx; Arun, 2026-12-05, Orca's tab groups): the group's own + and ··· take
+ * the place of this strip's +, so New thread opens under the group's +; this thread's tab is in front only while its chat is, and
+ * pressed when it isn't, brings the chat back; each tab carries its agent's mark; this thread's tab can be dragged to another group
+ * and has the group's menu on a right-click.
+ */
+export interface ThreadBar {
+  /** The + that New thread opens under. */
+  anchor: () => HTMLElement | null;
+  /** This thread's chat is the tab in front of its group. */
+  front: boolean;
+  onFront: () => void;
+  /** A thread's agent, by its mark. */
+  mark: (sid: string) => ReactNode;
+  /** This thread's tab picked up, to move or split. */
+  onDrag: (e: ReactDragEvent<HTMLElement>) => void;
+  onDragEnd: () => void;
+  /** This thread's tab right-clicked. */
+  onMenu: (e: ReactMouseEvent<HTMLElement>) => void;
+  /** Another thread's tab picked up, to drop on a group and open its chat beside this one (mock o3). */
+  onDragThread: (e: ReactDragEvent<HTMLElement>, r: RecentSession) => void;
+  /** Another thread's tab pressed: its chat brought to the front when it is open beside this one (true), else left to open it. */
+  onOther: (sid: string) => boolean;
+}
+
+/**
  * The project's threads in the header, in the order they were started: the open one is the session's title (pressed, it is
  * renamed, as the title was), the others open with a press, + starts another.
  */
-export function ThreadTabs({ sid, title, project, identity, tool, running, onRename }: { sid: string; title: string; project: ThreadProject; identity: Identity; /** The coding tool this session runs, the new thread's to start with. */ tool?: EngineTool | undefined; /** This session's agents are at work now, in the folder unless it is in a worktree. */ running: boolean; /** Pressing the open tab's name: rename it, when you may. */ onRename?: (() => void) | undefined }) {
+export function ThreadTabs({ sid, title, project, identity, tool, running, onRename, bar }: { sid: string; title: string; project: ThreadProject; identity: Identity; /** The coding tool this session runs, the new thread's to start with. */ tool?: EngineTool | undefined; /** This session's agents are at work now, in the folder unless it is in a worktree. */ running: boolean; /** Pressing the open tab's name: rename it, when you may. */ onRename?: (() => void) | undefined; /** Drawn as the start of a tab group's bar. */ bar?: ThreadBar }) {
   const d = useContext(ThreadsCtx);
   const [closed, setClosed] = useState(loadClosed);
   const [adding, setAdding] = useState(false);
@@ -132,9 +157,28 @@ export function ThreadTabs({ sid, title, project, identity, tool, running, onRen
   return (
     <div className="thr-tabs">
       <div ref={strip} className="thr-strip" role="tablist" aria-label={`Threads in ${name}`} data-l={over.left || undefined} data-r={over.right || undefined}>
-        {threads.map((r) => (
-          <ThreadTab key={r.sid} d={d} r={r} label={labelFor(r)} active={r.sid === sid} unread={unread.has(r.sid)} closable={threads.length > 1} onOpen={() => (r.sid === sid ? onRename?.() : openSession(r.sid, r.invite))} onClose={() => close(r)} renamable={r.sid === sid && !!onRename} quiet={listing} />
-        ))}
+        {threads.map((r) => {
+          const here = r.sid === sid;
+          const front = here && (!bar || bar.front);
+          return (
+            <ThreadTab
+              key={r.sid}
+              d={d}
+              r={r}
+              label={labelFor(r)}
+              active={front}
+              here={here}
+              unread={unread.has(r.sid)}
+              closable={threads.length > 1}
+              onOpen={() => (!here ? bar?.onOther(r.sid) || openSession(r.sid, r.invite) : front ? onRename?.() : bar?.onFront())}
+              onClose={() => close(r)}
+              renamable={front && !!onRename}
+              quiet={listing}
+              {...(bar ? { mark: bar.mark(r.sid), card: true } : {})}
+              {...(bar && here ? { onDrag: bar.onDrag, onDragEnd: bar.onDragEnd, onMenu: bar.onMenu } : bar ? { onDrag: (e: ReactDragEvent<HTMLElement>) => bar.onDragThread(e, r), onDragEnd: bar.onDragEnd } : {})}
+            />
+          );
+        })}
       </div>
       {/* More threads than the strip can show: every one of them, in a list to pick from (Arun, 2026-11-18: "we need to add design
           support for large amount of threads too"). */}
@@ -155,10 +199,10 @@ export function ThreadTabs({ sid, title, project, identity, tool, running, onRen
         </button>
       )}
       {listing && <AllThreads trigger={allBtn.current} d={d} threads={threads} sid={sid} labelFor={labelFor} unread={unread} name={name} onPick={(r) => (setListing(false), r.sid !== sid && openSession(r.sid, r.invite))} onClose={() => setListing(false)} />}
-      <button ref={plus} type="button" className={`thr-new${adding ? " on" : ""}`} aria-label={`New thread in ${name}`} title={`New thread in ${name} (${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘N" : "Ctrl+N"})`} aria-haspopup="dialog" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+      {!bar && <button ref={plus} type="button" className={`thr-new${adding ? " on" : ""}`} aria-label={`New thread in ${name}`} title={`New thread in ${name} (${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘N" : "Ctrl+N"})`} aria-haspopup="dialog" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
         <Icon name="plus" size={14} />
-      </button>
-      {adding && <NewThread trigger={plus.current} d={d} project={project} name={name} identity={identity} tool={tool} busy={inFolder.map(labelOf)} onClose={() => setAdding(false)} />}
+      </button>}
+      {adding && <NewThread trigger={bar ? bar.anchor() : plus.current} d={d} project={project} name={name} identity={identity} tool={tool} busy={inFolder.map(labelOf)} onClose={() => setAdding(false)} />}
     </div>
   );
 }
@@ -316,14 +360,14 @@ function AllThreads({ trigger, d, threads, sid, labelFor, unread, name, onPick, 
   );
 }
 
-function ThreadTab({ d, r, label, active, unread, closable, renamable, quiet, onOpen, onClose }: { d: ThreadsData; r: RecentSession; label: string; active: boolean; unread: boolean; closable: boolean; renamable: boolean; /** The All threads list is open: no card from a tab under it. */ quiet: boolean; onOpen: () => void; onClose: () => void }) {
+function ThreadTab({ d, r, label, active, here = active, unread, closable, renamable, quiet, onOpen, onClose, mark, card: always = false, onDrag, onDragEnd, onMenu }: { d: ThreadsData; r: RecentSession; label: string; active: boolean; /** This session's own tab, in front or not (a tab group's bar). */ here?: boolean; unread: boolean; closable: boolean; renamable: boolean; /** The All threads list is open: no card from a tab under it. */ quiet: boolean; onOpen: () => void; onClose: () => void; /** Its agent's mark, after its ring (a tab group's bar). */ mark?: ReactNode; /** Its card on hover even while it is open: in a tab group's bar the page beside it may be another tab. */ card?: boolean; onDrag?: (e: ReactDragEvent<HTMLElement>) => void; onDragEnd?: () => void; onMenu?: (e: ReactMouseEvent<HTMLElement>) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [card, setCard] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hover = (on: boolean) => {
     clearTimeout(timer.current);
     // The open one's card would say what the page already shows; with the All threads list open, a card would lie under it.
-    if (active || (on && quiet)) return;
+    if ((active && !always) || (on && quiet)) return;
     timer.current = setTimeout(() => setCard(on), on ? 450 : 160);
   };
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -337,9 +381,11 @@ function ThreadTab({ d, r, label, active, unread, closable, renamable, quiet, on
       aria-selected={active}
       data-sid={r.sid}
       tabIndex={0}
-      className={`thr-tab${active ? " on" : ""}${unread && !active ? " new" : ""}`}
-      title={active && renamable ? `${label}: rename` : undefined}
+      className={`thr-tab${active ? " on" : ""}${here ? " here" : ""}${unread && !here ? " new" : ""}`}
+      title={active && renamable && !always ? `${label}: rename` : undefined}
       onClick={onOpen}
+      {...(onDrag ? { draggable: true, onDragStart: (e: ReactDragEvent<HTMLElement>) => (clearTimeout(timer.current), setCard(false), onDrag(e)), onDragEnd } : {})}
+      {...(onMenu ? { onContextMenu: (e: ReactMouseEvent<HTMLElement>) => (clearTimeout(timer.current), setCard(false), onMenu(e)) } : {})}
       onAuxClick={(e) => e.button === 1 && closable && (e.preventDefault(), onClose())}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -355,6 +401,7 @@ function ThreadTab({ d, r, label, active, unread, closable, renamable, quiet, on
       onPointerLeave={() => hover(false)}
     >
       <Ring d={d} sid={r.sid} active={active} />
+      {mark}
       {/* The open one's name renames it, as the title did: a button by that name, for the keyboard and a screen reader. */}
       {active && renamable ? (
         <span className="thr-name" role="button" aria-label={`${label}: rename`}>
@@ -377,6 +424,13 @@ function ThreadTab({ d, r, label, active, unread, closable, renamable, quiet, on
       {card && <ThreadCard anchor={ref.current} d={d} r={r} label={label} onEnter={() => hover(true)} onLeave={() => hover(false)} />}
     </div>
   );
+}
+
+/** Another thread's card, for its chat's tab in a tab group (TabGroups.tsx): the strip's own card, from what the sidebar knows. */
+export function ThreadTabCard({ anchor, sid, onEnter, onLeave }: { anchor: HTMLElement | null; sid: string; onEnter: () => void; onLeave: () => void }) {
+  const d = useContext(ThreadsCtx);
+  const r = d?.recents.find((x) => x.sid === sid);
+  return d && r ? <ThreadCard anchor={anchor} d={d} r={r} label={labelOf(r)} onEnter={onEnter} onLeave={onLeave} /> : null;
 }
 
 /** A thread's card, from its tab: where it stands, what waits on you, its branch and folder, its agents, the last thing asked. */

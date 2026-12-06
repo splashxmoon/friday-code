@@ -90,15 +90,23 @@ export function MeterBar({ m }: { m: Meter }) {
   );
 }
 
-/** A row's limits: one or two bars, or that the tool reports none. */
+/**
+ * A row's limits, compact (the Settings redesign, Arun 2026-12-04): the tightest one as a short bar and how much is left, every
+ * limit with when it starts over on hover; or that the tool reports none.
+ */
 export function Meters({ list, none = "No limits reported" }: { list: Meter[]; none?: string }) {
   if (!list.length) return <span className="cdt-meters cdt-meters-none">{none}</span>;
+  const low = list.reduce((a, b) => (b.left < a.left ? b : a));
+  const said = list.map((m) => {
+    const when = m.left < 100 ? resetWords(m.resetsAt) : "";
+    return `${m.left}% of its ${m.name.toLowerCase()} left${when ? `, starts over ${when}` : ""}`;
+  });
   return (
-    <span className="cdt-meters">
-      {list.map((m) => (
-        <MeterBar key={m.name} m={m} />
-      ))}
-      {list.length === 1 && <span className="cdt-meter cdt-meter-gap" aria-hidden />}
+    <span className="cdt-meters cdt-mini" title={said.join("\n")} aria-label={said.join("; ")} role="img">
+      <span className={`cdt-bar${low.left <= 25 ? " low" : low.left >= 80 ? " ok" : ""}`} aria-hidden>
+        <span style={{ width: `${low.left}%` }} />
+      </span>
+      <b>{low.left}%</b>
     </span>
   );
 }
@@ -111,12 +119,13 @@ export function whoOf(t: LocalTool, limits: Limits | null | "none"): string {
   return [who, plan].filter(Boolean).join(" · ");
 }
 
-/** The three cards over the list: how many are ready, which is lowest and when it starts over, and what waits on the person. */
-export function ToolsSummary({ tools, limits }: { tools: LocalTool[]; limits: Limits | null | "none" }) {
+/**
+ * How the coding tools stand, in a word, for Settings › Coding tools' title (the Settings redesign, Arun 2026-12-04): how many are
+ * ready, or what needs the person, with the lowest limit and what waits on them in its title. In place of ToolsSummary's three cards.
+ */
+export function toolsReady(tools: LocalTool[], limits: Limits | null | "none"): { ready: number; needs: string[]; lowest: string } {
   const installed = tools.filter((t) => t.path);
-  const ready = installed.filter((t) => t.loggedIn !== false);
   const l = limits && limits !== "none" ? limits : null;
-  let accounts = 0;
   const needs: string[] = [];
   let low: { who: string; m: Meter } | null = null;
   const consider = (who: string, ms: Meter[]) => {
@@ -127,34 +136,15 @@ export function ToolsSummary({ tools, limits }: { tools: LocalTool[]; limits: Li
     if (t.accounts && t.accounts.length > 1) {
       for (const a of t.accounts) {
         if (a.loggedIn === false) needs.push(`${name}, ${a.label}${a.email ? ` (${a.email})` : ""} is signed out`);
-        else {
-          accounts++;
-          consider(`${name}, ${a.label}`, accountMeters(l?.accounts?.[t.tool as "claude" | "codex"]?.find((u) => u.id === a.id)));
-        }
+        else consider(`${name}, ${a.label}`, accountMeters(l?.accounts?.[t.tool as "claude" | "codex"]?.find((u) => u.id === a.id)));
       }
     } else if (t.loggedIn === false) needs.push(`${name} is signed out`);
-    else {
-      accounts++;
-      consider(name, toolMeters(limits, t.tool));
-    }
+    else consider(name, toolMeters(limits, t.tool));
   }
   const lowest = low as { who: string; m: Meter } | null;
-  const card = (tone: string, title: ReactNode, sub: ReactNode) => (
-    <div className="cdt-sum-card">
-      <span className={`cdt-dot ${tone}`} aria-hidden />
-      <span className="cdt-sum-words">
-        <b>{title}</b>
-        <span>{sub}</span>
-      </span>
-    </div>
-  );
-  return (
-    <div className="cdt-sum" role="group" aria-label="Your coding tools at a glance">
-      {card("on", `${ready.length} tool${ready.length === 1 ? "" : "s"} ready`, `${accounts} account${accounts === 1 ? "" : "s"} signed in`)}
-      {lowest
-        ? card(lowest.m.left <= 25 ? "warn" : "mid", `Lowest: ${lowest.who}`, `${lowest.m.left}% of its ${lowest.m.name.toLowerCase()} left${resetWords(lowest.m.resetsAt) ? ` · resets ${resetWords(lowest.m.resetsAt)}` : ""}`)
-        : card("mid", "Limits", "Read as each tool reports them")}
-      {needs.length ? card("bad", `${needs.length} need${needs.length === 1 ? "s" : ""} you`, needs[0]) : card("on", "Nothing needs you", "Every tool is signed in")}
-    </div>
-  );
+  return {
+    ready: installed.filter((t) => t.loggedIn !== false).length,
+    needs,
+    lowest: lowest ? `Lowest: ${lowest.who}, ${lowest.m.left}% of its ${lowest.m.name.toLowerCase()} left${resetWords(lowest.m.resetsAt) ? `, resets ${resetWords(lowest.m.resetsAt)}` : ""}` : "",
+  };
 }

@@ -16,7 +16,9 @@ test("testCounts reads the summary of the runners people use", () => {
 
 test("tailOf keeps the end, colour codes off", () => {
   assert.equal(tailOf("a\nb\n\u001b[31mc\u001b[0m\n", 2), "b\nc");
-  assert.equal(tailOf("x".repeat(5000)).length, 2500);
+  assert.equal(tailOf(Array.from({ length: 50 }, () => "x".repeat(100)).join("\n")).length, 2500);
+  // One long line (an echoed command line of every test file) is cut, not left to fill the tail.
+  assert.equal(tailOf("a\n" + "x".repeat(5000)), `a\n${"x".repeat(400)}… 4,600 more characters`);
 });
 
 test("countsLine", () => {

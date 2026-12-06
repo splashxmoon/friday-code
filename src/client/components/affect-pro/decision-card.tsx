@@ -58,6 +58,15 @@ export type Decision = {
   options?: DecisionOption[];
   /** Two or three { label, value } for an approval */
   facts?: DecisionFact[];
+  /** An approval's own button words, over the card's labels (each ask in a stack can be a different kind) */
+  approve?: string;
+  decline?: string;
+  /** A chip beside the question: what a command does ("Deletes files"), red for "bad", amber for "warn" */
+  tag?: { label: string; tone?: "bad" | "warn" };
+  /** Shown whole under the question: a command to run, a plan's steps (scrolls past about ten lines, never cut) */
+  detail?: ReactNode;
+  /** An approval's "Always allow …" box: ticked, Approve also says so (onDecide's third argument) */
+  always?: string;
 };
 
 export type DecisionAnswer = { option: string } | { text: string } | "approve" | "decline";
@@ -85,7 +94,7 @@ export type DecisionCardProps = {
   /** The open decisions, oldest first; an answered one leaves the card at once, drop it from the array in onDecide */
   decisions: Decision[];
   /** { option } for a row or tile, { text } for your own words, "approve" or "decline" */
-  onDecide: (id: string, answer: DecisionAnswer) => void;
+  onDecide: (id: string, answer: DecisionAnswer, extra?: { always?: boolean }) => void;
   /** Later or Esc folded the card to one line */
   onLater?: (id: string) => void;
   /** Start folded to "2 decisions waiting · Show" */
@@ -122,8 +131,8 @@ const reduced = () => typeof window !== "undefined" && !!window.matchMedia?.("(p
 function rowsOf(d: Decision, l: DecisionCardLabels): Row[] {
   if (d.kind === "approval")
     return [
-      { key: "approve", title: l.approve, answer: "approve" },
-      { key: "decline", title: l.decline, answer: "decline" },
+      { key: "approve", title: d.approve ?? l.approve, answer: "approve" },
+      { key: "decline", title: d.decline ?? l.decline, answer: "decline" },
     ];
   return (d.options ?? []).map((o) => ({ key: o.id, title: o.title, summary: o.summary, recommended: o.recommended, preview: o.preview, blocks: o.blocks, answer: { option: o.id } }));
 }
@@ -164,6 +173,7 @@ export function DecisionCard({ decisions, onDecide, onLater, defaultFolded = fal
   const [curId, setCurId] = useState<string | null>(null);
   const [picked, setPicked] = useState<Record<string, number>>({});
   const [text, setText] = useState("");
+  const [always, setAlways] = useState(false);
   const [say, setSay] = useState("");
   const [pulse, setPulse] = useState(false);
 
@@ -173,6 +183,8 @@ export function DecisionCard({ decisions, onDecide, onLater, defaultFolded = fal
   if (idx < 0) idx = Math.max(0, Math.min(lastIdx.current, n - 1));
   lastIdx.current = idx;
   const live = visible[idx];
+  // A tick is for the ask it was made on: paging to another one clears it.
+  useEffect(() => setAlways(false), [live?.id]);
 
   // After the last answer the card keeps the last decision on screen while it folds away, then lets it go.
   const lastSeen = useRef<Decision | undefined>(live);
@@ -267,9 +279,10 @@ export function DecisionCard({ decisions, onDecide, onLater, defaultFolded = fal
       setSay(l.answered(what, left));
       setText("");
       if (left > 0) focusNext.current = "row";
-      onDecide(live.id, a);
+      onDecide(live.id, a, a === "approve" && live.always && always ? { always: true } : undefined);
+      setAlways(false);
     },
-    [live, n, l, onDecide],
+    [live, n, l, onDecide, always],
   );
 
   const later = () => {
@@ -413,8 +426,14 @@ export function DecisionCard({ decisions, onDecide, onLater, defaultFolded = fal
                 </div>
                 <div className="ui-dcc__body">
                   <p id={qId} className="ui-dcc__q" dir="auto">
-                    {d.question}
+                    <span>{d.question}</span>
+                    {d.tag && (
+                      <span className="ui-dcc__risk" data-tone={d.tag.tone || undefined}>
+                        {d.tag.label}
+                      </span>
+                    )}
                   </p>
+                  {d.detail ? <div className="ui-dcc__detail">{d.detail}</div> : null}
                   {d.kind === "approval" && d.facts?.length ? (
                     <dl className="ui-dcc__facts">
                       {d.facts.map((f, i) => (
@@ -472,6 +491,12 @@ export function DecisionCard({ decisions, onDecide, onLater, defaultFolded = fal
                         </button>
                       ))}
                     </div>
+                  )}
+                  {d.kind === "approval" && d.always && (
+                    <label className="ui-dcc__always">
+                      <input type="checkbox" checked={always} onChange={(e) => setAlways(e.currentTarget.checked)} />
+                      <span dir="auto">{d.always}</span>
+                    </label>
                   )}
                   <div className="ui-dcc__own" onMouseDown={(e) => e.target !== inputRef.current && (e.preventDefault(), inputRef.current?.focus())}>
                     <span className="ui-dcc__key ui-dcc__num" aria-hidden="true">
@@ -585,7 +610,16 @@ const CSS = `
 }
 
 .ui-dcc__body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.ui-dcc__q { margin: 0; padding: 4px 6px 2px; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--dcc-ink); overflow-wrap: anywhere; }
+.ui-dcc__q { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 4px 6px 2px; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--dcc-ink); overflow-wrap: anywhere; }
+.ui-dcc__q > span:first-child { flex: 1; min-width: 0; white-space: pre-wrap; }
+.ui-dcc__risk { flex: none; margin-top: 1px; padding: 0 6px; border-radius: 5px; font-size: 12px; font-weight: 500; line-height: 18px; color: var(--dcc-faint); background: var(--dcc-tint); }
+.ui-dcc__risk[data-tone="bad"] { color: #c8322b; background: rgba(229, 72, 77, 0.12); }
+.ui-dcc__risk[data-tone="warn"] { color: #a35200; background: rgba(245, 158, 11, 0.14); }
+:where(.dark, [data-theme="dark"]) .ui-dcc__risk[data-tone="bad"] { color: #ff8a80; }
+:where(.dark, [data-theme="dark"]) .ui-dcc__risk[data-tone="warn"] { color: #f5b14c; }
+.ui-dcc__detail { margin: 2px 6px 4px; max-height: 232px; overflow: auto; min-width: 0; }
+.ui-dcc__always { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 6px; font-size: 13px; color: var(--dcc-ink); cursor: pointer; }
+.ui-dcc__always input { margin: 0; width: 14px; height: 14px; accent-color: var(--dcc-ink); }
 
 /* Rows */
 .ui-dcc__rows { display: grid; min-width: 0; }
@@ -598,8 +632,8 @@ const CSS = `
   transition: background-color 0.12s, box-shadow 0.12s;
 }
 .ui-dcc__text { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; }
-.ui-dcc__title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; font-weight: 500; line-height: 20px; color: var(--dcc-ink); overflow-wrap: anywhere; }
-.ui-dcc__summary { font-size: 12px; line-height: 16px; color: var(--dcc-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-dcc__title { display: block; font-size: 13px; font-weight: 500; line-height: 20px; color: var(--dcc-ink); overflow-wrap: anywhere; }
+.ui-dcc__summary { display: block; font-size: 12px; line-height: 16px; color: var(--dcc-faint); overflow-wrap: anywhere; }
 .ui-dcc__tag { flex: none; padding: 0 6px; font-size: 11px; font-weight: 500; line-height: 18px; color: var(--dcc-faint); background: var(--dcc-hover); border-radius: 5px; white-space: nowrap; transition: background-color 0.12s, box-shadow 0.12s; }
 .ui-dcc__opt:focus-visible, .ui-dcc__tile:focus-visible { background: var(--dcc-hover); }
 .ui-dcc__opt:focus-visible .ui-dcc__key, .ui-dcc__tile:focus-visible .ui-dcc__key { background: var(--dcc-card); box-shadow: var(--dcc-raised); }
@@ -635,7 +669,7 @@ const CSS = `
 .ui-dcc__facts { display: grid; grid-template-columns: minmax(56px, max-content) minmax(0, 1fr); gap: 2px 12px; margin: 0; padding: 2px 6px 4px; }
 .ui-dcc__facts > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .ui-dcc__facts dt { max-width: 120px; color: var(--dcc-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ui-dcc__facts dd { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--dcc-ink); overflow-wrap: anywhere; }
+.ui-dcc__facts dd { margin: 0; color: var(--dcc-ink); overflow-wrap: anywhere; }
 
 /* Your own words: no ring, only a firmer edge */
 .ui-dcc__own { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 6px; border-radius: var(--dcc-r-row); cursor: text; transition: background-color 0.12s, box-shadow 0.12s; }

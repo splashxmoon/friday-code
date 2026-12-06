@@ -528,7 +528,8 @@ export function treeHeadline(where: { cwd: string; branch?: string } | null, pat
  * agent writes through, recorded in the log, so the room sees a person edit a
  * file the way it sees an agent edit one.
  */
-function FileView({
+/** The file viewer, the Files panel's own: a file tab in a tab group shows it too, read only (TabGroups.tsx, 2026-12-05). */
+export function FileView({
   path,
   change,
   state,
@@ -720,7 +721,7 @@ function FileView({
       ) : (
         <>
           <SymbolArea sid={sid} invite={invite} lane={lane} path={path}>
-            <CodeReader path={path} value={value} />
+            <CodeReader path={path} value={value} line={line} />
           </SymbolArea>
           {change && (
             <div className="tree-edit-bar">
@@ -787,6 +788,22 @@ function TreeEmpty({ icon, title, line }: { icon: IconName; title: string; line:
 /** "(no files)" and the trailing note are prose, not paths. */
 /** The last listing each session showed, so returning to it draws the tree at once. */
 const treeCache = new Map<string, string[]>();
+
+/**
+ * The folder's files, listed as the Files panel lists them, for the tab groups' Open file… (⌘P; TabGroups.tsx): the panel's own
+ * listing when it has one, else asked for the same way.
+ */
+export async function listPaths(sid: string, invite: string): Promise<string[]> {
+  const had = treeCache.get(sid);
+  if (had) return had;
+  const r = (await fetch(`/api/sessions/${encodeURIComponent(sid)}/repo?op=tree&invite=${encodeURIComponent(invite)}`).then((x) => x.json())) as { output?: string; error?: string };
+  if (r.error) throw new Error(r.error);
+  if ((r.output ?? "").trim() === "(no files)") return [];
+  if (!/^\d+ files under /.test(r.output ?? "")) throw new Error(r.output ?? "Couldn't read the folder.");
+  const next = parseTree(r.output ?? "");
+  treeCache.set(sid, next);
+  return next;
+}
 
 export function parseTree(output: string): string[] {
   return output

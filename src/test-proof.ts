@@ -61,10 +61,12 @@ export function testCounts(output: string): { passed?: number; failed?: number; 
 }
 const clean = (o: { passed?: number; failed?: number; skipped?: number }) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && Number.isFinite(v))) as { passed?: number; failed?: number; skipped?: number };
 
-/** The last lines of an output, as many as fit in `max` characters. */
+/** The last lines of an output, as many as fit in `max` characters, each line at most 400. */
 export function tailOf(output: string, lines = 30, max = 2500): string {
   const t = output.replace(ANSI, "").replace(/\s+$/, "");
-  const cut = t.split(/\r?\n/).slice(-lines).join("\n");
+  // A line past 400 characters is cut short with how much was left (Arun's check, 2026-12-02: a runner echoing its command line,
+  // every test file on it, filled the whole tail and hid what failed).
+  const cut = t.split(/\r?\n/).slice(-lines).map((l) => (l.length > 400 ? `${l.slice(0, 400)}… ${(l.length - 400).toLocaleString("en-US")} more characters` : l)).join("\n");
   return cut.length > max ? cut.slice(cut.length - max) : cut;
 }
 

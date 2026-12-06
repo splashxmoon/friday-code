@@ -11,7 +11,7 @@ import { useHeldWords } from "./work-line.js";
 import { Orb } from "@/components/aicss/Orb";
 import { StepList, tookFor, type Step } from "./Response.js";
 import { IdeChatContext } from "./ide/mode.js";
-import { LIVE_WORDS } from "../step-words.js";
+import { goingOver, LIVE_WORDS } from "../step-words.js";
 
 // The kit's Tool Call Group and Thinking Loader (components/affect), fetched as this file loads, so they are in hand by the first turn
 // drawn, and kept out of the session screen's first download (test/client-bundle.test.ts).
@@ -161,10 +161,11 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
   // A step it is still writing out says what it is (Arun, 2026-11-29: "we need better working states instead of just thinking about
   // what to do next"): nine subagents' instructions took minutes to write and the line said "Thinking about what to do next" all along.
   // Like its words, it beats a step that still looks under way: a model writing has had its steps back.
+  // Between steps it says what it is going over, as the sidebar and side panel do (step-words.ts goingOver): "Going over README.md".
   // Its subagents out: said as that, where the line said "Getting started" for as long as they worked (subagents aren't steps, so a
   // reply with only them had none; Arun's own Friday, 2026-11-30, two subagents). Anything in the reply at all is past starting.
   const subsOut = blocks.reduce((n, b) => n + (b.kind === "subs" && "rows" in b ? (b.rows as { state: string }[]).filter((r) => r.state === "working").length : 0), 0);
-  const word = waiting ? "Waiting for an answer" : writing ? LIVE_WORDS.writing : drafting ? drafting : running ? plainNow.words : subsOut ? `Waiting on ${subsOut === 1 ? "a subagent" : `${subsOut} subagents`}` : blocks.length || steps.length ? LIVE_WORDS.thinking : LIVE_WORDS.starting;
+  const word = waiting ? "Waiting for an answer" : writing ? LIVE_WORDS.writing : drafting ? drafting : running ? plainNow.words : subsOut ? `Waiting on ${subsOut === 1 ? "a subagent" : `${subsOut} subagents`}` : blocks.length || steps.length ? (steps.length && blocks.at(-1)?.kind !== "think" && goingOver(plainNow.words)) || LIVE_WORDS.thinking : LIVE_WORDS.starting;
   // Nothing to open yet (a reply only writing): the line is its words and clock alone.
   const empty = !steps.length && !thinks.length;
   const full = running && !drafting ? doingOf(running) : word;
@@ -311,7 +312,7 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
                 <ThinkingState steps={[]} live headOnly title={words} {...(since !== undefined ? { since } : {})} />
               </Suspense>
             </span>
-            {forecast && <span className="rl-clock">{forecast}</span>}
+            {/* No "usually ~1 min · 5h limit around 2:22 PM" beside it (Arun, 2026-12-02: "get rid of this too"). */}
           </div>
         )}
         {card}

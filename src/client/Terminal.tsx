@@ -29,6 +29,7 @@ import { openSettings } from "./openSettings.js";
 import { connectThisComputer } from "./local.js";
 import { isLocal } from "./edition.js";
 import { PanelGuard } from "./guard.js";
+import { TERM_SPLIT } from "./tab-open.js";
 
 /**
  * Every command this session has run, in order.
@@ -206,12 +207,54 @@ function TerminalPanelDrawn({
     setTerms(s?.ids ?? [newId()]);
     setAt(s?.at ?? 0);
   }
+  // Each terminal split inside itself, as Orca's are (Arun, 2026-12-05: "Panes like Orca"): right or down, each part its own shell.
+  const [splits, setSplits] = useState<Record<string, Pane>>(() => savedSplits(place));
+  const [paneAt, setPaneAt] = useState<string | null>(null);
+  if (tabsOf !== place) setSplits(savedSplits(place));
   useEffect(() => {
     if (tabsOf === place) saveTabs(place, terms, at);
   }, [place, tabsOf, terms, at]);
+  useEffect(() => {
+    if (tabsOf === place) saveSplits(place, splits);
+  }, [place, tabsOf, splits]);
   const [out, setOut] = useState<Record<string, string>>({});
   const [copiedOut, setCopiedOut] = useState(false);
   const active = terms[Math.min(at, terms.length - 1)];
+  const treeOf = (id: string): Pane => splits[id] ?? { id };
+  // The part with the keyboard in the terminal showing: what a split splits, and whose output the problems and Copy read.
+  const shown = active ? paneIdsOf(treeOf(active)) : [];
+  const here = paneAt && shown.includes(paneAt) ? paneAt : (shown[shown.length - 1] ?? active);
+  const splitHere = (dir: "row" | "col") => {
+    if (!active) return;
+    const fresh = newId();
+    setSplits((all) => ({ ...all, [active]: splitPane(all[active] ?? { id: active }, here ?? active, dir, fresh) }));
+    setPaneAt(fresh);
+  };
+  const splitRef = useRef(splitHere);
+  splitRef.current = splitHere;
+  // Asked from the terminal tab's menu (TabGroups.tsx): Split terminal right, Split terminal down.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ place?: string; dir?: "row" | "col" }>).detail;
+      if (d?.place === place && (d.dir === "row" || d.dir === "col") && shells.api()) splitRef.current(d.dir);
+    };
+    addEventListener(TERM_SPLIT, on);
+    return () => removeEventListener(TERM_SPLIT, on);
+  }, [place]);
+  /** One part of a split closed: its shell ends, the part beside it takes its room. */
+  const closePane = (term: string, id: string) => {
+    const tree = treeOf(term);
+    const rest = dropPane(tree, id);
+    if (!rest) return;
+    shells.api()?.kill(id);
+    forgetScreen(id);
+    setOut(({ [id]: _gone, ...others }) => others);
+    const first = paneIdsOf(rest)[0]!;
+    // The terminal's own shell closed: the next part's carries its tab.
+    if (first !== term) setTerms((t) => t.map((x) => (x === term ? first : x)));
+    setSplits(({ [term]: _was, ...others }) => ("id" in rest ? others : { ...others, [first]: rest }));
+    setPaneAt(first);
+  };
 
 
   // Two ways to look: a shell to type in, and what has been run, with what it
@@ -224,6 +267,9 @@ function TerminalPanelDrawn({
   };
 
   const close = (id: string) => {
+    // Every part of it, when it was split.
+    for (const p of paneIdsOf(treeOf(id))) if (p !== id) (shells.api()?.kill(p), forgetScreen(p));
+    setSplits(({ [id]: _gone, ...rest }) => rest);
     shells.api()?.kill(id);
     forgetScreen(id);
     setOut(({ [id]: _gone, ...rest }) => rest);
@@ -297,9 +343,9 @@ function TerminalPanelDrawn({
           className="icon-btn tiny term-copy"
           title={copiedOut ? "Copied" : "Copy recent output"}
           aria-label={copiedOut ? "Output copied" : "Copy recent output"}
-          disabled={!active || !(out[active] ?? "").trim()}
+          disabled={!here || !(out[here] ?? "").trim()}
           onClick={() => {
-            void navigator.clipboard.writeText((active && out[active]) || "").then(
+            void navigator.clipboard.writeText((here && out[here]) || "").then(
               () => {
                 setCopiedOut(true);
                 setTimeout(() => setCopiedOut(false), 1500);
@@ -310,16 +356,44 @@ function TerminalPanelDrawn({
         >
           <Icon name={copiedOut ? "check" : "copy"} size={13} />
         </button>
+        {/* Split it: another shell beside this one, in the same tab (Orca's pane header button). */}
+        <button type="button" className="icon-btn tiny term-split-btn" title="Split terminal right" aria-label="Split terminal right" onClick={() => splitHere("row")}>
+          <Icon name="columns" size={13} />
+        </button>
       </div>
       <div className="term-view">
-      <Problems output={active ? (out[active] ?? "") : ""} cwd={cwd} onOpen={onOpenFile} />
+      <Problems output={here ? (out[here] ?? "") : ""} cwd={cwd} onOpen={onOpenFile} />
       {/* Every shell stays mounted: unmounting one kills it, and a terminal
           that dies when you look at another is not a terminal. */}
-      {terms.map((id, i) => (
-        <div key={id} className={`term-side-pane ${i === at ? "" : "away"}`}>
-          <LocalShell id={id} cwd={cwd} onOutput={(text) => setOut((all) => ({ ...all, [id]: text }))} {...(onOpenFile ? { onOpenFile } : {})} />
-        </div>
-      ))}
+      {terms.map((id, i) => {
+        const tree = treeOf(id);
+        const many = !("id" in tree);
+        // Every part a sibling at its own place in the tab, so a split only moves the parts already there: none is drawn again,
+        // each keeps its screen and is fitted to its own box (a split that nested them remounted the first and replayed it).
+        return (
+          <div key={id} className={`term-side-pane ${i === at ? "" : "away"}`}>
+            <div className="term-panes">
+              {paneRects(tree).map((r) => (
+                <div
+                  key={r.id}
+                  className={`term-pane${many && r.id === here && i === at ? " on" : ""}${r.x > 0 ? " l" : ""}${r.y > 0 ? " t" : ""}`}
+                  style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+                  data-pane={r.id}
+                  onPointerDownCapture={() => setPaneAt(r.id)}
+                  onFocusCapture={() => setPaneAt(r.id)}
+                >
+                  {many && (
+                    <button type="button" className="icon-btn tiny term-pane-x" aria-label="Close this part of the terminal" title="Close this part" onClick={() => closePane(id, r.id)}>
+                      <Icon name="x" size={11} />
+                    </button>
+                  )}
+                  <LocalShell id={r.id} cwd={cwd} onOutput={(text) => setOut((all) => ({ ...all, [r.id]: text }))} {...(onOpenFile ? { onOpenFile } : {})} />
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
       </div>
     </>
   );
@@ -339,6 +413,52 @@ function TerminalPanelDrawn({
       {body}
     </aside>
   );
+}
+
+/** A terminal split inside itself: one shell, or parts side by side (row) or stacked (col), each a shell of its own. */
+export type Pane = { id: string } | { dir: "row" | "col"; kids: Pane[] };
+export const paneIdsOf = (p: Pane): string[] => ("id" in p ? [p.id] : p.kids.flatMap(paneIdsOf));
+/** A part split: a new shell after it, beside it in a row of the same way, else the part made a row or column of two. */
+export function splitPane(p: Pane, at: string, dir: "row" | "col", fresh: string): Pane {
+  if ("id" in p) return p.id === at ? { dir, kids: [p, { id: fresh }] } : p;
+  const i = p.kids.findIndex((k) => "id" in k && k.id === at);
+  if (i >= 0 && p.dir === dir) return { dir, kids: [...p.kids.slice(0, i + 1), { id: fresh }, ...p.kids.slice(i + 1)] };
+  return { dir: p.dir, kids: p.kids.map((k) => splitPane(k, at, dir, fresh)) };
+}
+/** Where each part sits in its tab, as fractions of it: a row's parts share its width, a column's its height. */
+export function paneRects(p: Pane, x = 0, y = 0, w = 1, h = 1): { id: string; x: number; y: number; w: number; h: number }[] {
+  if ("id" in p) return [{ id: p.id, x, y, w, h }];
+  const n = p.kids.length;
+  return p.kids.flatMap((k, i) => (p.dir === "row" ? paneRects(k, x + (w * i) / n, y, w / n, h) : paneRects(k, x, y + (h * i) / n, w, h / n)));
+}
+/** A part taken out; a row or column of one folds into its parent; null when it was the only one. */
+export function dropPane(p: Pane, id: string): Pane | null {
+  if ("id" in p) return p.id === id ? null : p;
+  const kids = p.kids.map((k) => dropPane(k, id)).filter((k): k is Pane => !!k);
+  return kids.length === 0 ? null : kids.length === 1 ? kids[0]! : { dir: p.dir, kids };
+}
+const SPLITS = (place: string) => `friday.termsplit.${place}`;
+function savedSplits(place: string): Record<string, Pane> {
+  const ok = (v: unknown, depth: number): v is Pane => {
+    if (!v || typeof v !== "object" || depth > 6) return false;
+    const o = v as { id?: unknown; dir?: unknown; kids?: unknown };
+    if (typeof o.id === "string") return /^[\w-]{1,40}$/.test(o.id);
+    return (o.dir === "row" || o.dir === "col") && Array.isArray(o.kids) && o.kids.length >= 2 && o.kids.every((k) => ok(k, depth + 1));
+  };
+  try {
+    const v = JSON.parse(localStorage.getItem(SPLITS(place)) ?? "{}") as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(v ?? {}).filter(([k, t]) => ok(t, 0) && !("id" in (t as Pane)) && paneIdsOf(t as Pane)[0] === k)) as Record<string, Pane>;
+  } catch {
+    return {};
+  }
+}
+function saveSplits(place: string, all: Record<string, Pane>): void {
+  try {
+    if (Object.keys(all).length) localStorage.setItem(SPLITS(place), JSON.stringify(all));
+    else localStorage.removeItem(SPLITS(place));
+  } catch {
+    // Not kept: the parts are still there until the window closes.
+  }
 }
 
 /** Distinct per panel and per session, since the main process keys shells by it. */
@@ -372,6 +492,8 @@ const SCREEN = (id: string) => `friday.term.${id}`;
 const KEEP_HERE = 256_000;
 const KEEP_ON_DISK = 64_000;
 const screens = new Map<string, string>();
+/** The shells this page has drawn since it loaded: one drawn again (its tab moved) is picked up without a note. */
+const drawnHere = new Set<string>();
 function screenOf(id: string): string {
   const here = screens.get(id);
   if (here !== undefined) return here;
@@ -588,14 +710,18 @@ function LocalShell({ id, cwd, run, afterPrompt = false, onOutput, onOpenFile }:
         screen = (old + early.join("")).slice(-KEEP_HERE);
         keepScreen(id, screen);
         dirty = true;
-        term.write(`\r\n\x1b[2m[back in ${r.cwd ?? "this shell"}]\x1b[0m\r\n`);
+        // Said after a reload; not when this page only drew it again (its tab moved to another group): the same shell, as it was.
+        if (!drawnHere.has(id)) term.write(`\r\n\x1b[2m[back in ${r.cwd ?? "this shell"}]\x1b[0m\r\n`);
       } else if (old) {
-        // Then a screenful of blank lines, so the old screen and the note are in the scrollback before the new shell starts:
-        // Windows' console clears the visible screen as it starts, and xterm drops what that clears.
-        term.write(`\r\n\x1b[2m[a new shell: the one above ended when Friday closed]\x1b[0m\r\n${"\r\n".repeat(term.rows)}`);
+        // Then a screenful of blank lines, so the old screen is in the scrollback before the new shell starts (Windows' console
+        // clears the visible screen as it starts, and xterm drops what that clears), and back to the top of that blank screen for
+        // the note and the new prompt: they had sat on its bottom line under a screen of nothing (Arun, 2026-12-05: "fix this
+        // terminal appearing at the bottom on load").
+        term.write(`${"\r\n".repeat(term.rows)}\x1b[H\x1b[2m[a new shell: the one above ended when Friday closed]\x1b[0m\r\n`);
       }
       for (const d of early) term.write(d);
       drawn = true;
+      drawnHere.add(id);
       if (run && !r.resumed) {
         if (!afterPrompt || printed.current) api.write(id, `${run}\r`);
         else {

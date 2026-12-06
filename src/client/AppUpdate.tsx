@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Icon } from "./icons.js";
 import { MenuButton } from "./ui.js";
 import { openOutside } from "./openOutside.js";
@@ -112,30 +112,27 @@ export function UpdateRailButton() {
   );
 }
 
-export function AppUpdate() {
+/**
+ * Settings › About's version row (Arun, 2026-12-04, the Settings redesign): which Friday this is, where an update is, and the one
+ * thing to do about it. Only in the desktop app, which updates itself; null elsewhere.
+ */
+export function useAppVersion(): { current: string; said: string; error: boolean; action: ReactNode } | null {
   const { bridge, state, setState } = useAppUpdate();
   if (!bridge || !state) return null;
-
   const busy = state.stage === "checking" || state.stage === "downloading";
-  return (
-    <div className="settings-danger app-update">
-      <div>
-        <div className="set-label">Friday {state.current}</div>
-        <div className={`small ${state.stage === "error" ? "error" : "muted"}`}>{SAY[state.stage](state)}</div>
-      </div>
-      {state.stage === "ready" ? (
-        <button className="btn primary" type="button" onClick={() => void bridge.install()}>
-          Restart to update
-        </button>
-      ) : state.stage === "error" || state.stage === "unsupported" ? (
-        <button className="btn ghost" type="button" onClick={() => openOutside(DOWNLOAD)}>
-          <Icon name="external" size={13} /> Downloads
-        </button>
-      ) : (
-        <button className="btn ghost" type="button" disabled={busy} onClick={() => void bridge.check().then(setState)}>
-          {busy ? <span className="spinner" /> : null} Check for updates
-        </button>
-      )}
-    </div>
-  );
+  const action =
+    state.stage === "ready" ? (
+      <button className="btn primary" type="button" onClick={() => void bridge.install()}>
+        Restart to update
+      </button>
+    ) : state.stage === "error" || state.stage === "unsupported" ? (
+      <button className="btn ghost" type="button" onClick={() => openOutside(DOWNLOAD)}>
+        <Icon name="external" size={13} /> Downloads
+      </button>
+    ) : (
+      <button className="btn ghost" type="button" disabled={busy} onClick={() => void bridge.check().then(setState)}>
+        {busy ? <span className="spinner" /> : null} Check for updates
+      </button>
+    );
+  return { current: state.current, said: SAY[state.stage](state), error: state.stage === "error", action };
 }

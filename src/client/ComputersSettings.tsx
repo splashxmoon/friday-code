@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Picker, relTime } from "./ui.js";
+import { MenuButton, Picker, relTime } from "./ui.js";
 import { CopyMark } from "./SettingsOutside.js";
-import { SettingsGroup, SettingsRow } from "@/components/dass";
+import { SettingsRow } from "@/components/dass";
+import { Icon } from "./icons.js";
+import { SetDialog, SetMore, SetRow, Status } from "./settings/kit.js";
 import { Button, Choice } from "./settings-kit.js";
 import { call, versions, type LinkedComputer, type State } from "./Computers.js";
 import { MachinesMap } from "./MachinesMap.js";
@@ -216,20 +218,8 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
   };
   const hub = state.joined?.hub ?? null;
 
-  return (
-    // One group of Settings › Computer: your others, and this one used from another's (Arun, 2026-11-04: "design this better").
-    <Group adding={adding}>
-      {!adding && !choosing && (
-        <SettingsRow label="Other machines" hint={hostsNow.canAdd ? `Lend ${thisOne()} their coding tools, or keep a Friday running on one.` : "Run agents on your other computers over Wi-Fi or Tailscale."}>
-          {!how && (
-            <Button type="button" variant="outline" size="sm" onClick={startAdding}>
-              Add a computer
-            </Button>
-          )}
-        </SettingsRow>
-      )}
-      {/* The map of them: what each has now and how it links to this one (spec 09 step 1), the ones on their own too. */}
-      {!adding && !how && !choosing && <MachinesMap state={state} hosts={hostsNow.canAdd ? hostsNow.hosts : []} />}
+  const addPanels = (
+    <>
       {/* What it's for first, then how: Help this Mac links it (three ways, add-computer.ts), Run on its own sets up a host. */}
       {choosing && (
         <div className="computers-add">
@@ -298,44 +288,61 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
           )}
         </div>
       )}
-      {hostSaid && !adding && <p className={`small computers-said${hostSaid.bad ? " bad" : " ok"}`}>{hostSaid.text}</p>}
-      {!adding && !choosing && (state.computers.length > 0 || (hostsNow.canAdd && hostsNow.hosts.length > 0)) && (
-        <ul className="computers-list" aria-label="Your other computers">
-          {state.computers.map((c) => (
-            <li key={c.id}>
-              <span className={`computers-dot ${c.connected ? "on" : ""}`} aria-hidden />
-              <span className="computers-who">
-                {naming?.id === c.id ? (
-                  <input className="input computers-rename" autoFocus value={naming.name} maxLength={60} aria-label={`A name for ${c.name}`} onChange={(e) => setNaming({ id: c.id, name: e.target.value })} onBlur={() => void rename()} onKeyDown={(e) => (e.key === "Enter" ? void rename() : e.key === "Escape" ? setNaming(null) : undefined)} />
-                ) : (
-                  <span className="computers-name" title={c.name}>
-                    {c.name}
-                  </span>
-                )}
-                {/* What tells it from another of the same name, and when it was last here (2026-11-04 linking test). */}
-                <span className="muted small computers-detail" title={versions(c.version, state.version)}>
-                  {[c.detail, c.connected ? "" : c.problem ? "" : `last seen ${relTime(c.seen) === "now" ? "just now" : `${relTime(c.seen)} ago`}`, c.version && c.version !== state.version ? versions(c.version, state.version) : ""].filter(Boolean).join(" · ")}
-                </span>
-              </span>
-              {/* Its coding tools are on the map above; only what stops it is said here. */}
-              <span className={`small computers-tools${c.problem ? " bad" : " muted"}`} title={c.problem ?? ""}>
-                {c.connected ? "" : (c.problem ?? "Not connected")}
-              </span>
-              {hostsNow.canAdd && <span className="computers-kind">{`Helps ${thisOne()}`}</span>}
-              <button type="button" className="link-btn small" onClick={() => setNaming({ id: c.id, name: c.name })} aria-label={`Rename ${c.name}`}>
-                Rename
-              </button>
-              <button type="button" className="link-btn small" onClick={() => void remove(c)} aria-label={`Remove ${c.name}`}>
-                Remove
-              </button>
-            </li>
+    </>
+  );
+  const problem = error || (state.joined?.error !== hub?.problem?.said ? state.joined?.error : "") || state.error;
+
+  // Opened from Runs on › Add a computer: only the adding, in that dialog.
+  if (adding)
+    return (
+      <Group adding>
+        {addPanels}
+        {problem && <p className="phone-error small">{problem}</p>}
+      </Group>
+    );
+
+  // Settings › Devices › Other computers (the Settings redesign, Arun 2026-12-04): a card of rows, one per computer with its state
+  // and a menu (Rename, Remove), the map folded under it, Add a computer opening the adding in a dialog, and this computer used
+  // from another Friday.
+  const total = state.computers.length + (hostsNow.canAdd ? hostsNow.hosts.length : 0);
+  return (
+    <div className="set-card2 computers-set computers-set2">
+      {state.computers.map((c) => (
+        <SetRow
+          key={c.id}
+          icon={<Icon name="server" size={16} />}
+          label={
+            naming?.id === c.id ? (
+              <input className="input computers-rename" autoFocus value={naming.name} maxLength={60} aria-label={`A name for ${c.name}`} onChange={(e) => setNaming({ id: c.id, name: e.target.value })} onBlur={() => void rename()} onKeyDown={(e) => (e.key === "Enter" ? void rename() : e.key === "Escape" ? setNaming(null) : undefined)} />
+            ) : (
+              c.name
+            )
+          }
+          meta={[c.detail, hostsNow.canAdd ? `helps ${thisOne()}` : "", c.connected ? "" : c.problem ? "" : `last seen ${relTime(c.seen) === "now" ? "just now" : `${relTime(c.seen)} ago`}`].filter(Boolean).join(" · ")}
+          sub={c.problem ? <span className="set-row-sub-bad">{c.problem}</span> : c.version && c.version !== state.version ? versions(c.version, state.version) : undefined}
+        >
+          <Status tone={c.connected ? "ok" : c.problem ? "bad" : "neutral"}>{c.connected ? "Connected" : "Not connected"}</Status>
+          <MenuButton
+            label={`${c.name}: more`}
+            end
+            compact
+            items={() => [
+              { label: "Rename", icon: "pencil", onSelect: () => setNaming({ id: c.id, name: c.name }) },
+              { label: "Remove", icon: "trash", danger: true, onSelect: () => void remove(c) },
+            ]}
+          />
+        </SetRow>
+      ))}
+      {hostsNow.canAdd && hostsNow.hosts.length > 0 && (
+        <ul className="computers-list set-plain" aria-label="Computers that run on their own">
+          {hostsNow.hosts.map((h) => (
+            <HostRow key={h.id} h={h} reload={hostsNow.reload} onUpdate={updateHost} onSaid={(text, bad) => setHostSaid({ text, bad })} />
           ))}
-          {hostsNow.canAdd && hostsNow.hosts.map((h) => <HostRow key={h.id} h={h} reload={hostsNow.reload} onUpdate={updateHost} onSaid={(text, bad) => setHostSaid({ text, bad })} />)}
         </ul>
       )}
       {/* What runs there, said before it goes: its teammates moved here, or left offline as its, back if it is added again. */}
       {removing && (
-        <div className="computers-remove">
+        <div className="computers-remove set-plain">
           <p className="small">
             {[removing.teammates.length ? `${removing.teammates.map((t) => t.name).join(", ")} ${removing.teammates.length === 1 ? "works" : "work"} on ${removing.name}` : "", removing.sessions ? `${removing.sessions} ${removing.sessions === 1 ? "session's agent runs" : "sessions' agents run"} there` : ""].filter(Boolean).join(", and ")}
             . {removing.teammates.length ? `Move ${removing.teammates.length === 1 ? "it" : "them"} to this computer, or leave ${removing.teammates.length === 1 ? "it" : "them"} offline until ${removing.name} is added again.` : `They stay offline until ${removing.name} is added again.`}
@@ -355,7 +362,20 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
           </div>
         </div>
       )}
-      {!adding && !choosing && <div className="computers-join">
+      <SetRow label={total ? (total === 1 ? "1 other computer" : `${total} other computers`) : "Just this one so far"} setting="other-computers" help={hostsNow.canAdd ? `Lend ${thisOne()} their coding tools, or keep a Friday running on one that stays on while ${thisOne()} sleeps.` : "Run agents on your other computers over Wi-Fi or Tailscale."} sub={hostSaid ? <span className={hostSaid.bad ? "set-row-sub-bad" : undefined}>{hostSaid.text}</span> : undefined}>
+        <Button type="button" variant="outline" size="sm" onClick={startAdding}>
+          <Icon name="plus" size={14} /> Add a computer
+        </Button>
+      </SetRow>
+      {/* The map of them: what each has now and how it links to this one (spec 09 step 1), folded. */}
+      {total > 0 && (
+        <SetMore label="Map">
+          <div className="set-plain computers-map-in">
+            <MachinesMap state={state} hosts={hostsNow.canAdd ? hostsNow.hosts : []} />
+          </div>
+        </SetMore>
+      )}
+      <div className="computers-join">
         <SettingsRow
           label={hub ? `Used from ${hub.name}` : "Use this computer from another Friday"}
           hint={
@@ -393,14 +413,16 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
             </button>
           </div>
         )}
-      </div>}
-      {/* Said once: a removal there is already the line under "Used from". */}
-      {(error || state.error || (state.joined?.error && state.joined.error !== hub?.problem?.said)) && <p className="phone-error small">{error || (state.joined?.error !== hub?.problem?.said ? state.joined?.error : "") || state.error}</p>}
-    </Group>
+      </div>
+      {problem && <p className="phone-error small set-plain">{problem}</p>}
+      <SetDialog open={choosing || !!how} onOpenChange={(o) => !o && done()} title="Add a computer">
+        {addPanels}
+      </SetDialog>
+    </div>
   );
 }
 
 /** Settings' group, or, adding from Runs on, just its contents inside the dialog that has its own title. */
-function Group({ adding, children }: { adding: boolean; children: ReactNode }) {
-  return adding ? <div className="computers-set computers-adding">{children}</div> : <SettingsGroup title="Your computers" className="computers-set">{children}</SettingsGroup>;
+function Group({ children }: { adding: true; children: ReactNode }) {
+  return <div className="computers-set computers-adding">{children}</div>;
 }

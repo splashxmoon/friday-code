@@ -169,9 +169,6 @@ html.cpt-dragging-y, html.cpt-dragging-y * { cursor: row-resize !important; user
 .cch-empty-face { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 14px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-sm, 0 1px 2px rgb(0 0 0 / .08)), 0 0 0 1px var(--border); }
 .cch-empty-t { margin: 0 0 4px; font-size: 15px; font-weight: 500; letter-spacing: -.01em; color: var(--ink); }
 .cch-empty .cch-empty-s { margin: 0 0 18px; font-size: 12.5px; line-height: 1.5; }
-.cch-how { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 8px; width: 100%; text-align: left; }
-.cch-how li { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--ink-2, var(--ink)); counter-increment: how; }
-.cch-how li > svg { flex: none; display: block; width: 24px; height: 24px; padding: 5px; border-radius: 7px; box-sizing: border-box; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--text-muted); }
 .cch-starts { display: grid; gap: 6px; width: 100%; }
 .cch-start { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 36px; padding: 0 12px; border-radius: 9px; font-size: 12.5px; font-weight: 500; text-align: left; color: var(--ink); background: var(--card); box-shadow: 0 0 0 1px var(--border), var(--shadow-xs, 0 1px 1px rgb(0 0 0 / .04)); transition: box-shadow var(--dass-fast, .12s) var(--dass-ease, ease), transform var(--dass-fast, .12s) var(--dass-ease, ease); }
 .cch-start > svg { display: block; flex: none; color: var(--text-muted); transition: transform var(--dass-fast, .12s) var(--dass-ease, ease); }

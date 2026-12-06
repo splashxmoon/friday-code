@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { dangerOutline, Note, SettingsGroup, SettingsRow } from "@/components/dass";
+import { dangerOutline } from "@/components/dass";
+import { SetMore, SetRow } from "./settings/kit.js";
 import { Button } from "./settings-kit.js";
 import type { Pile, PileId } from "../runner/storage.js";
 import { api } from "./api.js";
@@ -17,8 +18,8 @@ type Act = "tidy" | "trash" | "cache" | "older";
 /** What a press is doing, as its button says it. */
 const DOING: Record<Act, string> = { tidy: "Cleaning up…", trash: "Emptying…", cache: "Clearing…", older: "Moving…" };
 
-const WORDS: Record<PileId, { label: string; hint: (n?: number) => string; tone: string }> = {
-  copies: { label: "Agents' copies of your folders", hint: (n) => `${count(n, "folder")} for your sessions. One untouched for three days goes once nothing in it is uncommitted; its branch stays.`, tone: "#5b8def" },
+const WORDS: Record<PileId, { label: string; hint: (n?: number, p?: Pile) => string; tone: string }> = {
+  copies: { label: "Agents' copies of your folders", hint: (n, p) => `${count(n, "folder")} for your sessions. One idle two hours with nothing uncommitted is put away, its branch kept, and comes back when you open its session.${p?.parked ? ` ${p.parked} put away, ${bytes(p.freed ?? 0)} freed.` : ""}`, tone: "#5b8def" },
   leftover: { label: "Copies no session uses", hint: (n) => `${count(n, "folder")} from deleted sessions, removed agents or test runs. Clean up clears them; uncommitted work goes to the trash.`, tone: "#e0884a" },
   older: { label: "Older copies", hint: (n) => `${count(n, "folder")} no session here names, untouched for three days or more: made before Friday marked its copies, or by another Friday on this computer. Moved to the trash only when you say.`, tone: "#c97b3c" },
   spares: { label: "Spare copies", hint: (n) => `${count(n, "folder")} made ahead, so a new agent starts at once. Ones a closed app left are cleared.`, tone: "#9b7bd8" },
@@ -115,53 +116,53 @@ export function StorageSection({ identity }: { identity: Identity }) {
   // greys it too, until the next measurement says otherwise.
   const idle = !!m && clearable === 0 && (m.due !== undefined || note?.text === "Nothing more to clear right now.");
 
+  const home = m ? m.home.replace(/^\/Users\/[^/]+|^\/home\/[^/]+|^[A-Z]:\\Users\\[^\\]+/i, "~") : "";
   return (
-    <section className="flex flex-col gap-5">
-      <div className="sto-card tray">
-        <div className="sto-sum" aria-busy={!m || updating || !!busy}>
-          <div className="sto-sum-top">
-            <div className="sto-total">
-              {m ? <b>{bytes(m.total)}</b> : <Skeleton w={120} h={30} r={8} />}
-              <span>
-                {m ? (
-                  <>
-                    kept by Friday in <code>{m.home.replace(/^\/Users\/[^/]+|^\/home\/[^/]+|^[A-Z]:\\Users\\[^\\]+/i, "~")}</code>
-                    <span className="sto-when" role="status">
-                      {updating ? " · Updating…" : m.at ? ` · measured ${measuredWhen(m.at)}` : ""}
-                    </span>
-                  </>
-                ) : (
-                  "Adding up what Friday keeps on this computer…"
-                )}
-              </span>
-            </div>
+    // One card (the Settings redesign, Arun 2026-12-04): the total with Clean up beside it, where it is (its start cut, never its
+    // end: the audit found the path cut mid-way), the bar, and What's kept folded under it.
+    <div className="set-card2 sto-card2">
+      <div className="sto-sum" aria-busy={!m || updating || !!busy}>
+        <div className="sto-sum-top">
+          <div className="sto-total">
+            {m ? <b>{bytes(m.total)}</b> : <Skeleton w={120} h={30} r={8} />}
+            <span className="sto-where">
+              {m ? (
+                <>
+                  <code className="set-path" title={m.home}>
+                    {home}
+                  </code>
+                  <span className="sto-when" role="status">
+                    {updating ? "Updating…" : m.at ? `measured ${measuredWhen(m.at)}` : ""}
+                  </span>
+                </>
+              ) : (
+                "Adding up what Friday keeps on this computer…"
+              )}
+            </span>
           </div>
-          <div className="sto-bar" role="img" aria-label={m ? `Storage by kind: ${piles.filter((p) => p.bytes > 0).map((p) => `${WORDS[p.id].label} ${bytes(p.bytes)}`).join(", ")}` : "Measuring"}>
-            {m && m.total > 0 && piles.map((p) => (p.bytes > 0 ? <i key={p.id} style={{ flexGrow: p.bytes, background: WORDS[p.id].tone }} title={`${WORDS[p.id].label}: ${bytes(p.bytes)}`} /> : null))}
-          </div>
-          <p className="sto-sum-note">
-            {m && clearable > 0 ? `About ${bytes(clearable)} can go now: copies no session uses. ` : ""}
-            {m && soon > 0 ? `${bytes(soon)} more goes once it's a day old. ` : ""}
-            Friday also cleans up by itself a few minutes after it starts and every six hours. Branches are never deleted, and uncommitted work waits a week in the trash.
-          </p>
-        </div>
-        {/* Its foot, as the kit's usage card has one: what just happened on the left, the clean-up at the right end. */}
-        <div className="sto-foot">
-          <Note className="sto-done">{note?.ok ? note.text : ""}</Note>
-          <Note ok={false} className="sto-done">{note && !note.ok ? note.text : ""}</Note>
           <div className="sto-sum-acts">
             {m && desk?.openIn && (
               <Button variant="ghost" size="sm" onClick={() => void showFolder()}>
                 {mac ? "Show in Finder" : "Show folder"}
               </Button>
             )}
-            <Button size="sm" disabled={!m || !!busy || idle} title={idle ? (soon > 0 ? `Nothing to clear yet: ${bytes(soon)} of copies no session uses goes once each is a day old.` : "Nothing to clear right now.") : undefined} onClick={() => void act("tidy")}>
+            <Button variant="outline" size="sm" disabled={!m || !!busy || idle} title={idle ? (soon > 0 ? `Nothing to clear yet: ${bytes(soon)} of copies no session uses goes once each is a day old.` : "Nothing to clear right now.") : undefined} onClick={() => void act("tidy")}>
               {busy === "tidy" ? DOING.tidy : "Clean up now"}
             </Button>
           </div>
         </div>
+        <div className="sto-bar" role="img" aria-label={m ? `Storage by kind: ${piles.filter((p) => p.bytes > 0).map((p) => `${WORDS[p.id].label} ${bytes(p.bytes)}`).join(", ")}` : "Measuring"}>
+          {m && m.total > 0 && piles.map((p) => (p.bytes > 0 ? <i key={p.id} style={{ flexGrow: p.bytes, background: WORDS[p.id].tone }} title={`${WORDS[p.id].label}: ${bytes(p.bytes)}`} /> : null))}
+        </div>
+        {(m && (clearable > 0 || soon > 0)) || note ? (
+          <p className="sto-sum-note">
+            {note ? <span className={note.ok ? "sto-done" : "set-row-sub-bad"}>{note.text} </span> : null}
+            {m && clearable > 0 ? `About ${bytes(clearable)} can go now: copies no session uses. ` : ""}
+            {m && soon > 0 ? `${bytes(soon)} more goes once it's a day old.` : ""}
+          </p>
+        ) : null}
       </div>
-      <SettingsGroup title="What's kept">
+      <SetMore label="What's kept" count={shown.length || undefined}>
         {/* While the first measurement comes: rows in their own shape, so nothing jumps when it lands. */}
         {!m &&
           [62, 48, 40, 54, 44].map((w, i) => (
@@ -174,7 +175,7 @@ export function StorageSection({ identity }: { identity: Identity }) {
             </div>
           ))}
         {shown.map((p) => (
-          <SettingsRow
+          <SetRow
             key={p.id}
             label={
               <span className="sto-label">
@@ -182,7 +183,7 @@ export function StorageSection({ identity }: { identity: Identity }) {
                 {WORDS[p.id].label}
               </span>
             }
-            hint={WORDS[p.id].hint(p.count)}
+            help={WORDS[p.id].hint(p.count, p)}
           >
             <span className="sto-size">{bytes(p.bytes)}</span>
             {p.id === "trash" && (
@@ -227,10 +228,11 @@ export function StorageSection({ identity }: { identity: Identity }) {
                 {busy === "cache" ? DOING.cache : "Clear"}
               </Button>
             )}
-          </SettingsRow>
+          </SetRow>
         ))}
-      </SettingsGroup>
+        <SetRow label="Cleaning up" help="Friday also cleans up by itself a few minutes after it starts and every six hours. Branches are never deleted, and uncommitted work waits a week in the trash." />
+      </SetMore>
       {confirmUI}
-    </section>
+    </div>
   );
 }

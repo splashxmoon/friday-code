@@ -86,7 +86,30 @@ export function OwnContext({ identity, id, name, others }: { identity: Identity;
               ))}
             </div>
           ) : (
-            <span className="oc-note">{info.note ?? "Friday reads its window from its server."}</span>
+            <>
+              <span className="oc-note">{info.note ?? "Friday reads its window from its server."}</span>
+              {/* A server that doesn't say (a hosted key, one Friday can't read): the window Friday fits it to, set here. */}
+              <label className="oc-fit">
+                Fit to
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1024}
+                  step={1024}
+                  aria-label="Fit to tokens"
+                  placeholder="tokens"
+                  defaultValue={info.prefs.window ?? ""}
+                  onBlur={(e) => {
+                    const v = Math.round(Number(e.target.value) || 0);
+                    if (v === (info.prefs.window ?? 0)) return;
+                    if (v && v < 1024) return setSaid("A window is at least 1,024 tokens.");
+                    setSaid("");
+                    void call("models.own.context.save", { id, prefs: { window: v } }).then(() => setInfo({ ...info, prefs: { ...info.prefs, window: v || undefined } }), (er: Error) => setSaid(er.message));
+                  }}
+                />
+                tokens
+              </label>
+            </>
           )}
           {bar && (
             <>

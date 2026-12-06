@@ -38,12 +38,13 @@ import { GitMenu } from "./github-menu.js";
 import { BranchButton } from "./Branches.js";
 import { ClaudeMark } from "./BrandMarks.js";
 import { ConnectDialog } from "./Engine.js";
-import { BenchOrHistory, TAB_LABEL, Workbench, useTab, type Tab } from "./Workbench.js";
+import { BenchOrHistory, TAB_KIT, TAB_LABEL, Workbench, useTab, type Tab } from "./Workbench.js";
 import { joinPath, openIn, preferredEditor } from "./openIn.js";
 import { markdownFileName, sessionMarkdown } from "../session-markdown.js";
 import { Lanes } from "./Lanes.js";
 import { OverlapNotice } from "./Overlap.js";
 import { SubagentsTray } from "./Subagents.js";
+import { subModelWords } from "../sub-model.js";
 import { subTasksIn } from "./Tasks.js";
 import { RaceDialog } from "./Race.js";
 import type { Overlap } from "../collisions.js";
@@ -91,6 +92,16 @@ import { onScreenOpened, onShowScreen } from "./screen-store.js";
 import { showCanvas } from "./canvas-open.js";
 // Threads load on their own, after the session: the title stands in for their tabs until then (budget, client-bundle.test.ts).
 const ThreadTabs = lazy(() => import("./threads.js").then((m) => ({ default: m.ThreadTabs })));
+// Tab groups load on their own too (budget, client-bundle.test.ts), asked for as soon as this screen is, so they are here by the time
+// a thread has anything to show; until then the chat stands alone where they go.
+const tabGroupsChunk = () => import("./TabGroups.js");
+const TabGroups = lazy(() => tabGroupsChunk().then((m) => ({ default: m.TabGroups })));
+// The band's menu of the side panel's views, where they are tabs: from the same chunk.
+const ViewsMenu = lazy(() => tabGroupsChunk().then((m) => ({ default: m.ViewsMenu })));
+if (isLocal()) void tabGroupsChunk();
+import { openTab, VIEW_KIND } from "./tab-open.js";
+
+const noop = () => {};
 
 export interface DocLayout {
   open: boolean;
@@ -113,7 +124,14 @@ export function SessionView({
   connections,
   overlaps,
   onOpenSession,
+  beside,
 }: {
+  /**
+   * Drawn as another thread's chat in a tab beside the thread in view (TabGroups.tsx, mock o3: two threads side by side, each with
+   * its own message box): the chat alone, live, with no header, side panel or tab groups of its own, and the window's title and
+   * keys left to the thread in view.
+   */
+  beside?: boolean;
   /** Files another session of yours is changing too. */
   overlaps?: Overlap[];
   /** Go and look at that session. */
@@ -142,10 +160,10 @@ export function SessionView({
   // In Code's column (IdeChatContext) while Agents is showing, this screen is kept but out of sight: it leaves the window's title and
   // keys to the one in view (Code's chats are kept apart from Agents, Arun 2026-11-19).
   const inCodeColumn = useContext(IdeChatContext) !== null;
-  const offstage = () => inCodeColumn && getMode() !== "code";
+  const offstage = () => !!beside || (inCodeColumn && getMode() !== "code");
   const s = useSession(sid, invite, identity);
   // Where this session's coding tools run, among your computers (open-source edition): what it asks of a computer goes there.
-  useSessionMachine(isLocal() && s.state && !s.state.options.team ? sessionComputer(s.state.engines) : null);
+  useSessionMachine(beside ? undefined : isLocal() && s.state && !s.state.options.team ? sessionComputer(s.state.engines) : null);
   /** The latest state, for listeners added once. */
   const stateRef = useRef(s.state);
   stateRef.current = s.state;
@@ -174,6 +192,7 @@ export function SessionView({
   // back used to close the workbench, which read as the tree, the terminal
   // and the overview having vanished.
   const [bench, setBenchState] = useState(() => {
+    if (beside) return false;
     try {
       return localStorage.getItem(`mpa.benchOpen.${sid}`) === "1";
     } catch {
@@ -192,10 +211,17 @@ export function SessionView({
   // Opened or closed by a person in this session: from then on the panel is theirs, and nothing opens it by itself (as T3 Code's
   // panel is, after a turn that changed files or a pull request that appeared).
   const chosenKey = `friday.panel.chosen.${sid}`;
+  // The side panel's views are tabs in this thread's groups (set below, once the session is known): no panel to keep open.
+  const viewsRef = useRef(false);
+  // Opened by itself (Changes after a turn, a pull request, a panel kept open from before the views were tabs): its tab goes in
+  // behind the Thread tab, its count showing, where that is in front (Arun, 2026-12-05: "I need this to be the main focus").
+  const autoRef = useRef(bench);
   const setBench = (open: boolean) => {
+    if (beside) return;
+    autoRef.current = false;
     setBenchState(open);
     try {
-      if (open) localStorage.setItem(`mpa.benchOpen.${sid}`, "1");
+      if (open && !viewsRef.current) localStorage.setItem(`mpa.benchOpen.${sid}`, "1");
       else localStorage.removeItem(`mpa.benchOpen.${sid}`);
       localStorage.setItem(chosenKey, "1");
     } catch {
@@ -205,7 +231,7 @@ export function SessionView({
   const [tab, setTab] = useTab(sid);
   // ⌘⇧N (Ctrl+Shift+N): this session in a window of its own (session-window.ts). Not from that window itself.
   useEffect(() => {
-    if (soloWindow()) return;
+    if (soloWindow() || beside) return;
     const key = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === "KeyN" && (e.preventDefault(), openSessionWindow(sid, invite));
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
@@ -250,10 +276,11 @@ export function SessionView({
     try {
       if (was === null) localStorage.removeItem("mpa.bench");
       else localStorage.setItem("mpa.bench", was);
-      localStorage.setItem(`mpa.benchOpen.${sid}`, "1");
+      if (!viewsRef.current) localStorage.setItem(`mpa.benchOpen.${sid}`, "1");
     } catch {}
     setPicking(false);
     setHistory(false);
+    autoRef.current = true;
     setBenchState(true);
   }, [s.state?.lastSeq, s.partial]); // eslint-disable-line react-hooks/exhaustive-deps
   // The side panel opens on a card of every panel until one has been picked in this session (on this computer); after that it
@@ -291,6 +318,8 @@ export function SessionView({
   useEffect(() => void (!bench && setFileLane(null)), [bench]);
   useEffect(() => {
     const on = (e: Event) => {
+      // Beside the thread in view, a file named here is that one's to open: in its groups, beside this chat.
+      if (beside) return;
       const d = (e as CustomEvent<{ path: string; line?: number; outside?: boolean; lane?: string; ide?: boolean; from?: Element | null; taken?: boolean }>).detail;
       const { path, line, outside, lane, ide } = d;
       // Shift-click, or "Open in the IDE" on a mention (ide/file-links.ts; Arun, 2026-11-20: "Every file mention opens in the IDE"): Code on
@@ -329,6 +358,11 @@ export function SessionView({
           break;
         }
       }
+      // A coding thread's tab groups take it: a tab beside the chat, in italics until it is kept (TabGroups.tsx; Arun, 2026-12-05).
+      // Kept for them when they haven't drawn yet (their chunk still loading as the page opens), or the file was lost to an empty Files.
+      const st = stateRef.current;
+      const groups = isLocal() && !!st && !st.options.team && !work && !inCodeColumn;
+      if (!where || where === MAIN_LANE) if (openTab({ sid, spec: { kind: "file", key: at, ...(line ? { line } : {}) }, where: "beside", preview: true, queue: groups })) return;
       setOpenFile({ path: at, ...(line ? { line } : {}), at: Date.now() });
       setFileLane(where ?? null);
       setTab("tree");
@@ -339,7 +373,7 @@ export function SessionView({
     // The IDE is on offer for a file named here when this is the session in view and has a folder (the chip's menu reads it).
     const off = registerIdeTaker(() => {
       const st = stateRef.current;
-      return isLocal() && !inCodeColumn && !st?.options.work && !!Object.values(st?.engines ?? {}).some((x) => x.cwd) && getMode() === "agents" && !!rootEl.current?.getClientRects().length;
+      return isLocal() && !inCodeColumn && !beside && !st?.options.work && !!Object.values(st?.engines ?? {}).some((x) => x.cwd) && getMode() === "agents" && !!rootEl.current?.getClientRects().length;
     });
     return () => (window.removeEventListener("friday:open-file", on), off());
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -361,6 +395,8 @@ export function SessionView({
   useEffect(() => {
     const on = (to: Tab) => (e: Event) => {
       if ((e as CustomEvent<{ sid?: string }>).detail?.sid !== stateRef.current?.id) return;
+      // A page an agent serves opens as a Browser tab beside the chat where the thread has tab groups (TabGroups.tsx).
+      if (to === "preview" && openTab({ sid, spec: { kind: "browser" }, where: "beside", quiet: true })) return;
       setTab(to);
       setPicking(false);
       setBench(true);
@@ -368,9 +404,11 @@ export function SessionView({
     };
     const canvas = on("canvas");
     const preview = on("preview");
+    const verify = on("verify");
     addEventListener("friday:open-canvas", canvas);
     addEventListener("friday:open-preview", preview);
-    return () => (removeEventListener("friday:open-canvas", canvas), removeEventListener("friday:open-preview", preview));
+    addEventListener("friday:open-verify", verify);
+    return () => (removeEventListener("friday:open-canvas", canvas), removeEventListener("friday:open-preview", preview), removeEventListener("friday:open-verify", verify));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // A room's side thread opens as the side panel's Thread tab (Teammates.tsx openThread, open-source edition).
   useEffect(() => {
@@ -546,7 +584,7 @@ export function SessionView({
         Object.keys(s.state.approvals).filter((lane) => (lane === MAIN_LANE ? s.state!.driver : s.state!.laneDrivers[lane])?.id === s.me!.id).length
       : 0;
   useEffect(() => {
-    if (title && !inCodeColumn) document.title = `${attention ? `(${attention}) ` : ""}${title} · Friday`;
+    if (title && !inCodeColumn && !beside) document.title = `${attention ? `(${attention}) ` : ""}${title} · Friday`;
   }, [title, attention, inCodeColumn]);
   // A wait here answered or asked (in this chat, from a toast, on another device): the Waiting on you toasts are read
   // again now, rather than at their next look a quarter of a minute later, so one answered in the chat goes at once.
@@ -686,7 +724,7 @@ export function SessionView({
   const jumpKeys = useRef<(e: KeyboardEvent) => void>(() => {});
   const armed = useRef(0);
   jumpKeys.current = (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
+    if (beside || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
     if (e.key === "g") return void (armed.current = Date.now());
     if (Date.now() - armed.current > 1500) return;
     // Not before the session has loaded: `me` is declared below the loading screens, and reading it there threw.
@@ -773,7 +811,7 @@ export function SessionView({
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   };
   useEffect(() => {
-    const on = (e: Event) => void exportMarkdown((e as CustomEvent<{ how?: "copy" | "save" }>).detail?.how ?? "copy");
+    const on = (e: Event) => void (!beside && exportMarkdown((e as CustomEvent<{ how?: "copy" | "save" }>).detail?.how ?? "copy"));
     addEventListener("friday:export-markdown", on);
     return () => removeEventListener("friday:export-markdown", on);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -836,20 +874,44 @@ export function SessionView({
   // Above the early returns below, like every hook here: a hook that runs on some draws and not others is a crash.
   // Focus, the layout with the status bar along the foot, on Solo and Team alike; Classic is one switch away in Settings.
   const focus = useSessionLayout() === "focus";
+  /**
+   * A coding thread's side panel views are tabs in its groups (TabGroups.tsx; Arun, 2026-12-05: "no separate side panel at all"):
+   * on this computer, in the Focus layout, wherever the groups show. Hosted and crew sessions, Work, Code's chat column, a thread
+   * drawn beside another and the Classic layout keep the panel.
+   */
+  const viewsTabs = isLocal() && !!s.state && !s.state.options.team && !s.state.options.work && !inCodeColumn && !beside && focus;
+  viewsRef.current = viewsTabs;
+  // Whatever opens the panel, as tabs: a press in the chat, a card's link, a key, Changes after a turn, the check, a pull request.
+  // Shown in the group beside the chat, the keyboard left where it was; the panel itself never opens.
+  useLayoutEffect(() => {
+    if (!viewsTabs || !bench) return;
+    const kind = VIEW_KIND[tab];
+    if (kind) openTab({ sid, spec: { kind }, where: "beside", quiet: true, queue: true, ...(autoRef.current ? { behind: true } : {}) });
+    autoRef.current = false;
+    setBenchState(false);
+    setPicking(false);
+  }, [viewsTabs, bench, tab]); // eslint-disable-line react-hooks/exhaustive-deps
   const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
   // The thread card (ThreadCard.tsx): open by default and docked beside the chat while the chat keeps a reading width beside
   // it (Arun, 2026-11-16: "have the thread card be open on default too"); over the chat, a press away, only where it can't.
   const [mainEl, setMainEl] = useState<HTMLDivElement | null>(null);
+  /** Where the header's buttons go in a browser, where there is no window band: the end of the top right tab bar (TabGroups.tsx). */
+  const [tabEnd, setTabEnd] = useState<HTMLElement | null>(null);
   const threadCard = useThreadCard();
   useEffect(() => {
-    if (!mainEl) return;
+    // The card's room is the chat's own (its group's, with groups beside it): measured by the thread in view, never by another
+    // thread's chat drawn beside it, which has no card.
+    if (!mainEl || beside) return;
     const ro = new ResizeObserver(([e]) => setCardWide((e?.contentRect.width ?? 0) >= 820));
     ro.observe(mainEl);
     return () => ro.disconnect();
   }, [mainEl]);
   // Stable, so the feed can skip redrawing what didn't change.
   const onConnect = useCallback((lane: string, tool?: EngineTool | "", from?: string) => setConnect({ lane, ...(tool !== undefined ? { tool } : {}), ...(from ? { from } : {}) }), []);
-  const onOpen = useCallback((what: "files" | "tree" | "preview") => {
+  const onOpen = useCallback((what: "files" | "tree" | "preview", picked?: boolean) => {
+    // The browser opens as a tab beside the chat where the thread has tab groups ("live at localhost:3000"; Arun, 2026-12-05):
+    // behind the Thread tab when it opened by itself, in front when a person pressed its link.
+    if (what === "preview" && openTab({ sid, spec: { kind: "browser" }, where: "beside", quiet: true, ...(picked ? {} : { behind: true }) })) return;
     setTab(what === "tree" ? "tree" : what === "preview" ? "preview" : "files");
     setBench(true);
     setHistory(false);
@@ -972,8 +1034,12 @@ export function SessionView({
   const replaying = replayAt !== null;
   const state = replayState ?? s.state;
   // A coding thread in the open-source edition has the thread card in place of the agents' strip and the status bar.
-  const cardHere = isLocal() && !state.options.team && !state.options.work;
-  const cardDocked = cardHere && !split && replayAt === null && threadCard.wide && cardShown(threadCard);
+  // Only the thread in view has the card: another thread's chat drawn beside it in a group (mock o3) has none.
+  const cardHere = isLocal() && !state.options.team && !state.options.work && !beside;
+  // Where the views are tabs, the card is the Thread tab (TabGroups.tsx), never over the chat.
+  const cardDocked = cardHere && !viewsTabs && !split && replayAt === null && threadCard.wide && cardShown(threadCard);
+  // A coding thread on this computer has tab groups in its work area (TabGroups.tsx); not Code's chat column, which is one chat.
+  const tabsOn = isLocal() && !state.options.team && !state.options.work && !inCodeColumn && !beside;
 
   // Two agents' chats side by side: from an agent tab's menu now (Activity), the header's button gone (Arun, 2026-10-24). With a
   // lane, that agent opens beside the one in view; without, the next agent here does.
@@ -1023,8 +1089,8 @@ export function SessionView({
   return (
     <AgentsContext.Provider value={agentsHere}>
     <FocusContext.Provider value={focusValue}>
-    <div ref={rootEl} className={`session-view${focus ? " focus" : ""}`} data-slot="session">
-      <TopBar
+    <div ref={rootEl} className={`session-view${focus ? " focus" : ""}${beside ? " beside" : ""}`} data-slot={beside ? undefined : "session"}>
+      {!beside && <TopBar
         sessionPlan={sessionPlan}
         solo={solo}
         focus={focus}
@@ -1033,6 +1099,7 @@ export function SessionView({
         onConnect={(tool) => setConnect({ lane: "", ...(tool ? { tool } : {}) })}
         onRace={() => setRacing(true)}
         {...(onExpandSidebar ? { onExpandSidebar } : {})}
+        {...(tabsOn ? { tabs: { end: tabEnd } } : {})}
         strip={
             <ControlStrip
               state={s.state}
@@ -1078,6 +1145,20 @@ export function SessionView({
             setBench(true);
             if (doc.open) onDocChange({ open: false });
           },
+          // The side panel's views as tabs (TabGroups.tsx): its button is a menu of them, each opened, or brought forward, in the group
+          // beside the chat, the keyboard going with it. A person's choice, as opening the panel was.
+          ...(viewsTabs
+            ? {
+                views: (kind: string) => {
+                  try {
+                    localStorage.setItem(chosenKey, "1");
+                  } catch {
+                    // A preference.
+                  }
+                  openTab({ sid, spec: { kind: kind as never }, where: "beside", queue: true });
+                },
+              }
+            : {}),
           onTab: (t) => {
             setPicking(false);
             // Same tab again closes it; a different one switches without a
@@ -1097,7 +1178,7 @@ export function SessionView({
           },
           split: { on: splitView.on, can: splitView.can, onToggle: () => splitView.toggle() },
         }}
-      />
+      />}
       {racing && <RaceDialog state={state} me={me} identity={identity} sid={sid} invite={invite} send={send} onClose={() => setRacing(false)} solo={solo} />}
       {connect !== null && <ConnectDialog state={state} me={me} sid={sid} invite={invite} identity={identity} send={send} lane={connect.lane} tool={connect.tool} {...(connect.from ? { from: connect.from } : {})} onClose={() => setConnect(null)} />}
       {/* The controls and the banners belong to the conversation, not to the
@@ -1105,144 +1186,210 @@ export function SessionView({
           start at the header's line instead of below everything the session
           had to say first. */}
       <div className="sv-body">
-        <div
-          ref={setMainEl}
-          className={`sv-main${cardDocked ? " tc-docked" : ""}`}
-          onDragOver={(e) => {
-            if (!wide || replaying || !e.dataTransfer.types.includes(AGENT_DRAG)) return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = "copy";
-            const at = dropAt(e);
-            if (!dropOn || dropOn.at !== at) setDropOn({ at, box: e.currentTarget.getBoundingClientRect() });
-          }}
-          onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropOn(null);
-          }}
-          onDrop={(e) => {
-            const lane = e.dataTransfer.getData(AGENT_DRAG);
-            setDropOn(null);
-            setDragging(null);
-            if (!lane || !wide || replaying) return;
-            // Not into the box as text: the drop is the agent, not its name.
-            e.preventDefault();
-            const next = dropping(lane, dropAt(e));
-            if (next) setColumns(sid, next, lane);
-          }}
-        >
-          {dropOn && dropHint && (
-            <div className={`drop-zone${dropOn.at === null && !split ? " beside" : ""}`} style={{ top: dropOn.box.top, left: dropOn.box.left, width: dropOn.box.width, height: dropOn.box.height }} aria-hidden>
-              <span>{dropHint}</span>
-            </div>
-          )}
-          {/* Live state, always. This row is about now — who is driving, what
-              is running — and winding the feed back must not offer a button
-              based on who was driving an hour ago. */}
-          {me.role === "viewer" && !replaying && <ViewerCard state={s.state} events={s.events} me={me} send={send} solo={solo} notify={s.notify} />}
-          {/* Banners are about now, so they go when the feed does. */}
-          {/* No "While you were away" card (Arun, 2026-10-21: "get rid of this too"): the feed's "New since you looked" line marks where you left off. */}
-          {!replaying && <Banners state={state} me={me} send={send} />}
-          {/* In Code's column: the chat's checkpoints and rewind, for the column's bar and history menu (Arun, 2026-11-19, wave 4). */}
-          {inCodeColumn && !replaying && <Suspense fallback={null}><ColumnRewind sid={sid} invite={invite} events={s.events} state={state} me={me} send={send} notify={s.notify} identity={identity} /></Suspense>}
-          {!replaying && <HandoverBanner state={state} me={me} />}
-          {/* "Remember these for Kit?": a crew mate's decisions offered to its memory once its run is over (Code and Crew, connected,
-              2026-11-13). Loaded only when something here was marked as decided. */}
-          {!replaying && me.role !== "viewer" && state.memory.some((m) => m.key.startsWith("decision:") && !!m.text) && <Suspense fallback={null}><RememberOffer state={state} events={s.events} /></Suspense>}
-          {(() => {
-            const column = (lane: string, at: number) => (
-              <div key={lane} className={`split-col${activeLane === lane ? " on" : ""}${dropOn?.at === at ? " drop-on" : ""}`} data-col={at}>
-                <Activity
-                  {...activityProps}
-                  key={lane}
-                  pin={lane}
-                  secondary={at > 0}
-                  onFocusLane={(l) => (setActiveLane(l), focusAgent(sid, l))}
-                  onCloseColumn={() => {
-                    const rest = split!.filter((_, i) => i !== at);
-                    setColumns(sid, closeColumn(split!, at), activeLane === lane ? rest[0] : activeLane);
-                  }}
-                  otherLanes={split!.filter((l) => l !== lane)}
-                  // The other column's agent: swap, so no two show the same one.
-                  onPickLane={(next) => setColumns(sid, pickInColumn(split!, at, next), next)}
-                />
-              </div>
-            );
-            if (split) {
-              const ws = widths.length === split.length ? widths : evenWidths(split.length);
-              return (
-                <>
-                  <SplitRail sid={sid} state={state} events={s.events} me={me.id} shown={split} active={activeLane} room={room} />
-                  <div className="split-cols" style={{ gridTemplateColumns: ws.map((w) => `minmax(0, ${w}fr)`).join(" 8px ") }}>
-                    {split.flatMap((lane, at) => [
-                      ...(at > 0
-                        ? [
-                            <div
-                              key={`grip-${at}`}
-                              className="col-grip"
-                              role="separator"
-                              aria-orientation="vertical"
-                              aria-label="Resize the chats"
-                              onPointerDown={(e) => {
-                                const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
-                                // At most once a frame, however fast the pointer: every move re-laid both chats out, a backlog of
-                                // renders the grip trailed behind (Arun, 2026-10-24: "make the side panels more smoother when
-                                // dragging"). The resizing class lets the messages out of view skip layout while it moves.
-                                let x = e.clientX;
-                                let frame = 0;
-                                let moved = false;
-                                document.body.classList.add("resizing", "resizing-x");
-                                // Ends however the pointer goes, released over the preview's page or outside the window too (drag-end.ts).
-                                const held = dragEnds(e, () => up());
-                                const move = (ev: PointerEvent) => {
-                                  if (!held.live(ev)) return;
-                                  x = ev.clientX;
-                                  moved = true;
-                                  frame ||= requestAnimationFrame(() => {
-                                    frame = 0;
-                                    setWidths(resizeAt(ws, at - 1, ((x - box.left) / box.width) * 100, split.length > 2 ? 18 : 25));
-                                  });
-                                };
-                                // A drag the system takes away (a touch turned scroll, a window switch) ends it too, or the grip follows the pointer on.
-                                const up = () => {
-                                  if (frame) cancelAnimationFrame(frame);
-                                  // Where it was let go, so the last move isn't lost to the frame it was waiting for; a click moves nothing.
-                                  if (moved) setWidths(resizeAt(ws, at - 1, ((x - box.left) / box.width) * 100, split.length > 2 ? 18 : 25));
-                                  document.body.classList.remove("resizing", "resizing-x");
-                                  removeEventListener("pointermove", move);
-                                  removeEventListener("pointerup", held.stop);
-                                  removeEventListener("pointercancel", held.stop);
-                                };
-                                addEventListener("pointermove", move);
-                                addEventListener("pointerup", held.stop);
-                                addEventListener("pointercancel", held.stop);
-                              }}
-                            />,
-                          ]
-                        : []),
-                      column(lane, at),
-                    ])}
+        {(() => {
+          const chat = (
+            <div
+              ref={setMainEl}
+              className={`sv-main${cardDocked ? " tc-docked" : ""}`}
+              onDragOver={(e) => {
+                if (!wide || replaying || !e.dataTransfer.types.includes(AGENT_DRAG)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "copy";
+                const at = dropAt(e);
+                if (!dropOn || dropOn.at !== at) setDropOn({ at, box: e.currentTarget.getBoundingClientRect() });
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropOn(null);
+              }}
+              onDrop={(e) => {
+                const lane = e.dataTransfer.getData(AGENT_DRAG);
+                setDropOn(null);
+                setDragging(null);
+                if (!lane || !wide || replaying) return;
+                // Not into the box as text: the drop is the agent, not its name.
+                e.preventDefault();
+                const next = dropping(lane, dropAt(e));
+                if (next) setColumns(sid, next, lane);
+              }}
+            >
+              {dropOn && dropHint && (
+                <div className={`drop-zone${dropOn.at === null && !split ? " beside" : ""}`} style={{ top: dropOn.box.top, left: dropOn.box.left, width: dropOn.box.width, height: dropOn.box.height }} aria-hidden>
+                  <span>{dropHint}</span>
+                </div>
+              )}
+              {/* Live state, always. This row is about now — who is driving, what
+                  is running — and winding the feed back must not offer a button
+                  based on who was driving an hour ago. */}
+              {me.role === "viewer" && !replaying && <ViewerCard state={s.state} events={s.events} me={me} send={send} solo={solo} notify={s.notify} />}
+              {/* Banners are about now, so they go when the feed does. */}
+              {/* No "While you were away" card (Arun, 2026-10-21: "get rid of this too"): the feed's "New since you looked" line marks where you left off. */}
+              {!replaying && <Banners state={state} me={me} send={send} />}
+              {/* In Code's column: the chat's checkpoints and rewind, for the column's bar and history menu (Arun, 2026-11-19, wave 4). */}
+              {inCodeColumn && !replaying && <Suspense fallback={null}><ColumnRewind sid={sid} invite={invite} events={s.events} state={state} me={me} send={send} notify={s.notify} identity={identity} /></Suspense>}
+              {!replaying && <HandoverBanner state={state} me={me} />}
+              {/* "Remember these for Kit?": a crew mate's decisions offered to its memory once its run is over (Code and Crew, connected,
+                  2026-11-13). Loaded only when something here was marked as decided. */}
+              {!replaying && me.role !== "viewer" && state.memory.some((m) => m.key.startsWith("decision:") && !!m.text) && <Suspense fallback={null}><RememberOffer state={state} events={s.events} /></Suspense>}
+              {(() => {
+                const column = (lane: string, at: number) => (
+                  <div key={lane} className={`split-col${activeLane === lane ? " on" : ""}${dropOn?.at === at ? " drop-on" : ""}`} data-col={at}>
+                    <Activity
+                      {...activityProps}
+                      key={lane}
+                      pin={lane}
+                      secondary={at > 0}
+                      onFocusLane={(l) => (setActiveLane(l), focusAgent(sid, l))}
+                      onCloseColumn={() => {
+                        const rest = split!.filter((_, i) => i !== at);
+                        setColumns(sid, closeColumn(split!, at), activeLane === lane ? rest[0] : activeLane);
+                      }}
+                      otherLanes={split!.filter((l) => l !== lane)}
+                      // The other column's agent: swap, so no two show the same one.
+                      onPickLane={(next) => setColumns(sid, pickInColumn(split!, at, next), next)}
+                    />
                   </div>
-                </>
-              );
-            }
-            return <Activity {...activityProps} />;
-          })()}
-          {cardHere && replayAt === null && (
-            <Suspense fallback={null}>
-            <ThreadCard
+                );
+                if (split) {
+                  const ws = widths.length === split.length ? widths : evenWidths(split.length);
+                  return (
+                    <>
+                      <SplitRail sid={sid} state={state} events={s.events} me={me.id} shown={split} active={activeLane} room={room} />
+                      <div className="split-cols" style={{ gridTemplateColumns: ws.map((w) => `minmax(0, ${w}fr)`).join(" 8px ") }}>
+                        {split.flatMap((lane, at) => [
+                          ...(at > 0
+                            ? [
+                                <div
+                                  key={`grip-${at}`}
+                                  className="col-grip"
+                                  role="separator"
+                                  aria-orientation="vertical"
+                                  aria-label="Resize the chats"
+                                  onPointerDown={(e) => {
+                                    const box = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+                                    // At most once a frame, however fast the pointer: every move re-laid both chats out, a backlog of
+                                    // renders the grip trailed behind (Arun, 2026-10-24: "make the side panels more smoother when
+                                    // dragging"). The resizing class lets the messages out of view skip layout while it moves.
+                                    let x = e.clientX;
+                                    let frame = 0;
+                                    let moved = false;
+                                    document.body.classList.add("resizing", "resizing-x");
+                                    // Ends however the pointer goes, released over the preview's page or outside the window too (drag-end.ts).
+                                    const held = dragEnds(e, () => up());
+                                    const move = (ev: PointerEvent) => {
+                                      if (!held.live(ev)) return;
+                                      x = ev.clientX;
+                                      moved = true;
+                                      frame ||= requestAnimationFrame(() => {
+                                        frame = 0;
+                                        setWidths(resizeAt(ws, at - 1, ((x - box.left) / box.width) * 100, split.length > 2 ? 18 : 25));
+                                      });
+                                    };
+                                    // A drag the system takes away (a touch turned scroll, a window switch) ends it too, or the grip follows the pointer on.
+                                    const up = () => {
+                                      if (frame) cancelAnimationFrame(frame);
+                                      // Where it was let go, so the last move isn't lost to the frame it was waiting for; a click moves nothing.
+                                      if (moved) setWidths(resizeAt(ws, at - 1, ((x - box.left) / box.width) * 100, split.length > 2 ? 18 : 25));
+                                      document.body.classList.remove("resizing", "resizing-x");
+                                      removeEventListener("pointermove", move);
+                                      removeEventListener("pointerup", held.stop);
+                                      removeEventListener("pointercancel", held.stop);
+                                    };
+                                    addEventListener("pointermove", move);
+                                    addEventListener("pointerup", held.stop);
+                                    addEventListener("pointercancel", held.stop);
+                                  }}
+                                />,
+                              ]
+                            : []),
+                          column(lane, at),
+                        ])}
+                      </div>
+                    </>
+                  );
+                }
+                return <Activity {...activityProps} />;
+              })()}
+              {cardHere && !viewsTabs && replayAt === null && (
+                <Suspense fallback={null}>
+                <ThreadCard
+                  state={state}
+                  events={s.events}
+                  me={me}
+                  sid={sid}
+                  invite={invite}
+                  send={send}
+                  identity={identity}
+                  onOpen={(tab) => (tab === "files" ? onOpen("files") : (setTab(tab), setBench(true), setHistory(false)))}
+                  onConnect={(tool) => setConnect({ lane: "", ...(tool ? { tool } : {}) })}
+                  slot={focus ? setStatusSlot : () => {}}
+                />
+                </Suspense>
+              )}
+            </div>
+          );
+          if (!tabsOn) return chat;
+          // A coding thread's work area as tab groups (TabGroups.tsx; Arun, 2026-12-05, Orca's): the chat is a tab, the project's
+          // threads lead its bar, and files, the browser, a terminal and the side panel's views open as tabs beside it.
+          const project = ((p) => (p?.path ? { ...p, path: p.path } : null))(reposOf(state)[0]);
+          return (
+            <Suspense fallback={chat}>
+            <TabGroups
+              kit={TAB_KIT}
+              sid={sid}
+              invite={invite}
+              identity={identity}
               state={state}
               events={s.events}
               me={me}
-              sid={sid}
-              invite={invite}
               send={send}
-              identity={identity}
-              onOpen={(tab) => (tab === "files" ? onOpen("files") : (setTab(tab), setBench(true), setHistory(false)))}
-              onConnect={(tool) => setConnect({ lane: "", ...(tool ? { tool } : {}) })}
-              slot={focus ? setStatusSlot : () => {}}
+              title={state.title}
+              tool={state.engines[MAIN_LANE]?.tool}
+              chat={chat}
+              strip={project ? (bar, onRename) => <ThreadTabs sid={sid} title={state.title} project={project} identity={identity} tool={state.engines[MAIN_LANE]?.tool} running={anyRunning(state)} onRename={onRename} bar={bar} /> : null}
+              {...(inBand() ? {} : { onEnd: setTabEnd })}
+              onPanel={(t) => (setTab(t), setBench(true), setHistory(false))}
+              views={viewsTabs}
+              // The card as the Thread tab, the same card with the same rows (Arun, 2026-12-05: "I like B", "MAINTAIN THE SAME
+              // COMPONENTS WE HAVE ON THE THREAD CARD RIGHT NOW!").
+              {...(viewsTabs && cardHere
+                ? {
+                    card: (
+                      <Suspense fallback={null}>
+                        {replayAt === null && (
+                          <ThreadCard
+                            inTab
+                            state={state}
+                            events={s.events}
+                            me={me}
+                            sid={sid}
+                            invite={invite}
+                            send={send}
+                            identity={identity}
+                            onOpen={(tab) => (tab === "files" ? onOpen("files") : (setTab(tab), setBench(true), setHistory(false)))}
+                            onConnect={(tool) => setConnect({ lane: "", ...(tool ? { tool } : {}) })}
+                            slot={setStatusSlot}
+                          />
+                        )}
+                      </Suspense>
+                    ),
+                  }
+                : {})}
+              {...(taskCount(state) ? { tasksTop: <TaskBoard state={state} send={send} notify={s.notify} jump={jumpTo} readOnly={me.role === "viewer"} /> } : {})}
+              onChosen={() => {
+                try {
+                  localStorage.setItem(chosenKey, "1");
+                } catch {
+                  // A preference: Changes may open by itself once more.
+                }
+              }}
+              // Another thread of the project dropped beside this one: its own live chat, this screen drawn for it (mock o3).
+              thread={(other, otherInvite, onTitle) => (
+                <SessionView sid={other} invite={otherInvite} identity={identity} agents={agents} onSeen={(r) => onTitle(r.title)} onInvites={noop} doc={doc} onDocChange={noop} plan={plan} connections={connections} beside />
+              )}
             />
             </Suspense>
-          )}
-        </div>
+          );
+        })()}
         {/* A crew room's plan beside its chat (TeamPlan.tsx, Crew overhaul 3B): the room itself, not a teammate's own chat, and not
             while a panel or the replay has the side. */}
         {/* Not in the open-source edition: the room is its chat and its profile, the board its own page (Arun, 2026-11-15: "get rid of
@@ -1253,7 +1400,7 @@ export function SessionView({
           </Suspense>
         )}
         {state.options.work && <WorkRail state={state} events={s.events} sid={sid} invite={invite} away={bench} send={send} onBrowser={() => onOpen("preview")} onBrowse={(url) => (onOpen("preview"), openInPreview(url, sid, "auto"))} />}
-        <BenchOrHistory
+        {!beside && !viewsTabs && <BenchOrHistory
           bench={bench}
         >
           <Workbench
@@ -1291,7 +1438,7 @@ export function SessionView({
             headless={solo}
             addAgent={<Lanes state={state} me={me} agents={agents} identity={identity} send={send} invite={invite} onConnect={(tool) => setConnect({ lane: "", ...(tool ? { tool } : {}) })} onRace={() => setRacing(true)} solo={solo} />}
           />
-        </BenchOrHistory>
+        </BenchOrHistory>}
       </div>
       {/* Notices about now that you read and wave away float as toasts at the top right, stacked, rather than
           pushing the conversation down: what happened while you were away, and a file somebody else is changing too.
@@ -1299,7 +1446,7 @@ export function SessionView({
       {/* No "While you were away" card any more (Arun, 2026-10-19: "get rid of this"): the agent rail, the needs-you pill and
           the "New since you looked" line in the chat already say what changed, and the card stood over the work. */}
       {/* Every agent's subagents in one place, an item in the status bar (Subagents.tsx). */}
-      {focus && !replaying && <SubagentsTray tasks={subTasks} slot={statusSlot} agentOf={(lane) => ({ name: agentNameFor(state, lane), ...(state.engines[lane]?.tool ? { tool: state.engines[lane]!.tool! } : {}) })} />}
+      {focus && !replaying && <SubagentsTray tasks={subTasks} slot={statusSlot} agentOf={(lane) => ({ name: agentNameFor(state, lane), ...(state.engines[lane]?.tool ? { tool: state.engines[lane]!.tool! } : {}), ...(subModelWords(state.engines[lane]?.model) ? { model: subModelWords(state.engines[lane]?.model) } : {}) })} />}
       {/* With a status bar along the foot (Focus), the notice is an item in it that opens upward, never a card over a panel's
           own controls (2026-10-27 design review); the Classic layout keeps the toast. */}
       {!replaying && overlaps && overlaps.length > 0 &&
@@ -1628,7 +1775,11 @@ function TopBar({
   sessionPlan,
   solo,
   focus = false,
+  tabs,
 }: {
+  /** The thread has tab groups (TabGroups.tsx): its threads are the start of a tab bar, and without a window band the buttons here go
+   *  at the end of the top right one. */
+  tabs?: { end: HTMLElement | null };
   /** Solo or Team for this session (null until known). */
   sessionPlan: SessionPlan | null;
   /** This session is Solo: worked out once, by the page. */
@@ -1665,6 +1816,8 @@ function TopBar({
     files: number;
     /** Opens or closes the side panel, on the panel it last showed. */
     onPanel: () => void;
+    /** Where the side panel's views are tabs: its button is a menu of them, and this opens the one picked. */
+    views?: (kind: string) => void;
     /** Something is running, so the Tasks button can say so without a number. */
     working: boolean;
     onTab: (t: Tab) => void;
@@ -1821,7 +1974,9 @@ function TopBar({
             2026-11-16: "swap placements with the terminal button thing"). */}
         {/* The team's tasks are at the top of the side panel's Tasks tab now, with their controls (TaskBoard.tsx; Arun, 2026-11-18:
             "move this somewhere else and add more control over this as well"); the tab carries their count. */}
-        {isLocal() && !state.options.team && !state.options.work && <Suspense fallback={null}><ThreadCardToggle state={state} /></Suspense>}
+        {/* Not where the views are tabs: the card is the Thread tab there, ⌘I and the side panel button's menu bring it forward
+            (TabGroups.tsx; Arun, 2026-12-05: "I like B"). */}
+        {isLocal() && !state.options.team && !state.options.work && !view.views && <Suspense fallback={null}><ThreadCardToggle state={state} /></Suspense>}
         {/* A session's own window (session-window.ts): the way back to the main one. */}
         {soloWindow() && (
           <button type="button" className="panel-tab solo-back" title="Bring the main window forward" onClick={focusMainWindow}>
@@ -1849,7 +2004,20 @@ function TopBar({
             have a card with the options for tasks, diff, terminal, etc"). What they hold still shows: the diff's count, a dot while
             the agent works. */}
         {/* Not in a crew's chat: its one button opens the panel from the room's menu (TeamControls.tsx RoomMore). */}
-        {!state.options.team && (() => {
+        {/* With the side panel's views as tabs (TabGroups.tsx; Arun, 2026-12-05): the same button, a menu of the views, each with what
+            its panel said on it (the files changed, a dot while the agents work); the one picked opens as a tab beside the chat. */}
+        {!state.options.team && view.views && (
+          <Suspense
+            fallback={
+              <button type="button" className="panel-tab icon side-panel-btn tb-views" aria-label="Open a view as a tab">
+                <Icon name="sidePanel" size={18} />
+              </button>
+            }
+          >
+            <ViewsMenu sid={sid} files={view.files} working={view.working} onView={view.views} />
+          </Suspense>
+        )}
+        {!state.options.team && !view.views && (() => {
           const on = view.bench || view.history.open;
           return (
             <button
@@ -1911,11 +2079,13 @@ function TopBar({
   if (band) {
     return (
       <>
-        {createPortal(left, band.left)}
+        {!tabs && createPortal(left, band.left)}
         {createPortal(right, band.right)}
       </>
     );
   }
+  // Tab groups, in a browser: no header row of its own; its buttons end the top right tab bar, its title is the thread's tab.
+  if (tabs) return tabs.end ? createPortal(<div className="tb-right-wrap">{right}</div>, tabs.end) : null;
   return (
     <header className="topbar" data-slot="session.header" data-mate={isLocal() && state.options.team && mateLane && mateOn(mateLane) ? "" : undefined}>
       {left}

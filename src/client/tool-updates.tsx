@@ -1,6 +1,4 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { SettingsRow } from "@/components/dass";
-import { Switch } from "@/components/ui/switch";
 import type { ToolUpdate as Update } from "../runner/tool-updates.js";
 import { ENGINE_NAMES, type EngineTool } from "../types.js";
 import { hostApi } from "./local.js";
@@ -72,7 +70,11 @@ export function ToolUpdateButton({ tool }: { tool: EngineTool }) {
 }
 
 /** Settings › Coding tools: updating them by itself, on unless turned off. */
-export function AutoUpdateRow({ identity }: { identity: Identity }) {
+/**
+ * Keep coding tools up to date: on or off, how many are behind, and the change. The row itself is Settings' (settings/rows.tsx),
+ * so this file, which the sidebar's machine card loads, stays free of Settings' kit.
+ */
+export function useAutoUpdate(identity: Identity): { auto: boolean; behind: number; set: (on: boolean) => Promise<void> } | null {
   useToolUpdates(identity);
   const s = useSyncExternalStore(sub, () => state);
   if (!s) return null;
@@ -87,12 +89,5 @@ export function AutoUpdateRow({ identity }: { identity: Identity }) {
       // Left as it was.
     }
   };
-  return (
-    <SettingsRow
-      label="Keep coding tools up to date"
-      hint={`Friday updates a coding tool when a newer version is out, the way it was installed, and never while it's working.${behind ? ` ${behind === 1 ? "One is" : `${behind} are`} behind now.` : ""}`}
-    >
-      <Switch aria-label="Keep coding tools up to date" checked={s.auto} onCheckedChange={(on) => void set(on)} />
-    </SettingsRow>
-  );
+  return { auto: s.auto, behind, set };
 }

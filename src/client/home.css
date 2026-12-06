@@ -65,9 +65,11 @@ html .home .composer-below {
   width: calc(min(656px, 100%) - 32px); min-height: 36px; margin: -1px auto 0; padding: 1px 10px 0 6px; gap: 8px;
   border: 0; border-radius: 0 0 14px 14px; background: var(--hm-shell); box-shadow: var(--hm-ring);
 }
-html .home .composer-below .cw-drop { height: 26px; padding: 0 8px 0 7px; gap: 7px; border-radius: 8px; color: var(--hm-t3); font: 400 12px/16px var(--font); }
-html .home .composer-below .cw-drop:is(:hover, [aria-expanded="true"]) { background: var(--hm-fill); color: var(--ink); }
-html .home .composer-below .cw-drop > svg:first-child { width: 14px; height: 14px; color: inherit; }
+/* New folder and Sandbox look the same: one colour, font and size (Arun, 2026-12-04: "make the new folder stuff the same color and
+   font and size as the sandbox text"). */
+html .home .composer-below :is(.cw-drop, .where-pill) { height: 28px; padding: 0 8px 0 7px; gap: 7px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font: 500 13px/20px var(--font); }
+html .home .composer-below :is(.cw-drop, .where-pill):is(:hover, [aria-expanded="true"]) { background: var(--hm-fill); color: var(--ink); }
+html .home .composer-below .cw-drop > svg:first-child, html .home .composer-below .where-pill .menu-pill-mark svg { width: 16px; height: 16px; color: var(--hm-t3); }
 html .home .composer-below .composer-below-note { font-size: 12px; line-height: 16px; color: var(--hm-t3); }
 
 /* The coding tools in the corner, as Running now's trigger reads: 28 tall at radius 6, the count 12/500 T1, the words 12/400 T2,

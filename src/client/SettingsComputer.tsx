@@ -1,90 +1,90 @@
-import { Facts, SettingsGroup, SettingsRow } from "@/components/dass";
 import { GitHubConnect } from "./GitHubConnect.js";
 import { MachineBadge } from "./MachineBadge.js";
-import { AutoUpdateRow } from "./tool-updates.js";
 import { pickedMachine, useMachine } from "./local.js";
-import { KeepAwakeRow } from "./KeepAwake.js";
 import { ComputerUseRow } from "./ComputerUse.js";
-import { ComputersSettings } from "./ComputersSettings.js";
 import { isLocal } from "./edition.js";
 import type { Identity } from "./storage.js";
+import { AutoUpdateRow, KeepAwakeSetRow } from "./settings/rows.js";
+import { SetRow, SetSection, Status } from "./settings/kit.js";
+import { toolsReady } from "./tool-meters.js";
 
-// ── This computer › Computer, and Coding tools ──────────────────────────
-// One page until Arun asked for two (2026-11-04): the computer (where agents run, keeping it awake, your other computers, its
-// GitHub login), and the coding tools on it (each one's sign-in, accounts and install, Other ACP agent).
+// ── Coding tools, Devices › This computer, Connections › GitHub, Agents › Permissions ──
+// The pieces of Settings that read the computer Friday's agents run on (useMachine), placed on their pages since the redesign
+// (Arun, 2026-12-04: "your mockups of settings ... is good").
 
 /**
- * The coding tools on the computer Friday's agents run on: the same list the new-session page shows, here so somebody can sign
- * in to Codex or change account without starting a session to find it.
+ * Coding tools › On this computer: keeping them up to date, then the tools themselves (MachineBadge's design A, Arun 2026-12-02:
+ * each tool with its accounts and limits, the rest to install). The same list the new-session page shows, here so somebody can
+ * sign in to Codex or change account without starting a session to find it.
  */
 export function CodingToolsSection({ identity }: { identity: Identity }) {
   const { state: machine, refresh } = useMachine(identity);
+  const here = machine.mode === "local" || machine.mode === "linked";
   return (
-    <section className="flex flex-col gap-5">
-      {(machine.mode === "local" || machine.mode === "linked") && (
-        <div className="set-card">
+    <section className="set-sec set-sec-loose" id="set-on-this-computer" aria-labelledby="set-on-this-computer-h">
+      <div className="set-sec-head">
+        <h3 className="set-sec-title" id="set-on-this-computer-h">
+          On this computer
+        </h3>
+      </div>
+      {here && (
+        <div className="set-card2">
           <AutoUpdateRow identity={identity} />
         </div>
       )}
-      {/* Its own cards (design A, Arun 2026-12-02), so no card around them; the card stays while there's no computer to list. */}
-      <div className={machine.mode === "local" || machine.mode === "linked" ? "set-computer cdt-page" : "set-card set-computer"}>
+      {/* Its own cards (design A), so no card around them; one card while there's no computer to list. */}
+      <div className={here ? "set-computer cdt-page set-tools-list" : "set-card set-computer"}>
         <MachineBadge identity={identity} machine={machine} refresh={refresh} inline part="tools" />
       </div>
-      <Facts className="px-0.5" items={[{ term: "What runs here", detail: "Your own coding tools, under your own logins. Friday never sees their keys or meters them." }]} />
     </section>
   );
 }
 
-/**
- * The computer Friday's coding agents run on: this one (whether it is connected, keeping it awake), your other computers, and
- * GitHub, as titled groups of rows like every other Settings page (Arun, 2026-11-04: "design this better": a lone status strip,
- * three cards in three styles and a fact line on its own).
- */
-export function ComputerSection({ identity, part = "this" }: { identity: Identity; /** Which tab (Arun, 2026-11-08: categories a user finds things by): this computer, your others, GitHub, or what agents may do here. */ part?: "this" | "others" | "github" | "permissions" }) {
+/** Coding tools' title badge: how many are ready, or how many need you (signed out), said in full on hover. */
+export function ToolsReadyBadge({ identity }: { identity: Identity }) {
+  const { state: machine } = useMachine(identity);
+  if (machine.mode !== "local" && machine.mode !== "linked") return null;
+  const r = toolsReady(machine.tools, null);
+  if (r.needs.length) return <Status tone="warn" title={r.needs.join("\n")}>{`${r.needs.length} need${r.needs.length === 1 ? "s" : ""} you`}</Status>;
+  return r.ready ? <Status tone="ok">{`${r.ready} ready`}</Status> : null;
+}
+
+/** Devices › This computer: its name, system and whether it's connected, then keeping it awake (desktop app only). */
+export function ThisComputerSection({ identity }: { identity: Identity }) {
   const { state: machine, refresh } = useMachine(identity);
-  if (part === "others") return <section className="flex flex-col gap-5">{isLocal() && <ComputersSettings />}</section>;
-  if (part === "github")
-    return (
-      <section className="flex flex-col gap-5">
-        {machine.mode === "local" || machine.mode === "linked" ? (
-          <SettingsGroup title="GitHub" className="set-gh">
-            <GitHubConnect identity={identity} compact row />
-          </SettingsGroup>
-        ) : (
-          <Facts className="px-0.5" items={[{ term: "GitHub", detail: "Connect this computer first: GitHub signs in through the computer your agents run on." }]} />
-        )}
-        <Facts className="px-0.5" items={[{ term: "What it's for", detail: "Cloning your repos, pushing branches, and opening and reading pull requests, in Code Review and from sessions." }]} />
-      </section>
-    );
-  if (part === "permissions")
-    return (
-      <section className="flex flex-col gap-5">
-        {machine.mode === "local" ? (
-          // What always holds is a row of the group, not a loose line under it (Arun, 2026-11-16: "design better tooo").
-          <SettingsGroup title="On this computer">
-            <ComputerUseRow identity={identity} flush />
-            <SettingsRow label="Where agents work" hint="Only in the folders you give them" />
-          </SettingsGroup>
-        ) : (
-          <>
-            <Facts className="px-0.5" items={[{ term: "On this computer", detail: "Open Friday on the computer agents run on to choose what they may do there." }]} />
-            <Facts className="px-0.5" items={[{ term: "Always", detail: "Agents work in the folders you give them. What each session may do without asking is chosen in the box you start it from." }]} />
-          </>
-        )}
-      </section>
-    );
   return (
-    <section className="flex flex-col gap-5">
-      {/* Its name, system and how it stays connected, its state or the one thing to do; then keeping it awake (desktop app only). */}
-      <SettingsGroup title="This computer">
+    <>
+      <SetSection id="this-computer" title="This computer">
         <MachineBadge identity={identity} machine={machine} refresh={refresh} inline part="computer" />
-        <KeepAwakeRow row />
-        {/* Computer use is under Agents › Permissions now: what agents may do, not what the computer is. */}
-      </SettingsGroup>
+        <KeepAwakeSetRow />
+      </SetSection>
       {/* Where new sessions start: this computer, or a machine of yours that stays on, so agents keep running when this one shuts. */}
-      {/* Your phone is Settings › Phone now, a section of its own (2026-11-24). */}
-      {/* Your other computers are their own tab (Computers › Other computers), and GitHub is under Connections. */}
-      {!isLocal() && <Facts className="px-0.5" items={[{ term: "Friday's agent", detail: "Works in folders this computer lends it, with the files, terminal and preview shown in the session." }]} />}
-    </section>
+    </>
+  );
+}
+
+/** Connections › GitHub: the login your agents clone, push and open pull requests with, through the computer they run on. */
+export function GitHubRow({ identity }: { identity: Identity }) {
+  const { state: machine } = useMachine(identity);
+  if (machine.mode === "local" || machine.mode === "linked")
+    return (
+      <div className="set-gh2" data-setting="github">
+        <GitHubConnect identity={identity} compact row />
+      </div>
+    );
+  return <SetRow label="GitHub" setting="github" sub="Connect this computer first: GitHub signs in through the computer your agents run on." />;
+}
+
+/** Agents › Permissions: what agents may do on this computer beyond the folders you give them. */
+export function PermissionsRows({ identity }: { identity: Identity }) {
+  const { state: machine } = useMachine(identity);
+  if (machine.mode === "local") return <ComputerUseRow identity={identity} flush />;
+  return (
+    <SetRow
+      label="Let agents use the screen"
+      setting="computer-use"
+      sub={isLocal() ? "Friday's runner isn't answering yet." : "Open Friday on the computer agents run on to choose what they may do there."}
+      help="Agents work in the folders you give them. What each session may do without asking is chosen in the box you start it from."
+    />
   );
 }

@@ -1,332 +1,166 @@
-/* The side panel's Pull request (PrPanel.tsx): which one, where it stands, Friday seeing it through, and what happened since. */
+/* The side panel's Pull request (PrPanel.tsx), as Arun's mock of 2026-12-05 draws it: which one and its small facts, the description
+   near the top and folded by its heading, Checks · Review · Merge as three bars, Friday seeing it through as one switch row, then
+   flat sections (Reviewers, Checks, Commits, Files) of 30px rows under a quiet heading. */
 
-.prp { display: flex; flex-direction: column; gap: 14px; min-height: 0; flex: 1 1 auto; overflow: auto; padding: 16px 16px 24px; font: 400 13px/1.45 var(--font); color: var(--ink-2); }
-/* Each part keeps its height: the panel scrolls rather than squeezing one (the status card, overflow hidden, went to nothing). */
-.prp > *, .prp .gx-body > * { flex-shrink: 0; }
+.prp {
+  --prp-ring: 0 0 0 .5px var(--border-strong), 0 1px 1px -1px rgb(0 0 0 / .1), 0 1px 2px rgb(0 0 0 / .05);
+  display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; overflow: auto; font: 400 13px/1.45 var(--font); color: var(--ink-2);
+}
+html.dark .prp { --prp-ring: 0 0 0 .5px rgb(255 255 255 / .1), 0 1px 2px rgb(0 0 0 / .4); }
+.prp > * { flex-shrink: 0; }
+.prx-grow { flex: 1; min-width: 0; }
+.prx-quiet { margin: 0; padding: 12px 16px; color: var(--text-muted); font-size: 12.5px; line-height: 18px; }
 
 /* Which one. */
-.prp-head { display: flex; flex-direction: column; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
-.prp-head-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.prp-pill { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px 0 7px; border-radius: var(--r-sm, 6px); font-size: 12px; font-weight: 600; }
-.prp-pill.open { background: color-mix(in srgb, var(--green) 16%, transparent); color: color-mix(in srgb, var(--green) 82%, var(--ink)); }
-.prp-pill.draft { background: var(--hover-strong); color: var(--ink-2); }
-.prp-pill.merged { background: color-mix(in srgb, #a855f7 18%, transparent); color: color-mix(in srgb, #a855f7 82%, var(--ink)); }
-.prp-pill.closed { background: color-mix(in srgb, var(--red) 14%, transparent); color: color-mix(in srgb, var(--red) 82%, var(--ink)); }
-.prp-num { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; font-size: 13px; color: var(--text-muted); }
-.prp-num b { color: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; }
-.prp-repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prp-title-text { margin: 0; color: var(--ink); font-size: 16px; font-weight: 600; line-height: 1.35; letter-spacing: -0.012em; text-wrap: pretty; }
+.prx-head { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.prx-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.prx-num { color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.prx-icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; text-decoration: none; }
+.prx-icon:hover { background: var(--hover); color: var(--ink); }
+.prx-back { margin-left: -6px; color: var(--ink-2); }
+.prx-gh { display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 6px; border-radius: 6px; color: var(--text-muted); font-size: 12.5px; text-decoration: none; }
+.prx-gh:hover { background: var(--hover); color: var(--ink); }
+.prx-icon:focus-visible, .prx-gh:focus-visible, .prx-more:focus-visible, .prx-item:focus-visible, .prx-pr:focus-visible, .prx-desc-head button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.prx-title { margin: 0; color: var(--ink); font-size: 15px; font-weight: 600; line-height: 21px; letter-spacing: -0.01em; text-wrap: pretty; overflow-wrap: anywhere; }
+.prx-branch { flex-wrap: wrap; row-gap: 6px; }
+.prx-ref { max-width: 100%; min-width: 0; overflow: hidden; padding: 2px 7px; border-radius: 5px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink-2); font: 11.5px/16px var(--mono, ui-monospace, monospace); text-overflow: ellipsis; white-space: nowrap; }
+.prx-to { flex: none; color: var(--faint); }
+.prx-lines { display: inline-flex; gap: 6px; flex: none; font: 12px/16px var(--mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
+.prx-lines .add { color: var(--green); }
+.prx-lines .del { color: var(--red); }
+.prx-facts { display: flex; flex-wrap: wrap; gap: 2px 0; margin: 0; color: var(--text-muted); font-size: 12px; line-height: 17px; }
+.prx-facts > span + span::before { content: "·"; margin: 0 6px; color: var(--faint); }
+.prx-tags { flex-wrap: wrap; row-gap: 6px; }
+.prx-tag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--border); color: var(--ink-2); font-size: 11.5px; line-height: 20px; text-decoration: none; white-space: nowrap; }
+a.prx-tag:hover { background: var(--hover); color: var(--ink); }
+.prx-label { --label: #888; }
+.prx-label::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--label); }
+.prx-merge { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; line-height: 20px; white-space: nowrap; }
+.prx-merge.ok { color: var(--green); }
+.prx-merge.wait { color: var(--amber); }
+.prx-merge.bad { color: var(--red); }
 
-
-/* Where it stands: the verdict over checks, review and merge. */
-.prp-card { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--panel); overflow: hidden; }
-.prp-verdict { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); color: var(--ink); font-size: 13px; font-weight: 600; }
-.prp-verdict-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
-.prp-verdict.ok { background: color-mix(in srgb, var(--green) 8%, transparent); }
-.prp-verdict.ok .prp-verdict-dot { background: var(--green); }
-.prp-verdict.bad { background: color-mix(in srgb, var(--red) 8%, transparent); }
-.prp-verdict.bad .prp-verdict-dot { background: var(--red); }
-.prp-verdict.wait { background: color-mix(in srgb, var(--amber) 8%, transparent); }
-.prp-verdict.wait .prp-verdict-dot { background: var(--amber); }
-.prp-src { margin-left: auto; color: var(--faint); font-size: 11px; font-weight: 500; }
-
-.prp-steps { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.prp-step { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 12px; padding: 12px 14px; }
-/* The line the three hang on, from one mark to the next. */
-.prp-step:not(:last-child)::after { content: ""; position: absolute; left: 23.25px; top: 34px; bottom: -10px; width: 1.5px; border-radius: 1px; background: var(--border); }
-.prp-step-mark { position: relative; z-index: 1; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 0; border-radius: 50%; border: 1.5px solid var(--border-strong); background: var(--panel); color: var(--text-muted); }
-.prp-step.ok .prp-step-mark { border-color: var(--green); background: var(--green); color: var(--bg); }
-.prp-step.bad .prp-step-mark { border-color: var(--red); background: var(--red); color: var(--bg); }
-.prp-step.wait .prp-step-mark { border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
-.prp-spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--amber) 30%, transparent); border-top-color: var(--amber); animation: prp-spin 1s linear infinite; }
-.prp-spin.live { border-color: color-mix(in srgb, var(--green) 30%, transparent); border-top-color: var(--green); width: 12px; height: 12px; }
-@keyframes prp-spin { to { transform: rotate(360deg); } }
-.prp-step-text { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
-.prp-step-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; line-height: 20px; }
-.prp-step-name { flex: none; color: var(--text-muted); font-size: 12.5px; width: 52px; }
-.prp-step-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 600; }
-.prp-step.bad .prp-step-word { color: color-mix(in srgb, var(--red) 82%, var(--ink)); }
-.prp-step-sub { padding-left: 60px; color: var(--text-muted); font-size: 12px; line-height: 1.45; }
-.prp-step-text > .prp-btn { margin: 6px 0 0 60px; }
-
-.prp-fails { display: flex; flex-direction: column; align-self: stretch; margin: 6px 0 0 60px; padding: 2px 0; list-style: none; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); }
-.prp-fails li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px 6px 10px; }
-.prp-fails li + li { border-top: 1px solid var(--border); }
-.prp-fail-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--red); }
-.prp-fail-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 12.5px; }
-.prp-fail-wf { color: var(--text-muted); }
-.prp-fail-link { display: inline-flex; align-items: center; gap: 3px; flex: none; height: 22px; padding: 0 6px; border-radius: var(--r-sm); color: var(--text-muted); font-size: 11.5px; text-decoration: none; }
-.prp-fail-link:hover { background: var(--hover); color: var(--ink); }
-
-/* Friday seeing it through: a card of its own, lit while it is on. */
-.prp-see { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-lg); }
-.prp-see-head { display: flex; align-items: center; gap: 12px; }
-.prp-see-btn { gap: 6px; }
-.prp-see-does { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 0 42px; padding: 0; list-style: none; }
-.prp-see-does > li { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: var(--r-sm, 6px); background: var(--hover); color: var(--ink-2); font-size: 11.5px; }
-.prp-see-does > li > svg { color: var(--text-muted); }
-.prp-see-last { margin: 0 0 0 42px; color: var(--ink-2); font-size: 12px; line-height: 1.45; }
-.prp-see-last.warn b { color: var(--amber); }
-.prp-see-when { color: var(--text-muted); }
-.prp-see-now { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--r-md); background: color-mix(in srgb, var(--ink) 4%, transparent); }
-.prp-see-now-text { color: var(--ink); font-size: 12.5px; line-height: 1.45; }
-.prp-see-now-text > b { margin-right: 6px; color: var(--green); font-weight: 600; }
-.prp-see-now-text.bad > b { color: var(--red); }
-.prp-see-meters { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--text-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.prp-see-log { display: flex; flex-direction: column; gap: 6px; }
-.prp-see-log ol { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.prp-see-log li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 5px 0; font-size: 12px; line-height: 1.45; }
-.prp-see-log li + li { border-top: 1px solid var(--border); }
-.prp-see-log-ic { display: grid; place-items: center; height: 17px; color: var(--text-muted); }
-.prp-see-log li[data-tone="ok"] .prp-see-log-ic { color: var(--green); }
-.prp-see-log li[data-tone="bad"] .prp-see-log-ic { color: var(--red); }
-.prp-see-log li[data-tone="warn"] .prp-see-log-ic { color: var(--amber); }
-.prp-see-log-text { min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; }
-.prp-see-log-text code { margin-left: 6px; padding: 0 5px; border-radius: 4px; background: var(--hover); color: var(--ink-2); font: 11px/16px var(--mono, ui-monospace, monospace); }
-.prp-see-log-text a { text-decoration: none; }
-.prp-see-log time { color: var(--text-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.prp-see.on { border-color: color-mix(in srgb, var(--green) 40%, var(--border)); background: color-mix(in srgb, var(--green) 7%, transparent); }
-.prp-see-mark { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 9px; background: var(--hover); color: var(--text-muted); }
-.prp-see.on .prp-see-mark { background: color-mix(in srgb, var(--green) 14%, transparent); }
-.prp-see-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
-.prp-see-text b { color: var(--ink); font-size: 13px; font-weight: 600; }
-.prp-see-text span { color: var(--text-muted); font-size: 12px; line-height: 1.45; }
-
-.prp-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 28px; padding: 0 11px;
-  border: 1px solid var(--border); border-radius: var(--r-md); background: none; color: var(--ink); font: 500 12.5px/1 var(--font); cursor: pointer; text-decoration: none;
-  transition: background-color var(--t-hover) var(--ease-out), border-color var(--t-hover) var(--ease-out);
-}
-.prp-btn.small { height: 26px; padding: 0 9px; font-size: 12px; }
-.prp-btn:hover:not(:disabled) { background: var(--hover); border-color: var(--border-strong); }
-.prp-btn.primary { border-color: transparent; background: var(--ink); color: var(--bg); }
-.prp-btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 86%, var(--bg)); }
-.prp-btn:disabled { opacity: .5; cursor: default; }
-.prp-btn:focus-visible, .prp-link:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.prp-btn .spinner { width: 12px; height: 12px; }
-.prp-link { padding: 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.prp-link:hover { color: var(--ink); }
-
-/* Since it opened: a short feed, newest first. */
-.prp-feed { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.prp-feed li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 5px 0; }
-.prp-feed-mark { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--hover); color: var(--text-muted); }
-.prp-feed li.ok .prp-feed-mark { background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--green); }
-.prp-feed-text { padding-top: 2px; color: var(--ink-2); font-size: 12.5px; line-height: 1.45; }
-.prp-feed-when { padding-top: 3px; color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.prp-earlier { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.prp-earlier a { color: var(--ink-2); font-size: 12.5px; }
-
-/* None yet: centred, as the panel card is. */
-.prp-empty { align-items: center; justify-content: center; text-align: center; gap: 10px; padding: 32px 24px; }
-.prp-empty h3 { margin: 4px 0 0; color: var(--ink); font-size: 14px; font-weight: 600; }
-.prp-empty p { max-width: 300px; margin: 0 0 6px; color: var(--text-muted); font-size: 12.5px; line-height: 1.5; }
-.prp-empty-mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--hover); color: var(--text-muted); }
-
-/* In full (2026-11-19), in the Git panel's own grammar (git-panel.css gx-*): its header strip with the facts as chips, then
-   sections headed by a name and a count, their rows in a bordered list, its commits on the history line. Only what gx doesn't
-   cover is here. */
-.prp.gx { gap: 0; padding: 0; overflow: hidden; }
-/* The header stays, the rest scrolls under it, as the Git panel's (Arun, 2026-11-19: "add scrollability too"): the body is the
-   one part that gives way. Held to its content by ".prp > *" it grew past the panel and was cut off under Description. */
-.prp.gx > .gx-body { flex: 1 1 0; flex-shrink: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.prp .gx-head.prp-head { padding: 12px 14px 12px; }
-.prp .prp-title-text { font-size: 15px; }
-.prp-by b { color: var(--ink); font-weight: 600; }
-.prp-by code { display: inline-block; max-width: 26ch; overflow: hidden; vertical-align: bottom; text-overflow: ellipsis; white-space: nowrap; }
-.prp-gh { height: 26px; padding: 0 9px; font-size: 12px; text-decoration: none; }
-/* Review in the IDE beside GitHub's link: the repository's name gives way to them in a narrow panel (Arun, 2026-11-20). */
-.prp-ide { height: 26px; padding: 0 9px; font-size: 12px; white-space: nowrap; flex: none; }
-.prp-head-row .prp-gh { flex: none; white-space: nowrap; }
-.prp .gx-chip { text-decoration: none; font-variant-numeric: tabular-nums; }
-.prp-lines { gap: 6px; }
-.prp-lines .add, .prp-add { color: color-mix(in srgb, var(--green) 85%, var(--ink)); font-weight: 600; }
-.prp-lines .del, .prp-del { color: color-mix(in srgb, var(--red) 85%, var(--ink)); font-weight: 600; }
-a.prp-closes { background: color-mix(in srgb, #a855f7 14%, transparent); color: color-mix(in srgb, #a855f7 82%, var(--ink)); }
-a.prp-closes:hover { background: color-mix(in srgb, #a855f7 22%, transparent); }
-.prp-label { --label: #888; background: color-mix(in srgb, var(--label) 16%, transparent); color: color-mix(in srgb, var(--label) 62%, var(--ink)); }
-
-/* Rows that open on GitHub: the Git panel's row, as a link. */
-.prp a.gx-main, .prp a.gx-commit-main, .prp a.gx-link { color: inherit; text-decoration: none; }
-.prp a.gx-link { display: inline-flex; align-items: center; color: var(--text-muted); }
-.prp a.gx-link:hover { color: var(--ink); }
-.prp .gx-file .gx-main { padding-right: 10px; }
-.prp .gx-file .gx-dir { flex: 0 1 auto; }
-.prp-row .avatar { flex: none; }
-.prp-out { flex: none; color: var(--faint); opacity: 0; transition: opacity var(--t-hover) var(--ease-out); }
-.prp a.gx-main:hover .prp-out, .prp a.gx-main:focus-visible .prp-out { opacity: 1; }
-.prp-more { align-self: flex-start; margin-top: 6px; }
-
-/* A check: its mark, name and workflow, how long it took. */
-.prp-check-mark { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--hover); color: var(--text-muted); }
-.prp-check.pass .prp-check-mark { background: color-mix(in srgb, var(--green) 16%, transparent); color: color-mix(in srgb, var(--green) 85%, var(--ink)); }
-.prp-check.fail .prp-check-mark { background: color-mix(in srgb, var(--red) 15%, transparent); color: color-mix(in srgb, var(--red) 85%, var(--ink)); }
-.prp-check-mark .prp-spin { width: 9px; height: 9px; }
-.prp-took { flex: none; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.prp-check.fail .prp-took { color: color-mix(in srgb, var(--red) 85%, var(--ink)); }
-.prp-file-lines { display: inline-flex; gap: 6px; flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
-
-/* A reviewer's say. */
-.prp-review.approved { background: color-mix(in srgb, var(--green) 12%, transparent); color: color-mix(in srgb, var(--green) 80%, var(--ink)); }
-.prp-review.changes { background: color-mix(in srgb, var(--red) 12%, transparent); color: color-mix(in srgb, var(--red) 80%, var(--ink)); }
-.prp-review.pending { background: color-mix(in srgb, var(--amber) 15%, transparent); color: color-mix(in srgb, var(--amber) 78%, var(--ink)); }
-
-/* Under Review, its action; under Merge, the merge commit. */
-.prp-step-text > .gx-link { margin: 4px 0 0 53px; }
-.prp-sha-link { margin: 2px 0 0 60px; text-decoration: none; }
-.prp-sha-link code { font: 11.5px/1.6 var(--mono); color: var(--text-muted); }
-.prp-sha-link:hover code { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
-
-/* Merged reads purple, as GitHub and the chat's merged card say it. */
-.prp-verdict.merged { background: color-mix(in srgb, #a855f7 9%, transparent); }
-.prp-verdict.merged .prp-verdict-dot { background: #a855f7; }
-.prp-step.merged .prp-step-mark { border-color: #a855f7; background: #a855f7; color: #fff; }
-
-/* Its description, folded past a screenful with a fade. */
-/* The description's own headings sit under the panel's "Description", a step quieter than it, not level with it. */
-.prp .prp-desc :is(h1, h2, h3, h4, h5, h6) { margin: 14px 0 4px; color: var(--ink-2); font-size: 12.5px; font-weight: 600; line-height: 1.4; letter-spacing: 0; }
+/* Its description: near the top, folded by its heading; open, the first lines and Show all. */
+.prx-desc-sec { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px 14px; border-bottom: 1px solid var(--border); }
+.prx-desc-head { margin: 0; }
+.prx-desc-head button { display: inline-flex; align-items: center; gap: 6px; margin-left: -2px; padding: 2px; border: 0; border-radius: 5px; background: none; color: var(--ink-2); font: 600 12px/16px var(--font); cursor: pointer; }
+.prx-desc-head button:hover { color: var(--ink); }
+.prx-desc-head svg { color: var(--text-muted); }
+.prp .prp-desc :is(h1, h2, h3, h4, h5, h6) { margin: 10px 0 2px; color: var(--ink-2); font-size: 12.5px; font-weight: 600; line-height: 1.4; letter-spacing: 0; }
 .prp .prp-desc > * > :first-child, .prp .prp-desc :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
-.prp .prp-desc :is(p, ul, ol) { margin-block: 4px 8px; }
-/* A list in the description keeps its marks (the base styles strip them, so its items stood indented with nothing before them). */
+.prp .prp-desc :is(p, ul, ol) { margin-block: 2px 6px; }
 .prp .prp-desc ul { list-style: disc; padding-left: 18px; }
 .prp .prp-desc ol { list-style: decimal; padding-left: 20px; }
 .prp .prp-desc li::marker { color: var(--text-muted); }
-.prp-desc { position: relative; color: var(--ink-2); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
-.prp-desc.folded { max-height: 220px; overflow: hidden; }
-.prp-desc-more { align-self: flex-start; margin-top: 6px; }
-.prp-desc.folded::after { content: ""; position: absolute; inset: auto 0 0; height: 56px; background: linear-gradient(to bottom, transparent, var(--bg)); pointer-events: none; }
+.prp-desc { position: relative; color: var(--ink-2); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+/* Folded, it fades out at its foot whatever the panel's ground. */
+.prp-desc.folded { max-height: 120px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent); mask-image: linear-gradient(to bottom, #000 55%, transparent); }
 
+/* Where it stands: Checks · Review · Merge, a colored bar over each name and its one word. */
+.prx-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 14px 16px; list-style: none; border-bottom: 1px solid var(--border); }
+.prx-step { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.prx-bar { height: 3px; border-radius: 2px; background: var(--border); }
+.prx-step.ok .prx-bar { background: var(--green); }
+.prx-step.bad .prx-bar { background: var(--red); }
+.prx-step.wait .prx-bar { background: var(--amber); }
+.prx-step.merged .prx-bar { background: #a855f7; }
+.prx-step-name { color: var(--ink); font-size: 12.5px; font-weight: 600; line-height: 16px; }
+.prx-step.todo .prx-step-name, .prx-step.none .prx-step-name { color: var(--text-muted); }
+.prx-step-word { overflow: hidden; color: var(--ink-2); font-size: 12px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.prx-step.bad .prx-step-word { color: var(--red); }
+.prx-step.wait .prx-step-word { color: color-mix(in srgb, var(--amber) 85%, var(--ink)); }
+.prx-step.todo .prx-step-word, .prx-step.none .prx-step-word { color: var(--faint); }
+
+/* Friday seeing it through: one row, its mark, its name over the last thing it did, the switch. */
+.prx-see { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.prx-see-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.prx-see-mark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
+.prx-see.on .prx-see-mark { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); }
+.prx-see-switch { flex: 1; min-width: 0; }
+.prx-see-switch .ui-swc { width: 100%; }
+.prx-see-switch .ui-swc__label, .prx-see-text b { color: var(--ink); font-size: 13px; font-weight: 500; line-height: 18px; }
+.prx-see-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.prx-see-text span { color: var(--text-muted); font-size: 12px; line-height: 17px; }
+.prx-see-now { display: flex; flex-direction: column; gap: 4px; margin-left: 42px; }
+.prx-see-now p { margin: 0; color: var(--ink-2); font-size: 12.5px; line-height: 18px; }
+.prx-see-now p.bad { color: var(--red); }
+.prx-see-now p.ok { color: var(--green); }
+.prx-see-now p.prx-see-meters { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.prx-see-log { display: flex; flex-direction: column; gap: 4px; margin-left: 42px; }
+.prx-see-log ol { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.prx-see-log li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 5px 0; font-size: 12.5px; line-height: 18px; }
+.prx-see-log li + li { border-top: 1px solid var(--border); }
+.prx-see-log li[data-tone="bad"] .prx-see-log-text { color: var(--red); }
+.prx-see-log-text { min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.prx-see-log-text a { text-decoration: none; }
+.prx-see-log-text code { margin-left: 6px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink-2); font: 11px/16px var(--mono, ui-monospace, monospace); }
+.prx-see-log time { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Sections: a quiet heading and its count, the rows flat under it. */
+.prx-sec { display: flex; flex-direction: column; padding: 14px 16px 6px; }
+.prx-sec + .prx-sec { padding-top: 10px; }
+.prx-sec-head { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-bottom: 4px; }
+.prx-sec-head h3 { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--ink-2); font-size: 12px; font-weight: 600; line-height: 16px; }
+.prx-count { color: var(--faint); font-weight: 400; font-variant-numeric: tabular-nums; }
+.prx-acts { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.prx-link { color: var(--text-muted); font-size: 12px; text-decoration: none; }
+.prx-link:hover { color: var(--ink); }
+.prx-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.prx-item { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 30px; margin: 0 -6px; padding: 0 6px; border-radius: 6px; color: var(--ink); font-size: 13px; line-height: 18px; text-decoration: none; }
+a.prx-item:hover { background: var(--hover); }
+.prx-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prx-more { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; margin: 2px 0 0; padding: 2px 0; border: 0; background: none; color: var(--text-muted); font: 400 12.5px/18px var(--font); text-decoration: none; cursor: pointer; }
+.prx-more:hover { color: var(--ink); }
+
+.prx-review { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.prx-review.approved { color: var(--green); }
+.prx-review.changes, .prx-review.pending { color: color-mix(in srgb, var(--amber) 85%, var(--ink)); }
+.prx-said { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 2px 0 8px 28px; padding: 10px 12px; border-radius: 10px; box-shadow: var(--prp-ring); background: var(--card); }
+.prx-said p { margin: 0; color: var(--ink); font-size: 13px; line-height: 19px; white-space: pre-line; overflow-wrap: anywhere; }
+
+.prx-mark { display: grid; place-items: center; flex: none; width: 15px; height: 15px; border-radius: 50%; background: var(--border-strong); color: var(--bg); }
+.prx-check.pass .prx-mark { background: var(--green); }
+.prx-check.fail .prx-mark { background: var(--red); }
+.prx-check.pending .prx-mark { background: none; }
+.prx-check.skip .prx-mark, .prx-check.neutral .prx-mark { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--text-muted); }
+.prx-log { flex: none; color: var(--text-muted); font-size: 12px; text-decoration: none; }
+.prx-log:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.prx-took { flex: none; min-width: 44px; color: var(--faint); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.prx-check.fail .prx-took { color: var(--red); }
+.prp-spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--amber) 30%, transparent); border-top-color: var(--amber); animation: prp-spin 1s linear infinite; }
+@keyframes prp-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .prp-spin { animation: none; } }
 
-/* Back to every pull request the session opened (PrList), and that list. */
-.prp-back { margin-left: -6px; color: var(--ink-2); }
-.prp-back:hover { background: var(--hover); color: var(--ink); }
-.prp-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.prp-list-row { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--panel); color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.prp-list-row:hover { background: var(--hover); }
-/* The one shown: its edge a shade stronger, no bar down its side (Arun, 2026-11-20: "get rid of that weird heightligh on the left"). */
-.prp-list-row[aria-current="true"] { border-color: var(--border-strong); }
-.prp-list-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.prp-list-title { flex: 1; min-width: 0; overflow: hidden; color: var(--ink); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.prp-list-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.prp-list-meta b { color: var(--ink-2); font-weight: 600; }
-.prp-pill.small { height: 19px; padding: 0 7px 0 6px; font-size: 11px; }
-.prp-list .prp-lines { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.prx-sha { flex: none; color: var(--faint); font: 11.5px/16px var(--mono, ui-monospace, monospace); }
+.prx-file { justify-content: space-between; }
+.prx-path { flex: 1; min-width: 0; overflow: hidden; color: var(--ink-2); font: 12px/16px var(--mono, ui-monospace, monospace); text-overflow: ellipsis; white-space: nowrap; }
+.prx-dir { color: var(--text-muted); }
+.prx-file.deleted .prx-path { text-decoration: line-through; text-decoration-color: var(--faint); }
 
-/* See it through, plainly (Arun, 2026-11-20: "get rid of the icon on the left and make it better with proper typography and less
-   secondary text"): a title, one line under it, the button; then, while it works, what it's doing and its log. */
-.prp-see { gap: 12px; padding: 14px 16px; }
-.prp-see-head { align-items: flex-start; gap: 16px; }
-.prp-see-text { gap: 4px; }
-.prp-see-text h4 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink); font-size: 14px; font-weight: 600; line-height: 20px; letter-spacing: -0.005em; }
-.prp-see-text p { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.5; text-wrap: pretty; }
-.prp-see-live { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 20%, transparent); }
-.prp-see-btn { flex: none; margin-top: 2px; }
-.prp-see-last { margin: 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.45; }
-.prp-see-now { gap: 4px; padding: 10px 12px; }
-.prp-see-now-text { margin: 0; color: var(--ink); font-size: 13px; line-height: 1.45; }
-.prp-see-now-text.bad { color: color-mix(in srgb, var(--red) 80%, var(--ink)); }
-.prp-see-meters { margin: 0; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.prp-see-log li { grid-template-columns: minmax(0, 1fr) auto; }
+/* Every pull request of the session: its mark, its title over its number and a word, the one shown a shade darker. */
+.prx-list-head { padding: 16px 16px 8px; }
+.prx-list-head h3 { display: inline-flex; gap: 6px; margin: 0; color: var(--ink); font-size: 14px; font-weight: 600; line-height: 20px; }
+.prx-prs { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0 8px 12px; list-style: none; }
+.prx-pr { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.prx-pr:hover { background: var(--hover); }
+.prx-pr[aria-current="true"] { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.prx-pr-mark { display: grid; place-items: center; flex: none; color: var(--green); }
+.prx-pr-mark.merged { color: #a855f7; }
+.prx-pr-mark.closed { color: var(--red); }
+.prx-pr-mark.draft { color: var(--text-muted); }
+.prx-pr-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.prx-pr-title { overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 500; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.prx-pr-sub { color: var(--text-muted); font-size: 12px; line-height: 16px; }
 
-/* ── The kit's measurements (affect-pro SPEC.md §1 and "review-center", 2026-11-27) ─────────────────────────────────────────────
-   The title 15/500/24 over 12/400/16 facts; chips 18 tall at radius 5 (4 with an icon), 11/500, coloured text on its own tint; the
-   status card and the lists are cards at radius 10 drawn by a ring, not a border, their header 13/500/20 with the state in its dot
-   rather than a tinted band; rows of 36 between hairlines; section heads 13/500/20 with a flat 16px count; buttons 28 tall at radius
-   6, small ones 24 at 12/500; nothing heavier than 500. The Git panel's grammar (git-panel.css) stays as it is outside this panel. */
-.prp {
-  --prp-ring: 0 0 0 .5px var(--border-strong), 0 1px 1px -1px rgb(0 0 0 / .1), 0 1px 2px rgb(0 0 0 / .05);
-  --prp-sheet: cubic-bezier(.32, .72, .24, 1);
-  font-variant-numeric: tabular-nums;
-}
-html.dark .prp { --prp-ring: 0 0 0 .5px rgb(255 255 255 / .1), 0 1px 2px rgb(0 0 0 / .4); }
-/* Which one. */
-.prp .gx-head.prp-head { gap: 6px; padding: 12px 12px 14px 16px; }
-.prp .prp-title-text { font-size: 15px; font-weight: 500; line-height: 24px; letter-spacing: 0; }
-.prp-by { font-size: 12px; line-height: 16px; }
-.prp-by b { font-weight: 500; }
-.prp-num { font-size: 12px; line-height: 16px; }
-.prp-num b { font-weight: 500; }
-.prp-pill { height: 20px; gap: 4px; padding: 0 6px 0 4px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 16px; }
-.prp-pill svg { width: 12px; height: 12px; }
-.prp-pill.small { height: 18px; padding: 0 6px 0 4px; font-size: 11px; line-height: 18px; }
-.prp .gx-chip { height: 18px; gap: 3px; padding: 0 6px; border-radius: 5px; background: color-mix(in srgb, var(--ink) 6%, transparent); font-size: 11px; font-weight: 500; line-height: 18px; }
-.prp .gx-chip:has(> svg:first-child) { padding-left: 4px; border-radius: 4px; }
-.prp .gx-chip svg { width: 12px; height: 12px; }
-.prp-lines .add, .prp-add, .prp-lines .del, .prp-del { font-weight: 500; }
-/* Where it stands: a card; the verdict a 44px head whose dot carries the state. */
-.prp-card { border: 0; border-radius: 10px; background: var(--card); box-shadow: var(--prp-ring); }
-.prp-verdict, .prp-verdict.ok, .prp-verdict.bad, .prp-verdict.wait, .prp-verdict.merged { min-height: 44px; box-sizing: border-box; gap: 8px; padding: 10px 12px 10px 16px; background: none; font-size: 13px; font-weight: 500; line-height: 20px; }
-.prp-src { font-size: 11px; line-height: 16px; }
-.prp-step { gap: 10px; padding: 10px 16px; }
-.prp-step:not(:last-child)::after { left: 25.25px; top: 32px; bottom: -8px; }
-.prp-step-name { font-size: 12px; line-height: 20px; }
-.prp-step-word { font-weight: 500; }
-.prp-step-sub { font-size: 12px; line-height: 16px; }
-.prp-fails { border: 0; border-radius: 8px; background: color-mix(in srgb, var(--ink) 3%, transparent); box-shadow: inset 0 0 0 .5px var(--border-strong); }
-.prp-fails li { min-height: 32px; box-sizing: border-box; padding: 4px 6px 4px 10px; }
-.prp-fail-name { font-size: 12.5px; line-height: 18px; }
-.prp-fail-link { height: 22px; padding: 0 6px; border-radius: 5px; font-size: 12px; transition: background-color .14s ease, color .14s ease; }
-/* See it through: a card, its title 13/500/20 over a 13/400/20 line; lit by a green ring while it is on. */
-.prp-see { gap: 12px; padding: 12px 12px 14px 16px; border: 0; border-radius: 10px; background: var(--card); box-shadow: var(--prp-ring); }
-.prp-see.on { background: var(--card); box-shadow: 0 0 0 .5px color-mix(in srgb, var(--green) 55%, transparent), 0 1px 2px rgb(0 0 0 / .05); }
-.prp-see-text h4 { font-size: 13px; font-weight: 500; line-height: 20px; letter-spacing: 0; }
-.prp-see-text p { font-size: 13px; line-height: 20px; }
-.prp-see-now { padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 3%, transparent); box-shadow: inset 0 0 0 .5px var(--border); }
-.prp-see-now-text { font-size: 13px; line-height: 20px; }
-.prp-see-meters { font-size: 12px; line-height: 16px; }
-.prp-see-log li { min-height: 32px; box-sizing: border-box; align-items: center; padding: 6px 0; font-size: 12.5px; line-height: 18px; }
-.prp-see-log time { font-size: 12px; }
-.prp-see-log-text code { height: 18px; padding: 0 5px; border-radius: 5px; background: color-mix(in srgb, var(--ink) 6%, transparent); line-height: 18px; }
-/* Buttons: 28 tall at radius 6, 13/500, padding 0 10; small 24, 12/500, padding 0 8; the secondary white on a ring. */
-.prp-btn { height: 28px; gap: 6px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--card); box-shadow: var(--prp-ring); font: 500 13px/20px var(--font); transition: background-color .14s ease, color .14s ease, box-shadow .2s ease, transform .14s cubic-bezier(.22, 1, .36, 1); }
-.prp-btn:has(> svg:first-child) { padding-left: 8px; }
-.prp-btn:hover:not(:disabled) { border: 0; background: var(--hover); }
-.prp-btn:active:not(:disabled) { transform: scale(.98); }
-.prp-btn.small, .prp-gh, .prp-ide { height: 24px; padding: 0 8px; font-size: 12px; line-height: 20px; }
+/* None yet: the kit's empty state, a 42px tile at radius 11, the title 13/500 under it, a 13/400/20 line, the button 18 below. */
+.prp-empty { align-items: center; justify-content: center; gap: 0; padding: 48px 24px 52px; text-align: center; }
+.prp-empty-mark { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 11px; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--text-muted); }
+.prp-empty-mark svg { width: 18px; height: 18px; }
+.prp-empty h3 { margin: 16px 0 0; color: var(--ink); font-size: 13px; font-weight: 500; line-height: 20px; }
+.prp-empty p { max-width: 300px; margin: 4px 0 0; color: var(--text-muted); font-size: 13px; line-height: 20px; text-wrap: balance; }
+.prp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 28px; margin-top: 18px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--card); box-shadow: var(--prp-ring); color: var(--ink); font: 500 13px/20px var(--font); cursor: pointer; }
 .prp-btn.primary { background: var(--accent); color: var(--on-accent); box-shadow: 0 1px 2px rgb(0 0 0 / .16); }
 .prp-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
-.prp-btn svg { width: 16px; height: 16px; }
-.prp-btn.small svg, .prp-gh svg, .prp-ide svg { width: 14px; height: 14px; }
-/* Sections: a 13/500/20 head with a flat count, the rows in a card of 36px rows between hairlines. */
-.prp .gx-body { gap: 20px; padding: 14px 14px 24px; }
-.prp .gx-sec-head { min-height: 28px; }
-.prp .gx-sec-head h3 { font-size: 13px; font-weight: 500; line-height: 20px; }
-.prp .gx-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--text-muted); font-size: 10.5px; font-weight: 500; line-height: 16px; }
-.prp .gx-hint, .prp .gx-quiet { font-size: 12px; line-height: 16px; }
-.prp .gx-list { gap: 0; padding: 4px; border: 0; border-radius: 10px; background: var(--card); box-shadow: var(--prp-ring); }
-.prp .gx-list > li + li { box-shadow: 0 -1px 0 var(--border); }
-.prp .gx-main { height: 36px; gap: 8px; padding: 0 8px 0 12px; border-radius: 6px; font-size: 13px; line-height: 20px; transition: background-color .14s ease; }
-.prp .gx-main:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
-.prp .gx-name { font-weight: 500; }
-.prp .gx-dir { font-size: 12px; line-height: 16px; }
-.prp-check-mark { width: 16px; height: 16px; }
-.prp-check-mark svg { width: 10px; height: 10px; }
-.prp-took, .prp-file-lines { font-size: 12px; line-height: 16px; }
-.prp-review { height: 18px; padding: 0 6px; border-radius: 5px; font-size: 11px; font-weight: 500; line-height: 18px; }
-.prp .gx-commit-main { padding: 6px 8px; border-radius: 6px; }
-.prp .gx-subject { font-size: 13px; font-weight: 500; line-height: 20px; }
-.prp .gx-commit-meta { font-size: 12px; line-height: 16px; }
-.prp .gx-commit-meta code { font-size: 11.5px; }
-/* Every pull request of the session: cards of their own at radius 10, the open one raised a shade (no bar down its side). */
-.prp-list { gap: 8px; }
-.prp-list-row { gap: 4px; padding: 10px 12px 10px 14px; border: 0; border-radius: 10px; background: var(--card); box-shadow: var(--prp-ring); transition: background-color .16s ease, box-shadow .2s ease; }
-.prp-list-row:hover { background: color-mix(in srgb, var(--ink) 3%, var(--card)); }
-.prp-list-row[aria-current="true"] { border: 0; box-shadow: 0 0 0 .5px var(--border-hover), 0 1px 2px rgb(0 0 0 / .08); }
-.prp-list-title { font-size: 13px; font-weight: 500; line-height: 20px; }
-.prp-list-meta { font-size: 12px; line-height: 16px; }
-.prp-list-meta b { font-weight: 500; }
-@keyframes prp-rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: no-preference) {
-  .prp-list > li { animation: prp-rise .46s var(--prp-sheet) both; }
-  .prp-list > li:nth-child(2) { animation-delay: 50ms; }
-  .prp-list > li:nth-child(n+3) { animation-delay: 100ms; }
-}
-/* None yet: the kit's empty state, a 42px tile at radius 11, the title 13/500 under it, a 13/400/20 line, the button 18 below. */
-.prp-empty { gap: 0; padding: 48px 24px 52px; }
-.prp-empty-mark { width: 42px; height: 42px; border-radius: 11px; background: color-mix(in srgb, var(--ink) 5%, transparent); }
-.prp-empty-mark svg { width: 18px; height: 18px; }
-.prp-empty h3 { margin: 16px 0 0; font-size: 13px; font-weight: 500; line-height: 20px; }
-.prp-empty p { max-width: 300px; margin: 4px 0 0; font-size: 13px; line-height: 20px; text-wrap: balance; }
-.prp-empty .prp-btn { margin-top: 18px; }
-.prp .prp-desc :is(h1, h2, h3, h4, h5, h6) { font-weight: 500; }
+.prp-btn:focus-visible, .prp-link:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.prp-link { margin-top: 10px; padding: 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.prp-link:hover { color: var(--ink); }

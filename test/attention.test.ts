@@ -290,3 +290,71 @@ test("a command to look at first is marked careful; one that only reads is not",
   const [safe] = attentionIn(ask(["ls -la"]), ME);
   assert.equal(safe?.careful, undefined);
 });
+
+/**
+ * An open decision in prose (decisions.ts): an agent's turn ending on "Decision for you" or "Should I …?" waits on whoever steers
+ * that agent, through the agent's later work, until they write to it or put it aside (Arun, 2026-12-02).
+ */
+const DECIDING = "Moved the totals into pricing.ts; the tests pass.\n\n## Decision for you\nI recommend shipping it behind the flag. The choice is whether to ship it behind the flag now, or to wait for the payment step.";
+
+test("an agent's turn ending on a decision in prose waits on its driver once the turn is over", () => {
+  const s = engineLane();
+  apply(s, ev(41, { type: "agent.message", text: DECIDING, toolCalls: [] }));
+  assert.deepEqual(attentionIn(s, ME), [], "not while the turn that said it is still going");
+  apply(s, ev(42, { type: "run.ended", outcome: "done" }));
+  const [a] = attentionIn(s, ME);
+  assert.deepEqual([a!.kind, a!.lane, a!.seq, a!.text], ["decision", "cc", 41, "Whether to ship it behind the flag now, or to wait for the payment step."]);
+  assert.deepEqual(s.decisions?.cc?.options.map((o) => o.label), ["Ship it behind the flag now", "Wait for the payment step"]);
+  assert.deepEqual(attentionIn(s, "u-maya"), [], "the driver's to answer, not every editor's");
+});
+
+test("an open decision stays through the agent's later work, and goes when its person writes to it", () => {
+  const s = engineLane();
+  apply(s, ev(41, { type: "agent.message", text: DECIDING, toolCalls: [] }));
+  apply(s, ev(42, { type: "run.ended", outcome: "done" }));
+  // Another agent wakes it and it works on: the decision is still yours.
+  apply(s, { ...ev(43, { type: "instruction", text: "Kit says the tests are flaky" }), actor: { kind: "agent", id: "kit", name: "Kit" } } as SessionEvent);
+  apply(s, ev(44, { type: "run.started" }));
+  apply(s, ev(45, { type: "agent.message", text: "Looking at the flaky tests.", toolCalls: [{ id: "t", name: "Read", arguments: "{}" }] }));
+  apply(s, ev(46, { type: "agent.message", text: "Fixed the flaky test.", toolCalls: [] }));
+  assert.equal(attentionIn(s, ME).find((a) => a.kind === "decision")?.seq, 41, "still there while it works on something else");
+  apply(s, ev(47, { type: "run.ended", outcome: "done" }));
+  assert.equal(attentionIn(s, ME)[0]?.kind, "decision");
+  apply(s, { ...ev(48, { type: "instruction", text: "Go with: Ship it behind the flag now" }), actor: { kind: "human", id: ME, name: "Me" } } as SessionEvent);
+  assert.equal(s.decisions?.cc, undefined);
+  assert.deepEqual(attentionIn(s, ME).filter((a) => a.kind === "decision"), []);
+});
+
+test("Not a decision puts it aside for good, and a stale one can't put aside a newer", () => {
+  const s = engineLane();
+  apply(s, ev(41, { type: "agent.message", text: DECIDING, toolCalls: [] }));
+  apply(s, ev(42, { type: "run.ended", outcome: "done" }));
+  apply(s, ev(43, { type: "decision.dismissed", lane: "cc", seq: 40 }));
+  assert.ok(s.decisions?.cc, "a dismissal of another decision leaves this one");
+  apply(s, ev(44, { type: "decision.dismissed", lane: "cc", seq: 41 }));
+  assert.equal(s.decisions?.cc, undefined);
+  assert.deepEqual(attentionIn(s, ME), []);
+});
+
+test("a turn that ends on a question card is the card's, not an open decision too", () => {
+  const s = engineLane();
+  apply(s, ev(41, { type: "agent.message", text: ASKING, toolCalls: [] }));
+  apply(s, ev(42, { type: "run.ended", outcome: "done" }));
+  assert.equal(s.decisions?.cc, undefined);
+  assert.deepEqual(attentionIn(s, ME).map((a) => a.kind), ["ask"]);
+});
+
+test("the dock over the box lists what attentionIn counts, oldest first (DecisionDock.tsx dockItems)", async () => {
+  const { dockItems } = await import("../src/client/DecisionDock.js");
+  const s = engineLane({ lanes: [lane("cc", "Claude Code"), lane("cx", "Codex")], laneDrivers: { cc: { id: ME, name: "Me" }, cx: { id: ME, name: "Me" } }, laneRuns: { cc: { status: "running", sinceSeq: 40 }, cx: { status: "idle", sinceSeq: 0 } } } as Partial<SessionState>);
+  apply(s, ev(41, { type: "agent.message", text: DECIDING, toolCalls: [] }));
+  apply(s, ev(42, { type: "run.ended", outcome: "done" }));
+  apply(s, ev(43, { type: "agent.message", text: ASKING, toolCalls: [] }, "cx"));
+  s.approvals.main = { id: "ap1", seq: 44, scope: "commands", items: ["rm -rf build"] } as SessionState["approvals"][string];
+  const kinds = (xs: { kind: string; seq: number }[]) => xs.map((x) => `${x.kind}@${x.seq}`).sort();
+  const counted = attentionIn(s, ME).filter((a) => ["approval", "question", "ask", "decision"].includes(a.kind));
+  assert.deepEqual(kinds(dockItems(s, ME)), kinds(counted));
+  assert.deepEqual(dockItems(s, ME).map((i) => i.seq), [...dockItems(s, ME).map((i) => i.seq)].sort((a, b) => a - b));
+  assert.deepEqual(dockItems(s, ME, "cc").map((i) => i.kind), ["decision"], "a column of one agent shows its own");
+  assert.deepEqual(dockItems(s, "u-maya"), []);
+});

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { ENGINE_NAMES, ENGINE_TOOLS, toolList, type EngineTool } from "../types.js";
-import { ADAPTERS, childEnv, findBin, launcher, refusedFlag } from "./adapters.js";
+import { ADAPTERS, childEnv, codexExec, findBin, launcher, refusedFlag, type Adapter } from "./adapters.js";
 import { spawnCli } from "./spawn-cli.js";
 
 /**
@@ -41,22 +41,29 @@ export async function askCli(input: AskInput, onText?: (chunk: string) => void):
   // An older version that doesn't know one of the newer flags (Adapter.optional: --ephemeral, --no-session-persistence, a lean
   // ask's --tools, --system-prompt, --strict-mcp-config) is asked again without it, as a session's turn is, one flag at a time.
   const skip: string[] = [];
+  // A Codex too old for its app-server ("unrecognized subcommand 'app-server'") is asked the old way, `codex exec --json`, as the
+  // runner runs its turns (runner.ts legacyCodex): a review by such a Codex said only that error (2026-12-02).
+  let legacy = false;
   for (;;) {
     try {
-      return await askOnce(input, onText, skip);
+      return await askOnce(input, onText, skip, legacy ? codexExec : undefined);
     } catch (e) {
-      const flag = refusedFlag((e as Error).message, (ADAPTERS[input.tool]?.optional ?? []).filter((f) => !skip.includes(f)));
+      if (input.tool === "codex" && !legacy && /unrecognized subcommand/i.test((e as Error).message)) {
+        legacy = true;
+        continue;
+      }
+      const flag = refusedFlag((e as Error).message, ((legacy ? codexExec : ADAPTERS[input.tool])?.optional ?? []).filter((f) => !skip.includes(f)));
       if (!flag) throw e;
       skip.push(flag);
     }
   }
 }
 
-async function askOnce(input: AskInput, onText: ((chunk: string) => void) | undefined, skip: string[]): Promise<{ text: string }> {
+async function askOnce(input: AskInput, onText: ((chunk: string) => void) | undefined, skip: string[], instead?: Adapter): Promise<{ text: string }> {
   if (!ENGINE_TOOLS.includes(input.tool)) throw new Error(`Pick ${toolList()}.`);
   const prompt = input.prompt.trim();
   if (!prompt) throw new Error("Nothing to ask.");
-  const adapter = ADAPTERS[input.tool];
+  const adapter = instead ?? ADAPTERS[input.tool];
   const cannot = adapter.unavailable?.();
   if (cannot) throw new Error(cannot);
   const bin = await findBin(input.tool);

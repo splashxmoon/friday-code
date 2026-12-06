@@ -57,6 +57,7 @@ export function Switch({
   "aria-label": ariaLabel,
   "aria-labelledby": labelledBy,
   "aria-describedby": describedBy,
+  size = "default",
 }: {
   checked?: boolean;
   defaultChecked?: boolean;
@@ -72,7 +73,7 @@ export function Switch({
 }) {
   return (
     <KitSwitch
-      size="sm"
+      size={size === "sm" ? "sm" : "md"}
       className={["set-switch", className].filter(Boolean).join(" ")}
       {...(checked !== undefined ? { checked, "aria-checked": checked } : { defaultChecked })}
       onChange={(e) => onCheckedChange?.(e.currentTarget.checked)}
@@ -110,6 +111,8 @@ export function Choice<T extends string>({
 }) {
   return (
     <SegmentedControl<T>
+      variant="tray"
+      size="sm"
       fullWidth={full}
       value={value}
       onChange={onChange}

@@ -7,6 +7,9 @@ import { ownLocalApp } from "./browser-driver.js";
 import { encodeScript, GIF_MAX_BYTES, gifTries, walkPage, type ClipMark, type ClipTarget } from "./clip-walk.js";
 import { fastStartMp4 } from "./mp4-faststart.js";
 import { CLIP, webmWithDuration } from "./preview-check.js";
+import { WALK_SIZES } from "./walk.js";
+import { encodeWalk } from "./walk-encode.js";
+import { runWalk, whereOf } from "./walk-run.js";
 
 export interface CaptureAsk {
   url: string;
@@ -249,6 +252,168 @@ export async function recordClip(ask: ClipAsk): Promise<ClipResult> {
   } catch (e) {
     return { error: `The clip couldn't be made: ${(e as Error).message}` };
   } finally {
+    win.destroy();
+  }
+}
+
+// ── Web walks ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A web walk (spec 19; walk.ts, walk-run.ts), recorded as a proof clip is: in an offscreen window of this app's own process, nothing
+ * opening on the screen. Presses and typing are real input events sent to the window (sendInputEvent, insertText); the page's console
+ * errors come from its console, and its failed requests (with a short body for a fetch that answered 400 or more) from its debugger's
+ * network domain. The walk's scripts run in the clip's isolated world, so the page's own scripts never see them.
+ */
+export async function recordWalk(ask: { base: string; spec: import("./walk.js").WalkSpec; width: "desktop" | "phone"; ms: number; own?: string }): Promise<unknown> {
+  let base: URL;
+  try {
+    base = new URL(String(ask.base));
+  } catch {
+    return { error: "The walk needs the dev server's address." };
+  }
+  if (!/^https?:$/.test(base.protocol) || !LOCAL.test(base.hostname)) return { error: "Only a page served on this machine (localhost) can be walked." };
+  if (typeof ask.own === "string" && ownLocalApp(base.toString(), ask.own)) return { error: OWN_PAGE };
+  const { width, height } = WALK_SIZES[ask.width === "phone" ? "phone" : "desktop"];
+  const started = Date.now();
+  const win = new BrowserWindow({
+    show: false,
+    width,
+    height,
+    useContentSize: true,
+    webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, session: shots(ask.own), backgroundThrottling: false },
+  });
+  const wc = win.webContents;
+  wc.setAudioMuted(true);
+  wc.setWindowOpenHandler(() => ({ action: "deny" }));
+  wc.setFrameRate(FPS);
+  const offApp = (e: Electron.Event, to: string) => {
+    try {
+      if (new URL(to).origin !== base.origin) e.preventDefault();
+    } catch {
+      e.preventDefault();
+    }
+  };
+  wc.on("will-navigate", offApp);
+  wc.on("will-redirect", offApp);
+  const consoleLines: { text: string; where?: string; t: number }[] = [];
+  const network: { method: string; url: string; status: number; body?: string; t: number }[] = [];
+  wc.on("console-message", (...a: unknown[]) => {
+    const d = a[0] as { level?: unknown; message?: unknown; sourceId?: unknown; lineNumber?: unknown };
+    const level = typeof d?.level === "string" ? d.level : a[1] === 3 ? "error" : "";
+    const message = typeof d?.message === "string" ? d.message : typeof a[2] === "string" ? a[2] : "";
+    const src = typeof d?.sourceId === "string" ? d.sourceId : typeof a[4] === "string" ? (a[4] as string) : undefined;
+    const line = typeof d?.lineNumber === "number" ? d.lineNumber : typeof a[3] === "number" ? (a[3] as number) : undefined;
+    if (level !== "error" || !message || consoleLines.length >= 30 || /^Failed to load resource/.test(message)) return;
+    const where = whereOf(src, line);
+    consoleLines.push({ text: message.replace(/^Uncaught\s+/, ""), ...(where ? { where } : {}), t: Date.now() });
+  });
+  wc.on("render-process-gone", () => consoleLines.push({ text: "The page crashed.", t: Date.now() }));
+  // The network, through the page's debugger: what each request was, its status, and a failed fetch's body.
+  const reqs = new Map<string, { method: string; url: string; status?: number; xhr?: boolean }>();
+  try {
+    wc.debugger.attach("1.3");
+    await wc.debugger.sendCommand("Network.enable");
+    await wc.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] }).catch(() => {});
+    wc.debugger.on("message", (_e, method, p: Record<string, any>) => {
+      if (method === "Network.requestWillBeSent") reqs.set(p.requestId, { method: p.request?.method ?? "GET", url: p.request?.url ?? "", xhr: p.type === "XHR" || p.type === "Fetch" });
+      else if (method === "Network.responseReceived") {
+        const r = reqs.get(p.requestId);
+        if (r) r.status = p.response?.status;
+      } else if (method === "Network.loadingFinished") {
+        const r = reqs.get(p.requestId);
+        if (!r || (r.status ?? 0) < 400 || network.length >= 30) return;
+        const row: { method: string; url: string; status: number; body?: string; t: number } = { method: r.method, url: r.url, status: r.status!, t: Date.now() };
+        network.push(row);
+        if (r.xhr)
+          void (wc.debugger.sendCommand("Network.getResponseBody", { requestId: p.requestId }) as Promise<{ body?: string; base64Encoded?: boolean }>).then(
+            (b) => (row.body = b.base64Encoded ? "" : String(b.body ?? "").slice(0, 400)),
+            () => {},
+          );
+      } else if (method === "Network.loadingFailed") {
+        const r = reqs.get(p.requestId);
+        if (!r || p.canceled || /ERR_ABORTED/.test(String(p.errorText)) || network.length >= 30) return;
+        network.push({ method: r.method, url: r.url, status: 0, body: String(p.errorText ?? ""), t: Date.now() });
+      }
+    });
+  } catch {
+    // Without the debugger the walk still runs; only its failed requests go unseen.
+  }
+  const frames: Frame[] = [];
+  let t0 = 0;
+  let recording = false;
+  let last: NativeImage | null = null;
+  wc.on("paint", (_e, _dirty, image) => {
+    if (!recording) return void (last = image);
+    if (!image.isEmpty()) frames.push({ t: Date.now() - t0, jpeg: image.toJPEG(80) });
+  });
+  const isolated = <T,>(code: string) => wc.executeJavaScriptInIsolatedWorld(CLIP_WORLD, [{ code }]) as Promise<T>;
+  // A script in a page that is navigating never answers: given up on after a few seconds.
+  const run = <T,>(code: string) => Promise.race([isolated<T>(code), sleep(6000).then(() => Promise.reject(new Error("timeout")))]) as Promise<T>;
+  const send = (e: Electron.MouseInputEvent | Electron.KeyboardInputEvent) => wc.sendInputEvent(e as never);
+  let tick: ReturnType<typeof setInterval> | undefined;
+  try {
+    const walked = await runWalk(
+      {
+        goto: async (to) => {
+          try {
+            await Promise.race([wc.loadURL(to), sleep(30_000).then(() => Promise.reject(new Error("timeout")))]);
+            await wc.insertCSS("::-webkit-scrollbar { display: none !important; }").catch(() => {});
+            return null;
+          } catch (e) {
+            const m = (e as Error).message;
+            if (/ERR_CONNECTION_REFUSED|ERR_EMPTY_RESPONSE|ERR_CONNECTION_RESET/.test(m)) return `nothing is serving at ${to}`;
+            return m === "timeout" || /ERR_ABORTED/.test(m) ? null : `${to} didn't load`;
+          }
+        },
+        run,
+        click: async (x, y) => {
+          send({ type: "mouseMove", x, y });
+          send({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+          await sleep(40);
+          send({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+        },
+        insertText: (t) => wc.insertText(t),
+        key: async (k) => {
+          const keyCode = k === "Space" ? "Space" : k === "Escape" ? "Escape" : k;
+          send({ type: "keyDown", keyCode });
+          if (k === "Enter") send({ type: "char", keyCode: "\r" });
+          send({ type: "keyUp", keyCode });
+        },
+        sleep: (ms) => sleep(ms).then(() => {}),
+        now: Date.now,
+        logs: () => ({ console: consoleLines, network }),
+      },
+      ask.spec,
+      {
+        base: base.origin,
+        width,
+        height,
+        deadline: started + Math.min(180_000, Number(ask.ms) || 120_000),
+        begin: () => {
+          t0 = Date.now();
+          recording = true;
+          if (last && !last.isEmpty()) frames.push({ t: 0, jpeg: last.toJPEG(80) });
+          tick = setInterval(() => wc.invalidate(), 1000 / FPS);
+          return t0;
+        },
+      },
+    );
+    clearInterval(tick);
+    recording = false;
+    if (walked.ok === null && !walked.durationMs) return { ...walked, width: ask.width, error: walked.why ?? "The page couldn't be walked." };
+    const enc = await encodeWalk(
+      (js) => isolated(js),
+      frames.map((f) => [f.t, f.jpeg.toString("base64")] as [number, string]),
+      { width, height, durationMs: walked.durationMs, beats: walked.beats, mp4: true, ...(walked.failAt !== undefined ? { still: walked.failAt } : {}) },
+    );
+    return { ...walked, width: ask.width, ...(enc.data ? { video: enc.data } : {}), ...(enc.gif ? { gif: enc.gif } : {}), ...(enc.mp4 ? { mp4: enc.mp4 } : {}), ...(enc.still ? { frame: enc.still } : {}), ...(enc.error ? { error: enc.error } : {}) };
+  } catch (e) {
+    return { error: `The walk couldn't be recorded: ${(e as Error).message}` };
+  } finally {
+    clearInterval(tick);
+    try {
+      wc.debugger.detach();
+    } catch {}
     win.destroy();
   }
 }

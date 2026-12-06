@@ -21,8 +21,11 @@ import { draftingOf, livePhase, type LivePhase, type Streaming } from "./step-wo
  * but "where am I the thing that is missing".
  */
 
-/** `ask`: a coding tool ended its turn asking something (ask-parse.ts), where Friday's own agents raise a `question`. */
-export type AttentionKind = "approval" | "question" | "ask" | "control" | "handover" | "stopped" | "mention";
+/**
+ * `ask`: a coding tool ended its turn asking something (ask-parse.ts), where Friday's own agents raise a `question`. `decision`: an
+ * agent ended a turn on a decision for you in prose ("Decision for you", "Should I …?", decisions.ts).
+ */
+export type AttentionKind = "approval" | "question" | "ask" | "decision" | "control" | "handover" | "stopped" | "mention";
 
 export interface Attention {
   sid: string;
@@ -123,6 +126,17 @@ export function attentionIn(state: SessionState, meId: string): Attention[] {
     }
   }
 
+  // A decision for you an agent ended a turn on in prose (decisions.ts): it stays, however much the agent does after it, until you
+  // answer, write to that agent, or say it isn't one (Arun, 2026-12-02: "the decisions for you get hidden and you have to go search
+  // for it"). Its own item beside anything else the same agent asks later.
+  for (const [lane, d] of Object.entries(state.decisions ?? {})) {
+    if (!steersLane(state, meId, lane)) continue;
+    // Once the turn that said it is over: its later work doesn't hide it, but a turn still going may say more.
+    const run = runOf(state, lane);
+    if (run.status === "running" && run.sinceSeq < d.seq) continue;
+    out.push(of("decision", d.title, d.seq, lane));
+  }
+
   // A message from another session waiting for someone who can steer its agent to let it through: it sat there unseen.
   for (const h of state.peersHeld ?? []) {
     if (steersLane(state, meId, h.lane)) out.push(of("ask", `${h.fromName} in "${h.fromTitle}" sent a message: let it through or turn it down`, h.seq, h.lane));
@@ -147,7 +161,7 @@ function agentName(state: SessionState, lane: string): string {
 
 /** Newest first: what just started waiting is what somebody is standing next to. */
 export function sortAttention(items: Attention[]): Attention[] {
-  const rank: Record<AttentionKind, number> = { approval: 0, question: 0, ask: 0, handover: 1, control: 1, mention: 1, stopped: 2 };
+  const rank: Record<AttentionKind, number> = { approval: 0, question: 0, ask: 0, decision: 0, handover: 1, control: 1, mention: 1, stopped: 2 };
   return [...items].sort((a, b) => rank[a.kind] - rank[b.kind] || b.seq - a.seq);
 }
 

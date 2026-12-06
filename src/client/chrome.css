@@ -45,6 +45,10 @@ html .menu .menu-item {
   transition: background-color .12s ease, color .12s ease;
 }
 html .menu .menu-item:has(.menu-sub) { min-height: 44px; padding: 6px 8px; }
+/* Something that can't be picked now reads as such: the ink above had made every disabled item look live (Arun, 2026-12-05:
+   "these buttons dont work"). */
+html .menu .menu-item:is(:disabled, [aria-disabled="true"]) { color: var(--faint); cursor: default; }
+html .menu .menu-item:is(:disabled, [aria-disabled="true"]) > svg { opacity: .5; }
 html .menu .menu-item:is(:hover, :focus-visible):not(:disabled) { background: var(--ch-glow); color: var(--ink); }
 html .menu .menu-item:focus-visible { outline: 0; }
 html .menu .menu-item[aria-checked="true"] { color: var(--ink); font-weight: 500; }

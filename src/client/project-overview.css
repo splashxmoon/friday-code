@@ -6,7 +6,7 @@
   --pov-ring-up: 0 0 0 .5px var(--border-hover), 0 2px 6px -2px rgb(0 0 0 / .14);
   --pov-link: var(--border-strong);
   --pov-sheet: cubic-bezier(.32, .72, .24, 1);
-  display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; background: var(--bg); color: var(--ink); font: 400 13px/20px var(--font, inherit);
+  position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; background: var(--bg); color: var(--ink); font: 400 13px/20px var(--font, inherit);
 }
 .dark .pov-page { --pov-ring: 0 0 0 .5px var(--border-strong), 0 1px 2px rgb(0 0 0 / .4); --pov-ring-up: 0 0 0 .5px var(--border-hover), 0 2px 8px -2px rgb(0 0 0 / .6); }
 

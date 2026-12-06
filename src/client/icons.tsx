@@ -1,3 +1,4 @@
+import { MARK_DARK, MARK_LIGHT } from "./friday-mark.js";
 import type { CSSProperties } from "react";
 import type { ReactNode } from "react";
 
@@ -150,6 +151,8 @@ const paths = {
   arrowUp: <path d="M12 19V5M6 11l6-6 6 6" />,
   arrowDown: <path d="M12 5v14M6 13l6 6 6-6" />,
   folder: <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z" />,
+  /** A new folder: the folder with a plus in it (a project's "Make a new one"). */
+  folderPlus: <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2ZM12 10.5v5M9.5 13h5" />,
   folderOpen: <path d="M3.5 18V7.5a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2V11M3.5 18l2.2-6a1.5 1.5 0 0 1 1.4-1H20a1 1 0 0 1 .95 1.3L19 18a1.5 1.5 0 0 1-1.4 1H5a1.5 1.5 0 0 1-1.5-1Z" />,
   commit: <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM2.5 12h6M15.5 12h6" />,
   send: <path d="M21 3 10 14M21 3l-7 18-4-7-7-4Z" />,
@@ -198,6 +201,8 @@ const paths = {
   /** A battery on its side, for a computer running on it (MachinesMap). */
   battery: <path d="M4 7h13a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 17 17H4a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 4 7ZM21.5 10.5v3M6 10v4" />,
   flag: <path d="M5 21V4a1 1 0 0 1 1-1h11.5a.5.5 0 0 1 .4.8L15 8l2.9 4.2a.5.5 0 0 1-.4.8H5" />,
+  // The Captains place (Arun, 2026-12-04: "use this for the captain rail svg icon").
+  rocket: <path d="M12 14.9998L9 11.9998M12 14.9998C13.3968 14.4685 14.7369 13.7985 16 12.9998M12 14.9998V19.9998C12 19.9998 15.03 19.4498 16 17.9998C17.08 16.3798 16 12.9998 16 12.9998M9 11.9998C9.53214 10.6192 10.2022 9.29582 11 8.04976C12.1652 6.18675 13.7876 4.65281 15.713 3.59385C17.6384 2.53489 19.8027 1.98613 22 1.99976C22 4.71976 21.22 9.49976 16 12.9998M9 11.9998H4C4 11.9998 4.55 8.96976 6 7.99976C7.62 6.91976 11 7.99976 11 7.99976M4.5 16.4998C3 17.7598 2.5 21.4998 2.5 21.4998C2.5 21.4998 6.24 20.9998 7.5 19.4998C8.21 18.6598 8.2 17.3698 7.41 16.5898C7.02131 16.2188 6.50929 16.0044 5.97223 15.9878C5.43516 15.9712 4.91088 16.1535 4.5 16.4998Z" />,
   key: (
     <>
       <circle cx="8" cy="15" r="4.5" />
@@ -222,6 +227,7 @@ const paths = {
   // A five-pointed star, its corners rounded by the stroke: a star on GitHub.
   star: <path d="M12 3.6l2.55 5.17 5.7.83-4.12 4.02.97 5.68L12 16.62l-5.1 2.68.97-5.68L3.75 9.6l5.7-.83Z" />,
   x: <path d="M6 6l12 12M18 6 6 18" />,
+  grip: <path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" strokeWidth="3" />,
   logout: <path d="M16 17L21 12M21 12L16 7M21 12H9M9 3H7.8C6.11984 3 5.27976 3 4.63803 3.32698C4.07354 3.6146 3.6146 4.07354 3.32698 4.63803C3 5.27976 3 6.11984 3 7.8V16.2C3 17.8802 3 18.7202 3.32698 19.362C3.6146 19.9265 4.07354 20.3854 4.63803 20.673C5.27976 21 6.11984 21 7.8 21H9" />,
   eye: (
     <>
@@ -474,17 +480,12 @@ export function AgentMark({ size = 24 }: { size?: number }) {
   );
 }
 
-/**
- * The company mark: four petals. The logo file carries two copies, one in each
- * theme's purple; they are the same shape, so this draws one and takes the
- * theme's own --violet (#5b34dd light, #a898ff dark) rather than shipping both.
- */
-export function FridayMark({ size = 22 }: { size?: number }) {
+/** The company mark (friday-mark.ts): each theme's own petals, in the ink of the page around it. */
+export function FridayMark({ size = 22, className }: { size?: number; className?: string }) {
   return (
-    <svg width={size} height={size} viewBox="4 5 92 92" fill="currentColor" style={{ color: "var(--brand)" }} aria-hidden="true" focusable="false">
-      <path d="M44.40 7.23L11.46 26.25A2.6 2.6 0 0 0 10.16 28.50L10.16 66.53A2.6 2.6 0 0 0 14.06 68.79L33.98 57.29A2.6 2.6 0 0 0 35.28 55.04L35.28 43.00A2.6 2.6 0 0 1 36.58 40.75L47.00 34.73A2.6 2.6 0 0 0 48.30 32.48L48.30 9.48A2.6 2.6 0 0 0 44.40 7.23Z" />
-      <path d="M51.70 9.48L51.70 32.48A2.6 2.6 0 0 0 53.00 34.73L63.42 40.75A2.6 2.6 0 0 1 64.72 43.00L64.72 55.04A2.6 2.6 0 0 0 66.02 57.29L85.94 68.79A2.6 2.6 0 0 0 89.84 66.53L89.84 28.50A2.6 2.6 0 0 0 88.54 26.25L55.60 7.23A2.6 2.6 0 0 0 51.70 9.48Z" />
-      <path d="M15.76 76.23L48.70 95.25A2.6 2.6 0 0 0 51.30 95.25L84.24 76.23A2.6 2.6 0 0 0 84.24 71.73L64.32 60.23A2.6 2.6 0 0 0 61.72 60.23L51.30 66.25A2.6 2.6 0 0 1 48.70 66.25L38.28 60.23A2.6 2.6 0 0 0 35.68 60.23L15.76 71.73A2.6 2.6 0 0 0 15.76 76.23Z" />
+    <svg width={size} height={size} viewBox="0 0 100 100" fill="currentColor" className={`friday-mark${className ? ` ${className}` : ""}`} style={{ color: "var(--ink)" }} aria-hidden="true" focusable="false">
+      <path className="fm-light" d={MARK_LIGHT} />
+      <path className="fm-dark" d={MARK_DARK} />
     </svg>
   );
 }

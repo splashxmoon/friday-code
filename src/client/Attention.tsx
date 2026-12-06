@@ -38,7 +38,7 @@ const QUIET = typeof location !== "undefined" && new URLSearchParams(location.se
  *  on) leaves the badge and the list within a few seconds rather than a quarter of a minute (Arun, 2026-10-20). */
 const WAITING_MS = 4_000;
 
-const WHY: Record<Attention["kind"], string> = { approval: "Wants your OK", question: "Waiting on your answer", ask: "Waiting on your answer", control: "Waiting for the wheel", handover: "Handed to you", stopped: "Stopped", mention: "Mentioned you" };
+const WHY: Record<Attention["kind"], string> = { approval: "Wants your OK", question: "Waiting on your answer", ask: "Waiting on your answer", decision: "Waiting on your decision", control: "Waiting for the wheel", handover: "Handed to you", stopped: "Stopped", mention: "Mentioned you" };
 
 export interface AttentionState {
   /** What is waiting on you and you haven't cleared. The one list everything reads. */

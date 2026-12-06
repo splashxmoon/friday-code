@@ -447,7 +447,9 @@ export interface RepoCall {
   /** `apply`: a separate copy's work, brought into the folder it was copied from. */
   /** `terminal`: the line that carries the lane's conversation on in the person's own terminal (terminal-line.ts); with `query` "closed", that it is back. */
   /** `baseline`: `command` run in a throwaway copy at the commit `ref`, never in the folder (baseline.ts). */
-  op: "tree" | "read" | "search" | "write" | "edit" | "shell" | "baseline" | "checkpoint" | "restore" | "commit" | "publish" | "remote" | "branches" | "switch" | "prcomments" | "prstatus" | "prchecks" | "prdetail" | "preview" | "ios" | "environment" | "context" | "bgstart" | "bgread" | "bgstop" | "diff" | "commands" | "apply" | "status" | "log" | "show" | "gitdiff" | "stage" | "unstage" | "discard" | "hunk" | "pull" | "compare" | "terminal" | "renamebranch" | "symbol";
+  op: "tree" | "read" | "search" | "write" | "edit" | "shell" | "baseline" | "checkpoint" | "restore" | "commit" | "publish" | "remote" | "branches" | "switch" | "prcomments" | "prstatus" | "prchecks" | "prdetail" | "preview" | "ios" | "environment" | "context" | "bgstart" | "bgread" | "bgstop" | "diff" | "commands" | "apply" | "status" | "log" | "show" | "gitdiff" | "stage" | "unstage" | "discard" | "hunk" | "pull" | "compare" | "terminal" | "renamebranch" | "symbol" | "push" | "fetch" | "sync" | "abort" | "continue";
+  /** For `push`: over what the remote has, with --force-with-lease (the Changes tab's ▾, git-flow.ts). */
+  force?: boolean;
   /** For `stage`, `unstage` and `discard`: the files. */
   paths?: string[];
   /** For `hunk`: one hunk as a unified diff with its file header, applied to the index (`cached`) or taken back (`reverse`). */
@@ -456,7 +458,7 @@ export interface RepoCall {
   reverse?: boolean;
   /** For `log`: how many commits. */
   limit?: number;
-  /** For `gitdiff`: the index against HEAD (staged) rather than the working files against the index. */
+  /** For `gitdiff`: the index against HEAD (staged) rather than the working files against the index. For `commit`: what is staged, as it is. */
   staged?: boolean;
   /** For `discard`: untracked files among `paths` are deleted too. */
   untracked?: boolean;
@@ -478,6 +480,8 @@ export interface RepoCall {
   only?: string[];
   /** For `publish`: open a pull request after pushing. */
   pr?: boolean;
+  /** For `publish` with `pr`: open it as a draft (a Captain's settings › Shipping). */
+  draft?: boolean;
   /** For `publish` with `pr`: the session's parts (pr-body.ts PrParts, as JSON) to fill the repo's pull-request template with, when it has one. */
   prParts?: string;
   /**
@@ -1042,6 +1046,8 @@ export type EventBody =
   | { type: "session.updated"; options: SessionOptionsPatch; title?: string }
   /** A teammate's redirect put aside without being sent: by its author, the person driving that agent, or an owner. */
   | { type: "suggestion.dismissed"; seq: number }
+  /** An open decision (decisions.ts) put aside as not one: "Not a decision" on its card over the box. */
+  | { type: "decision.dismissed"; lane: string; seq: number }
   /** An instruction taken back before the agent read it: it leaves the queue, and the feed says so. */
   | { type: "instruction.withdrawn"; seq: number; /** Taken back to be changed and sent again (a teammate's Edit): the feed leaves it out. */ toEdit?: true }
   /** A queued message a coding tool won't take: it runs on its host's own plan, and this is somebody else's work (own-plan.ts). Out of the queue, with why. */
@@ -1182,6 +1188,13 @@ export type EventBody =
    * a check the reply only claimed. `run`: the run.ended it is about.
    */
   | { type: "proof.tests"; run: number; by: "agent" | "friday"; runs: import("./test-proof.js").TestRun[] }
+  /**
+   * Done means proven (verdict.ts; Arun, 2026-12-02): a finished run's verdict, worked out by Friday after it. Appended as it starts,
+   * as each stage lands and as it ends, each the whole record so far; the latest for a run (`run`, its run.ended) is the verdict.
+   * `try`: which try this run is (1 to MAX_TRIES), `root`: the run.ended of the first try in its chain; `sent`: a follow-up went back
+   * to the same agent with the failure (instruction.verify).
+   */
+  | { type: "proof.verdict"; run: number; root: number; try: number; phase: import("./verdict.js").VerdictPhase; why?: string; claim?: { kind: "tests" | "build" | "lint" | "types"; words: string; backed: boolean }; claims: number; stages: import("./verdict.js").VerifyStage[]; checks: import("./verdict.js").VerifyCheck[]; files: import("./verdict.js").VerifyFile[]; more?: number; /** Lines added and removed over every changed file. */ lines?: { add: number; del: number }; notChecked: string[]; sent?: true; commit?: string; where: string; started: number; ui?: true; /** Another agent's read of the change (verdict.ts VerifyReview). */ review?: import("./verdict.js").VerifyReview; /** The page walked (spec 19, walk.ts): the walk as planned, where it came from, or why there was none. */ walk?: import("./verdict.js").VerifyWalk; /** Each width walked, with its video, steps, console and network. */ walks?: import("./walk.js").WalkResult[] }
   | { type: "proof.status"; stage: "testing" | "server" | "recording" | "saving" | "failed"; why?: string; asked?: true; /** About the tests Test it runs, not a clip; `command` is the one running. */ tests?: true; command?: string }
   | { type: "proof.clip"; page: string; file: string; durationMs: number; marks?: { atMs: number; label: string }[]; before?: string; phone?: string; gif?: string; /** The page before the change, as a GIF, for the pull request's side by side. */ gifBefore?: string; /** The same clips as MP4 (H.264), which an iPhone plays where WebM doesn't. */ mp4?: string; mp4Before?: string; mp4Phone?: string; /** What was changed, in the agent's words (clip-summary.ts), and the files it touched. */ summary?: string; files?: string[]; by: "check" | "queued" }
   /** An agent given a name of its own ("Reviewer" for the second Claude Code); the main lane's too. */
@@ -1217,7 +1230,7 @@ export type EventBody =
   | { type: "member.removed"; userId: string; name: string; workspace?: true }
   | { type: "link.updated"; role: LinkRole; enabled: boolean; version: number }
   // Human → agent. Only the driver can append these.
-  | { type: "instruction"; text: string; interrupt: boolean; /** The people it @-mentions, by id (mentions.ts). */ mentions?: string[]; fromSuggestion?: number; attachments?: Attachment[]; handoff?: Handoff; /** A message from another session's agent (peers.ts). */ peer?: PeerNote; /** A message from another agent in this session (agent-mesh.ts). */ mesh?: MeshNote; /** Answers an `engine.approval`: the driver said yes or no to it. `task`: yes to commands like these for the rest of this run too (a teammate's "Allow for this task"). */ approval?: { id: string; approve: boolean; task?: true }; /** An edit of a message still queued: this one takes its place in the queue, and that one is taken back. */ replaces?: number; /** Friday telling a coding tool whose turn ended short of its task to carry on (keep-going.ts). */ keepGoing?: true; /** A reply in a side thread on an earlier message (by its seq): its answer stays in the thread, not the room's main flow. */ thread?: { root: number }; /** Posted by an app on the person's behalf (Friday's token API or MCP, `sessions:write`), not typed by them: capped like a teammate's (Security R3). */ via?: "api"; /** Friday's own message carrying on what agents set going (a wake, a carry-on): how many agent-to-agent steps led to it, so the turn it starts counts on from there rather than from nothing (agent-mesh behindRun). */ hop?: number; /** A turn of its own: never handed to a turn under way, since its answer is read from the turn it starts. */ ownTurn?: true; /** Friday's: a check the project added (brain.ts) failed after this agent's change; the command. */ check?: string; /** A press on a card an agent drew in the chat: which card, which button, what was filled in. */ card?: CardPress; /** Asked as a task board (the phone's "Split into tasks", Arun, 2026-11-22: "No way for me to start the task board on mobile"): the agent splits it into tasks on the shared board (agent-mesh post_tasks) before starting. */ board?: true }
+  | { type: "instruction"; text: string; interrupt: boolean; /** The people it @-mentions, by id (mentions.ts). */ mentions?: string[]; fromSuggestion?: number; attachments?: Attachment[]; handoff?: Handoff; /** A message from another session's agent (peers.ts). */ peer?: PeerNote; /** A message from another agent in this session (agent-mesh.ts). */ mesh?: MeshNote; /** Answers an `engine.approval`: the driver said yes or no to it. `task`: yes to commands like these for the rest of this run too (a teammate's "Allow for this task"). */ approval?: { id: string; approve: boolean; task?: true }; /** An edit of a message still queued: this one takes its place in the queue, and that one is taken back. */ replaces?: number; /** Friday telling a coding tool whose turn ended short of its task to carry on (keep-going.ts). */ keepGoing?: true; /** A reply in a side thread on an earlier message (by its seq): its answer stays in the thread, not the room's main flow. */ thread?: { root: number }; /** Posted by an app on the person's behalf (Friday's token API or MCP, `sessions:write`), not typed by them: capped like a teammate's (Security R3). */ via?: "api"; /** Friday's own message carrying on what agents set going (a wake, a carry-on): how many agent-to-agent steps led to it, so the turn it starts counts on from there rather than from nothing (agent-mesh behindRun). */ hop?: number; /** A turn of its own: never handed to a turn under way, since its answer is read from the turn it starts. */ ownTurn?: true; /** Friday's: a check the project added (brain.ts) failed after this agent's change; the command. */ check?: string; /** Friday's: sent back after its check of a run (verdict.ts); that run's run.ended. */ verify?: number; /** A press on a card an agent drew in the chat: which card, which button, what was filled in. */ card?: CardPress; /** Asked as a task board (the phone's "Split into tasks", Arun, 2026-11-22: "No way for me to start the task board on mobile"): the agent splits it into tasks on the shared board (agent-mesh post_tasks) before starting. */ board?: true }
   /**
    * An agent in Manual mode wants to do something it may not do unasked.
    *
@@ -1312,9 +1325,9 @@ export type EventBody =
    */
   | { type: "run.checkpoint"; checkpoint: string }
   /** Somebody committed the session's changes, and perhaps pushed them and opened a pull request. */
-  | { type: "folder.committed"; sha: string; branch: string; message: string; files: number; pushed?: boolean; prUrl?: string; prCreated?: boolean; /** Not pushed, and the folder has no remote to push to: the commit is only on this computer. */ local?: boolean; /** What the pull request merges into, when it was opened: the default branch, or the one below it in a stack. */ base?: string; error?: string }
+  | { type: "folder.committed"; sha: string; branch: string; message: string; files: number; pushed?: boolean; prUrl?: string; prCreated?: boolean; /** Not pushed, and the folder has no remote to push to: the commit is only on this computer. */ local?: boolean; /** What the pull request merges into, when it was opened: the default branch, or the one below it in a stack. */ base?: string; error?: string; /** No commit made: a pull request opened for what was already pushed (the Changes tab's PR form), `sha` the branch's head. */ prOnly?: true; /** Opened as a draft. */ draft?: true }
   /** The folder's git worked by hand from the Git panel: changes thrown away, or the branch pulled. Staging is said nowhere: it changes no file. */
-  | { type: "folder.git"; action: "discard" | "pull"; paths?: string[]; note?: string }
+  | { type: "folder.git"; action: "discard" | "pull" | "sync" | "force" | "abort" | "continue"; paths?: string[]; note?: string }
   /** The folder moved to another branch. */
   /** noticed: nobody switched through Friday; a listing found the folder on another branch (an agent's or a terminal's git switch). */
   | { type: "folder.switched"; branch: string; from: string; noticed?: true }
@@ -1481,6 +1494,8 @@ export type EventBody =
       /** A subagent at work: what it is doing now ("Reading Sidebar.tsx") and how many steps it has taken so far. */
       doing?: string;
       steps?: number;
+      /** The model it runs on, as its tool reported it. */
+      model?: string;
     }
   /**
    * What a coding tool's turn used, as the tool reported it at the end: `input` read fresh (written to a cache included),

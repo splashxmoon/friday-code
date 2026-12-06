@@ -31,7 +31,12 @@ export interface OwnModel {
    * What its owner set for its context (Settings › Your models › Context, runner/own-context.ts): what happens when it fills, the
    * room kept for its reply, and which of their models writes its summaries ("" or absent: the same one).
    */
-  ctx?: { whenFull?: "compact" | "ask" | "drop"; reply?: number; summarizer?: string };
+  ctx?: { whenFull?: "compact" | "ask" | "drop"; reply?: number; summarizer?: string; /** The window Friday fits it to, set by its owner: over what its server says, and for one that says nothing. */ window?: number };
+  /**
+   * A model file Friday starts itself (Settings › Coding tools › Models › On this computer, local-launch.ts): its file's id. Its
+   * address follows the port it was last started on, and a step sent to it while it is stopped starts it first.
+   */
+  launch?: string;
 }
 /** What leaves this computer about a model: everything but the key. `sees`: whether it is sent pictures, set or guessed. */
 export type OwnModelView = Omit<OwnModel, "apiKey"> & { hasKey: boolean; local: boolean; sees: boolean };
@@ -42,6 +47,8 @@ export const seesImages = (m: Pick<OwnModel, "model" | "vision">): boolean => m.
 const FILE = () => path.join(homedir(), ".friday", "models.json");
 
 export const isLocalUrl = (u: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(u);
+/** This computer, or another on the person's own network by its numbers (a box running Ollama for the house): asked for its window. */
+export const isOwnNetwork = (u: string) => isLocalUrl(u) || /^https?:\/\/(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+(:\d+)?(\/|$)/.test(u);
 
 /**
  * The key a saved model may send to `base`: its own, only when `base` is the very address it was saved for (both cleaned the same
@@ -73,7 +80,7 @@ function redacted(e: unknown, ...keys: (string | undefined)[]): Error {
   return Object.assign(new Error(msg), e instanceof Error && "status" in e ? { status: (e as { status: unknown }).status } : {});
 }
 const MOVED = "Enter the key again: a saved key only goes to the address it was saved for.";
-const view = (m: OwnModel): OwnModelView => ({ id: m.id, name: m.name, baseUrl: m.baseUrl, model: m.model, ...(m.provider ? { provider: m.provider } : {}), ...(m.vision !== undefined ? { vision: m.vision } : {}), hasKey: !!m.apiKey, local: isLocalUrl(m.baseUrl), sees: seesImages(m) });
+const view = (m: OwnModel): OwnModelView => ({ id: m.id, name: m.name, baseUrl: m.baseUrl, model: m.model, ...(m.provider ? { provider: m.provider } : {}), ...(m.vision !== undefined ? { vision: m.vision } : {}), ...(m.launch ? { launch: m.launch } : {}), hasKey: !!m.apiKey, local: isLocalUrl(m.baseUrl), sees: seesImages(m) });
 
 async function load(): Promise<OwnModel[]> {
   let raw: string;
@@ -141,6 +148,8 @@ export async function saveOwnModel(p: { id?: string; name?: string; baseUrl?: st
     ...(p.apiKey?.trim() ? { apiKey: p.apiKey.trim() } : kept ? { apiKey: kept } : {}),
     ...((p.provider ?? had?.provider) ? { provider: (p.provider ?? had?.provider)!.slice(0, 30) } : {}),
     ...((p.vision ?? had?.vision) !== undefined ? { vision: (p.vision ?? had?.vision)! } : {}),
+    // A model Friday starts stays one when it is renamed.
+    ...(had?.launch ? { launch: had.launch } : {}),
   };
   await store(had ? models.map((m) => (m.id === had.id ? next : m)) : [...models, next].slice(-MAX_OWN_MODELS));
   return { model: view(next) };
@@ -189,6 +198,38 @@ export async function addOwnModels(p: { baseUrl: string; models: string[]; apiKe
   return { added: added.map(view), skipped: picked.filter((m) => saved.has(m)) };
 }
 
+/**
+ * A model Friday started (local-launch.ts), made one of your own models, or brought up to date where it already is: the same id
+ * each time it starts, so sessions picked on it keep it, at the address of the port it runs on now.
+ */
+export async function upsertLaunched(p: { launch: string; name: string; baseUrl: string; model: string; provider?: string; window?: number }): Promise<OwnModelView> {
+  const models = await load();
+  const had = models.find((m) => m.launch === p.launch);
+  const next: OwnModel = {
+    ...(had ?? {}),
+    id: had?.id ?? randomBytes(4).toString("hex"),
+    name: had?.name ?? p.name.slice(0, 60),
+    baseUrl: p.baseUrl,
+    model: p.model.slice(0, 200),
+    provider: p.provider ?? "llamacpp",
+    launch: p.launch,
+  };
+  await store(had ? models.map((m) => (m === had ? next : m)) : [...models, next].slice(-MAX_OWN_MODELS));
+  return view(next);
+}
+/** The own model a started file is, if it has been made one. */
+export const launchedModel = async (launch: string): Promise<OwnModelView | undefined> => {
+  const m = (await load()).find((x) => x.launch === launch);
+  return m ? view(m) : undefined;
+};
+
+/**
+ * Starts a model Friday runs itself before a step is sent to it (local-launch.ts sets it): a session picked on a model that has
+ * since been stopped starts it again and waits for it, rather than failing with nothing at its address.
+ */
+let ensureLaunched: ((launch: string, signal?: AbortSignal) => Promise<string | null>) | null = null;
+export const onLaunchNeeded = (f: typeof ensureLaunched) => void (ensureLaunched = f);
+
 export async function removeOwnModel(p: { id: string }): Promise<{ ok: true }> {
   await store((await load()).filter((m) => m.id !== p.id));
   return { ok: true };
@@ -210,7 +251,7 @@ function unreachable(base: string, e: Error & { cause?: { code?: string } }): Er
   return new Error(`Nothing answered at ${at}. Is ${name ?? "the model server"} running?`);
 }
 /** Whether a call failed before any server answered: refused, not found, timed out on the way. */
-export const noAnswer = (e: unknown): e is Error & { cause?: { code?: string } } => e instanceof Error && (/^fetch failed$/i.test(e.message) || /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|UND_ERR_\w+)$/.test(String((e as { cause?: { code?: string } }).cause?.code ?? "")));
+export const noAnswer = (e: unknown): e is Error & { cause?: { code?: string } } => e instanceof Error && (/^fetch failed$/i.test(e.message) || /^Nothing answered at /.test(e.message) || /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|UND_ERR_\w+)$/.test(String((e as { cause?: { code?: string } }).cause?.code ?? "")));
 
 /**
  * The server's own words for why it refused, as ": “…”" (or nothing), so a refusal can be acted on ("invalid x-api-key", "credit
@@ -278,7 +319,13 @@ export async function detectLocal(): Promise<{ servers: { provider: string; name
   return { servers: found.filter((s): s is NonNullable<typeof s> => !!s) };
 }
 
-const clientFor = (m: OwnModel) => new CompatibleLLM({ baseUrl: m.baseUrl, model: m.model, ...(m.apiKey ? { apiKey: m.apiKey } : {}) });
+/**
+ * The client for a saved model: the same in every edition (agent/compatible.ts), so a local server is read, timed and retried one
+ * way wherever Friday runs. Ollama is asked to keep the model loaded between steps: unloaded after its default five minutes, the
+ * next step waited for the whole model to load again.
+ */
+const clientFor = (m: OwnModel, quick = false) => new CompatibleLLM({ baseUrl: m.baseUrl, model: m.model, ...(m.apiKey ? { apiKey: m.apiKey } : {}), ...(isOllama(m) ? { keepAlive: "30m" } : {}), ...(quick ? { unreachableRetries: 0 } : {}) });
+const isOllama = (m: OwnModel) => m.provider === "ollama" || (isLocalUrl(m.baseUrl) && /:11434(\/|$)/.test(m.baseUrl));
 async function find(id: string): Promise<OwnModel> {
   const m = (await load()).find((x) => x.id === id);
   if (!m) throw new Error("That model isn't set up on this computer any more. Pick another, or add it again in Settings › Your models.");
@@ -287,24 +334,31 @@ async function find(id: string): Promise<OwnModel> {
 
 /** One call to an own model: what Friday's agent asks of it, step by step, from wherever the session is. */
 export async function ownComplete(
-  p: { id: string; system: string; messages: CompletionRequest["messages"]; tools: CompletionRequest["tools"]; reasoningEffort?: string; timeoutMs?: number },
+  p: { id: string; system: string; messages: CompletionRequest["messages"]; tools: CompletionRequest["tools"]; reasoningEffort?: string; timeoutMs?: number; signal?: AbortSignal; /** Test: nothing at the address is said at once, not tried again. */ quick?: boolean },
   on: { delta?: (t: string) => void; reasoning?: (t: string) => void } = {},
 ): Promise<Completion> {
-  const m = await find(p.id);
-  // ponytail: the session can't stop a call it already sent here; it runs to the end or the timeout. A cancel message over the link would end it sooner.
-  return clientFor(m)
+  let m = await find(p.id);
+  // One Friday starts itself: started first when it isn't running, at the port it gets.
+  if (m.launch && ensureLaunched) {
+    const base = await ensureLaunched(m.launch, p.signal);
+    if (base && base !== m.baseUrl) m = { ...m, baseUrl: base };
+  }
+  // Stopped by the session when it runs on this computer (`signal`, from local-api's llm.complete); through the link from elsewhere
+  // only the overall limit ends it. A model that goes quiet is given up on long before that (compatible.ts).
+  const limit = AbortSignal.timeout(p.timeoutMs ?? 10 * 60_000);
+  return clientFor(m, p.quick)
     .complete({
     system: p.system,
     messages: p.messages,
     tools: p.tools ?? [],
-    signal: AbortSignal.timeout(p.timeoutMs ?? 10 * 60_000),
+    signal: p.signal ? AbortSignal.any([p.signal, limit]) : limit,
     ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort } : {}),
       onDelta: on.delta,
       onReasoning: on.reasoning,
     })
-    // What goes back to the session, and into its log, never carries the key.
+    // What goes back to the session, and into its log, never carries the key; nothing at its address is said by the server's name.
     .catch((e: unknown) => {
-      throw redacted(e, m.apiKey);
+      throw redacted(noAnswer(e) ? Object.assign(unreachable(cleanUrl(m.baseUrl), e), { status: 503 }) : e, m.apiKey);
     });
 }
 
@@ -318,12 +372,13 @@ export async function ownWindow(p: { id: string }): Promise<{ window: number | n
   const m = (await load()).find((x) => x.id === p.id);
   const prefs = { ...(m?.ctx?.whenFull ? { whenFull: m.ctx.whenFull } : {}), ...(m?.ctx?.reply ? { reply: m.ctx.reply } : {}), ...(m?.ctx?.summarizer ? { summarizer: m.ctx.summarizer } : {}) };
   const asked = await windowOf(m);
-  return { ...asked, ...prefs };
+  // The owner's own figure wins: a hosted key's window nobody can ask, or a server that says more than it really keeps.
+  return { ...asked, ...(m?.ctx?.window ? { window: m.ctx.window } : {}), ...prefs };
 }
 
 /** The server's own figure for a saved model's window, and which kind of server said it. */
 export async function windowOf(m: OwnModel | undefined): Promise<{ window: number | null; server: string | null }> {
-  if (!m || !isLocalUrl(m.baseUrl)) return { window: null, server: null };
+  if (!m || !isOwnNetwork(m.baseUrl)) return { window: null, server: null };
   const origin = cleanUrl(m.baseUrl).replace(/\/v1$/, "");
   const get = async (url: string, init?: RequestInit) => {
     const r = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(2_000) }).catch(() => null);
@@ -360,6 +415,16 @@ export async function windowOf(m: OwnModel | undefined): Promise<{ window: numbe
       const w = (set ? Number(set[1]) : null) ?? (n(own) ? Math.min(n(own)!, 4096) : null);
       if (w) return { window: w, server: "ollama" };
     }
+  }
+  // Any other server, or one of those on a port of its own: its model list, which most say the window in. llama.cpp's meta.n_ctx (the
+  // size it runs at, verified against llama-server b12774), vLLM's max_model_len, LM Studio's loaded or max context length, and the
+  // context_length others use. A server whose kind is known isn't asked again here when it already answered above.
+  const list = await get(`${cleanUrl(m.baseUrl)}/models`);
+  const entry = ((Array.isArray(list?.data) ? list.data : []) as Record<string, unknown>[]).find((x) => x.id === m.model || (Array.isArray(x.aliases) && x.aliases.includes(m.model)));
+  if (entry) {
+    const meta = (entry.meta ?? {}) as Record<string, unknown>;
+    const w = n(meta.n_ctx) ?? n(entry.max_model_len) ?? n(entry.loaded_context_length) ?? n(entry.context_length) ?? n(entry.max_context_length);
+    if (w) return { window: w, server: n(meta.n_ctx) ? "llamacpp" : kind };
   }
   return { window: null, server: null };
 }
@@ -420,7 +485,7 @@ export async function testOwnModel(p: { id: string }): Promise<{ ok: true; ms: n
   const start = Date.now();
   const m = await find(p.id);
   // Nothing at its address: the words List models uses, not "fetch failed" (audit REST-7, Arun 2026-11-04).
-  const r = await ownComplete({ id: p.id, system: "Answer in one word.", messages: [{ role: "user", content: "Say OK." }], tools: [], timeoutMs: 60_000 }).catch((e: unknown) => {
+  const r = await ownComplete({ id: p.id, system: "Answer in one word.", messages: [{ role: "user", content: "Say OK." }], tools: [], timeoutMs: 60_000, quick: true }).catch((e: unknown) => {
     throw noAnswer(e) ? unreachable(cleanUrl(m.baseUrl), e) : e;
   });
   return { ok: true, ms: Date.now() - start, reply: r.text.trim().slice(0, 80) };

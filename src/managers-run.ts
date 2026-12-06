@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { checkStateOf, fixFirstText } from "./check-state.js";
 import { ASK_AGAIN_MS, cleanMission, doneLine, MISSION_PR_TEXT, MISSION_ROUNDS, missionCheckText, missionLive, missionPlanText, missionReport, missionStarts, nextStage, overBudget, planLines, reportDue, REPORTS_KEEP, staged } from "./missions.js";
-import { agentModel, withSpend, DIGEST_HOUR, LOOK_MS, UNSHIPPED_MS, WAITING_MS, dayOf, inQuiet, openAsks, type Notice, keepGoals, goalsAfter, goalLine, sayText, withChat, type Goal, awayLineFor, awayReport, BATCH_MAX, BATCH_MS, IDLE_MS, tidiesIdle, RETRY_MS, RETRY_WINDOW_MS, STUCK_MS, answerText, bigTask, splitsWork, checksWork, clearReady, withMisses, withReady, type ReadyItem, asksWake, batchText, crossoverOf, enqueue, offerOf, readReply, unfinishedOf, wakesLeft, withNotes, countWake, forYouLines, settleForYou, logged, managerBrief, mayWake, nextQueued, saidLine, stepsUp, wakeFor, wakeText, type Manager, type ManagerThread, type ManagerStore, type Wake, pickThreadTool, pickCrewTool, type RankedTool, autonomyOf, doneOf, editTasks, makePlan, newAgent, parsePlan, planSayText, planState, readyTasks, rosterAgent, saveAgent, taskBrief, TASK_TRIES, withBlocked, withPlan, type CaptainAgent, type ChatCard, type Plan, type PlanTask, agentAskText, answerOf, captainNow, checkedOf, withReview, ROUNDS_MAX, criteriaOf, verdictOf, provenVerdict, proveText, withTwins, pickOf, pickTwin, withWin, judgeBrief, notesOf, withNotebook, criteriaChecksOf, criterionParts, type ShipHow, clip, liveStatus, planProgress, replanText, reportText, revisePlan, REVISIONS_MAX, toBring, withMerger, type AgentLive, planTurnHard, putAwayOld, retryTask, skipTask, taskTitle } from "./managers.js";
+import { atOnceOf, branchFor, crewRanked, crewRulesOf, draftOf, planMaxOf, rolePin, triesOf, twinsOn, type CaptainPrefs, type CrewRules } from "./captain-prefs.js";
+import { roleCanon, agentModel, withSpend, DIGEST_HOUR, LOOK_MS, UNSHIPPED_MS, WAITING_MS, dayOf, inQuiet, openAsks, type Notice, keepGoals, goalsAfter, goalLine, sayText, withChat, type Goal, awayLineFor, awayReport, BATCH_MAX, BATCH_MS, IDLE_MS, tidiesIdle, RETRY_MS, RETRY_WINDOW_MS, STUCK_MS, answerText, bigTask, splitsWork, checksWork, clearReady, withMisses, withReady, type ReadyItem, asksWake, batchText, crossoverOf, enqueue, offerOf, readReply, unfinishedOf, wakesLeft, withNotes, countWake, forYouLines, settleForYou, logged, managerBrief, mayWake, nextQueued, saidLine, stepsUp, wakeFor, wakeText, type Manager, type ManagerThread, type ManagerStore, type Wake, pickThreadTool, pickCrewTool, type RankedTool, autonomyOf, doneOf, editTasks, makePlan, newAgent, parsePlan, planSayText, planState, readyTasks, rosterAgent, saveAgent, taskBrief, TASK_TRIES, withBlocked, withPlan, type CaptainAgent, type ChatCard, type Plan, type PlanTask, agentAskText, answerOf, captainNow, checkedOf, withReview, ROUNDS_MAX, criteriaOf, verdictOf, provenVerdict, proveText, withTwins, pickOf, pickTwin, withWin, judgeBrief, notesOf, withNotebook, criteriaChecksOf, criterionParts, type ShipHow, clip, liveStatus, planProgress, replanText, reportText, revisePlan, REVISIONS_MAX, toBring, withMerger, type AgentLive, planTurnHard, putAwayOld, retryTask, skipTask, taskTitle, editPlan } from "./managers.js";
 import { editsOf } from "./thread-edits.js";
 import { spendOf } from "./spend.js";
 import { modelWords } from "./cost-fall.js";
@@ -43,7 +44,7 @@ export interface Deps {
   /** `copy`: in a copy of the folder of its own (a git worktree), as a mission's threads run, several at once. */
   /** `newLane`: a new lane of that name in the session (a Captain's agent, beside it in its own session). */
   /** `own`: the Captain's own lane, which acts on its own and so keeps a crew mate's go-ahead list; its agents run in Full access. */
-  startTool: (sid: string, me: Me, p: { tool: EngineTool; cwd: string; model?: string; lane?: string; newLane?: string; project: string; copy?: boolean; own?: true }) => Promise<{ lane: string }>;
+  startTool: (sid: string, me: Me, p: { tool: EngineTool; cwd: string; model?: string; lane?: string; newLane?: string; project: string; copy?: boolean; own?: true; /** What a crew agent may run, from its Captain's settings (captain-prefs.ts crewRulesOf). */ rules?: CrewRules }) => Promise<{ lane: string }>;
   /** About what a session's agents have spent, in dollars (spend.ts prices): a mission's budget is counted from its threads. */
   spent?: (sid: string) => Promise<number>;
   stop: (sid: string, me: Me, lane: string) => Promise<void>;
@@ -101,7 +102,7 @@ export interface Deps {
    */
   prove?: (sid: string, lane: string, key: string, o: { asked?: boolean; summary?: string }) => Promise<boolean>;
   /** A finished goal's files committed to `branch` in the Captain's lane's folder (only those), then pushed or a pull request opened. */
-  ship?: (sid: string, lane: string, o: { how: Exclude<ShipHow, "folder">; branch: string; title: string; body: string; only: string[] }) => Promise<{ branch?: string; sha?: string; pushed?: true; prUrl?: string; error?: string }>;
+  ship?: (sid: string, lane: string, o: { how: Exclude<ShipHow, "folder">; branch: string; title: string; body: string; only: string[]; /** Its pull request opens as a draft. */ draft?: boolean; /** The branch its pull request goes into; absent, the repo's default. */ base?: string }) => Promise<{ branch?: string; sha?: string; pushed?: true; prUrl?: string; error?: string }>;
   /** A pull request's state on GitHub (cached a minute app-side), for tidying after a merge. */
   prState?: (sid: string, url: string) => Promise<"open" | "merged" | "closed" | null>;
   /** How often it looks over its project (LOOK_MS). */
@@ -135,6 +136,9 @@ export const laneFolder = (state: SessionState | null, lane: string): string | n
   const from = f && e.copyOf ? Object.values(state!.engines).find((x) => x !== e && x.cwd === f && x.copyOf) : undefined;
   return from?.copyOf ?? f;
 };
+
+/** How a plan gets a Code Reviewer step and how many steps it may hold, from its Captain's settings (withReview). */
+const reviewOpts = (m: { prefs?: CaptainPrefs | undefined }) => ({ max: planMaxOf(m.prefs), add: m.prefs?.addReview ?? ("auto" as const) });
 
 const TOOL_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", gemini: "Gemini CLI", copilot: "GitHub Copilot", opencode: "OpenCode", pi: "Pi" };
 
@@ -385,6 +389,7 @@ export function managersRun(d: Deps) {
    * already work on each tool, the tools that wrote what it waits on (a check gets a second opinion), and tools near their limit.
    */
   const chooseCrew = async (m: Manager, plan: Plan, task: PlanTask, me: Me): Promise<{ tool: EngineTool; model?: string; why: string } | null> => {
+    const pin = rolePin(m.prefs, task.role, roleCanon)?.tool;
     if (!d.ranked) return choose(m, task.text, me);
     const ranked = await d.ranked(me, task.text).catch(() => [] as RankedTool[]);
     const busy: Partial<Record<EngineTool, number>> = {};
@@ -398,7 +403,7 @@ export function managersRun(d: Deps) {
     // The second of two attempts: on another tool than the first's, when one is nearly as good.
     const twin = task.twin ? plan.tasks.find((x) => x.id === task.twin) : undefined;
     const rival = twin?.agent ? m.agents?.find((x) => x.id === twin.agent)?.tool : undefined;
-    return pickCrewTool(ranked, m, task, { busy, wrote, limited, ...(rival ? { rival } : {}) });
+    return pickCrewTool(ranked, m, { ...task, pin }, { busy, wrote, limited, ...(rival ? { rival } : {}), ...(task.swapped ? { avoid: task.swapped } : {}) });
   };
   /** The judge's brief: both attempts' agents, results, checks and diffs, read from their lanes (judgeBrief). */
   const judgeText = async (m: Manager, plan: Plan, task: PlanTask, agent: Pick<CaptainAgent, "name" | "role" | "brief">, ask: string): Promise<string> => {
@@ -451,7 +456,7 @@ export function managersRun(d: Deps) {
     }
     const sid = await d.create(task.text.split("\n")[0]!.slice(0, 80), me);
     await d.instruct(sid, me, task.text);
-    await d.startTool(sid, me, { tool, cwd: m.project.folder, project: m.project.name, ...(pick?.model ? { model: pick.model } : {}) });
+    await d.startTool(sid, me, { tool, cwd: m.project.folder, project: m.project.name, ...(pick?.model ? { model: pick.model } : {}), rules: crewRulesOf(m.prefs) });
     // Which tool and why, said where you read what it did (2026-11-25: "what agents it will select for use").
     await d.managers.update(m.id, (cur) => logged(cur, { at: now(), kind: "started", text: `Started "${task.text.slice(0, 80)}" from the queue on ${TOOL_LABEL[tool] ?? tool}${pick?.why ? `: ${pick.why}` : ""}`, sid }));
     if (task.goal) await attachToGoal(m, task, sid);
@@ -557,14 +562,14 @@ export function managersRun(d: Deps) {
       }
       if (toYou && cur.autonomy && planTurn !== "revised") {
         // Captain v2: work asked for comes back as a plan, kept as a draft with its own card in the chat; a question, as words.
-        const p = parsePlan(raw);
+        const p = parsePlan(raw, planMaxOf(cur.prefs));
         const rr = readReply(p.rest);
         const words = rr.reply || rr.prose || (p.tasks.length ? "Here's the plan." : "Done.");
         if (p.tasks.length) {
           const gid = `g_${randomBytes(4).toString("hex")}`;
           // A review added when it builds in several steps and nothing checks them (withReview).
           // Then a step marked "(two tries)" made two attempts and a judge (withTwins).
-          const plan = makePlan(`p_${randomBytes(4).toString("hex")}`, gid, withTwins(withReview(p.tasks, `${toYou.text}\n${criteriaOf(raw).join("\n")}`)), now());
+          const plan = makePlan(`p_${randomBytes(4).toString("hex")}`, gid, withTwins(withReview(p.tasks, `${toYou.text}\n${criteriaOf(raw).join("\n")}`, reviewOpts(cur)), { max: planMaxOf(cur.prefs), on: twinsOn(cur.prefs) }), now());
           const title = p.title || toYou.text.split("\n")[0]!.slice(0, 80);
           // Its brief kept with the goal: what done means and how it's checked, judged after each round (reportText).
           const done = toYou.done || rr.doneWhen;
@@ -745,6 +750,27 @@ export function managersRun(d: Deps) {
       if (!g || g.status === "cancelled" || g.status === "done") return null;
       return logged({ ...cur, queue: cur.queue.filter((q) => q.goal !== id), goals: cur.goals!.map((x) => (x.id === id ? { ...x, status: "cancelled" as const } : x)) }, { at: now(), kind: "said", text: `Goal given up: ${g.title}` });
     }));
+  /**
+   * A goal deleted by the person (Arun, 2026-12-04: "be able to delete and edit goals too more easily"): the goal and every plan of
+   * it leave the list, with their asks and queued tasks. Never while a plan of it runs: that is stopped first, so nothing is cut off.
+   * The threads its agents worked in stay as they are.
+   */
+  const forgetGoal = async (m: Manager, o: { goal?: string; plan?: string }): Promise<"ok" | "gone" | "running"> => {
+    let out: "ok" | "gone" | "running" = "gone";
+    await d.managers.update(m.id, (cur) => {
+      const key = o.goal ?? planOf(cur, o.plan ?? "")?.goal;
+      const g = o.goal ? cur.goals?.find((x) => x.id === o.goal) : undefined;
+      const plans = (cur.plans ?? []).filter((p) => (key && p.goal === key) || p.id === o.plan);
+      if (!g && !plans.length) return null;
+      if (plans.some((p) => p.status === "running")) return ((out = "running"), null);
+      out = "ok";
+      const ids = new Set(plans.map((p) => p.id));
+      let next: Manager = { ...cur, plans: (cur.plans ?? []).filter((p) => !ids.has(p.id)), ...(cur.goals ? { goals: cur.goals.filter((x) => x.id !== g?.id) } : {}), queue: cur.queue.filter((q) => !key || q.goal !== key) };
+      for (const pid of ids) next = putAwayAsks(next, pid, null);
+      return logged(next, { at: now(), kind: "said", text: `Goal deleted: ${g?.title ?? plans[0]?.goal ?? "a plan"}` });
+    });
+    return out;
+  };
   /** A goal's thread moved on (started, ready, shipped, stuck): its goal's status follows, and a goal now ready, done or stuck is said. */
   const goalMoved = async (m: Manager, sid: string, state: Goal["threads"][number]["state"]) => {
     let changed: Goal[] = [];
@@ -889,7 +915,7 @@ export function managersRun(d: Deps) {
       if (plan.status !== "draft") return (why = { error: "That plan has started already.", status: 409 }), null;
       let tasks = plan.tasks;
       if (o.tasks !== undefined) {
-        const e = editTasks(plan, o.tasks);
+        const e = editTasks(plan, o.tasks, planMaxOf(cur.prefs));
         if (typeof e === "string") return (why = { error: e, status: 400 }), null;
         tasks = e;
       }
@@ -912,15 +938,26 @@ export function managersRun(d: Deps) {
     if (!fresh.on) return 0;
     const had = planOf(fresh, pid);
     if (!had || had.status !== "running") return 0;
-    const bring = toBring(withBlocked(had));
+    const bring = toBring(withBlocked(had), fresh.prefs?.bring === "each");
     const merged = bring.length ? await bringTogether(m.id, pid, bring, byYou) : false;
+    // Over a spend cap (Captain settings › Limits): nothing new starts; what's running finishes.
+    const over = await overCap(fresh, had.goal);
+    if (over) {
+      const k = `${m.id}:${pid}:${over}`;
+      if (!capTold.has(k)) {
+        capTold.add(k);
+        await d.managers.update(m.id, (cur) => logged(cur, { at: now(), kind: "said", text: over }));
+      }
+      if (merged) await settle(m.id, pid);
+      return 0;
+    }
     let picks: PlanTask[] = [];
     let busy = 0;
     await d.managers.update(m.id, (cur) => {
       const plan = planOf(cur, pid);
       if (!plan || plan.status !== "running") return null;
       const settled = withBlocked(plan);
-      picks = readyTasks(settled);
+      picks = readyTasks(settled, atOnceOf(cur.prefs));
       busy = settled.tasks.filter((t) => t.status === "running" || t.status === "checking").length;
       if (!picks.length) return settled === plan ? null : withPlan(cur, settled);
       // Taken under the lock, so two ends at once never start a task twice.
@@ -939,6 +976,46 @@ export function managersRun(d: Deps) {
     return n;
   };
 
+  /** Caps said once, by `${id}:${pid}:${line}`. */
+  const capTold = new Set<string>();
+  /**
+   * About what was spent, in US dollars: today (the Captain's own turns and every step's lane since midnight) and on one goal (every
+   * step of its plans, any day). Read only when a cap is set.
+   */
+  const spentOf = async (m: Manager, goal: string): Promise<{ day: number; goal: number }> => {
+    const midnight = new Date(now());
+    midnight.setHours(0, 0, 0, 0);
+    const from = midnight.getTime();
+    let day = m.spend?.day === dayOf(now()) ? m.spend.usd : 0;
+    let onGoal = 0;
+    const lanes = new Map<string, { all: Set<string>; goal: Set<string> }>();
+    for (const p of m.plans ?? []) {
+      for (const t of p.tasks) {
+        if (!t.sid || !t.lane) continue;
+        const at = lanes.get(t.sid) ?? { all: new Set<string>(), goal: new Set<string>() };
+        at.all.add(t.lane);
+        if (p.goal === goal) at.goal.add(t.lane);
+        lanes.set(t.sid, at);
+      }
+    }
+    for (const [sid, at] of lanes) {
+      const [st, evs] = await Promise.all([d.state(sid).catch(() => null), d.events(sid).catch(() => [] as SessionEvent[])]);
+      if (!evs.length) continue;
+      const engines = Object.fromEntries([...at.all].map((l) => [l, { ...(st?.engines[l]?.tool ? { tool: st.engines[l]!.tool } : {}), ...(st?.engines[l]?.model ? { model: st.engines[l]!.model } : {}) }]));
+      if (m.prefs?.usdDay) day += spendOf([{ sid, lanes: [...at.all], events: evs, engines }], from).usd;
+      if (m.prefs?.usdGoal && at.goal.size) onGoal += spendOf([{ sid, lanes: [...at.goal], events: evs, engines }], 0).usd;
+    }
+    return { day, goal: onGoal };
+  };
+  /** Why nothing new may start (a spend cap reached), or "". */
+  const overCap = async (m: Manager, goal: string): Promise<string> => {
+    const { usdDay, usdGoal } = m.prefs ?? {};
+    if (!usdDay && !usdGoal) return "";
+    const s = await spentOf(m, goal);
+    if (usdDay && s.day >= usdDay) return `Reached today's spend cap ($${usdDay}). Steps that are running finish; nothing new starts until tomorrow or a higher cap.`;
+    if (usdGoal && s.goal >= usdGoal) return `Reached this goal's spend cap ($${usdGoal}). Steps that are running finish; nothing new starts unless you raise it.`;
+    return "";
+  };
   /** Waits said once, by `${pid}:${who}`. */
   const waitTold = new Set<string>();
   /**
@@ -1111,12 +1188,20 @@ export function managersRun(d: Deps) {
     if (!had || !plan0 || plan0.status !== "running") return false;
     // This start's own mark: a slow start that recoverPlans put back and the tick started again isn't taken by both.
     const startedAt = plan0.tasks.find((x) => x.id === task.id)?.started;
-    // A saved agent for the role, unless the Captain chose another tool for this step.
-    const saved = ((a) => (a && (!task.tool || a.tool === task.tool) ? a : undefined))(rosterAgent(had.agents, task.role));
+    // Its role as set in its settings (CaptainPrefs.roles): a tool, a model, and for a role of the person's own, what it does.
+    const pin = rolePin(had.prefs, task.role, roleCanon);
+    // A saved agent for the role, unless the Captain chose another tool for this step, its settings pin the role to another, or its
+    // tool is turned off for the crew.
+    const saved = ((a) => (a && (!task.tool || a.tool === task.tool) && (!pin?.tool || pin.tool === "other" || pin.tool === a.tool) && !had.prefs?.tools?.[a.tool]?.off ? a : undefined))(rosterAgent(had.agents, task.role));
     const pick = saved ? { tool: saved.tool, ...(saved.model ? { model: saved.model } : {}), why: "saved for this role" } : await chooseCrew(had, plan0, task, me);
     if (!pick) return void (await back("No coding tool is ready to start the plan's next task")), false;
-    // Near its tool's usage limit, tasks don't run at once: each would spend it as fast.
-    if (!o.alone && d.nearLimit && (await d.nearLimit(pick.tool).catch(() => false))) return void (await back(`${TOOL_LABEL[pick.tool] ?? pick.tool} is near its usage limit: one task at a time`)), false;
+    // Near its tool's usage limit, tasks don't run at once: each would spend it as fast. Set to wait (CaptainPrefs.nearLimit), none
+    // starts on it until it has room.
+    const tight = d.nearLimit ? await d.nearLimit(pick.tool).catch(() => false) : false;
+    if (tight && had.prefs?.nearLimit === "wait") return void (await back(`${TOOL_LABEL[pick.tool] ?? pick.tool} is near its usage limit: waiting for it, as its settings say`)), false;
+    if (tight && !o.alone) return void (await back(`${TOOL_LABEL[pick.tool] ?? pick.tool} is near its usage limit: one task at a time`)), false;
+    // The model the person set wins: the role's, then the tool's; else the router's pick for the role (agentModel).
+    const setModel = pin?.model && (!pin.tool || pin.tool === "other" || pin.tool === pick.tool) ? pin.model : had.prefs?.tools?.[pick.tool]?.model;
     try {
       const cur = await ensure(had);
       const plan = planOf(cur, pid) ?? plan0;
@@ -1124,14 +1209,15 @@ export function managersRun(d: Deps) {
       // A saved agent taken by another task meanwhile: this one gets a fresh agent instead.
       const fresh = await d.managers.get(id);
       const taken = saved && fresh?.agents?.some((a) => a.id === saved.id && (a.status === "working" || a.status === "needs"));
-      const agent: CaptainAgent = { ...(saved && !taken ? saved : newAgent(fresh ?? cur, task.role, pick.tool, agentModel(pick.tool, pick.model, task.role), now())), ...(pick.why ? { why: pick.why } : {}) };
+      const agent: CaptainAgent = { ...(saved && !taken ? { ...saved, ...(setModel ? { model: setModel } : {}) } : newAgent(fresh ?? cur, task.role, pick.tool, setModel || agentModel(pick.tool, pick.model, task.role), now(), pin?.brief)), ...(pick.why ? { why: pick.why } : {}) };
       // A saved agent's last lane, from its last task, has its tool stopped: it goes on in a new one (its work there is kept).
       if (agent.saved && agent.sid && agent.lane) await d.stop(agent.sid, me, agent.lane).catch(() => {});
       // The session full (12 agents beside the Captain): the slot of an agent that finished longest ago is freed first. Finished agents
       // kept their lanes, so a Captain that ran all night stopped starting anything ("A session runs up to 12 agents", 11 tries in
       // 3 minutes, 2026-11-28 log). Never an agent at work, waiting on the person, or on a task still running.
       await freeSlot(sid, fresh ?? cur, me);
-      const { lane: got } = await d.startTool(sid, me, { tool: pick.tool, cwd: cur.project.folder, project: cur.project.name, newLane: agent.name.slice(0, 40), ...(o.copy ? { copy: true } : {}), ...(agent.model ? { model: agent.model } : {}) });
+      // Held to what its settings let the crew run (CaptainPrefs.perms, keepOut): the runner asks or refuses the rest.
+      const { lane: got } = await d.startTool(sid, me, { tool: pick.tool, cwd: cur.project.folder, project: cur.project.name, newLane: agent.name.slice(0, 40), ...(o.copy ? { copy: true } : {}), ...(agent.model ? { model: agent.model } : {}), rules: crewRulesOf(cur.prefs) });
       const lane = got || MAIN_LANE;
       const took = await changeTask(id, pid, task.id, (c, p, t) => {
         // Cancelled, stopped or put back while its tool was starting: the lane isn't the step's, and is stopped below (the audit,
@@ -1232,7 +1318,7 @@ export function managersRun(d: Deps) {
     const rr = readReply(said);
     const v1 = verdictOf(said);
     const said0 = v1 && ran.size ? { ...v1, criteria: v1.criteria?.map((c, i) => (ran.has(i) ? { ...c, friday: ran.get(i)! } : c)) } : v1;
-    const p = parsePlan(said);
+    const p = parsePlan(said, planMaxOf(m.prefs));
     const plan0 = planOf(m, pid);
     // An unproved criterion can't show as done, nor a goal whose check of the whole fails (provenVerdict).
     const verdict = said0 && provenVerdict(said0, plan0?.final);
@@ -1258,7 +1344,7 @@ export function managersRun(d: Deps) {
       for (const [i, a] of assumed.entries()) next = logged(next, { at: now() + i, kind: "assumed", text: a });
       // Another round: not met, steps planned, rounds left.
       if (verdict && !verdict.met && p.tasks.length && round < ROUNDS_MAX) {
-        const np = { ...makePlan(`p_${randomBytes(4).toString("hex")}`, plan.goal, withReview(p.tasks, cur.goals?.find((g) => g.id === plan.goal)?.ask ?? ""), now()), round: round + 1 };
+        const np = { ...makePlan(`p_${randomBytes(4).toString("hex")}`, plan.goal, withReview(p.tasks, cur.goals?.find((g) => g.id === plan.goal)?.ask ?? "", reviewOpts(cur)), now()), round: round + 1 };
         nextPid = np.id;
         const why = verdict.why ? `Not done yet: ${verdict.why}. ` : "Not done yet. ";
         next = logged(withChat(withPlan(next, np), "captain", `${why}Round ${round + 1}: ${p.tasks.length} more step${p.tasks.length === 1 ? "" : "s"}.`, now(), { kind: "plan", plan: np.id }), { at: now(), kind: "said", text: `Round ${round + 1} of ${p.title || "the goal"} (${p.tasks.length} task${p.tasks.length === 1 ? "" : "s"})` });
@@ -1299,12 +1385,12 @@ export function managersRun(d: Deps) {
       }
       const failed = rounds.some((x) => x.final?.status === "failed");
       const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "goal";
-      const branch = `friday/${slug}-${pid.slice(-4)}`;
+      const branch = branchFor(m.prefs, slug, pid.slice(-4));
       const v = plan.verdict;
       const body = [plan.report ?? "", v?.criteria?.length ? `Criteria:\n${v.criteria.map((c) => `- [${c.ok ? "x" : " "}] ${c.text}${c.proof ? `: ${c.proof}` : ""}`).join("\n")}` : "", "Made by a Friday Captain's crew."].filter(Boolean).join("\n\n");
       if (!only.size) shipped = { ...shipped, error: "Nothing of the crew's to commit." };
       else {
-        const r = await d.ship(m.sid, m.lane, { how: failed && how !== "branch" ? "branch" : how, branch, title, body, only: [...only] }).catch((e: Error) => ({ error: e.message }) as Awaited<ReturnType<NonNullable<typeof d.ship>>>);
+        const r = await d.ship(m.sid, m.lane, { how: failed && how !== "branch" ? "branch" : how, branch, title, body, only: [...only], ...(draftOf(m.prefs) ? { draft: true } : {}), ...(m.prefs?.base ? { base: m.prefs.base } : {}) }).catch((e: Error) => ({ error: e.message }) as Awaited<ReturnType<NonNullable<typeof d.ship>>>);
         shipped = { ...shipped, ...r, ...(failed && how !== "branch" && !r.error ? { error: "The check of the whole failed, so it was committed to its branch but not pushed." } : {}) };
       }
     }
@@ -1342,7 +1428,7 @@ export function managersRun(d: Deps) {
     const cur = await d.managers.get(m.id);
     const plan = cur && planOf(cur, rq.pid);
     if (!cur || !plan || plan.status !== "running") return false;
-    const p = parsePlan(said);
+    const p = parsePlan(said, planMaxOf(cur.prefs));
     if (!p.tasks.length) {
       // No revision: one ask, with what it said instead.
       const extra = r.forYou.length ? r.forYou.join(" ") : "I couldn't find another way to do it";
@@ -1688,7 +1774,7 @@ export function managersRun(d: Deps) {
       if (b.cut) return;
       if (d.limitHit(b.error ?? "")) return void (await needs("its coding tool hit its usage limit"));
       const err = clip(b.error ?? "", 600);
-      if (task.tries < TASK_TRIES) {
+      if (task.tries < triesOf(m.prefs)) {
         // Once more, with the error: no Captain turn spent.
         await changeTask(m.id, plan.id, task.id, (cur, p, t, a) => update(withPlan(cur, withTask(p, t.id, { tries: t.tries + 1 })), `${a?.name ?? "An agent"} hit an error, trying again${err ? `: ${err}` : ""}`, { ...(a ? { agent: a.id } : {}), task: t.id, tone: "info" }));
         // Only if it's still its to do when the time comes: a plan cancelled (or a Captain turned off) meanwhile, and the retry
@@ -1802,13 +1888,14 @@ export function managersRun(d: Deps) {
     }
     const misses = (m.misses?.[key] ?? 0) + 1;
     const why = cs.first ? `: ${cs.first}` : "";
-    if (misses === 1) {
+    // Sent back while it has tries left (Captain settings › Checks: tries, 2 by default: one fix).
+    if (misses < triesOf(m.prefs)) {
       await tellLane(sid, lane, fixFirstText(cs));
       await changeTask(m.id, plan.id, task.id, (cur, _p, t, a) => update(withMisses(cur, key, 1), `${a?.name ?? "An agent"}'s check failed${why}; sent back to fix it`, { ...(a ? { agent: a.id } : {}), task: t.id, tone: "info" }));
       return;
     }
     await changeTask(m.id, plan.id, task.id, (cur, p, t, a) =>
-      update(withAgent(withMisses(withPlan(cur, withTask(p, t.id, { status: "failed", ended: now(), result: `Its check still fails${why}` })), key, misses), a?.id, { status: "failed" }), `${a?.name ?? "An agent"}'s check still fails after a fix${why}`, { ...(a ? { agent: a.id } : {}), task: t.id, tone: "failed" }),
+      update(withAgent(withMisses(withPlan(cur, withTask(p, t.id, { status: "failed", ended: now(), result: `Its check ${misses > 1 ? "still " : ""}fails${why}` })), key, misses), a?.id, { status: "failed" }), `${a?.name ?? "An agent"}'s check ${misses > 1 ? `still fails after ${misses - 1 === 1 ? "a fix" : `${misses - 1} fixes`}` : "failed"}${why}`, { ...(a ? { agent: a.id } : {}), task: t.id, tone: "failed" }),
     );
     await settle(m.id, plan.id);
   };
@@ -1828,7 +1915,7 @@ export function managersRun(d: Deps) {
     if (plan !== p0) await d.managers.update(id, (cur) => ((p) => (p ? withPlan(cur, withBlocked(p)) : null))(planOf(cur, pid)));
     const state = planState(plan);
     if (state === "stuck") return void (await stuck(id, pid));
-    if (state === "going" || toBring(plan).length) return void (await advance(m, pid));
+    if (state === "going" || toBring(plan, m.prefs?.bring === "each").length) return void (await advance(m, pid));
     await finish(id, pid);
   };
 
@@ -1848,6 +1935,8 @@ export function managersRun(d: Deps) {
     if (heldTold.has(k)) return;
     heldTold.add(k);
     const failed = plan.tasks.find((t) => t.status === "failed");
+    // Its settings say what happens after a step's tries (Captain settings › Checks): run it once more on another tool, or skip it.
+    if (!why && failed && (await afterTries(m, plan, failed))) return;
     const said = why ?? (failed ? `${nameOfAgent(m, failed)}'s step failed: ${failed.result ?? "it stopped"}` : "A step failed");
     const title = m.goals?.find((g) => g.id === plan.goal)?.title ?? "the plan";
     const busy = replanAsks.has(id) ? "I'm revising another plan" : "";
@@ -1861,6 +1950,49 @@ export function managersRun(d: Deps) {
       await d.managers.update(id, (cur) => ((p) => (p?.revising ? withPlan(cur, (({ revising: _r, ...rest }) => rest)(p)) : null))(planOf(cur, pid)));
     }
     await askHeld(id, plan, said, cant);
+  };
+  /**
+   * A failed step handled as its settings say (CaptainPrefs.afterTries): "other" runs it once more on a fresh agent on another ready
+   * tool (never back on the one it failed on); "skip" goes on without it. Whether it was handled; "ask" (the default), or no other
+   * tool to try, leaves it to the revise-or-ask flow.
+   */
+  const afterTries = async (m: Manager, plan: Plan, failed: PlanTask): Promise<boolean> => {
+    const how = m.prefs?.afterTries ?? "ask";
+    if (how === "ask" || failed.twin || failed.judge) return false;
+    const name = nameOfAgent(m, failed);
+    const title = failed.title ?? clip(failed.text, 80);
+    if (how === "skip") {
+      const next = await d.managers.update(m.id, (cur) => {
+        const p = planOf(cur, plan.id);
+        const np = p && skipTask(p, failed.id, now());
+        if (!np) return null;
+        const marked = { ...np, tasks: np.tasks.map((t) => (t.id === failed.id ? { ...t, result: `Skipped after its tries (your setting): ${clip(failed.result ?? "it failed", 200)}` } : t)) };
+        return logged(update(withPlan(cur, marked), `Skipped "${title}" (${name}'s step) after its tries, as your settings say; carrying on without it.`, { task: failed.id, tone: "info" }), { at: now(), kind: "said", text: `Skipped a failed step: ${clip(failed.text, 80)}` });
+      });
+      if (!next) return false;
+      // Decided, as the person's own Skip is: a later failure in this plan is told again.
+      heldTold.forEach((k) => k.startsWith(`${plan.id}:`) && heldTold.delete(k));
+      await settle(m.id, plan.id);
+      return true;
+    }
+    if (failed.swapped) return false;
+    const was = failed.agent ? m.agents?.find((a) => a.id === failed.agent)?.tool : undefined;
+    if (!was || !d.ranked) return false;
+    const me = await d.me();
+    const others = crewRanked(await d.ranked(me, failed.text).catch(() => [] as RankedTool[]), m.prefs).filter((r) => !r.out && r.tool !== was);
+    if (!others.length) return false;
+    const next = await d.managers.update(m.id, (cur) => {
+      const p = planOf(cur, plan.id);
+      const np = p && retryTask(p, failed.id, now());
+      if (!np) return null;
+      const marked = { ...np, tasks: np.tasks.map((t) => (t.id === failed.id ? { ...t, swapped: was } : t)) };
+      return logged(update(withPlan(cur, marked), `"${title}" failed on ${TOOL_LABEL[was] ?? was}; running it once more on another tool, as your settings say.`, { task: failed.id, tone: "info" }), { at: now(), kind: "said", text: `Ran a failed step again on another tool: ${clip(failed.text, 80)}` });
+    });
+    if (!next) return false;
+    if (failed.sid && failed.lane) await d.stop(failed.sid, me, failed.lane).catch(() => {});
+    heldTold.forEach((k) => k.startsWith(`${plan.id}:`) && heldTold.delete(k));
+    await settle(m.id, plan.id);
+    return true;
   };
   /** A held-up plan brought to the person as one ask, about the failed step's lane: what failed, what it holds up, what to do. */
   const askHeld = async (id: string, plan: Plan, said: string, extra: string) => {
@@ -1973,6 +2105,41 @@ export function managersRun(d: Deps) {
     return { ok: true, unapplied: o.discard ? [] : unapplied };
   };
 
+  /**
+   * Paused or resumed by the person: paused, the agents finish the step they're on and nothing new starts; resumed, what's free
+   * starts again at once. False when the plan isn't running.
+   */
+  const pausePlan = async (m: Manager, pid: string, on: boolean): Promise<boolean> => {
+    const next = await d.managers.update(m.id, (cur) => {
+      const plan = planOf(cur, pid);
+      if (!plan || plan.status !== "running" || !!plan.paused === on) return null;
+      const { paused: _p, ...rest } = plan;
+      return logged(update(withPlan(cur, on ? { ...plan, paused: now() } : rest), on ? "Paused: the agents finish the step they're on, nothing new starts." : "Resumed.", { tone: "info" }), { at: now(), kind: "said", text: on ? "Paused the plan" : "Resumed the plan" });
+    });
+    if (!next) return false;
+    if (!on) await advance(next, pid, true).catch((e: Error) => say(`[plans] resume: ${e.message}`));
+    return true;
+  };
+
+  /** Steps that haven't started changed by the person (editPlan), and the goal renamed; what's free starts. Why not, otherwise. */
+  const editRunning = async (m: Manager, pid: string, o: { title?: string; tasks?: { id?: string; text: string; tool?: EngineTool }[] }): Promise<{ ok: true } | { ok: false; error: string }> => {
+    let why = "";
+    const next = await d.managers.update(m.id, (cur) => {
+      const plan = planOf(cur, pid);
+      if (!plan || (plan.status !== "running" && plan.status !== "draft")) return (why = "That plan is over or gone."), null;
+      const np = o.tasks ? editPlan(plan, o.tasks, now()) : null;
+      const title = o.title?.trim().slice(0, 160);
+      const renamed = !!title && cur.goals?.some((g) => g.id === plan.goal && g.title !== title);
+      if (!np && !renamed) return (why = "Nothing changed."), null;
+      let out = np ? withPlan(cur, np) : cur;
+      if (renamed) out = { ...out, goals: out.goals!.map((g) => (g.id === plan.goal ? { ...g, title: title! } : g)) };
+      return logged(update(out, "You changed the plan. Agents on steps you didn't touch carry on.", { tone: "info" }), { at: now(), kind: "said", text: "Changed the plan" });
+    });
+    if (!next) return { ok: false, error: why || "Couldn't change it." };
+    if (planOf(next, pid)?.status === "running") await advance(next, pid, true).catch((e: Error) => say(`[plans] edit: ${e.message}`));
+    return { ok: true };
+  };
+
   /** The person looked over a finished plan's work: no longer "Ready for you"; its lanes' ready cards put away. */
   const seenPlan = async (m: Manager, pid: string): Promise<boolean> =>
     !!(await d.managers.update(m.id, (cur) => {
@@ -2053,6 +2220,12 @@ export function managersRun(d: Deps) {
     await askMission(next, goal.id, "plan");
     return { ok: true, goal };
   };
+  /**
+   * Missions with a task on its way to a thread, by goal id: out of the queue but not yet on the goal while its thread is made and
+   * started. The minute's look doesn't take such a mission for one with nothing left and ask for a fresh plan (a second plan's tasks
+   * piled onto the first's: 4 threads for a one-thread mission, 2026-12-05).
+   */
+  const starting = new Map<string, number>();
   /** The tasks of its missions that may start, started: each a thread of its own in its own copy of the project. */
   const runMissions = async (m: Manager): Promise<number> => {
     const me = await d.me();
@@ -2065,18 +2238,26 @@ export function managersRun(d: Deps) {
         return { ...cur, queue: cur.queue.filter((q) => q.id !== task.id) };
       });
       if (!took) continue;
-      const pick = await choose(m, task.text, me);
-      if (!pick?.tool) {
-        await d.managers.update(m.id, (cur) => logged({ ...cur, queue: [task, ...cur.queue] }, { at: now(), kind: "skipped", text: "No coding tool is ready to start the mission's next task" }));
-        break;
+      const gid = task.goal ?? "";
+      starting.set(gid, (starting.get(gid) ?? 0) + 1);
+      try {
+        const pick = await choose(m, task.text, me);
+        if (!pick?.tool) {
+          await d.managers.update(m.id, (cur) => logged({ ...cur, queue: [task, ...cur.queue] }, { at: now(), kind: "skipped", text: "No coding tool is ready to start the mission's next task" }));
+          break;
+        }
+        const g = m.goals?.find((x) => x.id === task.goal);
+        const sid = await d.create(task.text.split("\n")[0]!.slice(0, 80), me);
+        await d.instruct(sid, me, `${task.text}\n\n(Part of the mission "${g?.title ?? "a mission"}": done when ${g?.mission?.done ?? "it's finished"}. Work in this copy; don't merge anything.)`);
+        await d.startTool(sid, me, { tool: pick.tool, cwd: m.project.folder, project: m.project.name, copy: true, ...(pick.model ? { model: pick.model } : {}), rules: crewRulesOf(m.prefs) });
+        await attachToGoal(m, task, sid);
+        await d.managers.update(m.id, (cur) => logged(cur, { at: now(), kind: "started", text: `Mission "${(g?.title ?? "").slice(0, 60)}": started "${task.text.slice(0, 80)}" on ${TOOL_LABEL[pick.tool] ?? pick.tool}${pick.why ? `: ${pick.why}` : ""}`, sid }));
+        n++;
+      } finally {
+        const left = (starting.get(gid) ?? 1) - 1;
+        if (left > 0) starting.set(gid, left);
+        else starting.delete(gid);
       }
-      const g = m.goals?.find((x) => x.id === task.goal);
-      const sid = await d.create(task.text.split("\n")[0]!.slice(0, 80), me);
-      await d.instruct(sid, me, `${task.text}\n\n(Part of the mission "${g?.title ?? "a mission"}": done when ${g?.mission?.done ?? "it's finished"}. Work in this copy; don't merge anything.)`);
-      await d.startTool(sid, me, { tool: pick.tool, cwd: m.project.folder, project: m.project.name, copy: true, ...(pick.model ? { model: pick.model } : {}) });
-      await attachToGoal(m, task, sid);
-      await d.managers.update(m.id, (cur) => logged(cur, { at: now(), kind: "started", text: `Mission "${(g?.title ?? "").slice(0, 60)}": started "${task.text.slice(0, 80)}" on ${TOOL_LABEL[pick.tool] ?? pick.tool}${pick.why ? `: ${pick.why}` : ""}`, sid }));
-      n++;
     }
     return n;
   };
@@ -2144,7 +2325,7 @@ export function managersRun(d: Deps) {
             told.push({ goal: out, text: `${out.title}: ${rep.text}` });
           }
           const asked = out.mission!.asked;
-          const waiting = out.status === "checking" || (out.status === "working" && !out.threads.length && !cur.queue.some((q) => q.goal === out.id));
+          const waiting = out.status === "checking" || (out.status === "working" && !out.threads.length && !cur.queue.some((q) => q.goal === out.id) && !starting.has(out.id));
           if (waiting && (!asked || now() - asked.at >= ASK_AGAIN_MS) && missionAsk.get(cur.id)?.goal !== out.id) again.push({ id: out.id, kind: out.status === "checking" ? "judge" : "plan" });
           return out;
         });
@@ -2417,7 +2598,7 @@ export function managersRun(d: Deps) {
       if (ev.body.type === "engine.detached" && pt.task.status === "running" && pt.plan.status === "running") await carryOn(pt.m, pt.plan, pt.task).catch((e: Error) => say(`[plans] revive: ${e.message}`));
       const st = await d.state(sid);
       await taskEvent(pt.m, pt.plan, pt.task, ev, st).catch((e: Error) => say(`[plans] ${e.message}`));
-      if (ev.body.type === "proof.tests" || (ev.body.type === "proof.status" && ev.body.stage === "failed")) await planCheck(pt.m, pt.plan, pt.task, ev.seq).catch((e: Error) => say(`[plans] check result: ${e.message}`));
+      if (ev.body.type === "proof.tests" || (ev.body.type === "proof.status" && ev.body.stage === "failed") || (ev.body.type === "proof.verdict" && ev.body.phase !== "checking")) await planCheck(pt.m, pt.plan, pt.task, ev.seq).catch((e: Error) => say(`[plans] check result: ${e.message}`));
       if (ev.body.type === "folder.committed" && !ev.body.error && (pt.m.ready ?? []).some((r) => r.sid === sid && r.lane === pt.task.lane)) await doneReady(pt.m, sid, pt.task.lane);
       return null;
     }
@@ -2433,7 +2614,7 @@ export function managersRun(d: Deps) {
       if (ev.body.type === "run.ended") await heardReply(own, sid, ev.lane ?? MAIN_LANE);
       if (ev.body.type === "run.started" && own.stall) await d.managers.update(own.id, (cur) => (cur.stall ? (({ stall: _s, ...rest }) => rest as Manager)(cur) : null));
       // The check of a plan's whole, run on its own lane (the project folder).
-      if (ev.body.type === "proof.tests" || (ev.body.type === "proof.status" && ev.body.stage === "failed")) await finalRead(own, sid, ev.lane ?? MAIN_LANE, ev.seq).catch((e: Error) => say(`[plans] final check: ${e.message}`));
+      if (ev.body.type === "proof.tests" || (ev.body.type === "proof.status" && ev.body.stage === "failed") || (ev.body.type === "proof.verdict" && ev.body.phase !== "checking")) await finalRead(own, sid, ev.lane ?? MAIN_LANE, ev.seq).catch((e: Error) => say(`[plans] final check: ${e.message}`));
       if (ev.body.type === "agent.usage") {
         const u = ev.body;
         // Priced at what the turn ran on: the usage's own model, else the lane's now (a step-up), never only its everyday one (the
@@ -2491,7 +2672,7 @@ export function managersRun(d: Deps) {
     // Done with nothing to ask: its work is checked; and a check's result, read.
     if (ended && !w && ev.body.type === "run.ended" && ev.body.outcome === "done") await checkEnd(m, sid, lane, ev.seq, st);
     if (ev.body.type === "run.ended" && lane === MAIN_LANE && reviewing.has(sid)) await reviewed(m, sid, st);
-    if (ev.body.type === "proof.tests" || (ev.body.type === "proof.status" && ev.body.stage === "failed")) await checkRead(m, sid, lane, ev.seq, st).catch((e: Error) => say(`[managers] check result: ${e.message}`));
+    if (ev.body.type === "proof.tests" || (ev.body.type === "proof.status" && ev.body.stage === "failed") || (ev.body.type === "proof.verdict" && ev.body.phase !== "checking")) await checkRead(m, sid, lane, ev.seq, st).catch((e: Error) => say(`[managers] check result: ${e.message}`));
     return w;
   };
 
@@ -2698,18 +2879,23 @@ export function managersRun(d: Deps) {
   const threadsOf = async (list: readonly Manager[], me: Me): Promise<Map<string, ManagerThread[]>> => {
     if (threadsKept && now() - threadsKept.at < 3000) return threadsKept.by;
     const byKey = new Map(list.map((m) => [m.project.key, m]));
+    // Also a thread in a copy or another clone of the project, by its repo's name, as the sidebar files it under the project's
+    // card (Arun, 2026-12-04: the edge Captain kept 3 sessions while edge's card held 4 threads). Never a crew mate's home.
+    const repoName = (f: string) => (f.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "").replace(/-[0-9a-f]{8}$/i, "").toLowerCase();
+    // Only a name one Captain has: two repos called "web" in different folders are two projects, each Captain its own folder's
+    // (Arun, 2026-12-05: "Build it", projects + Captains mock).
+    const named = (n: string) => list.filter((x) => x.project.name.toLowerCase() === n).length === 1;
+    const byName = new Map(list.filter((m) => named(m.project.name.toLowerCase())).map((m) => [m.project.name.toLowerCase(), m]));
+    const captainOf = (f: string | null) => (!f ? undefined : (byKey.get(d.folderKey(f)) ?? (/[\\/]teammates[\\/]/i.test(f) ? undefined : byName.get(repoName(f)))));
     const by = new Map<string, ManagerThread[]>(list.map((m) => [m.id, []]));
     for (const sid of await d.sessions(me)) {
       if (ownSessions.has(sid) || list.some((m) => m.sid === sid)) continue;
       const st = await d.state(sid).catch(() => null);
       if (!st || st.options?.manager) continue;
       const lanes = Object.keys(st.engines).filter((l) => !isPart(st, l));
-      const mine = lanes.filter((l) => {
-        const f = laneFolder(st, l);
-        return !!f && byKey.has(d.folderKey(f));
-      });
+      const mine = lanes.filter((l) => !!captainOf(laneFolder(st, l)));
       if (!mine.length) continue;
-      const m = byKey.get(d.folderKey(laneFolder(st, mine[0]!)!))!;
+      const m = captainOf(laneFolder(st, mine[0]!))!;
       const run = (l: string) => runAt(st, l);
       const running = mine.filter((l) => run(l)?.status === "running");
       const needs = mine.filter((l) => st.asks?.[l]?.questions.length || st.approvals?.[l]);
@@ -2766,7 +2952,7 @@ export function managersRun(d: Deps) {
     if (!plan || !m.sid || !d.prove) return false;
     return d.prove(m.sid, m.lane ?? MAIN_LANE, pid, { asked: true, summary: m.goals?.find((g) => g.id === plan.goal)?.title ?? "" });
   };
-  return { provePlan, seenPlan, redoTask, startPlan, cancelPlan, keepAgent, answerAgent, advance, settle, goBring, liveOf, startGuard, putAway, startMission, pauseMission, stopMission, runMissions, threadsOf, suggest, sayTo, cancelGoal, doneReady, ensure, stop: stopIt, hear, tick, startQueued, wake, flush, answer, retool, forFolder, ownSessions, runningIn };
+  return { provePlan, seenPlan, redoTask, startPlan, cancelPlan, pausePlan, editRunning, keepAgent, answerAgent, advance, settle, goBring, liveOf, startGuard, putAway, startMission, pauseMission, stopMission, runMissions, threadsOf, suggest, sayTo, cancelGoal, forgetGoal, doneReady, ensure, stop: stopIt, hear, tick, startQueued, wake, flush, answer, retool, forFolder, ownSessions, runningIn };
 }
 
 export type ManagersRun = ReturnType<typeof managersRun>;

@@ -100,6 +100,8 @@ export type AdapterOut =
       /** While it works: what it is doing now, in a few words, and how many steps it has taken (see subagentDoing). */
       doing?: string;
       steps?: number;
+      /** The model it runs on, as the tool reported it ("claude-haiku-5-5"). */
+      model?: string;
     }
   /**
    * The turn's final word. `held`: said while its background tasks still run, and it carries on by itself once they finish,
@@ -158,6 +160,8 @@ export interface TurnSpec {
    * folder's MCP servers, the browser) is asked of the runner instead, which lets it run, asks the person, or refuses it.
    */
   guarded?: boolean;
+  /** Paths it never changes (a Captain's settings › Permissions, "Keep out"): globs from the project's root. */
+  keepOut?: string[];
   /** Claude Code's MCP servers for this folder (see claudeMcpServers), which Auto lets it use. */
   mcp?: string[];
   /**
@@ -691,6 +695,9 @@ export const claude: Adapter = {
     // Auto asks nobody, so its question tool isn't offered: asked anyway, it was refused (DECIDE_YOURSELF) and the turn spent a
     // step on it (benchmarks, 2026-11-17). Plan and Manual keep it, for a person who is there.
     ...(t.mode === "full" ? ["--disallowedTools", "AskUserQuestion"] : []),
+    // Kept-out paths: its file edits never reach the runner (acceptEdits lets them through), so Claude Code's own deny rules hold
+    // them; a bare name matches at any depth, as the setting reads it.
+    ...(t.keepOut?.length ? ["--disallowedTools", ...t.keepOut.flatMap((g) => (g.includes("/") ? [`Edit(${g})`] : [`Edit(${g})`, `Edit(**/${g})`]))] : []),
     // Friday's MCP server beside the person's own, its tools allowed in every mode: they only talk to the other agents here.
     ...(t.friday ? ["--mcp-config", claudeConfig(t.friday), "--allowedTools", "mcp__friday"] : []),
     // The servers set up in Friday's Connections, from a file only this person can read (it holds their keys).
@@ -720,7 +727,7 @@ export const claude: Adapter = {
      * The subagents it sent off, by the call that started them: what each is doing and how many steps it has taken, said on its
      * task at most every few seconds while it works, so its card and the status bar can follow it without the log filling up.
      */
-    const subs = new Map<string, { id: string; steps: number; at: number }>();
+    const subs = new Map<string, { id: string; steps: number; at: number; model?: string }>();
     /**
      * Calls that sent a subagent off and haven't been matched to their task yet, oldest first: a task_started that doesn't name
      * its call is the next of these, so its steps still reach its row, which otherwise said "Starting…" until it came back
@@ -828,15 +835,21 @@ export const claude: Adapter = {
           if (m.parent_tool_use_id) {
             // A subagent's own step: counted, and said on its task now and then.
             const sub = subs.get(str(m.parent_tool_use_id));
+            if (!sub) return [];
+            // The model it runs on, said once its first message names it (Arun, 2026-12-02: "also show the model that is running as a
+            // subagent as well"): its own choice, its agent's, or the lead's.
+            const model = str(m.message?.model);
+            const fresh = !!model && model !== "<synthetic>" && model !== sub.model;
+            if (fresh) sub.model = model;
             const uses: any[] = Array.isArray(m.message?.content) ? m.message.content.filter((b: any) => b?.type === "tool_use") : [];
-            if (!sub || !uses.length) return [];
+            if (!uses.length) return fresh ? [{ kind: "task", id: sub.id, status: "running", model }] : [];
             sub.steps += uses.length;
             const last = uses.at(-1);
             const doing = subagentDoing(claudeTool(str(last.name), last.input && typeof last.input === "object" ? last.input : {}));
             const now = Date.now();
-            if (now - sub.at < 4000) return [];
+            if (now - sub.at < 4000 && !fresh) return [];
             sub.at = now;
-            return [{ kind: "task", id: sub.id, status: "running", doing, steps: sub.steps }];
+            return [{ kind: "task", id: sub.id, status: "running", doing, steps: sub.steps, ...(fresh ? { model } : {}) }];
           }
           const mu = m.message?.usage;
           if (mu) {
@@ -4179,13 +4192,13 @@ export function noteSignInStarted(tool: EngineTool): void {
  * minutes. A sign-in Friday carries out answers for itself meanwhile (agy-signin.ts), and ends by forgetting what was learned.
  */
 const quietFor = (tool: EngineTool) => (tool === "antigravity" && Date.now() - (signInStarted.get(tool) ?? 0) > 600_000 ? 60_000 : 5_000);
-export async function loginStatusCached(tool: EngineTool, bin: string, account?: string): Promise<boolean | null> {
+export async function loginStatusCached(tool: EngineTool, bin: string, account?: string, trueFor = 600_000): Promise<boolean | null> {
   const key = `${tool}|${bin}|${account ?? ""}`;
   const hit = statusMemo.get(key);
   if (hit) {
     const value = await hit.value;
     if (value === true) {
-      if (Date.now() - hit.at >= 600_000 && !refreshing.has(key)) {
+      if (Date.now() - hit.at >= trueFor && !refreshing.has(key)) {
         refreshing.add(key);
         void Promise.race([lookOnce(key, tool, bin, account), new Promise<null>((r) => setTimeout(() => r(null), 5_000))])
           .then((v) => {
@@ -4214,8 +4227,8 @@ export async function loginStatusCached(tool: EngineTool, bin: string, account?:
  * time rather than "don't know": a "not logged in" that is five seconds old would otherwise be replaced by a fresh check
  * on every look, which never finishes in time, so the card said "ready" for a CLI that could not run.
  */
-export function loginStatusQuick(tool: EngineTool, bin: string, ms = 1_500, account?: string): Promise<boolean | null> {
-  return Promise.race([loginStatusCached(tool, bin, account), new Promise<boolean | null>((r) => setTimeout(() => r(lastStatus.get(`${tool}|${bin}|${account ?? ""}`) ?? null), ms))]);
+export function loginStatusQuick(tool: EngineTool, bin: string, ms = 1_500, account?: string, trueFor?: number): Promise<boolean | null> {
+  return Promise.race([loginStatusCached(tool, bin, account, trueFor), new Promise<boolean | null>((r) => setTimeout(() => r(lastStatus.get(`${tool}|${bin}|${account ?? ""}`) ?? null), ms))]);
 }
 /** Forget what was learned: after a sign-in or sign-out the answer has changed. */
 export function forgetLoginStatus(): void {

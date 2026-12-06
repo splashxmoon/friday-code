@@ -121,6 +121,50 @@ interface Pending {
 const pending = new Map<string, Pending>();
 
 /**
+ * How each sign-in started here ended, by key, while somebody may still be waiting on it (login.progress): the page polls it, so a
+ * sign-in that failed says why and one nobody finished says it ran out of time, rather than spinning on (Arun, 2026-12-04: "add
+ * multiple accounts ... is visually buggy and not working properly"). Kept ten minutes, then forgotten.
+ */
+const ended = new Map<string, { state: "done" | "failed" | "expired" | "cancelled"; reason?: string; at: number }>();
+const endedFor = 10 * 60_000;
+function end(key: string, state: "done" | "failed" | "expired" | "cancelled", reason?: string): void {
+  ended.set(key, { state, ...(reason ? { reason } : {}), at: Date.now() });
+  for (const [k, v] of ended) if (Date.now() - v.at > endedFor) ended.delete(k);
+}
+
+/**
+ * A CLI's last words as one plain line for the person: the last line that says something, without its links, progress dots, or the
+ * colour codes some tools print. Never a token: nothing but what the tool printed to its own output, which carries none.
+ */
+export function plainReason(out: string): string {
+  const lines = out
+    .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "")
+    .split(/\r?\n/)
+    .map((l) => l.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim())
+    .filter((l) => l && !/^(opening|starting|if (your|the) browser|visit|navigate|waiting|press enter)/i.test(l) && /[a-z]/i.test(l));
+  const last = lines[lines.length - 1] ?? "";
+  return last.length > 200 ? `${last.slice(0, 197)}…` : last;
+}
+
+/**
+ * Where a sign-in started with `startLogin(key)` stands: still waiting on the browser, signed in, failed (with the tool's own reason),
+ * ended for taking too long or cancelled; "none" when none was started (or it was long ago).
+ */
+export function loginProgress(key: string): { state: "waiting" | "done" | "failed" | "expired" | "cancelled" | "none"; reason?: string; fresh?: true } {
+  const held = pending.get(key);
+  if (held) {
+    if (held.code === null) return { state: "waiting" };
+    // Over: told once as news (`fresh`), and kept as how it ended for anyone else who asks.
+    pending.delete(key);
+    if (held.code === 0) end(key, "done");
+    else end(key, "failed", plainReason(held.out) || `It stopped with code ${held.code}.`);
+    return { ...loginProgress(key), fresh: true };
+  }
+  const e = ended.get(key);
+  return e ? { state: e.state, ...(e.reason ? { reason: e.reason } : {}) } : { state: "none" };
+}
+
+/**
  * How long a sign-in waits for its code before it is ended. A tool's sign-in code expires well within this; one nobody finished
  * (the page closed, the person went off) used to hold its CLI open on the machine for as long as the runner ran.
  */
@@ -133,6 +177,7 @@ export function startLogin(key: string, argv: string[], opts: { env?: NodeJS.Pro
   // One sign-in at a time per tool: a second one would be racing the first for
   // the same credential file.
   cancelLogin(key);
+  ended.delete(key);
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {
@@ -143,8 +188,11 @@ export function startLogin(key: string, argv: string[], opts: { env?: NodeJS.Pro
     const held: Pending = { child, out: "", code: null };
     pending.set(key, held);
     const expiry = setTimeout(() => {
-      if (pending.get(key) === held) cancelLogin(key);
-      else if (held.code === null) child.kill();
+      if (pending.get(key) === held) {
+        const waiting = held.code === null;
+        cancelLogin(key);
+        if (waiting) end(key, "expired");
+      } else if (held.code === null) child.kill();
     }, opts.expireMs ?? LOGIN_TTL_MS);
     expiry.unref?.();
     child.once("exit", () => clearTimeout(expiry));
@@ -178,6 +226,9 @@ export function startLogin(key: string, argv: string[], opts: { env?: NodeJS.Pro
 /** Whether a sign-in started here is still waiting for something. */
 export const loginPending = (key: string) => pending.get(key)?.code === null;
 
+/** The keys of the sign-ins started here still waiting, those starting with `prefix` ("codex" and "codex:work" for "codex"). */
+export const pendingLogins = (prefix: string): string[] => [...pending].filter(([k, v]) => v.code === null && (k === prefix || k.startsWith(`${prefix}:`))).map(([k]) => k);
+
 /**
  * Hand a sign-in the code the browser showed, and wait for it to land.
  *
@@ -192,7 +243,8 @@ export function finishLogin(key: string, code: string): Promise<{ ok: boolean; o
   return new Promise((resolve) => {
     const settle = (ok: boolean) => {
       clearTimeout(timer);
-      pending.delete(key);
+      if (pending.get(key) === held) pending.delete(key);
+      end(key, ok ? "done" : "failed", ok ? undefined : plainReason(held.out) || undefined);
       resolve({ ok, output: held.out.slice(-600) });
     };
     held.child.once("exit", (c) => settle((c ?? 1) === 0));
@@ -209,5 +261,8 @@ export function finishLogin(key: string, code: string): Promise<{ ok: boolean; o
 export function cancelLogin(key: string): void {
   const held = pending.get(key);
   pending.delete(key);
-  if (held && held.code === null) held.child.kill();
+  if (held && held.code === null) {
+    held.child.kill();
+    end(key, "cancelled");
+  }
 }

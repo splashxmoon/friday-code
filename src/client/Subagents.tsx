@@ -8,6 +8,8 @@ import { EngineMark } from "./BrandMarks.js";
 import { TaskMark, type TaskMarkState } from "./TaskMark.js";
 import { duration, type SubTask } from "./Tasks.js";
 import "./subagents.css";
+import { subModelWords } from "../sub-model.js";
+export { subModelWords };
 import { Shine } from "./shine.js";
 import { revealSeq } from "./feed-window.js";
 
@@ -40,6 +42,8 @@ export interface SubagentRow {
   heard?: number;
   /** Stopped because its coding tool's session ended under it. */
   ended?: boolean;
+  /** The model it runs on, in words ("Haiku 5.5"): as its tool reported it, else as it was sent off. */
+  model?: string;
 }
 
 /** A subagent at work this long without a word from its tool is said to have gone quiet: it may be stuck. */
@@ -85,6 +89,7 @@ export const subagentRowOf = (t: SubTask): SubagentRow => ({
   ...(t.doing ? { doing: t.doing } : {}),
   ...(endedNote(t) ? { ended: true } : {}),
   ...(t.steps ? { steps: t.steps } : {}),
+  ...(subModelWords(t.model) ? { model: subModelWords(t.model) } : {}),
   heard: t.heard,
 });
 
@@ -160,6 +165,7 @@ function SubRow({ r, now, open, onToggle, onJump }: { r: SubagentRow; now: numbe
             <span className="sub-name">{r.description}</span>
           )}
           {r.agentType && <span className="sub-type">{r.agentType}</span>}
+          {r.model && <span className="sub-type sub-model">{r.model}</span>}
           {meta && <span className="sub-time">{meta}</span>}
         </div>
         {r.state === "working" || (r.state === "blocked" && !r.summary) ? (
@@ -187,7 +193,7 @@ function SubRow({ r, now, open, onToggle, onJump }: { r: SubagentRow; now: numbe
  * collapses down when it is all done"): open while any works, folded when none does, and the head opens or folds it by hand,
  * which then stays as it was put.
  */
-export function Subagents({ rows, lead, dock = false }: { rows: SubagentRow[]; /** The agent that sent them off: the crew's lead. */ lead?: { name: string; tool?: EngineTool }; /** Pinned over the box (SubagentsDock): folded to its line until opened, its step now on that line. */ dock?: boolean }) {
+export function Subagents({ rows, lead, dock = false }: { rows: SubagentRow[]; /** The agent that sent them off: the crew's lead. */ lead?: { name: string; tool?: EngineTool; model?: string }; /** Pinned over the box (SubagentsDock): folded to its line until opened, its step now on that line. */ dock?: boolean }) {
   const t = tallyOf(rows);
   const now = useNow(t.working > 0);
   const [open, setOpen] = useState<Record<string, boolean>>({});

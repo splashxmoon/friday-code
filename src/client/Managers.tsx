@@ -53,11 +53,8 @@ export const askShort = (q: string) => (/what to try/i.test(q) ? "what to try?" 
  *  person's to decide. A kept ask older than a day dropped off every list while the plan hung on it. */
 export const forYouOf = (m: ManagerView, now = Date.now()) => m.log.filter((a) => a.kind === "for-you" && !a.answered && !a.dismissed && (a.keep || now - a.at < DAY));
 
-/** The project a Captain minds, by its folder or its name. */
-export function managerFor(managers: readonly ManagerView[], project: { name: string; folder?: string }): ManagerView | null {
-  const folder = project.folder?.replace(/[\\/]+$/, "").toLowerCase();
-  return managers.find((m) => (folder && m.project.folder.replace(/[\\/]+$/, "").toLowerCase() === folder) || m.project.name.toLowerCase() === project.name.toLowerCase()) ?? null;
-}
+/** The project a Captain minds: by the project it was added from, then by its folder, never by name alone (project-captain.ts). */
+export { managerFor } from "./project-captain.js";
 
 /** Every Captain, read now and every few seconds while the window is showing, with what changes them. */
 export function useManagers(identity: Identity, enabled = true) {
@@ -74,6 +71,8 @@ export function useManagers(identity: Identity, enabled = true) {
   };
   // Each change's answer bumps this: a poll that began before it lands after it and would bring back what was just answered.
   const wrote = useRef(0);
+  /** The last change's error, read straight after it (the state above is a render behind): "web has a Captain already." */
+  const lastError = useRef("");
   const read = useCallback(async () => {
     const asOf = wrote.current;
     const got = await api<{ managers?: ManagerView[] }>(identity, "/api/managers").catch(() => null);
@@ -89,13 +88,15 @@ export function useManagers(identity: Identity, enabled = true) {
   const send = useCallback(
     async (path: string, method: string, body?: unknown) => {
       setError("");
+      lastError.current = "";
       try {
         const got = await api<{ managers?: ManagerView[]; error?: string }>(identity, path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
-        if (got.error) return (setError(got.error), false);
+        if (got.error) return ((lastError.current = got.error), setError(got.error), false);
         wrote.current++;
         if (got.managers) (await v2Ready(got.managers)?.catch(() => {}), told(got.managers), setManagers(got.managers));
         return true;
       } catch (e) {
+        lastError.current = (e as Error).message;
         setError((e as Error).message);
         return false;
       }
@@ -107,6 +108,7 @@ export function useManagers(identity: Identity, enabled = true) {
     managers,
     loaded,
     error,
+    lastError: () => lastError.current,
     read,
     create: (body: Record<string, unknown>) => send("/api/managers", "POST", body),
     change: (id: string, body: Record<string, unknown>) => send(`/api/managers/${id}`, "PATCH", body),

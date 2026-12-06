@@ -14,6 +14,7 @@ import { reloadForChunk, watchChunkErrors } from "./BuildWatch.js";
 import { CrashForTests, showCrash } from "./crash.js";
 import { Guard } from "./guard.js";
 import { keepPage, takeKeptPage } from "./page-keep.js";
+import { installPointKey } from "./point-key.js";
 
 // On an address that has kept nothing yet (another app had Friday's usual port), the settings kept beside the data first (page-keep.ts).
 if (await takeKeptPage()) await new Promise(() => {});
@@ -35,12 +36,19 @@ freeScrollInPopups();
 // The menu bar's panel (desktop-tray.ts): its own small page, never the whole app a second time.
 const TrayRoot = lazy(() => import("./TrayPanel.js").then((m) => ({ default: m.TrayRoot })));
 const tray = new URLSearchParams(location.search).get("view") === "tray";
+// A small page of its own, like the menu bar's panel: no backdrop, keys or banner of the app's.
+let bare = tray;
 // The backdrop behind the app (backdrop.tsx), never the menu bar's panel: loaded on its own, so the first draw doesn't wait on it.
 // A backdrop decides light or dark: the one it last had, from the first draw, not the theme's for a moment first.
-try { const t = localStorage.getItem("friday.backdrop.tone"); if (!tray && localStorage.getItem("friday.mode") !== "code" && (t === "dark" || t === "light")) document.documentElement.classList.toggle("dark", t === "dark"); } catch {}
-if (!tray) void import("./backdrop.js").then((m) => m.mountBackdrop());
+try { const t = localStorage.getItem("friday.backdrop.tone"); if (!bare && localStorage.getItem("friday.mode") !== "code" && (t === "dark" || t === "light")) document.documentElement.classList.toggle("dark", t === "dark"); } catch {}
+if (!bare) void import("./backdrop.js").then((m) => m.mountBackdrop());
+// Point at it (point-key.ts): ⌥⇧ held, or ⌘K's Point at it, in the app's window.
+if (!bare) installPointKey();
 // Saving failing, or the saved state found unreadable at the start, said on screen (SaveBanner.tsx): its own root, beside the app.
-if (!tray) void import("./SaveBanner.js").then((m) => m.mountSaveBanner());
+if (!bare) void import("./SaveBanner.js").then((m) => m.mountSaveBanner());
+
+// What the window draws when it isn't the menu bar's panel.
+let page = <App />;
 
 createRoot(document.getElementById("root")!, {
   onUncaughtError: (error, info) => {
@@ -61,7 +69,7 @@ createRoot(document.getElementById("root")!, {
         <TrayRoot />
       </Suspense>
     ) : (
-      <App />
+      page
     )}
     <CrashForTests />
   </TooltipProvider>,

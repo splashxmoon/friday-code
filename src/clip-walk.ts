@@ -34,8 +34,8 @@ export interface Rect {
 /** What is drawn over the frames, in the clip's own time (ms from its first frame). */
 export type ClipBeat =
   | { kind: "move"; at: number; ms: number; x: number; y: number }
-  | { kind: "spot"; at: number; until: number; rect: Rect }
-  | { kind: "caption"; at: number; until: number; text: string }
+  | { kind: "spot"; at: number; until: number; rect: Rect; /** A walk's failing step: drawn red (walk-run.ts). */ bad?: boolean }
+  | { kind: "caption"; at: number; until: number; text: string; bad?: boolean }
   | { kind: "click"; at: number; x: number; y: number };
 
 /** At most this many places are visited: more makes a clip too long to watch at a glance. */
@@ -354,6 +354,8 @@ export interface EncodeAsk {
   mp4?: boolean;
   /** Also a GIF of the same walk, for pull requests and anywhere a video won't play: tried at each size and pace in turn until one fits. */
   gif?: { tries: { width: number; height: number; fps: number }[]; maxBytes: number };
+  /** Also a still (base64 JPEG) of this moment as the video draws it, ring and caption on: a failed walk's frame (walk.ts). */
+  still?: number;
 }
 
 /** The GIF's sizes and paces to try, largest first: about 800 wide at 8 a second, then smaller and slower until it fits in the limit. */
@@ -397,7 +399,7 @@ export function encodeScript(a: EncodeAsk): string {
     return p;
   };
   const round = (x, y, w, h, r, keep) => { if (!keep) g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
-  const chip = (text, x, y, align, alpha, dot) => {
+  const chip = (text, x, y, align, alpha, dot, bad) => {
     g.save(); g.globalAlpha = alpha;
     g.font = "600 " + Math.round(15 * S) + "px -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif";
     let s = text; while (g.measureText(s).width > W - 64 * S && s.length > 4) s = s.slice(0, -2);
@@ -405,7 +407,7 @@ export function encodeScript(a: EncodeAsk): string {
     const tw = g.measureText(s).width, pad = 13 * S, h = 32 * S, dw = dot ? 14 * S : 0, w = tw + pad * 2 + dw;
     const left = align === "center" ? x - w / 2 : x;
     g.shadowColor = "rgba(0,0,0,0.28)"; g.shadowBlur = 14 * S; g.shadowOffsetY = 3 * S;
-    round(left, y, w, h, h / 2); g.fillStyle = "rgba(20,20,22,0.88)"; g.fill();
+    round(left, y, w, h, h / 2); g.fillStyle = bad ? "rgba(150,34,34,0.94)" : "rgba(20,20,22,0.88)"; g.fill();
     g.shadowColor = "transparent";
     if (dot) { g.beginPath(); g.arc(left + pad + 4 * S, y + h / 2, 4 * S, 0, Math.PI * 2); g.fillStyle = dot; g.fill(); }
     g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText(s, left + pad + dw, y + h / 2 + 0.5);
@@ -417,10 +419,11 @@ export function encodeScript(a: EncodeAsk): string {
       const a = fade(t, b.at, b.until, 220), p = 7 * S;
       const x = b.rect.x - p, y = b.rect.y - p, w = b.rect.w + p * 2, h = b.rect.h + p * 2;
       // A soft dim around it, then the ring, breathing.
-      g.save(); g.globalAlpha = a * 0.26; g.fillStyle = "#0b0b0d"; g.beginPath(); g.rect(0, 0, W, H); round(x, y, w, h, 10 * S, true); g.fill("evenodd"); g.restore();
+      if (!b.bad) { g.save(); g.globalAlpha = a * 0.26; g.fillStyle = "#0b0b0d"; g.beginPath(); g.rect(0, 0, W, H); round(x, y, w, h, 10 * S, true); g.fill("evenodd"); g.restore(); }
       const pulse = 0.5 + 0.5 * Math.sin(((t - b.at) / 900) * Math.PI * 2);
-      g.save(); g.globalAlpha = a; g.strokeStyle = "rgba(64,132,255," + (0.55 + 0.45 * pulse) + ")"; g.lineWidth = (2.2 + pulse * 1.2) * S;
-      g.shadowColor = "rgba(64,132,255,0.55)"; g.shadowBlur = (10 + pulse * 10) * S; round(x, y, w, h, 10 * S); g.stroke(); g.restore();
+      const tint = b.bad ? "239,68,68" : "64,132,255";
+      g.save(); g.globalAlpha = a; g.strokeStyle = "rgba(" + tint + "," + (0.55 + 0.45 * pulse) + ")"; g.lineWidth = (2.2 + pulse * 1.2) * S;
+      g.shadowColor = "rgba(" + tint + ",0.55)"; g.shadowBlur = (10 + pulse * 10) * S; round(x, y, w, h, 10 * S); g.stroke(); g.restore();
     }
     for (const b of A.beats) {
       if (b.kind !== "click" || t < b.at || t > b.at + 480) continue;
@@ -441,7 +444,7 @@ export function encodeScript(a: EncodeAsk): string {
       if (b.kind !== "caption" || t < b.at || t > b.until) continue;
       const spot = A.beats.find((s) => s.kind === "spot" && t >= s.at && t <= s.until);
       const low = spot && spot.rect.y + spot.rect.h > H * 0.72;
-      chip(b.text, W / 2, low ? 18 * S : H - 52 * S, "center", fade(t, b.at, b.until, 180));
+      chip(b.text, W / 2, low ? 18 * S : H - 52 * S, "center", fade(t, b.at, b.until, 180), null, b.bad);
     }
     // Top right, where a page's own heading and logo seldom are.
     if (A.badge) { g.save(); g.font = "600 " + Math.round(15 * S) + "px -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"; const bw = g.measureText(A.badge).width + 26 * S + 14 * S; g.restore(); chip(A.badge, W - 16 * S - bw, 16 * S, "left", 1, "#f5a524"); }
@@ -494,8 +497,10 @@ export function encodeScript(a: EncodeAsk): string {
       gifError = "The GIF came out too big to keep.";
     }
   }
+  let still = null;
+  if (typeof A.still === "number") { const at = Math.max(0, Math.min(D, A.still)); let k = 0; while (k + 1 < list.length && list[k + 1].t <= at) k++; draw(list[k].i, at); still = c.toDataURL("image/jpeg", 0.86).split(",")[1] || null; }
   for (const f of list) f.i.close();
-  return { data: webm, ...(mp4 ? { mp4 } : {}), ...(gif ? { gif } : gifError ? { gifError } : {}) };
+  return { data: webm, ...(still ? { still } : {}), ...(mp4 ? { mp4 } : {}), ...(gif ? { gif } : gifError ? { gifError } : {}) };
 })()`;
 }
 

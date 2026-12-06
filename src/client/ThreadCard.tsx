@@ -11,8 +11,10 @@ import { EngineMark } from "./BrandMarks.js";
 import { ContextMenu, type MenuItem } from "./ui.js";
 import { shortTokens } from "../tool-usage.js";
 import { useNow } from "./presence.js";
+import { useProofClips } from "./proof-clips.js";
 import { BranchButton } from "./Branches.js";
 import { GitMenu } from "./github-menu.js";
+import { FlowRow } from "./GitFlow.js";
 import { changeTotals } from "./change-totals.js";
 import { EnvironmentPanel } from "./Environment.js";
 import { openIn, openInItems, openTargets, preferredEditor, type OpenTarget } from "./openIn.js";
@@ -35,6 +37,7 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/compon
 import { fileUrl } from "./api.js";
 import { runProof, type Proof } from "../team-proof.js";
 import { checkStateOf, checkWords, type CheckState } from "../check-state.js";
+import { showVerify } from "./verify-open.js";
 import { TEST_CMD } from "../receipt.js";
 import { subTasksIn, type SubTask } from "./Tasks.js";
 import { jumpTo } from "./Subagents.js";
@@ -171,12 +174,12 @@ export function ThreadCardToggle({ state }: { state: SessionState }) {
 
 // ── the card ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function ThreadCard({ state, events, me, sid, invite, send, identity, onOpen, onConnect, slot }: { state: SessionState; events: SessionEvent[]; me: Member; sid: string; invite: string; send: Send; identity: Identity; onOpen: (tab: "files" | "overview" | "preview") => void; onConnect: (tool?: EngineTool) => void; /** Where the chat draws its jump menu and gauge (Focus). */ slot: (el: HTMLElement | null) => void }) {
+export function ThreadCard({ state, events, me, sid, invite, send, identity, onOpen, onConnect, slot, inTab }: { state: SessionState; events: SessionEvent[]; me: Member; sid: string; invite: string; send: Send; identity: Identity; onOpen: (tab: "files" | "overview" | "preview") => void; onConnect: (tool?: EngineTool) => void; /** Where the chat draws its jump menu and gauge (Focus). */ slot: (el: HTMLElement | null) => void; /** The Thread tab's body (TabGroups.tsx): always shown, filling the tab, never over the chat. */ inTab?: boolean }) {
   const c = useThreadCard();
   const ref = useRef<HTMLDivElement>(null);
   // Over a narrow chat it goes at a press anywhere else, or Escape.
   useEffect(() => {
-    if (c.wide || !c.peek) return;
+    if (inTab || c.wide || !c.peek) return;
     const down = (e: PointerEvent) => {
       const t = e.target as HTMLElement;
       if (!ref.current?.contains(t) && !t.closest(".tc-toggle, .tc-stack, .ctx-menu, [role='menu'], [role='dialog']")) closePeek();
@@ -185,12 +188,12 @@ export function ThreadCard({ state, events, me, sid, invite, send, identity, onO
     addEventListener("pointerdown", down, true);
     addEventListener("keydown", key);
     return () => (removeEventListener("pointerdown", down, true), removeEventListener("keydown", key));
-  }, [c.wide, c.peek]);
-  if (!cardShown(c)) return null;
+  }, [inTab, c.wide, c.peek]);
+  if (!inTab && !cardShown(c)) return null;
   return (
-    <aside ref={ref} className={cn("tc", !c.wide && "over")} aria-label="This thread">
+    <aside ref={ref} className={cn("tc", !inTab && !c.wide && "over")} aria-label="This thread">
       <Place state={state} me={me} sid={sid} invite={invite} identity={identity} onOpen={onOpen} />
-      <Git state={state} events={events} sid={sid} invite={invite} send={send} onOpen={onOpen} />
+      <Git state={state} events={events} me={me} sid={sid} invite={invite} send={send} onOpen={onOpen} />
       <Agents state={state} events={events} me={me} sid={sid} invite={invite} send={send} identity={identity} onConnect={onConnect} onChanges={() => onOpen("files")} />
       <div className="tc-slot" ref={slot} />
     </aside>
@@ -262,7 +265,7 @@ function Place({ state, me, sid, invite, identity, onOpen }: { state: SessionSta
 
 
 /** The branch (Branches: switch, new, rename), commit, push and pull request (the git menu), and the changes. */
-function Git({ state, events, sid, invite, send, onOpen }: { state: SessionState; events: SessionEvent[]; sid: string; invite: string; send: Send; onOpen: (tab: "files") => void }) {
+function Git({ state, events, me, sid, invite, send, onOpen }: { state: SessionState; events: SessionEvent[]; me: Member; sid: string; invite: string; send: Send; onOpen: (tab: "files") => void }) {
   const lane = mainLane(state);
   const engine = state.engines[lane];
   if (!engine?.cwd) return null;
@@ -274,15 +277,13 @@ function Git({ state, events, sid, invite, send, onOpen }: { state: SessionState
       <div className="tc-row-wrap tc-branch">
         <BranchButton sid={sid} invite={invite} send={send} lane={lane} idle={!running} {...(engine.branch ? { branch: engine.branch } : {})} />
       </div>
-      <GitMenu state={state} sid={sid} invite={invite} send={send} clickToo below>
-        <button type="button" className="tc-row">
-          <span className="tc-ic">
-            <Icon name="gitPullRequest" size={14} />
-          </span>
-          <span className="tc-text">Commit, push &amp; PR</span>
-          <Icon name="chevronDown" size={14} className="tc-chev" />
-        </button>
-      </GitMenu>
+      {/* The same next step as the Changes tab's button (Arun, 2026-12-05, item 2: "the thread card's 'Commit, push & PR' row
+          shows the same next step"); the git menu it opened stays a right-click on it. */}
+      <FlowRow state={state} events={events} sid={sid} invite={invite} send={send} me={me} onOpen={() => onOpen("files")} menu={(row) => (
+        <GitMenu state={state} sid={sid} invite={invite} send={send} below>
+          {row}
+        </GitMenu>
+      )} />
       <button type="button" className="tc-row" onClick={() => onOpen("files")} disabled={!files} title={files ? "Open the changes" : undefined}>
         <span className="tc-ic">
           <Icon name="file" size={14} />
@@ -348,6 +349,17 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
   const subsOf = new Map<string, SubTask[]>();
   for (const t of subTasksIn(events)) if (t.opened && t.agentType !== "command" && t.status === "running") subsOf.set(t.lane, [...(subsOf.get(t.lane) ?? []), t]);
   const now = useNow(working || subsOf.size ? 1000 : 30_000);
+  // A run that just ended with changes, in a session that checks its runs: "Checking…" until its verdict's first event lands, as the
+  // reply says it (Activity checkSoon), never "Done" beside a reply still checking. Drawn again once the 20 seconds are up.
+  const verifies = useProofClips(identity)?.verify !== false && !state.options.team && !state.options.work;
+  const [, wake] = useState(0);
+  const lastEnd = verifies ? (events.findLast((e) => e.body.type === "run.ended")?.ts ?? 0) : 0;
+  useEffect(() => {
+    const left = lastEnd + CHECK_SOON_MS - Date.now();
+    if (!lastEnd || left <= 0) return;
+    const t = setTimeout(() => wake((n) => n + 1), left + 50);
+    return () => clearTimeout(t);
+  }, [lastEnd]);
   const spent = agents.map((a) => spentOf(a, now) ?? 0);
   const total = spent.reduce((x, y) => x + y, 0);
   const fold = () => (write(FOLD_KEY, !folded), setFolded(!folded));
@@ -461,8 +473,9 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
               const line = firstLine(a.line);
               // Done: what proves it (Arun, 2026-11-16, "Do 3": proof before done), else its last words.
               const proof = tone === "done" ? lastProof(events, a.lane, name, state.id) : null;
+              const soon = !!proof && verifies && proof.check.phase === "none" && proof.run.done && proof.run.changes && Date.now() - proof.run.at < CHECK_SOON_MS;
               // Said as the reply's badge says it, a check after it included (check-state.ts): never "no tests run" over "Checked".
-              const said = proof ? proofLine(proof, proof.check) : null;
+              const said = proof ? proofLine(proof, soon ? { phase: "checking" } : proof.check) : null;
               const sub = tone === "done" ? (said ? (said.checked ? said.text : `Done · ${said.text}`) : line ? `Done · ${line.replace(/^done[:.\s—-]*/i, "")}` : "Done") : line || a.now.word;
               const ms = spentOf(a, now);
               const time = ms == null ? "" : clock(ms);
@@ -482,7 +495,13 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
                 </>
               );
               // Done with proof: its chip opens what proves it, beside the card.
-              const pillWrap = proof && said ? (pill: React.ReactNode) => (
+              // Checked by Friday on its own (verdict.ts): its chip opens the check in the side panel, live while it runs.
+              const checkedBy = proof?.check.v;
+              const pillWrap = proof && said && checkedBy ? (pill: React.ReactNode) => (
+                <button type="button" className="tc-proof-chip" onClick={(e) => (e.stopPropagation(), showVerify(sid, { lane: a.lane, run: checkedBy.run }))} aria-label={`Check: ${said.text}`} title="Open the check">
+                  {pill}
+                </button>
+              ) : proof && said ? (pill: React.ReactNode) => (
                 <PopoverTrigger asChild>
                   <button type="button" className="tc-proof-chip" onClick={(e) => e.stopPropagation()} aria-label={`Proof: ${said.text}`} title={`${said.text} · what proves it: the checks, the changes, the picture, its own review`}>
                     {pill}
@@ -619,7 +638,17 @@ function lastProof(events: readonly SessionEvent[], lane: string, name: string, 
   return proof;
 }
 /** A run's proof with the run itself: how long it took, when it finished, its closing words, and where a check of it stands. */
-type RunProof = Proof & { run: { ms: number; at: number; said: string }; check: CheckState };
+type RunProof = Proof & { run: { ms: number; at: number; said: string; /** It ended done, not stopped or cut short: the kind Friday checks. */ done: boolean; /** A change set was logged for it, its turn's end included (one lands a moment after run.ended). */ changes: boolean }; check: CheckState };
+/** Whether the lane logged a change set with files since its run began (`start`, its run.started), as Friday reads it to check the run. */
+function diffSince(events: readonly SessionEvent[], lane: string, start: number): boolean {
+  for (let i = events.length - 1; i >= 0 && events[i]!.seq > start; i--) {
+    const e = events[i]!;
+    if (e.body.type === "agent.diff" && e.body.files.length > 0 && (e.lane ?? MAIN_LANE) === lane) return true;
+  }
+  return false;
+}
+/** How long after a run ends its check is said to be under way before its verdict's first event (Activity.tsx checkSoon). */
+const CHECK_SOON_MS = 20_000;
 function findProof(events: readonly SessionEvent[], lane: string, name: string, sid: string): RunProof | null {
   let end: SessionEvent | null = null;
   let said = "";
@@ -631,7 +660,7 @@ function findProof(events: readonly SessionEvent[], lane: string, name: string, 
       continue;
     }
     if (!said && e.body.type === "agent.message" && e.body.text.trim()) said = e.body.text;
-    if (e.body.type === "run.started") return { ...runProof(events, { lane, startSeq: e.seq, endSeq: end.seq }, name, name, sid), run: { ms: end.ts - e.ts, at: end.ts, said }, check: checkStateOf(events, lane, end.seq) };
+    if (e.body.type === "run.started") return { ...runProof(events, { lane, startSeq: e.seq, endSeq: end.seq }, name, name, sid), run: { ms: end.ts - e.ts, at: end.ts, said, done: end.body.type === "run.ended" && end.body.outcome === "done" && !end.body.cut, changes: diffSince(events, lane, e.seq) }, check: checkStateOf(events, lane, end.seq) };
   }
   return null;
 }

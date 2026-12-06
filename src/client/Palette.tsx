@@ -121,7 +121,10 @@ export function baseActions(p: {
   stateOf?: (sid: string) => SessionState | null;
   open: (r: RecentSession) => void;
   newSession: () => void;
-  goto: (where: "connections" | "agents" | "automations" | "people" | "board" | "review" | "needs" | "mcp" | "skills" | "usage" | "settings") => void;
+  goto: (
+    where:
+      | "connections" | "agents" | "automations" | "people" | "board" | "review" | "needs" | "mcp" | "skills" | "usage" | "settings" | "land" | "release",
+  ) => void;
   toggleSidebar: () => void;
   showShortcuts: () => void;
   search?: () => void;
@@ -138,13 +141,18 @@ export function baseActions(p: {
     { id: "new", label: isLocal() ? "New thread" : "New session", hint: "↵", icon: "plus", group: "Session", run: p.newSession },
     ...(p.search ? [{ id: "search", label: "Search sessions and what was said", hint: shortcut("⌘⇧F"), icon: "search" as const, group: "Session", run: p.search }] : []),
     ...(p.newAgent ? [{ id: "new-agent", label: "New agent", icon: "agent" as const, group: "Create", run: p.newAgent }] : []),
-    { id: "board", label: "Agent Board", icon: "board", group: "Go to", run: () => p.goto("board") },
+    { id: "board", label: isLocal() ? "Captains" : "Agent Board", icon: isLocal() ? "rocket" : "board", group: "Go to", run: () => p.goto("board") },
     { id: "review", label: "Code Review", icon: "gitPullRequest", group: "Go to", run: () => p.goto("review") },
+    // Land it and Release (LandPage.tsx, ReleasePage.tsx), for the project last worked in.
+    { id: "land", label: "Land it", icon: "gitMerge", group: "Go to", run: () => p.goto("land") },
+    { id: "release", label: "Release", icon: "flag", group: "Go to", run: () => p.goto("release") },
     // No Needs you page in the open-source edition (Arun, 2026-11-20); Customize holds MCP servers and Skills, found by any of the names.
     ...(isLocal()
       ? [
           { id: "mcp", label: "Plugins", hint: "Customize", icon: "sliders" as const, group: "Go to", run: () => p.goto("mcp") },
           { id: "skills", label: "Skills", hint: "Customize", icon: "sliders" as const, group: "Go to", run: () => p.goto("skills") },
+          // Point at it (point-key.ts) for whoever hasn't learnt its key yet (Arun, 2026-12-02).
+          { id: "point", label: "Point at it", hint: shortcut("⌥⇧"), icon: "navPoint" as const, group: "Session", run: () => void dispatchEvent(new Event("friday:point-at-it")) },
         ]
       : [{ id: "needs", label: "Needs you", icon: "hand" as const, group: "Go to", run: () => p.goto("needs") }]),
     // One list of automations, the coding tools' and the crew's workflows (the "Why Crew" plan, 2026-11-13): found by either name.

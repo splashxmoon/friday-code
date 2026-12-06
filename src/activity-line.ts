@@ -143,7 +143,7 @@ export function doingNow(events: SessionEvent[], lane: string, /** What it is st
   if (!last || last.body.type !== "agent.message") {
     // Its answer already coming (no step at all) is "Writing its answer", as every other place says it, not what it was asked.
     if (streaming === "text") return { text: between(true), ts: mine[0]!.ts, steps: 0 };
-    const asked = livePhase(false, streaming) === "drafting" ? "" : askedOf(events, started, lane);
+    const asked = livePhase(false, streaming) === "starting" ? askedOf(events, started, lane) : "";
     return { text: asked ? `Starting on “${clip(asked, 44)}”` : between(false), ts: mine[0]!.ts, steps: 0 };
   }
   // Its words streaming beat a step that still looks under way, as the reply's own line has it (client/run-line.tsx).

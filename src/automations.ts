@@ -107,8 +107,14 @@ export interface Automation {
   ownerName: string;
   when: AutomationWhen;
   who: AutomationWho;
-  /** A folder on the owner's computer; empty makes a new project folder for each run. */
+  /** A folder on the owner's computer; empty works in a project folder of its own (`workFolder`). */
   folder: string;
+  /**
+   * With no `folder`, the project folder its runs share (~/Friday/Projects/<name>-<id>), named at its first run and kept here, so a
+   * rename keeps it. Each run made a new one, which piled up empty (598 on Arun's Mac, 2026-12-05: "we need to really optimize for
+   * storage and disk space").
+   */
+  workFolder?: string;
   /** In a copy of the folder of its own (a git worktree), so it never works over somebody's changes. */
   copy: boolean;
   does: string;
@@ -286,6 +292,12 @@ export class AutomationStore {
     const g = (x?: Automation | null) => (x?.when.kind === "github" ? `${x.when.repo} ${x.when.event} ${x.when.label}` : "");
     if (g(before) !== g(a)) m.del(this.seenKey(ws, a.id), this.lookKey(ws, a.id));
     await m.exec();
+  }
+
+  /** Its shared project folder kept, once, without counting as an edit (`updated` decides which missed slots are caught up). */
+  async keepWorkFolder(ws: string, id: string, workFolder: string): Promise<void> {
+    const a = await this.get(ws, id);
+    if (a && !a.workFolder) await this.redis.hset(this.key(ws), id, JSON.stringify({ ...a, workFolder }));
   }
 
   async remove(ws: string, id: string): Promise<void> {

@@ -199,6 +199,9 @@ export function ProofStatusCard({ ev, events, sid, invite, onRetry }: { ev: Sess
     return tickEvery(1000, setNow);
   }, [newer, failed, stale]);
   if (b.type !== "proof.status" || newer || stale) return null;
+  // The test check has no card of its own (Arun, 2026-12-04: "get rid of this second test check thing in the coding sessions"):
+  // the run's badge already says Checking… and how it went.
+  if (b.tests) return null;
   void sid;
   void invite;
   // From the first step of this recording: the statuses since the lane's last clip.

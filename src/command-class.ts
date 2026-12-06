@@ -270,3 +270,13 @@ export function carefulClass(items: readonly string[]): CommandClass | undefined
   const classes = new Set<CommandClass>(items.flatMap((c) => classesOf(c)));
   return (["destructive", "deploy", "publish", "install", "other"] as const).find((c) => classes.has(c));
 }
+
+/** The riskiest kind among a go-ahead's commands, as the thread's permission card chips it (Activity.tsx riskOf); the board and the Captains page share it: red deletes, amber the rest a person should look at. */
+const RISK_ORDER = ["destructive", "deploy", "publish", "other", "install", "git", "build", "checks", "read"] as const;
+export function commandRisk(items: readonly string[]): { label: string; tone: "bad" | "warn" | "" } | null {
+  if (!items.length) return null;
+  const kinds = new Set(items.map((i) => headlineClass(i)));
+  const k = RISK_ORDER.find((x) => kinds.has(x));
+  if (!k) return null;
+  return { label: CLASS_LABEL[k].chip ?? CLASS_LABEL[k].label, tone: k === "destructive" ? "bad" : CLASS_LABEL[k].careful || k === "install" ? "warn" : "" };
+}

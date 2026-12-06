@@ -24,6 +24,8 @@ delete process.env.FRIDAY_CLIPS;
 type InProcess = {
   capture: (shot: Shot) => Promise<{ data?: string; mimeType?: string; width?: number; height?: number; cut?: boolean; errors?: string[]; error?: string }>;
   clip: (ask: Parameters<typeof clipViaDesktop>[0]) => Promise<{ data?: string; mimeType?: string; width?: number; height?: number; durationMs?: number; marks?: { atMs: number; label: string }[]; errors?: string[]; stops?: number[]; error?: string }>;
+  /** A web walk (runner/walk.ts), recorded in the app's own offscreen window (desktop-capture.ts recordWalk). */
+  walk?: (ask: import("./walk.js").WalkAsk) => Promise<unknown>;
 };
 let inProcess: InProcess | null = null;
 export function useInProcessCapture(p: InProcess | null): void {
@@ -42,6 +44,11 @@ const OWN_PAGE = "That is Friday's own page, which isn't captured or recorded: g
 
 export const canScreenshot = (): boolean => viaDesktop || !!inProcess;
 export const canClipViaDesktop = (): boolean => clipsViaDesktop || !!inProcess;
+/** The app's own walk recorder, with Friday's own address held off, when this runner runs inside the open-source app. */
+export const walkInProcess = (): ((ask: import("./walk.js").WalkAsk) => Promise<unknown>) | null => {
+  const w = inProcess?.walk;
+  return w ? (ask) => w({ ...ask, ...(own ? { own } : {}) }) : null;
+};
 
 /** What to capture: a page on this machine, at this size (agent-mesh.ts's PreviewCapture). */
 export interface Shot {

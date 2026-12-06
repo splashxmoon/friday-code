@@ -42,3 +42,12 @@
    scrolled sideways (Arun, 2026-11-27: "THERE SHOULD BE NO HORINZTONAL SCROLL BAR IN THE CODING SESSIONS TOO"). */
 .ui-tclc-group > .ui-tclc__body > .ui-tclc__clip { overflow: clip; overflow-clip-margin: 4px; }
 .ui-tclc-group > .ui-tclc__body > .ui-tclc__clip > .ui-tclc-group__list { padding-bottom: 4px; }
+
+/* Done: the reply's steps fold to one quiet line that opens to them, its mark on the left (2026-12-05 mock). While it works, the old
+   working line and its steps as they come (Arun, 2026-12-05: "BRING BACK THE OLD WORKING UI COMPONENT"). */
+.rl:not(.live) .rl-tools > .ui-tclc-group__head { gap: 6px; min-height: 26px; color: var(--text-muted); }
+.rl:not(.live) .rl-tools > .ui-tclc-group__head:hover { color: var(--ink); }
+.rl:not(.live) .rl-tools > .ui-tclc-group__head .ui-tclc-group__stack { display: none; }
+.rl:not(.live) .rl-tools > .ui-tclc-group__head .ui-tclc-group__label { font-weight: 400; }
+.rl:not(.live) .rl-tools > .ui-tclc-group__head .ui-tclc__chevron { order: -1; transform: rotate(-90deg); }
+.rl:not(.live) .rl-tools[data-open] > .ui-tclc-group__head .ui-tclc__chevron { transform: none; }

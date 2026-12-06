@@ -1120,6 +1120,8 @@ export const MCP_CATALOG: CatalogEntry[] = [
     id: "make",
     name: "Make",
     domain: "make.com",
+    // make.com has no /favicon.ico (404 in the console on Plugins), as Coda.
+    logo: "https://www.google.com/s2/favicons?domain=make.com&sz=64",
     mark: "zap",
     blurb: "Run and manage your Make automation scenarios.",
     url: "https://mcp.make.com",

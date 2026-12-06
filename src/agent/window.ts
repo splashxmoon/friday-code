@@ -180,3 +180,68 @@ export function roomError(o: { window: number | null; asked: number | null }, wi
   const asked = o.asked ?? estimate;
   return `Out of room: ${n(asked)} tokens asked, and its window is ${w ? n(w) : "smaller"}. Friday fitted it and tried once more; what's left is too big for this window. Raise its window in Settings, Your models, or shorten the output that filled it.`;
 }
+
+/**
+ * Instructions and tools made to fit a small window (Arun, 2026-12-04: "make the context and compacting actually functional").
+ * Friday's instructions and tool list came to 7,578 tokens on its own on his llama.cpp model with an 8,192 window (measured
+ * against llama-server b12774): nothing was left for the conversation, every turn went past the compaction mark, and the reply
+ * had a few dozen tokens to be written in. When they take more than a share of the window they are sent shorter, in two steps:
+ *  1. the tools: each described by its first sentence, each argument by its first few words (names and types stay whole);
+ *  2. still too much: the arguments' descriptions go, and the instructions are cut too, each long line to its first sentence.
+ * On his model: 26,667 characters (7,578 tokens, 92% of the window) became about 11,650 (some 3,260 tokens, 40%).
+ * A roomy window is sent everything, as before.
+ */
+export const LEAN_AT = 0.3;
+
+const firstSentences = (s: string, max: number, n = 1) => {
+  const t = s.replace(/\s+/g, " ").trim();
+  const parts = t.match(/[^.!?]+[.!?]+(?=\s|$)|[^.!?]+$/g) ?? [t];
+  let out = parts.slice(0, n).join(" ").trim();
+  if (out.length > max) out = `${out.slice(0, max - 1).replace(/\s+\S*$/, "")}…`;
+  return out;
+};
+
+/** The parameters with every description cut to a few words (or, `none`, taken out), nested ones too. Names, types, enums stay. */
+function leanParams(v: unknown, none: boolean): unknown {
+  if (Array.isArray(v)) return v.map((x) => leanParams(x, none));
+  if (!v || typeof v !== "object") return v;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (k === "description" && typeof x === "string") {
+      if (!none) out[k] = firstSentences(x, 80);
+    } else if (k === "examples" || k === "title") continue;
+    else out[k] = leanParams(x, none);
+  }
+  return out;
+}
+
+export function leanSchemas<T extends { type: "function"; function: { name: string; description: string; parameters: Record<string, unknown> } }>(schemas: T[], bare = false): T[] {
+  return schemas.map((s) => ({ ...s, function: { ...s.function, description: firstSentences(s.function.description, bare ? 160 : 200), parameters: leanParams(s.function.parameters, bare) as Record<string, unknown> } }));
+}
+
+/** The instructions with each long line cut to its first sentence, a list's items as well as paragraphs; headings and short lines stay. */
+export function leanSystem(system: string): string {
+  return system
+    .split("\n")
+    .map((line) => {
+      const bullet = /^(\s*(?:[-*•]|\d+[.)])\s+)/.exec(line)?.[1] ?? "";
+      const limit = bullet ? 140 : 220;
+      return line.length > limit ? bullet + firstSentences(line.slice(bullet.length), 600) : line;
+    })
+    .join("\n");
+}
+
+/** What a step sends a model with this window: everything, or shorter until the instructions and tools take less than LEAN_AT of it. */
+export function fitInstructions<T extends { type: "function"; function: { name: string; description: string; parameters: Record<string, unknown> } }>(
+  system: string,
+  schemas: T[],
+  window: number | null,
+  ratio: number,
+): { system: string; schemas: T[]; lean: 0 | 1 | 2 } {
+  if (!window) return { system, schemas, lean: 0 };
+  const share = (sys: string, sch: T[]) => fixedChars(sys, sch) / ratio / window;
+  if (share(system, schemas) <= LEAN_AT) return { system, schemas, lean: 0 };
+  const lean = leanSchemas(schemas);
+  if (share(system, lean) <= LEAN_AT) return { system, schemas: lean, lean: 1 };
+  return { system: leanSystem(system), schemas: leanSchemas(schemas, true), lean: 2 };
+}

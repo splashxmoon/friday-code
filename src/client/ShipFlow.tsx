@@ -3,24 +3,18 @@ import { isLocal } from "./edition.js";
 import { driverOf, runOf, type SessionState } from "../session/projection.js";
 import type { Member, SessionEvent } from "../types.js";
 import { Icon } from "./icons.js";
-import { commitPaths } from "../commit-paths.js";
 import { scriptsIn, type Script } from "./Problems.js";
 import type { Send } from "./useSession.js";
-import { Check } from "./ui.js";
 import "./ship-flow.css";
 
 /**
- * From the changes to a pull request, docked at the foot of the Changes panel (Arun, 2026-11-03: the Changes panel "like this",
- * after Conductor's checks and Claude Code's Changes card): the project's checks as one card, each with its state and, when it
- * failed, the agent asked to fix it; under it the commit message whole and one button, Commit, Commit and push, or Commit and
- * open PR. Which files go in, the branch and where it pushes are under Details. Nothing runs until somebody presses it, and a
- * failing check is advice, not a gate.
- *
- * The message is drafted by a model, so it is drafted when somebody starts to commit (the box is pressed), not each time the
- * panel shows.
+ * From the changes to a pull request, docked at the foot of the Changes panel's agents' view (Arun, 2026-11-03: the Changes panel
+ * "like this", after Conductor's checks and Claude Code's Changes card): the project's checks as one card, each with its state and,
+ * when it failed, the agent asked to fix it; and once committed, what the commit did, with the pull request's own next steps (review
+ * comments, failing checks, See it through). The commit itself is the tab's own box now, under both views (GitFlow.tsx CommitBox;
+ * Arun, 2026-12-05: "an inline commit box in the Changes tab, replacing the modal").
  */
 
-const BRANCHY = /^(main|master|trunk|develop)$/;
 /** Ticked to begin with: what proves a change is sound, as opposed to what builds it or starts a server. */
 const FIRST = ["typecheck", "lint", "test", "check"];
 
@@ -30,8 +24,6 @@ interface Ran {
   output: string;
   seq: number;
 }
-
-type Remote = { url?: string; github?: string | null };
 
 export function ShipFlow({ state, me, sid, invite, send, lane, events }: { state: SessionState; me: Member; sid: string; invite: string; send: Send; lane: string; events: SessionEvent[] }) {
   const engine = state.engines[lane] ?? Object.values(state.engines)[0];
@@ -45,18 +37,6 @@ export function ShipFlow({ state, me, sid, invite, send, lane, events }: { state
 
   // Where the log stood when the drawer opened, so a commit made now is told apart from one made last week.
   const base = useRef(events.at(-1)?.seq ?? 0);
-  // Somebody started to commit (the message box pressed): the message is drafted and where it pushes is asked, once.
-  const [open, setOpen] = useState(false);
-  const [details, setDetails] = useState(false);
-  // The commit box starts folded to one line; opening it is what starts drafting the message (`open`).
-  const [unfolded, setUnfolded] = useState(false);
-  const msgBox = useRef<HTMLTextAreaElement>(null);
-
-  // 1. Review: which files go in.
-  const [leave, setLeave] = useState<Set<string>>(new Set());
-  const taking = files.filter((f) => !leave.has(f.path));
-  const adds = taking.reduce((n, f) => n + f.additions, 0);
-  const dels = taking.reduce((n, f) => n + f.deletions, 0);
 
   // 2. Checks: what this project says proves it works.
   const [scripts, setScripts] = useState<Script[] | null>(null);
@@ -109,60 +89,8 @@ export function ShipFlow({ state, me, sid, invite, send, lane, events }: { state
     setCurrent("");
   };
 
-  // 3. Commit.
-  const [message, setMessage] = useState("");
-  const [drafting, setDrafting] = useState(false);
-  const onBranch = engine?.branch && !BRANCHY.test(engine.branch) ? engine.branch : "";
-  const [branch, setBranch] = useState(onBranch);
-  const [remote, setRemote] = useState<Remote | null>(null);
-  useEffect(() => {
-    if (!open || !files.length) return;
-    let live = true;
-    setDrafting(true);
-    fetch(`/api/sessions/${encodeURIComponent(sid)}/commit-message?invite=${encodeURIComponent(invite)}&lane=${encodeURIComponent(lane)}`)
-      .then((r) => r.json() as Promise<{ message?: string; branch?: string; remote?: Remote }>)
-      .then((d) => {
-        if (!live) return;
-        setRemote(d.remote ?? {});
-        setMessage((m) => m || d.message || "");
-        setBranch((b) => b || (onBranch ? "" : (d.branch ?? "")));
-      })
-      // No answer is "no remote known", not "checking…" for good.
-      .catch(() => live && setRemote({}))
-      .finally(() => live && setDrafting(false));
-    return () => {
-      live = false;
-    };
-  }, [open, sid, invite, lane, onBranch, files.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // 4. Push, and the pull request.
-  const hasRemote = canAct && !!remote?.url;
-  // Why a push isn't offered, when it isn't: no machine, still asking, or nowhere to push to.
-  const pushNote = !online ? "Commits in this folder. Connect a computer to push." : remote === null ? "Checking where this pushes to…" : !remote.url ? "No remote, so the commit stays on this computer." : "";
-  const [push, setPush] = useState(true);
-  const [pr, setPr] = useState(true);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [fetched, setFetched] = useState("");
-
-  const commit = async () => {
-    setBusy(true);
-    setError("");
-    const r = await send({
-      type: "folder.commit",
-      quiet: true,
-      message,
-      lane,
-      ...(branch.trim() && branch.trim() !== engine?.branch ? { branch: branch.trim() } : {}),
-      // Only the files listed, so nothing else in the folder (the person's own unfinished work) is swept in: a rename's old
-      // path with it, and the files past the 80 shown, which the change set names without their patches.
-      only: commitPaths(taking, state.diffs[lane]?.more),
-      push: hasRemote && (push || (pr && !!remote?.github)),
-      pr: hasRemote && pr && !!remote?.github,
-    });
-    setBusy(false);
-    if (!r.ok) return setError(r.error ?? "Couldn't commit. Check git's message in the Terminal tab, then try again.");
-  };
 
   // What the commit did, read from the log it was recorded in.
   const landed = [...events].reverse().find((e) => e.seq > base.current && e.body.type === "folder.committed");
@@ -182,10 +110,9 @@ export function ShipFlow({ state, me, sid, invite, send, lane, events }: { state
   };
 
   if (!files.length && !done) return null;
+  // Not committed yet, and no Checks block in this edition (or nothing for it to run): the tab's own box is all there is.
+  if (!done && (isLocal() || !canAct || !scripts?.length)) return null;
 
-  const blocked = !may ? "Only the driver or an owner can commit." : running ? "Wait for the run to finish." : plan ? "This computer is in Plan mode, so nothing can be committed from it. Its host can change that in the session header." : "";
-  const canCommit = !blocked && !busy && !!message.trim() && taking.length > 0;
-  const go = hasRemote && pr && remote?.github ? "Commit & open PR" : hasRemote && push ? "Commit & push" : "Commit";
   // A failed check handed to the agent with what it said, as a person would paste it.
   const fixIt = async (c: Script) => {
     const out = results.get(c.run)?.output.slice(-4000) ?? "";
@@ -205,7 +132,7 @@ export function ShipFlow({ state, me, sid, invite, send, lane, events }: { state
           <span className="sd-done-text">
             <b>{done.message.split("\n")[0]}</b>
             <em>
-              {done.sha.slice(0, 7)} on {done.branch || "this branch"} · {done.files} file{done.files === 1 ? "" : "s"}
+              {done.sha.slice(0, 7)} on {done.branch || "this branch"} · {done.prOnly ? "pull request" : `${done.files} file${done.files === 1 ? "" : "s"}`}
               {done.pushed ? " · pushed" : ""}
             </em>
           </span>
@@ -237,7 +164,7 @@ export function ShipFlow({ state, me, sid, invite, send, lane, events }: { state
             </a>
           </div>
         ) : (
-          !done.pushed && <p className="sd-note">It's committed on this computer. {hasRemote ? "Push it from the Git panel when you're ready." : "There is no remote to push to from here."}</p>
+          !done.pushed && <p className="sd-note">It's committed on this computer. {done.local ? "There is no remote to push to from here." : "Push it with the button below when you're ready."}</p>
         )}
         {fetched && <p className="sd-note">{fetched}</p>}
       </section>
@@ -298,121 +225,11 @@ export function ShipFlow({ state, me, sid, invite, send, lane, events }: { state
         </div>
       )}
 
-      <div className={`sd-commit${unfolded ? " open" : ""}`}>
-        <button
-          type="button"
-          className="sd-fold"
-          aria-expanded={unfolded}
-          aria-label={unfolded ? "Fold the commit box" : "Write a commit"}
-          onClick={() => {
-            setUnfolded((v) => !v);
-            if (!unfolded) {
-              setOpen(true);
-              requestAnimationFrame(() => msgBox.current?.focus());
-            }
-          }}
-        >
-          <Icon name={unfolded ? "chevronDown" : "chevronRight"} size={12} />
-          <b>Commit</b>
-          {!unfolded && (
-            <span>
-              · {taking.length === files.length ? `${files.length} file${files.length === 1 ? "" : "s"}` : `${taking.length} of ${files.length} files`}
-              {(branch.trim() || engine?.branch) && <> on {branch.trim() || engine?.branch}</>}
-            </span>
-          )}
-        </button>
-        {unfolded && (
-          <>
-          <textarea
-            ref={msgBox}
-            className="sd-msg"
-            rows={3}
-            value={message}
-            aria-label="Commit message"
-            placeholder={drafting ? "Writing a message from the changes…" : "Commit message"}
-            onFocus={() => setOpen(true)}
-            onChange={(e) => setMessage(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canCommit) void commit();
-            }}
-          />
-          <div className="sd-row">
-            <button type="button" className="sd-where" aria-expanded={details} onClick={() => setDetails((v) => !v)} title="Which files go in, the branch, and where it pushes">
-              {taking.length === files.length ? `${files.length} file${files.length === 1 ? "" : "s"}` : `${taking.length} of ${files.length} files`}
-              {(branch.trim() || engine?.branch) && <> · {branch.trim() || engine?.branch}</>}
-              <Icon name={details ? "chevronDown" : "chevronRight"} size={12} />
-            </button>
-            <button
-              type="button"
-              className="sd-go"
-              disabled={!canCommit}
-              title={!message.trim() ? "Write a message first" : blocked || undefined}
-              onClick={() => (message.trim() ? void commit() : setOpen(true))}
-            >
-              {busy ? "Committing…" : go} <kbd>⌘↵</kbd>
-            </button>
-          </div>
-          {details && (
-            <div className="sd-details">
-              <div className="ship-files">
-                {files.map((f) => (
-                  <label key={f.path} className={`ship-file ${leave.has(f.path) ? "out" : ""}`}>
-                    <Check
-                      checked={!leave.has(f.path)}
-                      onChange={(on) =>
-                        setLeave((all) => {
-                          const next = new Set(all);
-                          if (on) next.delete(f.path);
-                          else next.add(f.path);
-                          return next;
-                        })
-                      }
-                    />
-                    {/* Cut short from the left (direction: rtl), so the whole path is in the tooltip; <bdi> keeps a leading dot where it belongs. */}
-                    <span className="ship-file-path" title={f.path}>
-                      <bdi>{f.path}</bdi>
-                    </span>
-                    <span className="ship-file-counts">
-                      {f.additions > 0 && <span className="diff-add">+{f.additions}</span>}
-                      {f.deletions > 0 && <span className="diff-del">−{f.deletions}</span>}
-                    </span>
-                  </label>
-                ))}
-              </div>
-              {leave.size > 0 && <p className="sd-note">The {leave.size} left out stay in the folder, uncommitted.</p>}
-              <label className="field">
-                Branch
-                <input value={branch} onChange={(e) => setBranch(e.target.value)} placeholder={engine?.branch ?? "current branch"} spellCheck={false} />
-                <em className="muted small">{branch.trim() && branch.trim() !== engine?.branch ? "Created if it doesn't exist, and switched to." : "Commits to the branch the folder is on."}</em>
-              </label>
-              {hasRemote ? (
-                <div className="ship-options">
-                  <label className="check-row">
-                    <Check checked={push || pr} disabled={pr && !!remote?.github} onChange={(on) => setPush(on)} />
-                    Push to {remote?.github ?? "origin"}
-                  </label>
-                  {remote?.github && (
-                    <label className="check-row">
-                      <Check checked={pr} onChange={(on) => setPr(on)} />
-                      Open a pull request
-                    </label>
-                  )}
-                </div>
-              ) : (
-                pushNote && <p className="sd-note">{pushNote}</p>
-              )}
-            </div>
-          )}
-          {error ? (
-            <p className="error small" role="alert">
-              {error}
-            </p>
-          ) : (
-            blocked && message.trim() && <p className="sd-note">{blocked}</p>
-          )}
-          </>
-        )}
-      </div>
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

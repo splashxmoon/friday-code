@@ -28,6 +28,8 @@ export interface SubTask {
   doing?: string;
   /** Steps it has taken, the latest count the tool gave. */
   steps?: number;
+  /** The model it runs on, once its tool said. */
+  model?: string;
   /** When the tool last said anything of it: one at work and silent a long while may be stuck. */
   heard: number;
 }
@@ -82,6 +84,7 @@ export function subTasksOf(events: SessionEvent[]): SubTask[] {
       ...((b.status === "running" || b.status === "error") && (b.doing ?? had?.doing) ? { doing: b.doing ?? had?.doing } : {}),
       heard: e.ts,
       ...((b.steps ?? had?.steps) ? { steps: b.steps ?? had?.steps } : {}),
+      ...((b.model ?? had?.model) ? { model: b.model ?? had?.model } : {}),
     });
   }
   return [...all.values()];

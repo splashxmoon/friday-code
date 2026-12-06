@@ -12,8 +12,12 @@ import { MAIN_LANE } from "../types.js";
 
 /** How full the window may get before a turn compacts first (Settings › Your models, "Compact at 75%"). */
 export const COMPACT_AT = 0.75;
-/** The newest turns kept whole: what the model is in the middle of. */
+/** The newest turns kept whole: what the model is in the middle of. At most this many, fewer when they are big (keepChars). */
 export const KEEP_TURNS = 4;
+/** The kept turns may fill this share of the room for history; the rest is for the summary and what comes next. */
+export const KEEP_SHARE = 0.35;
+/** A conversation smaller than this share of the window isn't compacted: there'd be nothing to win back. */
+export const MIN_COMPACT = 0.2;
 
 /** The compaction in force on a lane: the newest one with a summary, unless it was undone. */
 export function activeCompaction(events: SessionEvent[], lane: string): { seq: number; upTo: number; summary: string } | null {
@@ -35,10 +39,25 @@ export function activeCompaction(events: SessionEvent[], lane: string): { seq: n
  * without its result. Null when there's too little to compact (fewer older turns than are worth a summary), or nothing new
  * since the compaction in force.
  */
-export function cutFor(events: SessionEvent[], lane: string, keep = KEEP_TURNS): { upTo: number; turns: number } | null {
+export function cutFor(events: SessionEvent[], lane: string, keep = KEEP_TURNS, keepChars?: number): { upTo: number; turns: number } | null {
   const mine = events.filter((e) => (e.lane ?? MAIN_LANE) === lane);
   const turns = mine.filter((e) => e.body.type === "agent.message" && !e.body.interrupted);
   const since = activeCompaction(events, lane)?.upTo ?? 0;
+  // Big turns (a long file read, a whole test log) are kept fewer: four of them could fill a small window on their own, and every
+  // compaction after left it as full as before. Each turn's size is its own events' from its message up to the next turn.
+  if (keepChars && keepChars > 0) {
+    let used = 0;
+    let n = 0;
+    for (let i = turns.length - 1; i >= 0 && n < keep; i--) {
+      const from = turns[i]!.seq;
+      const to = turns[i + 1]?.seq ?? Number.MAX_SAFE_INTEGER;
+      const size = mine.reduce((sum, e) => (e.seq >= from && e.seq < to ? sum + JSON.stringify(e.body).length : sum), 0);
+      if (n > 0 && used + size > keepChars) break;
+      used += size;
+      n++;
+    }
+    keep = Math.max(1, n);
+  }
   if (turns.length <= keep) return null;
   const first = turns[turns.length - keep]!;
   const upTo = first.seq - 1;

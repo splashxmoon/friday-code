@@ -130,6 +130,11 @@ export function listBackground(cwd: string): BackgroundInfo[] {
   return [...entries.values()].filter((e) => e.info.cwd === base).map(snapshot).sort((a, b) => b.startedAt - a.startedAt);
 }
 
+/** The folders commands are running in now, for the storage tidy: a copy something runs in is never parked (storage.ts). */
+export function runningDirs(): string[] {
+  return [...entries.values()].map(snapshot).filter((i) => i.running).map((i) => i.cwd);
+}
+
 export function runningCount(cwd: string): number {
   return listBackground(cwd).filter((i) => i.running).length;
 }

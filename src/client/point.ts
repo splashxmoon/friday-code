@@ -25,6 +25,9 @@ export interface Pick {
   url: string;
   width: number;
   height: number;
+  /** Where it is in the page's window, for a picture of it (Point at it's card, point-it.tsx). */
+  x?: number;
+  y?: number;
 }
 
 /**
@@ -93,7 +96,7 @@ export const POINT_SCRIPT = `(() => new Promise((resolve) => {
     const text = (el.innerText || el.getAttribute("aria-label") || el.getAttribute("alt") || "").replace(/\\s+/g, " ").trim().slice(0, 120);
     const shell = el.cloneNode(false);
     const c = componentsOf(el);
-    return { selector: selectorOf(el), tag: el.tagName.toLowerCase(), text, html: shell.outerHTML.slice(0, 300), component: c.names[0], parents: c.names.slice(1), source: c.source, styles: stylesOf(el), url: location.href, width: Math.round(r.width), height: Math.round(r.height) };
+    return { selector: selectorOf(el), tag: el.tagName.toLowerCase(), text, html: shell.outerHTML.slice(0, 300), component: c.names[0], parents: c.names.slice(1), source: c.source, styles: stylesOf(el), url: location.href, width: Math.round(r.width), height: Math.round(r.height), x: Math.round(r.left), y: Math.round(r.top) };
   };
   const move = (e) => {
     cur = e.target;

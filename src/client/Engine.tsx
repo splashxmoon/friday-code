@@ -15,7 +15,8 @@ import { Icon } from "./icons.js";
 import { LoginNotice, MachineLine, NoMachine, hostApi, toolLabel, useMachine } from "./local.js";
 import { isScratch, localSessionFolder } from "./quickConnect.js";
 import { loadRecentFolders, saveRecentFolder, type Identity } from "./storage.js";
-import { MoreTools, relTime, useDismiss } from "./ui.js";
+import { MoreTools, Picker, relTime, useDismiss } from "./ui.js";
+import { ChangedFiles } from "./changes-tree.js";
 import { splitTools } from "./engines.js";
 import type { Send } from "./useSession.js";
 import { AlsoWorksIn, WorkspacePill, type Picked } from "./Workspace.js";
@@ -724,67 +725,58 @@ export function FilesPanel({
     <>
       {/* Whose changes, and where each of them stands, as herdr's sidebar says it: the small ring after the name while it works,
           waits on you or stopped, and how many files (Arun, 2026-11-03: the Changes panel "like this"). */}
-      {ids.length > 0 && (
-        <div className="ch-agents" role="tablist" aria-label="Agents with changes">
-          {many && everyone && (
-            <button role="tab" aria-selected={all} className={`ch-agent${all ? " on" : ""}`} onClick={() => setPick(EVERYONE)}>
-              <span className="ch-agent-name">Everyone</span>
-              <span className="ch-agent-n">{everyone.files.length}</span>
-            </button>
-          )}
-          {ids.map((id) => (
-            <button key={id} role="tab" aria-selected={id === current} className={`ch-agent${id === current ? " on" : ""}`} onClick={() => setPick(id)}>
-              <span className="ch-agent-mark" aria-hidden="true">{agentLook(state, id, 12).mark}</span>
-              <span className="ch-agent-name">{laneLabel(state, id)}</span>
-              <StateRing state={laneRing(state, id)} />
-              <span className="ch-agent-n">{state.diffs[id]!.files.length}</span>
-            </button>
-          ))}
-        </div>
-      )}
       <div className="doc-scroll files-scroll">
         {d && d.files.length ? (
           // ⌘-click or F12 on a name in a diff: where it is defined and used (SymbolPop.tsx).
           <WithSymbols ship={ship} lane={current}>
-            <div className="files-bar dp-sum">
-              {/* Whose machine, which folder and which commit this is against
-                  were all written out above the files. The session header
-                  already says where the work is happening, and the base
-                  commit is a fact nobody was acting on — it was a line of
-                  small grey text over every diff, paid for on every screen. */}
-              {/* The branch was written here as text, which made changing it a
-                  trip to a terminal. Same fact, made pressable. */}
+            {/* How much changed, and whose: one line, the agents a menu rather than a row of chips that wrapped onto a second line
+                (Arun, 2026-12-05: the side panels on affectUI, mock Q3gqzArAzw9fwjF6SjZtQ8). */}
+            <div className="chx-head files-bar dp-sum">
               <span className="files-sum">
                 <b>
                   {d.files.length} file{d.files.length === 1 ? "" : "s"} changed
                 </b>
                 <span className="diff-add">+{adds}</span>
                 <span className="diff-del">−{dels}</span>
-                <ChangeBar adds={adds} dels={dels} />
               </span>
-              {ship && current && <BranchButton sid={ship.sid} invite={ship.invite} send={ship.send} lane={current} branch={e?.branch} />}
+              <span className="chx-gap" />
+              {ids.length > 1 && (
+                <span className="chx-agents">
+                  <Picker<string>
+                    label="Whose changes"
+                    value={all ? EVERYONE : (current ?? EVERYONE)}
+                    onChange={(v) => setPick(v)}
+                    options={[
+                      ...(many && everyone ? [{ value: EVERYONE, label: "All agents", hint: String(everyone.files.length) }] : []),
+                      ...ids.map((id) => ({ value: id, label: laneLabel(state, id), mark: agentLook(state, id, 12).mark, hint: String(state.diffs[id]!.files.length) })),
+                    ]}
+                  />
+                </span>
+              )}
             </div>
             {all && everyone ? (
               // Each folder named, with whose changes are in it: a name opens that agent's own, to review, comment and commit.
-              <DiffCard
+              <ChangedFiles
                 key="everyone"
                 files={d.files}
-                compact
-                panel
-                hideTitle
                 repoNote={(repo) => (
                   <span className="ch-who">
                     {(everyone.who.get(repo) ?? []).map((id) => (
-                      <button key={id} type="button" className="ch-who-name" title={`Only ${laneLabel(state, id)}'s changes, to review and commit`} onClick={() => setPick(id)}>
+                      <button key={id} type="button" className="ch-who-name" title={`Only ${laneLabel(state, id)}'s changes, to review and commit`} onClick={(ev) => (ev.stopPropagation(), setPick(id))}>
                         <span className="ch-agent-mark" aria-hidden="true">{agentLook(state, id, 10).mark}</span>
                         {laneLabel(state, id)}
                       </button>
                     ))}
                   </span>
                 )}
+                diff={(f) => <DiffCard files={[f]} compact panel hideTitle />}
               />
             ) : (
-              <DiffCard files={d.files} compact panel hideTitle attribution={attribution} {...(ship && current ? { review: { send: ship.send, via: reviewVia(state, ship.me, current), lane: current } } : {})} />
+              <ChangedFiles
+                key={current ?? "none"}
+                files={d.files}
+                diff={(f) => <DiffCard files={[f]} compact panel hideTitle attribution={attribution} {...(ship && current ? { review: { send: ship.send, via: reviewVia(state, ship.me, current), lane: current } } : {})} />}
+              />
             )}
           </WithSymbols>
         ) : (
@@ -810,6 +802,11 @@ export function FilesPanel({
       </div>
       {/* The way from these changes to a pull request, docked at the panel's foot under the files as they scroll: the checks, the
           message, one button (ShipFlow). */}
+      {ship && !all && d && d.files.length > 0 && current && (
+        <div className="chx-branch">
+          <BranchButton sid={ship.sid} invite={ship.invite} send={ship.send} lane={current} branch={e?.branch} />
+        </div>
+      )}
       {ship && !all && d && d.files.length > 0 && <ShipFlow key={current ?? "none"} state={state} lane={current ?? lane ?? MAIN_LANE} events={events} {...ship} />}
     </>
   );

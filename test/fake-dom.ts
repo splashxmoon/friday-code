@@ -209,6 +209,14 @@ class FakeDocument extends FakeNode {
   createTextNode(text: string) {
     return new FakeText(text, this);
   }
+  /** React 19 looks for a kit component's own `<style href precedence>` already in the page before adding it (the run card's
+   *  kit pieces, 2026-12-05): none is ever there, so it adds one to the head. */
+  querySelector() {
+    return null;
+  }
+  querySelectorAll() {
+    return [];
+  }
 }
 
 /** Every ResizeObserver the page made, so a test can say "the size changed" to all of them. */

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { CARD_ASK, takeCardAsk } from "./card-ask.js";
 import { commandFailed, keyOf as commandKey, TEST_CMD, type Receipt } from "../receipt.js";
 import type { DiffFile, ReviewFinding, SessionEvent } from "../types.js";
@@ -6,10 +6,14 @@ import { driverOf, type SessionState } from "../session/projection.js";
 import { MAIN_LANE, type Member } from "../types.js";
 import { argsOf } from "./args.js";
 import { Icon } from "./icons.js";
+import { openTab } from "./tab-open.js";
 import { MenuButton, SkeletonLines, useConfirm } from "./ui.js";
 import { useFullFiles } from "./patchSource.js";
 import { ShipDialog } from "./ShipLazy.js";
 import type { Dest } from "./Ship.js";
+
+/** Each run's open commit dialog, by `sid:lane:endSeq` (ReviewCard). */
+const SHIP_OPEN = new Map<string, Dest>();
 import type { Send } from "./useSession.js";
 import { prefillComposer } from "./prefill.js";
 import { isLocal } from "./edition.js";
@@ -392,7 +396,13 @@ export function ReviewCard({
   onReview,
   contended = {},
   latest = true,
+  onFix,
+  listed = false,
 }: {
+  /** Needs you: ask the agent to fix what its check found, the card's first button (Activity fixIt). */
+  onFix?: (() => void) | undefined;
+  /** The foot of the reply's one card (Activity turn-card): its files listed from the start, its line and buttons under them. */
+  listed?: boolean;
   /** Whether this is the lane's newest finished run: a check in the preview is offered only there. */
   latest?: boolean;
   /** Files here another agent changed too, by path, and who (Activity contendedPaths). */
@@ -432,7 +442,11 @@ export function ReviewCard({
   const [applyErr, setApplyErr] = useState("");
   const [more, setMore] = useState(false);
   /** The commit dialog, open at where the commit goes. */
-  const [ship, setShip] = useState<Dest | null>(null);
+  // Kept outside the card, by its run: a coding thread's tab groups can draw the reply's card again as they settle, and an open commit
+  // dialog (or one asked for from Code Review's Push & open PR) stays open through that (0.4.11 release check, 2026-12-05).
+  const shipKey = `${sid}:${lane}:${endSeq}`;
+  const [ship, setShipNow] = useState<Dest | null>(() => SHIP_OPEN.get(shipKey) ?? null);
+  const setShip = useCallback((d: Dest | null) => (d ? SHIP_OPEN.set(shipKey, d) : SHIP_OPEN.delete(shipKey), setShipNow(d)), [shipKey]);
   // The Agent Board's Commit or Review on this lane's ready card (card-ask.ts): the newest card, uncommitted, takes it.
   useEffect(() => {
     const take = () => {
@@ -445,7 +459,7 @@ export function ReviewCard({
     take();
     addEventListener(CARD_ASK, take);
     return () => removeEventListener(CARD_ASK, take);
-  }, [latest, lastCommitSeq, endSeq, sid, lane, onReview]);
+  }, [latest, lastCommitSeq, endSeq, sid, lane, onReview, setShip]);
   const [, redraw] = useState(0);
   // "Split into a stack" (Arun, 2026-11-19, wave 3): asked of this chat's agent, and what came of the press.
   const [stackSaid, setStackSaid] = useState("");
@@ -518,8 +532,65 @@ export function ReviewCard({
   };
   const warns = (receipt?.flags.length ?? 0) + (second?.findings?.length ?? 0);
   const footShows = !outcome && (!tests || (!second && state.lanes.length > 0));
+  const fileRows = (
+    <ul className="cc-files">
+          {shown.map((f) => {
+            const open = openRows.has(rowKey(f.path));
+            const cut = f.path.lastIndexOf("/");
+            const mini = open && textOf(f) ? miniDiff(textOf(f)) : null;
+            return (
+              <li key={f.path} className={open ? "open" : ""}>
+                {/* The row opens the file's change as a tab beside the chat where the session has tab groups (TabGroups.tsx; Arun,
+                    2026-12-05, Orca's tabs); its arrow still unfolds the lines here. Without them the row unfolds them, as it did. */}
+                <button type="button" className="cc-row" title={f.path} onClick={() => !openTab({ sid, spec: { kind: "diff", key: f.path }, where: "beside", preview: true }) && toggle(f.path)}>
+                  <span className={`cc-st ${LETTER[f.status]}`}>{LETTER[f.status]}</span>
+                  <span className="cc-path">
+                    {cut > 0 && <span>{f.path.slice(0, cut + 1)}</span>}
+                    <b>{f.path.slice(cut + 1)}</b>
+                  </span>
+                  {contended[f.path] && <span className="cc-also">{contended[f.path]}</span>}
+                  <span className="cc-n">
+                    {f.additions > 0 && <span className="diff-add">+{f.additions}</span>}
+                    {f.deletions > 0 && <span className="diff-del">−{f.deletions}</span>}
+                  </span>
+                  <Icon name="chevronRight" size={12} className="cc-car" />
+                </button>
+                <button type="button" className="cc-car-btn" aria-expanded={open} aria-label={`${open ? "Fold" : "Show"} the lines of ${f.path}`} title={open ? "Fold its lines" : "Its lines, here"} onClick={() => toggle(f.path)} />
+                {open && (
+                  <div className="cc-mini">
+                    {!mini && fetching && f.later !== undefined && <div className="cc-mini-wait" aria-label="Fetching its lines"><SkeletonLines lines={3} gap={8} /></div>}
+                    {mini?.lines.map((l, i) => (
+                      <div key={i} className={`cc-ln ${l.kind}`}>
+                        <span>{l.n ?? ""}</span>
+                        <span>{l.text}</span>
+                      </div>
+                    ))}
+                    <div className="cc-mini-foot">
+                      <span>{!mini ? (fetching && f.later !== undefined ? "Fetching its lines…" : "Its lines are in the Changes panel.") : mini.changed > MINI_LINES ? `${Math.min(MINI_LINES, mini.changed)} of ${mini.changed} changed lines` : `${mini.changed} changed line${mini.changed === 1 ? "" : "s"}`}</span>
+                      {onReview && (
+                        <button type="button" className="link-btn" onClick={() => onReview(f.path)}>
+                          Open in Changes <Icon name="arrowRight" size={12} />
+                        </button>
+                      )}
+                      {/* The file itself, in the IDE at its first changed line (Arun, 2026-11-20: "Every file mention opens in the IDE"). */}
+                      {f.status !== "deleted" && isLocal() && <IdeLink className="link-btn" arrow file={{ path: f.path, lane, line: mini?.lines.find((l) => l.kind === "add")?.n }} />}
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+          {files.length > PEEK && (
+            <li>
+              <button type="button" className="cc-more" onClick={() => setMore((v) => !v)}>
+                {more ? "Show fewer" : `${files.length - PEEK} more file${files.length - PEEK === 1 ? "" : "s"}`}
+              </button>
+            </li>
+          )}
+    </ul>
+  );
   return (
-    <div className={`change-card${outcome ? " settled" : ""}${folded ? " folded" : ""}`}>
+    <div className={`change-card${outcome ? " settled" : ""}${folded ? " folded" : ""}${listed ? " listed" : ""}`}>
       {confirmUI}
       <div className="cc-head">
         <button type="button" className="cc-toggle" {...(inColumn ? { title: "Review the changes in the IDE", onClick: () => window.dispatchEvent(new CustomEvent("friday:vsc-command", { detail: "reviewChanges" })) } : { "aria-expanded": !folded, title: folded ? "Show the files" : "Fold it away", onClick: fold })}>
@@ -606,20 +677,32 @@ export function ReviewCard({
           </>
         ) : (
           <>
-            {/* Review B (Arun, 2026-11-05: "commit menu B"): Ask for changes, then Commit with the other ways to commit and Undo under its arrow. */}
+            {/* The reply's one card (2026-12-05 mock): Review and Ask, then Commit with the other ways to commit and Undo under
+                its arrow; when its check needs you, Fix it leads and Commit steps back. Outside the one card, Review B as before
+                (Arun, 2026-11-05: "commit menu B"): Ask for changes, then Commit. */}
+            {listed && onReview && (
+              <button type="button" className="cc-btn line" title="Read them in the Changes panel" onClick={() => onReview()}>
+                Review
+              </button>
+            )}
+            {/* Ask stays a button of its own (Arun, 2026-11-05: "commit menu B"), beside Review in the one card. */}
             <button type="button" className="cc-btn line" title="Tell the agent what to change" aria-label="Ask for changes" onClick={() => prefillComposer("")}>
-              <span className="cc-long">Ask for changes</span>
-              <span className="cc-short" aria-hidden="true">Ask</span>
+              {listed ? "Ask" : <><span className="cc-long">Ask for changes</span><span className="cc-short" aria-hidden="true">Ask</span></>}
             </button>
+            {onFix && may && (
+              <button type="button" className="cc-btn pri cc-fix" onClick={onFix}>
+                <Icon name="wrench" size={13} /> Fix it
+              </button>
+            )}
             {may ? (
-              <span className="cc-split">
-                <button type="button" className="cc-btn pri" title="Commit these changes" onClick={() => setShip("here")}>
+              <span className={`cc-split${onFix ? " second" : ""}`}>
+                <button type="button" className={`cc-btn ${onFix ? "line" : "pri"}`} title="Commit these changes" onClick={() => setShip("here")}>
                   <Icon name="commit" size={13} /> Commit
                 </button>
                 <MenuButton
                   end
                   label="More ways to commit"
-                  className="cc-btn pri cc-split-more"
+                  className={`cc-btn ${onFix ? "line" : "pri"} cc-split-more`}
                   items={() => [
                     { label: "Commit", icon: "commit", onSelect: () => setShip("here") },
                     canPush && { label: "Commit and push", icon: "arrowUp", onSelect: () => setShip("push") },
@@ -632,7 +715,7 @@ export function ReviewCard({
                 </MenuButton>
               </span>
             ) : (
-              onReview && (
+              onReview && !listed && (
                 <button type="button" className="cc-btn" title="Read them in the Changes panel" onClick={() => onReview()}>
                   Review
                 </button>
@@ -656,63 +739,13 @@ export function ReviewCard({
           <PreviewCheck files={files} cwd={eng.cwd} sid={sid} invite={invite} lane={lane} endSeq={endSeq} send={send} via={via ?? null} offer={latest} />
         </Suspense>
       )}
+      {!inColumn && listed && fileRows}
       {!folded && (
         <>
       {said.length > 0 && <p className="cc-explain">{said.join(" ")}</p>}
       {second && <SecondReviewView r={second} via={via ?? null} lane={lane} sid={sid} endSeq={endSeq} send={send} {...(notify ? { notify } : {})} />}
       {receipt && receipt.flags.length > 0 && <ReceiptView receipt={receipt} />}
-      {!inColumn && <ul className="cc-files">
-        {shown.map((f) => {
-          const open = openRows.has(rowKey(f.path));
-          const cut = f.path.lastIndexOf("/");
-          const mini = open && textOf(f) ? miniDiff(textOf(f)) : null;
-          return (
-            <li key={f.path} className={open ? "open" : ""}>
-              <button type="button" className="cc-row" aria-expanded={open} title={f.path} onClick={() => toggle(f.path)}>
-                <span className={`cc-st ${LETTER[f.status]}`}>{LETTER[f.status]}</span>
-                <span className="cc-path">
-                  {cut > 0 && <span>{f.path.slice(0, cut + 1)}</span>}
-                  <b>{f.path.slice(cut + 1)}</b>
-                </span>
-                {contended[f.path] && <span className="cc-also">{contended[f.path]}</span>}
-                <span className="cc-n">
-                  {f.additions > 0 && <span className="diff-add">+{f.additions}</span>}
-                  {f.deletions > 0 && <span className="diff-del">−{f.deletions}</span>}
-                </span>
-                <Icon name="chevronRight" size={12} className="cc-car" />
-              </button>
-              {open && (
-                <div className="cc-mini">
-                  {!mini && fetching && f.later !== undefined && <div className="cc-mini-wait" aria-label="Fetching its lines"><SkeletonLines lines={3} gap={8} /></div>}
-                  {mini?.lines.map((l, i) => (
-                    <div key={i} className={`cc-ln ${l.kind}`}>
-                      <span>{l.n ?? ""}</span>
-                      <span>{l.text}</span>
-                    </div>
-                  ))}
-                  <div className="cc-mini-foot">
-                    <span>{!mini ? (fetching && f.later !== undefined ? "Fetching its lines…" : "Its lines are in the Changes panel.") : mini.changed > MINI_LINES ? `${Math.min(MINI_LINES, mini.changed)} of ${mini.changed} changed lines` : `${mini.changed} changed line${mini.changed === 1 ? "" : "s"}`}</span>
-                    {onReview && (
-                      <button type="button" className="link-btn" onClick={() => onReview(f.path)}>
-                        Open in Changes <Icon name="arrowRight" size={12} />
-                      </button>
-                    )}
-                    {/* The file itself, in the IDE at its first changed line (Arun, 2026-11-20: "Every file mention opens in the IDE"). */}
-                    {f.status !== "deleted" && isLocal() && <IdeLink className="link-btn" arrow file={{ path: f.path, lane, line: mini?.lines.find((l) => l.kind === "add")?.n }} />}
-                  </div>
-                </div>
-              )}
-            </li>
-          );
-        })}
-        {files.length > PEEK && (
-          <li>
-            <button type="button" className="cc-more" onClick={() => setMore((v) => !v)}>
-              {more ? "Show fewer" : `${files.length - PEEK} more file${files.length - PEEK === 1 ? "" : "s"}`}
-            </button>
-          </li>
-        )}
-      </ul>}
+      {!inColumn && !listed && fileRows}
       {!outcome && (!tests || (!second && state.lanes.length > 0)) && (
         <div className="cc-foot">
           {!tests && (

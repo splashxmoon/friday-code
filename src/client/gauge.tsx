@@ -398,7 +398,7 @@ export function weekOf(tool: EngineTool | undefined, limits: Read, account?: str
  * when it ran out, until when. A tool with one account here is one of these, "Main", from its own reading (Arun, 2026-11-17: the
  * accounts design for the rail's card and the Usage page).
  */
-export type AccountView = { id: string; label: string; email: string | null; plan: string | null; tag?: string; five: AccountCard["rows"][number] | null; week: AccountCard["rows"][number] | null; out: string; /** Its other windows, a model's own week ("Weekly · Fable"), as Claude Code says them. */ more: AccountCard["rows"] };
+export type AccountView = { id: string; label: string; email: string | null; plan: string | null; tag?: string; /** Not signed in, or its sign-in under way or failed: `out` says which, with no ring or limits. */ off?: boolean; five: AccountCard["rows"][number] | null; week: AccountCard["rows"][number] | null; out: string; /** Its other windows, a model's own week ("Weekly · Fable"), as Claude Code says them. */ more: AccountCard["rows"] };
 export function accountViews(limits: Read, tool: EngineTool): AccountView[] {
   const pickOf = (rows: AccountCard["rows"]) => {
     const five = rows.find((r) => r.win === "5h") ?? null;

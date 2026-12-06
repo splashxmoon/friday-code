@@ -138,8 +138,10 @@ export async function ownContextSave(p: { id: string; prefs?: unknown; window?: 
     ...(raw.whenFull === "compact" || raw.whenFull === "ask" || raw.whenFull === "drop" ? { whenFull: raw.whenFull } : {}),
     ...(raw.reply === 2048 || raw.reply === 4096 || raw.reply === 8192 ? { reply: raw.reply } : {}),
     ...(typeof raw.summarizer === "string" && /^[\w-]{0,20}$/.test(raw.summarizer) ? { summarizer: raw.summarizer } : {}),
+    // The window Friday fits it to, for a server that doesn't say (a hosted key): 0 takes it back.
+    ...(raw.window === 0 ? { window: undefined } : Number.isInteger(raw.window) && (raw.window as number) >= 1024 && (raw.window as number) <= 2_097_152 ? { window: raw.window as number } : {}),
   };
-  if (Object.keys(prefs).length) await setOwnContext(p.id, prefs);
+  if (Object.keys(prefs).length) await setOwnContext(p.id, prefs as NonNullable<OwnModel["ctx"]>);
   const saved = (await ownModelById(p.id))?.ctx ?? {};
   const size = Number(p.window);
   if (!Number.isInteger(size) || size < 2048 || size > 1_048_576 || !isLocalUrl(m.baseUrl)) return { prefs: saved };

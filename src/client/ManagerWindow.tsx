@@ -1455,7 +1455,7 @@ function ThreadTool({ identity, value, onChange }: { identity: Identity; value: 
   );
 }
 
-function RunsOn({ identity, tool, model, stepUp, onChange }: { identity: Identity; tool: EngineTool; model: string; stepUp: string; onChange: (v: { tool?: EngineTool; model?: string; stepUp?: string }) => void }) {
+export function RunsOn({ identity, tool, model, stepUp, onChange }: { identity: Identity; tool: EngineTool; model: string; stepUp: string; onChange: (v: { tool?: EngineTool; model?: string; stepUp?: string }) => void }) {
   const { state } = useMachine(identity);
   const listed = useEngineModelInfo(tool, identity).filter((x) => x.id !== "auto");
   const models = listed.some((x) => x.id === model) ? listed : [{ id: model, label: model }, ...listed];
@@ -1505,7 +1505,7 @@ const shuffled = () => `cap:${Math.random().toString(36).slice(2, 9)}`;
  * Picking a Captain's mascot (Arun, 2026-11-24: "be able to customize the managers mascot too"): ten to choose from and Shuffle
  * for a new one; the one it has now leads the row when it isn't one of the ten.
  */
-function LookPicker({ value, onChange, size = 26 }: { value: string; onChange: (look: string) => void; size?: number }) {
+export function LookPicker({ value, onChange, size = 26 }: { value: string; onChange: (look: string) => void; size?: number }) {
   const row = LOOKS.includes(value) ? LOOKS : [value, ...LOOKS.slice(0, 9)];
   return (
     <div className="mgr-looks" role="radiogroup" aria-label="Its mascot">
@@ -1521,20 +1521,20 @@ function LookPicker({ value, onChange, size = 26 }: { value: string; onChange: (
   );
 }
 /** How far a Captain v2 goes on its own, in its chat picker's words (CaptainChat AUTONOMY). */
-const AUTONOMY_PICK: { value: "ask" | "merge" | "run"; label: string; hint: string }[] = [
-  { value: "ask", label: "Ask first", hint: "Each plan waits for you to press Start." },
-  { value: "merge", label: "Ask before bringing in", hint: "Starts on its own, asks before bringing the crew's work into your folder." },
-  { value: "run", label: "Run to ready", hint: "Starts and finishes on its own; you review what's ready." },
+export const AUTONOMY_PICK: { value: "ask" | "merge" | "run"; label: string; hint: string }[] = [
+  { value: "ask", label: "Ask first", hint: "Waits for your Start" },
+  { value: "merge", label: "Ask before bringing in", hint: "Starts on its own" },
+  { value: "run", label: "Run to ready", hint: "You review what's ready" },
 ];
 /**
  * How far a finished goal goes on its own (Arun, 2026-11-28: "user chooses"): only the crew's files, never merged. A push or a pull
  * request only when the check of the whole didn't fail; otherwise it stops at the branch.
  */
-const SHIP_PICK: { value: "folder" | "branch" | "push" | "pr"; label: string; hint: string }[] = [
-  { value: "folder", label: "Leave in my folder", hint: "Finished work waits in your folder, uncommitted, for you to look over." },
-  { value: "branch", label: "Commit to a branch", hint: "Commits the crew's files to a friday/ branch on this Mac. Nothing leaves it." },
-  { value: "push", label: "Push the branch", hint: "Commits to a friday/ branch and pushes it. No pull request." },
-  { value: "pr", label: "Open a pull request", hint: "Commits to a friday/ branch, pushes it and opens a pull request. Never merges." },
+export const SHIP_PICK: { value: "folder" | "branch" | "push" | "pr"; label: string; hint: string }[] = [
+  { value: "folder", label: "Leave in my folder", hint: "Uncommitted, for you to check" },
+  { value: "branch", label: "Commit to a branch", hint: "Stays on this Mac" },
+  { value: "push", label: "Push the branch", hint: "No pull request" },
+  { value: "pr", label: "Open a pull request", hint: "Never merges" },
 ];
 /** What it may never do, and what it does with its crew's work (pre-release review P0-6), as far as its settings let it go. */
 const guardOf = (ship?: string) =>
@@ -1546,8 +1546,8 @@ const guardOf = (ship?: string) =>
         ? "Never pushes, opens or approves pull requests, deploys or spends money. Commits only its crew's files to a friday/ branch on this Mac when a goal is finished."
         : "Never pushes, opens or approves pull requests, deploys or spends money. Brings its crew's work into your folder, uncommitted, when you allow it.";
 const GUARD = guardOf();
-const turnsWord = (n: number) => `Up to ${n} Captain turns a day`;
-const QUIET: { value: string; label: string; q: { from: number; to: number } | null }[] = [
+export const turnsWord = (n: number) => `Up to ${n} Captain turns a day`;
+export const QUIET: { value: string; label: string; q: { from: number; to: number } | null }[] = [
   { value: "none", label: "No quiet hours", q: null },
   { value: "22-8", label: "Quiet 10 PM – 8 AM", q: { from: 22 * 60, to: 8 * 60 } },
   { value: "23-7", label: "Quiet 11 PM – 7 AM", q: { from: 23 * 60, to: 7 * 60 } },

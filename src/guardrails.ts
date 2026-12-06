@@ -21,7 +21,7 @@ import { touchesSecrets } from "./command-class.js";
  * Pure: the runner calls it for every step a teammate's coding tool wants to take and acts on the answer (runner.ts, "ask").
  */
 
-export type GoAhead = "outside" | "ship" | "delete" | "money" | "keys" | "computer" | "takeover" | "safety";
+export type GoAhead = "outside" | "ship" | "delete" | "money" | "keys" | "computer" | "takeover" | "safety" | "rule";
 export type Verdict = { kind: "run" } | { kind: "ask"; tag: GoAhead; why: string } | { kind: "never"; why: string };
 
 /** What each go-ahead is, as its card says it (the reason the teammate is asking). */
@@ -34,6 +34,7 @@ export const GO_AHEAD_WORDS: Record<GoAhead, string> = {
   computer: "Changes your computer's settings",
   takeover: "Needs you to sign in",
   safety: "Turns off a safety check",
+  rule: "Your rule says ask",
 };
 
 export interface GuardPlace {

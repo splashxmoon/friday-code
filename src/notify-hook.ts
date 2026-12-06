@@ -65,7 +65,7 @@ export function hookUrlOk(url: string): boolean {
   }
 }
 
-const WHY: Record<AttentionKind | "done", string> = { approval: "wants your OK", question: "asked you something", ask: "asked you something", control: "control requested", handover: "handed to you", stopped: "stopped", mention: "mentioned you", done: "finished" };
+const WHY: Record<AttentionKind | "done", string> = { approval: "wants your OK", question: "asked you something", ask: "asked you something", decision: "asked you to decide", control: "control requested", handover: "handed to you", stopped: "stopped", mention: "mentioned you", done: "finished" };
 
 /**
  * One line, in both fields chat webhooks read (`text` for some, `content` for Discord), plus the parts on their own for a

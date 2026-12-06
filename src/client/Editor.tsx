@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AgentCodeLine, useAgentCodeTokens, type AgentCodeToken } from "@/components/agents/agent-code";
 import { languageFor } from "./DiffView.js";
 import { Icon } from "./icons.js";
@@ -48,17 +48,24 @@ export function paintLines(value: string, tokens: AgentCodeToken[][] | null | un
 }
 
 /** A file shown, not edited: the same colours, without the textarea on top. */
-export function CodeReader({ path, value }: { path: string; value: string }) {
+export function CodeReader({ path, value, line }: { path: string; value: string; /** The line it was opened at (a name's row, an error): in view and marked. */ line?: number | undefined }) {
   const lines = useLines(path, value);
+  const wrap = useRef<HTMLDivElement>(null);
   // Editing is a press away from reading: its editor is fetched now (CodeEditor).
   useEffect(() => void loadMirror().catch(() => {}), []);
+  // Opened at a line, as the editor puts its cursor there: that line brought into the middle of the view.
+  const drawn = lines.length > 1 || !!value;
+  useEffect(() => {
+    if (line && drawn) wrap.current?.querySelectorAll(".code-line")[line - 1]?.scrollIntoView({ block: "center" });
+  }, [path, line, drawn]);
   // Each line with its own number, so a long one wraps at the panel's edge and its number stays beside where it starts (Arun,
-  // 2026-11-03: "show the code without having to horizontally scroll"). The numbers are never selected with the code.
+  // 2026-11-03: "show the code without having to horizontally scroll"). The numbers are never selected with the code. Focused by a
+  // click, so F12 on the word under the cursor reaches the name lookup around it (SymbolPop.tsx).
   return (
-    <div className="code-wrap code-read">
+    <div ref={wrap} className="code-wrap code-read" tabIndex={-1}>
       <pre className="tree-file code-layer code-wrapped">
         {lines.map((l, i) => (
-          <span key={i} className="code-line">
+          <span key={i} className={`code-line${line === i + 1 ? " at" : ""}`}>
             <span className="code-ln" aria-hidden="true">
               {i + 1}
             </span>

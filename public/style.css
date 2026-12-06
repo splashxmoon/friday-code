@@ -3701,7 +3701,20 @@ a.rsp-chip.link:hover { color: var(--ink); background: var(--hover); }
    your session every time you glance at the transcript is not one. */
 .term-side-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .term-side-pane.away { display: none; }
-.term-shell-host { flex: 1; min-height: 0; padding: 6px 8px; }
+/* A terminal split inside itself (Terminal.tsx Pane; Arun, 2026-12-05, Orca's): each part at its own place (paneRects), sharing the
+   room equally, a hairline between them as between tab groups; the part with the keyboard is the one with the solid cursor (a 2px line on
+   its top read as a stray rule on the hairline). Nothing spills out of the tab. */
+.term-panes { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; }
+.term-pane { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.term-pane.l { border-left: 1px solid var(--line); }
+.term-pane.t { border-top: 1px solid var(--line); }
+.term-pane-x { position: absolute; top: 4px; right: 6px; z-index: 2; width: 22px; height: 22px; border-radius: 6px; color: var(--text-muted); background: var(--code-bg); opacity: 0; transition: opacity .12s ease; }
+.term-pane:hover > .term-pane-x, .term-pane-x:focus-visible { opacity: 1; }
+.term-pane-x:hover { background: var(--hover); color: var(--ink); }
+.term-split-btn { margin-left: auto; }
+/* Its room as a margin, not padding: the fit reads the host's height whole (padding included, as boxes here are border-box), so
+   padded, a screen came out a few pixels taller than its part and its last line was cut. */
+.term-shell-host { flex: 1; min-height: 0; min-width: 0; margin: 6px 8px; }
 .term-shell-err { margin: 6px 10px 0; }
 .term-prompt { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--border); background: var(--code-bg); position: sticky; bottom: 0; }
 .term-prompt-mark { color: var(--agent); font: 13px/1 var(--mono); }
@@ -3777,6 +3790,8 @@ a.rsp-chip.link:hover { color: var(--ink); background: var(--hover); }
 .code-wrapped .code-line { display: grid; grid-template-columns: calc(4ch + 18px) minmax(0, 1fr); }
 .code-wrapped .code-ln { padding-right: 12px; text-align: right; color: var(--faint); user-select: none; -webkit-user-select: none; }
 .code-wrapped .code-text { min-width: 0; overflow-wrap: anywhere; }
+.code-wrapped .code-line.at { background: var(--hover); }
+.code-read:focus { outline: none; }
 
 /* ── open a file by name ─────────────────────────────────────────────── */
 .quick-back { position: fixed; inset: 0; z-index: 120; display: flex; justify-content: center; padding-top: 12vh; background: rgb(0 0 0 / .32); animation: r5-fade var(--t-open) var(--ease-out); }
@@ -10241,6 +10256,9 @@ textarea:focus-visible, input:focus-visible, [contenteditable]:focus-visible { o
 .switch.on, .int-card .switch.on { background: var(--dass-on); }
 [data-slot="switch"][data-state="checked"] { background: var(--dass-on) !important; }
 [data-slot="switch"] [data-slot="switch-thumb"] { background: #fff !important; }
+/* The kit's switch too, in both themes: green track, white knob (it was a white track and a black knob in dark). */
+:root .ui-swc { --ui-swc-on: var(--dass-on); --ui-swc-on-hover: color-mix(in srgb, var(--dass-on) 85%, var(--ink)); }
+:root .ui-swc__input:checked + .ui-swc__track .ui-swc__thumb { background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .18); }
 [data-slot="switch"][data-size="default"] { width: 32px; height: 18px; }
 .switch span { box-shadow: 0 1px 3px rgb(0 0 0 / .25); }
 
@@ -11089,7 +11107,14 @@ html:not(.desktop) .shell.solo:not(.with-panel) #main, html .shell.solo #main { 
 .acct-x:hover { color: var(--ink); }
 @media (hover: none) { .acct-x { opacity: 1; } }
 .acct-confirm { grid-column: 2 / -1; margin: 0; font-size: 12px; line-height: 1.45; color: var(--ink-2); }
-.acct-pending { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin: 0; font-size: 12px; line-height: 1.45; color: var(--st-working); }
+.acct-pending { display: flex; align-items: center; gap: 4px 8px; min-width: 0; margin: 0; font-size: 12px; line-height: 1.45; color: var(--ink-2); }
+.acct-pending .spinner { flex: none; }
+.acct-pending-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-pending .link-btn { flex: none; }
+.acct-pending.bad { color: var(--red); }
+.acct-pending.bad .link-btn { color: var(--ink); }
+.acct-add-note.bad { color: var(--red); }
+.acct-add-go { white-space: nowrap; }
 .acct-pending code { font: 12px var(--mono); color: var(--ink-2); }
 .acct-pending .link-btn { font-size: 12px; }
 /* Add account: the last row, dashed so it reads as a place for one more, not one already there. */
@@ -15448,6 +15473,10 @@ html .sb-scroll .sb-row.dass-row[data-picked]:not(:focus-visible) { background: 
 .acg-use { display: block; margin: 3px 0 0; padding: 0; border: 0; background: none; color: var(--human); font: 500 12px var(--font); cursor: pointer; opacity: 0; transition: opacity .12s; }
 .acg-use:hover { text-decoration: underline; }
 .acg-acct:hover .acg-use, .acg-use:focus-visible { opacity: 1; }
+/* Signing it in is what the row needs, so it shows without pointing at the row (2026-12-04 accounts audit); a sign-in under way
+   or failed says so in the same place. */
+.acg-use.acg-signin { opacity: 1; }
+.acg-who > .acct-pending { margin-top: 3px; }
 @media (hover: none) { .acg-use { opacity: 1; } }
 /* An account's email beside its name in the computer's tool list, and under the connect dialog's chips (Arun, 2026-11-26). */
 .acct-mail { margin-left: 6px; color: var(--text-muted); font-weight: 400; }
@@ -15860,3 +15889,7 @@ html.reduce-motion .sbx-spin { animation: none; }
    so a sheet from the right starts under that band: they covered the MCP drawer's Connected badge and its close button (a tester on
    Windows 11, friday-code#26, 2026-12-02). The Mac's buttons are on the left. */
 html.desktop:not(.desktop-mac) [data-slot="sheet-content"][class*="slide-in-from-right"] { top: calc(var(--band, 40px) + 4px) !important; height: auto !important; }
+
+/* Friday's mark (friday-mark.ts): the black logo file's petals on light grounds, the white file's on dark ones. */
+.friday-mark .fm-dark, html.dark .friday-mark .fm-light { display: none; }
+html.dark .friday-mark .fm-dark { display: inline; }

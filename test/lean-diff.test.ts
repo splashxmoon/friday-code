@@ -21,3 +21,13 @@ test("a logged change set keeps every file, a small patch whole, a big one cut a
   assert.ok(many.files.reduce((n, f) => n + f.patch.length, 0) <= LOGGED_DIFF_TOTAL);
   assert.equal(many.files.length, 50);
 });
+
+test("big files first don't leave the small ones after them empty: the room goes to the smallest first", () => {
+  const big = Array.from({ length: 2000 }, (_, i) => `+line ${i} ${"x".repeat(20)}`).join("\n");
+  const files = [...Array.from({ length: 14 }, (_, i) => file(`big${i}.js`, big)), file("small-a.js", "+a\n-b\n+c"), file("small-b.js", "+d")];
+  const d = leanDiff({ type: "agent.diff", base: "b", files });
+  assert.equal(d.files.find((f) => f.path === "small-a.js")!.patch, "+a\n-b\n+c", "a three-line change after big ones is kept whole");
+  assert.equal(d.files.find((f) => f.path === "small-b.js")!.truncated, undefined);
+  assert.ok(d.files.reduce((n, f) => n + f.patch.length, 0) <= LOGGED_DIFF_TOTAL);
+  assert.ok(d.files.filter((f) => f.path.startsWith("big")).every((f) => f.patch.length > 0), "every big file keeps some of its patch");
+});

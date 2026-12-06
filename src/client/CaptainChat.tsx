@@ -124,9 +124,9 @@ export function crewCounts(m0: ManagerView) {
 }
 
 const AUTONOMY: { value: Autonomy; label: string; hint: string; icon: IconName }[] = [
-  { value: "ask", label: "Ask first", hint: "Each plan waits for you to press Start.", icon: "hand" },
-  { value: "merge", label: "Ask before bringing in", hint: "Starts on its own, asks before bringing the crew's work into your folder.", icon: "gitMerge" },
-  { value: "run", label: "Run to ready", hint: "Starts and finishes on its own; you review what's ready.", icon: "play" },
+  { value: "ask", label: "Ask first", hint: "Waits for your Start", icon: "hand" },
+  { value: "merge", label: "Ask before bringing in", hint: "Starts on its own", icon: "gitMerge" },
+  { value: "run", label: "Run to ready", hint: "You review what's ready", icon: "play" },
 ];
 const autonomyOf = (m: V2): Autonomy => m.autonomy ?? (m.level === "watch" ? "ask" : m.level === "run" ? "run" : "merge");
 // Starters that fit any project, new or not (pre-release review: "Fix the failing tests" on a brand-new one).
@@ -275,27 +275,13 @@ export function CaptainChat({
         <div className="cch-scroll" ref={scroller}>
             {!chat.length && !thinking ? (
               <div className="cch-empty">
-                {/* Nothing said yet (Arun, 2026-11-27: "design better empty states ... creative and professional"): the Captain, how it
-                    works in three steps, and goals to start from. */}
+                {/* Nothing said yet (Arun, 2026-11-27: "design better empty states ... creative and professional"): the Captain and goals
+                    to start from. The three steps went (Arun, 2026-12-04: "get rid of this"). */}
                 <span className="cch-empty-face" aria-hidden>
                   <ManagerFace m={m} size={34} />
                 </span>
                 <h3 className="cch-empty-t">Give {m.project.name} a goal</h3>
                 <p className="cch-empty-s">The Captain plans it, puts a crew on it and brings it back ready for you.</p>
-                <ol className="cch-how" aria-label="How it works">
-                  <li>
-                    <Icon name="message" size={13} />
-                    <span>You say what should get done</span>
-                  </li>
-                  <li>
-                    <Icon name="users" size={13} />
-                    <span>It plans and picks a crew</span>
-                  </li>
-                  <li>
-                    <Icon name="check" size={13} />
-                    <span>You review what's ready</span>
-                  </li>
-                </ol>
                 <div className="cch-starts" role="group" aria-label="Goals to start from">
                   {QUICK.map((q) => (
                     <button key={q} type="button" className="cch-start" onClick={() => (setMsg(q), box.current?.focus())}>

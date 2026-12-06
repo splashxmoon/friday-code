@@ -38,8 +38,10 @@ const pages = {
   automations: () => import("./Automations.js"),
   board: () => import("./Board.js"),
   overview: () => import("./ProjectOverview.js"),
+  land: () => import("./LandPage.js"),
+  release: () => import("./ReleasePage.js"),
   deepdive: () => import("./DeepDive.js"),
-  captain: () => import("./CaptainPage.js"),
+  captains: () => import("./CaptainsPage.js"),
   mcp: () => import("./McpServers.js"),
   skills: () => import("./Skills.js"),
   review: () => import("./CodeReview.js"),
@@ -48,7 +50,7 @@ const pages = {
   settings: () => import("./Settings.js"),
 };
 /** A page's code by its rail name (Agents is the studio), asked for ahead of opening it: by the warm-up below, and as the pointer or focus reaches its button in the rail. */
-const warmPage = (view: string) => void pages[(view === "agents" ? "studio" : view) as keyof typeof pages]?.().catch(() => {});
+const warmPage = (view: string) => void pages[(view === "agents" ? "studio" : view === "board" && isLocal() ? "captains" : view) as keyof typeof pages]?.().catch(() => {});
 let sessionCode: typeof import("./SessionView.js") | undefined;
 const LazySessionView = lazy(() => pages.session().then((m) => ({ default: m.SessionView })));
 // React.lazy suspends on its first render even when the code has long arrived, which put the skeleton up for a few hundred
@@ -60,7 +62,9 @@ function SessionView(p: ComponentProps<typeof LazySessionView>) {
 // Only for someone opening a recording link, who has no account and needs nothing else here.
 const Board = lazy(() => pages.board().then((m) => ({ default: m.Board })));
 const ProjectOverview = lazy(() => pages.overview());
-const CaptainPage = lazy(() => pages.captain());
+const LandPage = lazy(() => pages.land());
+const ReleasePage = lazy(() => pages.release());
+const CaptainsPage = lazy(() => pages.captains());
 const DeepDivePage = lazy(() => pages.deepdive().then((m) => ({ default: m.DeepDivePage })));
 const McpServersPage = lazy(() => pages.mcp().then((m) => ({ default: m.McpServersPage })));
 const SkillsPage = lazy(() => pages.skills().then((m) => ({ default: m.SkillsPage })));
@@ -154,13 +158,18 @@ type Route =
   | { kind: "automations" }
   | { kind: "people" }
   | { kind: "library" }
-  | { kind: "board" }
+  /**
+   * The rail's Captains place in the open-source edition (CaptainsPage.tsx; Arun, 2026-12-04: goals, Captains and the board in one
+   * page): All, a Captain, one of its goals, or the sessions board. The hosted edition's Agent Board otherwise.
+   */
+  | { kind: "board"; captain?: string; goal?: string; sessions?: boolean; settings?: boolean }
   /** A project's threads and their agents as a map (ProjectOverview.tsx): the project of the session `sid`. */
   | { kind: "overview"; sid: string }
+  /** Land it and Release (LandPage.tsx, ReleasePage.tsx): a project folder's branches landed as one build, and its release gates. */
+  | { kind: "land"; root?: string }
+  | { kind: "release"; root?: string }
   /** Deep Dive: the repos explained, and questions about their code (DeepDive.tsx). */
   | { kind: "deepdive" }
-  /** A project's Captain as a page (CaptainPage.tsx; docs/plans/captain-v2.md), by its id. */
-  | { kind: "captain"; id: string }
   /** MCP servers set up once for every coding tool on this computer (McpServers.tsx, runner/connections.ts). */
   | { kind: "mcp" }
   /** Skills every coding tool and crew mate can use: the person's own, each tool's, and GitHub's (Skills.tsx, runner/skill-library.ts). */
@@ -182,7 +191,7 @@ function readRoute(): Route {
  * Where what waits on you is answered. The open-source edition has no Needs you page (Arun, 2026-11-20: "removing the needs you
  * button and page too"): the Agent Board, whose Needs you column holds the same, is where those links land instead.
  */
-const needsPage = (): Route => (isLocal() ? { kind: "board" } : { kind: "needs" });
+const needsPage = (): Route => (isLocal() ? { kind: "board", sessions: true } : { kind: "needs" });
 
 /** Customize's tab last open (Plugins or Skills), where its rail button goes back to; customize-switch.tsx writes it. */
 const CUSTOMIZE_TAB = "friday.customize.tab";
@@ -205,10 +214,14 @@ function parseRoute(search: string): Route {
   if (p.get("view") === "automations") return { kind: "automations" };
   if (p.get("view") === "people") return isLocal() ? { kind: "home" } : { kind: "people" };
   if (p.get("view") === "library") return isLocal() ? { kind: "home" } : { kind: "library" };
-  if (p.get("view") === "board") return { kind: "board" };
+  // The Captains page: its own address, and the old ones landing on the right place in it (the board's on its sessions board, a
+  // Captain's page on that Captain).
+  if (p.get("view") === "captains") return { kind: "board", ...(p.get("captain") ? { captain: p.get("captain")! } : {}), ...(p.get("goal") && p.get("captain") ? { goal: p.get("goal")! } : {}), ...(p.get("show") === "sessions" ? { sessions: true } : {}), ...(p.get("show") === "settings" && p.get("captain") ? { settings: true } : {}) };
+  if (p.get("view") === "board") return isLocal() ? { kind: "board", sessions: true } : { kind: "board" };
   if (p.get("view") === "overview" && p.get("of")) return { kind: "overview", sid: p.get("of")! };
+  if (p.get("view") === "land" || p.get("view") === "release") return { kind: p.get("view") as "land" | "release", ...(p.get("root") ? { root: p.get("root")! } : {}) };
   if (p.get("view") === "deepdive") return { kind: "deepdive" };
-  if (p.get("view") === "captain" && p.get("id")) return { kind: "captain", id: p.get("id")! };
+  if (p.get("view") === "captain" && p.get("id")) return { kind: "board", captain: p.get("id")! };
   if (p.get("view") === "mcp") return { kind: "mcp" };
   if (p.get("view") === "skills") return { kind: "skills" };
   if (p.get("view") === "review") return { kind: "review" };
@@ -248,11 +261,12 @@ function routeUrl(r: Route): string {
   if (r.kind === "automations") return "/?view=automations";
   if (r.kind === "people") return "/?view=people";
   if (r.kind === "library") return "/?view=library";
-  if (r.kind === "board") return "/?view=board";
+  if (r.kind === "board")
+    return isLocal() ? `/?view=captains${r.captain ? `&captain=${encodeURIComponent(r.captain)}` : ""}${r.captain && r.goal ? `&goal=${encodeURIComponent(r.goal)}` : ""}${r.sessions ? "&show=sessions" : ""}${r.captain && r.settings && !r.sessions ? "&show=settings" : ""}` : "/?view=board";
   if (r.kind === "overview") return `/?view=overview&of=${encodeURIComponent(r.sid)}`;
+  if (r.kind === "land" || r.kind === "release") return `/?view=${r.kind}${r.root ? `&root=${encodeURIComponent(r.root)}` : ""}`;
   // The repo open in it is the page's own to keep in the address (DeepDive.tsx), so a reload lands on it.
   if (r.kind === "deepdive") return "/?view=deepdive";
-  if (r.kind === "captain") return `/?view=captain&id=${encodeURIComponent(r.id)}`;
   if (r.kind === "mcp") return "/?view=mcp";
   if (r.kind === "skills") return "/?view=skills";
   if (r.kind === "review") return "/?view=review";
@@ -963,7 +977,7 @@ export function App() {
       if (r.kind !== "session" && parseRoute(location.search).kind === r.kind) dispatchEvent(new CustomEvent("friday:same-page", { detail: r.kind }));
       history.pushState(null, "", routeUrl(r));
       setRoute(r);
-      if (r.kind !== "session") document.title = r.kind === "connections" ? "Connections · Friday" : r.kind === "agents" ? "Saved agents · Friday" : r.kind === "automations" ? "Automations · Friday" : r.kind === "settings" ? "Settings · Friday" : r.kind === "usage" ? "Usage · Friday" : r.kind === "new-teammate" ? "New agent · Friday" : r.kind === "review" ? "Code Review · Friday" : r.kind === "needs" ? "Needs you · Friday" : r.kind === "board" ? "Agent Board · Friday" : r.kind === "deepdive" ? "Deep Dive · Friday" : r.kind === "mcp" ? "Plugins · Friday" : r.kind === "skills" ? "Skills · Friday" : r.kind === "library" ? "Library · Friday" : r.kind === "people" ? "People · Friday" : (r.kind as string) === "crew" ? "Crew · Friday" : "Friday";
+      if (r.kind !== "session") document.title = r.kind === "connections" ? "Connections · Friday" : r.kind === "agents" ? "Saved agents · Friday" : r.kind === "automations" ? "Automations · Friday" : r.kind === "settings" ? "Settings · Friday" : r.kind === "usage" ? "Usage · Friday" : r.kind === "new-teammate" ? "New agent · Friday" : r.kind === "review" ? "Code Review · Friday" : r.kind === "needs" ? "Needs you · Friday" : r.kind === "board" ? (isLocal() ? "Captains · Friday" : "Agent Board · Friday") : r.kind === "deepdive" ? "Deep Dive · Friday" : r.kind === "mcp" ? "Plugins · Friday" : r.kind === "skills" ? "Skills · Friday" : r.kind === "library" ? "Library · Friday" : r.kind === "people" ? "People · Friday" : (r.kind as string) === "crew" ? "Crew · Friday" : "Friday";
       if (isNarrow(innerWidth)) setLayout({ sidebarCollapsed: true });
     },
     [setLayout],
@@ -1048,7 +1062,7 @@ export function App() {
     const usage = () => navigate({ kind: "usage" });
     addEventListener("friday:usage", usage);
     // A Captain's page, from a Captain anywhere in the sidebar (Managers.tsx ManagerPopover).
-    const captain = (e: Event) => navigate({ kind: "captain", id: (e as CustomEvent<string>).detail });
+    const captain = (e: Event) => navigate({ kind: "board", captain: (e as CustomEvent<string>).detail });
     addEventListener("friday:captain", captain);
     // The New teammate page, from anywhere (the Crew's New teammate, Getting started's Add): with the Crew in the sidebar.
     const mate = () => (setTeamTab(true, { stay: true }), navigate({ kind: "new-teammate" }));
@@ -1323,10 +1337,16 @@ export function App() {
       if (sid) navigate({ kind: "overview", sid });
     };
     window.addEventListener("friday:project-overview", overview);
+    // Land it and Release, from the project overview's status bar (ProjectOverview.tsx) or ⌘K: a project folder's pages.
+    const page = (e: Event) => {
+      const d = (e as CustomEvent<{ kind?: string; root?: string }>).detail;
+      if (d?.kind === "land" || d?.kind === "release") navigate({ kind: d.kind, ...(d.root ? { root: d.root } : {}) });
+    };
+    window.addEventListener("friday:land-page", page);
     // Something waiting on you that isn't a session of the list (Home's row for a workflow at its Your OK): where it is answered.
     const needs = () => navigate(needsPage());
     window.addEventListener("friday:open-needs", needs);
-    return () => (window.removeEventListener("friday:open-session", on), window.removeEventListener("friday:open-needs", needs), window.removeEventListener("friday:project-overview", overview));
+    return () => (window.removeEventListener("friday:open-session", on), window.removeEventListener("friday:open-needs", needs), window.removeEventListener("friday:project-overview", overview), window.removeEventListener("friday:land-page", page));
   }, [navigate]);
   // A Code chat sent to Agents (ide/send-to-agents.tsx): filed in Agents' recents now it isn't Code's, and opened there when asked.
   useEffect(() => {
@@ -1347,6 +1367,15 @@ export function App() {
     const home = () => navigate({ kind: "home" });
     addEventListener("friday:team-home", home);
     return () => removeEventListener("friday:team-home", home);
+  }, [navigate]);
+  // A local model's "Use in a session" (LocalModels.tsx): the new-session box, on that model (localModelStore takePendingModel).
+  useEffect(() => {
+    const use = () => {
+      if (isLocal() && getMode() === "code") setViewMode("agents");
+      navigate({ kind: "home" });
+    };
+    addEventListener("friday:use-model", use);
+    return () => removeEventListener("friday:use-model", use);
   }, [navigate]);
   const updateRecent = (sid: string, patch: Partial<RecentSession>) =>
     setRecents((prev) => {
@@ -1422,6 +1451,13 @@ export function App() {
     const id = crypto.randomUUID().slice(0, 8);
     writeProjects((p) => [...p, { id, name, collapsed: false, createdAt: Date.now() }]);
     return id;
+  };
+  // A new thread in a project you made: in its folder, once it has one, as a repo's card starts its threads there (Arun,
+  // 2026-12-05: "Build it", projects + Captains mock).
+  const newIn = (projectId?: string) => {
+    const folder = isLocal() && projectId ? projects.find((x) => x.id === projectId)?.folder : undefined;
+    if (folder) setPreset({ folder });
+    navigate({ kind: "home", ...(projectId ? { projectId } : {}) });
   };
   const deleteProject = (id: string) => {
     writeProjects((p) => p.filter((x) => x.id !== id));
@@ -1844,7 +1880,8 @@ export function App() {
         onSavedAgents={() => navigate({ kind: "agents" })}
       />
     );
-  const fullBleed = crewWorkflows || route.kind === "agents" || route.kind === "automations" || route.kind === "connections" || route.kind === "people" || route.kind === "library" || route.kind === "board" || route.kind === "deepdive" || route.kind === "mcp" || route.kind === "skills" || route.kind === "review" || route.kind === "needs" || route.kind === "usage" || route.kind === "new-teammate" || route.kind === "settings";
+  const fullBleed =
+    crewWorkflows || route.kind === "agents" || route.kind === "automations" || route.kind === "connections" || route.kind === "people" || route.kind === "library" || route.kind === "board" || route.kind === "deepdive" || route.kind === "mcp" || route.kind === "skills" || route.kind === "review" || route.kind === "needs" || route.kind === "usage" || route.kind === "new-teammate" || route.kind === "settings";
   useLayoutEffect(() => {
     if (!fullBleed) return;
     // When the band comes, not only if it is there as this opens: after a reload it came later, and the page stood 12px lower.
@@ -1916,9 +1953,9 @@ export function App() {
           activeSid={activeSid}
           // The New teammate page is the Crew's: the sidebar stays as it is on the Crew's home.
           // The project overview is a session's own page: the sidebar stays on the sessions list.
-          view={route.kind === "new-teammate" ? "home" : route.kind === "overview" || route.kind === "captain" ? "session" : route.kind}
+          view={route.kind === "new-teammate" ? "home" : route.kind === "overview" || route.kind === "land" || route.kind === "release" ? "session" : route.kind}
           draftProject={route.kind === "home" ? route.projectId : undefined}
-          onNew={(projectId) => navigate({ kind: "home", projectId })}
+          onNew={(projectId) => newIn(projectId)}
           onOpen={(r) => navigate({ kind: "session", sid: r.sid, invite: r.invite })}
           onOpenAutomations={() => navigate({ kind: "automations" })}
           onOpenAgents={() => {
@@ -2001,7 +2038,7 @@ export function App() {
           <Code
             // Not keyed on the preset: the composer clears it once read, and a key that changed then remounted it empty.
             // Nor on the workspace's defaults: rebuilt when they arrived, it lost the picked folder. Code takes them as they come.
-            key={route.agentId ?? ""}
+            key={`${route.agentId ?? ""}:${route.projectId ?? ""}`}
             identity={identity}
             agents={agents}
             plan={planNow(workspace)}
@@ -2053,38 +2090,59 @@ export function App() {
             sid={route.sid}
             recents={recents}
             projects={projects}
-            onNew={(projectId) => navigate({ kind: "home", ...(projectId ? { projectId } : {}) })}
+            onNew={(projectId) => newIn(projectId)}
             onBack={() => {
               const r = recents.find((x) => x.sid === route.sid);
               if (r) navigate({ kind: "session", sid: r.sid, invite: r.invite });
               else navigate({ kind: "home" });
             }}
           />
+        ) : route.kind === "land" || route.kind === "release" ? (
+          route.kind === "land" ? (
+            <LandPage identity={identity} root={route.root} recents={recents} onPick={(root) => navigate({ kind: "land", root })} />
+          ) : (
+            <ReleasePage identity={identity} root={route.root} recents={recents} onPick={(root) => navigate({ kind: "release", root })} />
+          )
         ) : route.kind === "board" ? (
-          <Board
-            solo={planLimits(planNow(workspace)).fridayAgent === "none"}
-            identity={identity}
-            recents={recents}
-            projects={projects}
-            needs={attention.needs}
-            off={attention.off}
-            onOpen={(sid) => {
-              const r = recents.find((x) => x.sid === sid);
-              // Not a session of the list (a workflow waiting on your OK, a review): the Needs you page, where it is answered.
-              if (r) navigate({ kind: "session", sid, invite: r.invite });
-              else navigate(needsPage());
-            }}
-            onNew={() => toNewSession()}
-            onReview={() => navigate({ kind: "review" })}
-          />
-        ) : route.kind === "captain" ? (
-          <CaptainPage
-            // One page per Captain: going from one to another kept the first's Recap, picked agent and unsent words (sent to the second).
-            key={route.id}
-            identity={identity}
-            id={route.id}
-            onBack={() => navigate({ kind: "home" })}
-          />
+          ((board: (embedded?: boolean) => ReactNode) =>
+            isLocal() ? (
+              <CaptainsPage
+                identity={identity}
+                recents={recents}
+                projects={projects}
+                setProjectFolder={(id, folder) => writeProjects((p) => p.map((x) => (x.id === id ? { ...x, folder } : x)))}
+                working={new Set(attention.working.keys())}
+                needSids={attention.needSids}
+                at={{ ...(route.captain ? { captain: route.captain } : {}), ...(route.goal ? { goal: route.goal } : {}), ...(route.sessions ? { sessions: true } : {}), ...(route.settings ? { settings: true } : {}) }}
+                go={(at) => navigate({ kind: "board", ...at })}
+                onOpen={(sid) => {
+                  const r = recents.find((x) => x.sid === sid);
+                  if (r) navigate({ kind: "session", sid, invite: r.invite });
+                  else dispatchEvent(new CustomEvent("friday:open-session", { detail: { sid } }));
+                }}
+                board={() => board(true)}
+              />
+            ) : (
+              board()
+            ))((embedded) => (
+            <Board
+              solo={planLimits(planNow(workspace)).fridayAgent === "none"}
+              identity={identity}
+              recents={recents}
+              projects={projects}
+              needs={attention.needs}
+              off={attention.off}
+              {...(embedded ? { embedded } : {})}
+              onOpen={(sid) => {
+                const r = recents.find((x) => x.sid === sid);
+                // Not a session of the list (a workflow waiting on your OK, a review): the Needs you page, where it is answered.
+                if (r) navigate({ kind: "session", sid, invite: r.invite });
+                else navigate(needsPage());
+              }}
+              onNew={() => toNewSession()}
+              onReview={() => navigate({ kind: "review" })}
+            />
+          ))
         ) : route.kind === "deepdive" ? (
           <DeepDivePage identity={identity} />
         ) : route.kind === "mcp" ? (

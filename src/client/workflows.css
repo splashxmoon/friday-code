@@ -192,7 +192,8 @@
 .wf-gap.free .wf-plus:hover:not(:disabled) { transform: scale(1.12); }
 .wf-gap.free.drop-on::before { display: none; }
 .wf-gap.free.drop-on .wf-plus { opacity: 1; transform: scale(1.35); border-color: var(--ink); background: var(--ink); color: var(--bg); }
-.wf-gap.first.free { width: auto; height: auto; margin: 0; padding: 0; transform: translate(-50%, -50%); }
+/* Centred with `translate`, not `transform`: the gaps' pop-in (wf-pop, fill both) ends on transform: none, which hung "Add the first step" from its left edge onto the Outcomes card (Arun, 2026-12-04). */
+.wf-gap.first.free { width: max-content; height: auto; margin: 0; padding: 0; translate: -50% -50%; }
 .wf-alongside.free { right: auto; height: 28px; opacity: 0; transition: opacity var(--dass-fast, 120ms) ease .25s, color var(--dass-fast, 120ms) ease, border-color var(--dass-fast, 120ms) ease; }
 .wf-alongside.free.on, .wf-alongside.free:focus-visible { opacity: 1; transition-delay: 0s; }
 /* A send-back's loop: dashed, quieter than the wires, its words on a pill where it bottoms out. */
@@ -250,7 +251,9 @@
 
 /* The settings beside the canvas: a tray over its right edge, never in front of the whole page. */
 /* The inspector floats over the canvas's right edge: --surface, a hairline, the one shadow, its fields on it (nothing inset). */
-.wf-inspector { position: absolute; top: 12px; right: 12px; bottom: 12px; z-index: 9; display: flex; flex-direction: column; width: 340px; max-width: calc(100% - 24px); padding: 0; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--card); box-shadow: var(--shadow-pop); animation: wf-in var(--t-open) var(--ease-out) both; }
+/* Docked down the canvas's right, flush with its right, top and bottom, a line on its left, like the Add panel on the left
+   (Arun, 2026-12-05: "ye", to the Step panel going flush too). */
+.wf-inspector { position: absolute; top: 0; right: 0; bottom: 0; z-index: 9; display: flex; flex-direction: column; width: 340px; max-width: 100%; padding: 0; border: 0; border-left: 1px solid var(--border); border-radius: 0; background: var(--bg); box-shadow: none; animation: wf-in var(--t-open) var(--ease-out) both; }
 @keyframes wf-in { from { opacity: 0; transform: translateX(4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .wf-inspector { animation: none; } }
 .wf-insp-head { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--border); color: var(--ink); font-size: 14px; font-weight: 600; }
@@ -289,7 +292,7 @@
   .wf-name.wf-name { flex: 1 1 160px; }
   .wf-head-tools { width: 100%; justify-content: flex-end; }
   .wf-runs-word { display: none; }
-  .wf-inspector { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-width: none; max-height: 78%; border-radius: var(--r-xl); animation-name: wf-up; }
+  .wf-inspector { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-width: none; max-height: 78%; border: 1px solid var(--border-strong); border-radius: var(--r-xl); background: var(--card); box-shadow: var(--shadow-pop); animation-name: wf-up; }
   @keyframes wf-up { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
   .wf-live { left: 8px; right: 8px; justify-content: center; }
 }
@@ -482,3 +485,9 @@ button.wf-exit:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 
 
 /* Where the run's tokens went, under its head (CostWaterfall.tsx). */
 .wfr-fall { padding: 4px 0 8px; }
+
+/* The Finished toasts (bottom right, "Crew room · Finished") and the notices (top right) sit clear of the docked Step panel
+   instead of over it (Arun, 2026-12-05: "ok", on moving that toast off the Step panel). On a phone the panel is a sheet at the
+   bottom, so they stay put. */
+@media (min-width: 761px) { html:has(.wf-inspector) :is(.done-corner, .toast-stack) { right: calc(340px + 16px); transition: right .2s ease; } }
+@media (min-width: 761px) and (prefers-reduced-motion: reduce) { html:has(.wf-inspector) :is(.done-corner, .toast-stack) { transition: none; } }

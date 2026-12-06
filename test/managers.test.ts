@@ -48,7 +48,7 @@ import {
   type Manager,
   pickThreadTool,
 } from "../src/managers.js";
-import { answerOf, captainNow, clip, liveStatus, planProgress, revisePlan, toBring, withMerger } from "../src/managers.js";
+import { answerOf, captainNow, clip, editPlan, liveStatus, planProgress, revisePlan, toBring, withMerger, type PlanTask } from "../src/managers.js";
 import { FINAL_STALE_MS, checkFor, laneWork, QUIET_MS, RECOVER_MS } from "../src/managers-run.js";
 import { planTurnHard, putAwayOld, pickCrewTool, winEdge, withWin, WIN_WEIGHT, planSayText, toolWord, withReview, verdictOf, criteriaOf, provenVerdict, proveText, recordText, withTwins, pickOf, pickTwin, settleTwins, notesOf, withNotebook, notebookText, criterionParts, safeCheck, criteriaChecksOf, taskBrief } from "../src/managers.js";
 import { autonomyOf, doneOf, editTasks, makePlan, newAgent, parsePlan, planState, readyTasks, rosterAgent, saveAgent, withBlocked, type CaptainAgent, type Plan } from "../src/managers.js";
@@ -3205,4 +3205,38 @@ test("Captain v2: an agent waiting on a go-ahead shows what it wants to run, and
   assert.equal(await r.run.answerAgent(cur, ag.id, true), true);
   assert.deepEqual(r.calls.answered, [["N1", "A1", "ap1", true]], "its own lane's card, answered yes as the person");
   assert.equal(await r.run.answerAgent(cur, "nobody", false), false);
+});
+
+test("a paused plan starts nothing new; resumed, what's free starts", () => {
+  const t = (id: string, status: PlanTask["status"], after: string[] = []): PlanTask => ({ id, text: `${id}: do it`, role: "Coder", after, status, tries: status === "queued" ? 0 : 1 });
+  const plan: Plan = { id: "p", goal: "g", at: 1, status: "running", tasks: [t("a", "running"), t("b", "queued")] };
+  assert.deepEqual(readyTasks(plan).map((x) => x.id), ["b"]);
+  assert.deepEqual(readyTasks({ ...plan, paused: 5 }), []);
+  assert.equal(planState({ ...plan, paused: 5, tasks: [t("a", "done"), t("b", "queued")] }), "going");
+});
+
+test("editPlan changes only the steps that haven't started: renamed, retooled, dropped, added", () => {
+  const t = (id: string, status: PlanTask["status"], after: string[] = [], extra: Partial<PlanTask> = {}): PlanTask => ({ id, text: `${id}: do it`, role: "Coder", after, status, tries: status === "queued" ? 0 : 1, ...extra });
+  const plan: Plan = { id: "p", goal: "g", at: 1, status: "running", tasks: [t("a", "done", [], { copy: true }), t("b", "running", ["a"], { copy: true }), t("c", "queued", ["b"]), t("d", "queued", ["c"])] };
+  const out = editPlan(plan, [{ id: "d", text: "Docs: write them", tool: "codex" }, { text: "Filter: by customer" }], 1000)!;
+  assert.ok(out);
+  // Started steps untouched; c dropped and d no longer waits on it.
+  assert.deepEqual(out.tasks.slice(0, 2), plan.tasks.slice(0, 2));
+  assert.equal(out.tasks.some((x) => x.id === "c"), false);
+  const d = out.tasks.find((x) => x.id === "d")!;
+  assert.equal(d.text, "Docs: write them");
+  assert.equal(d.title, "Docs");
+  assert.equal(d.tool, "codex");
+  assert.deepEqual(d.after, []);
+  // The new step waits on the copies not brought together yet.
+  const n = out.tasks.at(-1)!;
+  assert.equal(n.status, "queued");
+  assert.equal(n.title, "Filter");
+  assert.deepEqual(n.after, ["a", "b"]);
+  // Dragged: the not-started steps come in the order given.
+  const moved = editPlan({ ...plan, tasks: [...plan.tasks, t("e", "queued")] }, [{ id: "e", text: "e: do it" }, { id: "c", text: "c: do it" }, { id: "d", text: "d: do it" }], 1000)!;
+  assert.deepEqual(moved.tasks.map((x) => x.id), ["a", "b", "e", "c", "d"]);
+  // A started step can't be renamed through it, and nothing changed is null.
+  assert.equal(editPlan(plan, [{ id: "c", text: "c: do it" }, { id: "d", text: "d: do it" }], 1000), null);
+  assert.equal(editPlan({ ...plan, status: "done" }, [], 1000), null);
 });

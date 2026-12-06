@@ -35,7 +35,7 @@ const RUNS_TESTS = new RegExp(
   "i",
 );
 /** The pieces of a command line, each as the shell runs it: split where one command ends and the next starts. */
-const piecesOf = (command: string) =>
+export const piecesOf = (command: string) =>
   command
     .split(/&&|\|\||[;|\n]|(?<![&>])&(?![&>])/)
     .map((p) => p.replace(/[`]/g, "").trim().replace(/^\(+|\)+$/g, "").trim().replace(LEAD, ""))

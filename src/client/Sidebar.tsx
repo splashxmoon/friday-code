@@ -31,7 +31,8 @@ import { Avatar, Icon, type IconName } from "./icons.js";
 import { isDefaultRail, moveInRail, readRail, saveRail, setShown, shownOf, useRailLayout, type RailPlace } from "./rail-layout.js";
 import type { AgentView, PersonListing } from "../agents.js";
 import { useNeedsCount, withCode, type AttentionState } from "./Attention.js";
-import { CaptainStrip, ManagerPopover, ManagersBar, ManagerSetup, managerFor, useManagers, type ManagedProject } from "./Managers.js";
+import { CaptainStrip, ManagerPopover, ManagerSetup, managerFor, useManagers, type ManagedProject, type ManagerView } from "./Managers.js";
+import { RepoTile, baseWord, capFolder, isCopyFolder, keyName, normFolder, repoKeyer, sameNameWord } from "./project-captain.js";
 import type { Attention } from "../attention.js";
 import { recordLine, useAgentRecords } from "./useAgentRecords.js";
 import type { Crew, CrewState, Preview, RowFacts, SessionPr, Working } from "../attention.js";
@@ -40,10 +41,9 @@ import { hostApi } from "./local.js";
 import { openOutside } from "./openOutside.js";
 import { chooseTheme } from "./prefs.js";
 import { applyTheme, readTheme } from "./theme.js";
-import { currentLook, loadSectionOrder, saveSectionOrder } from "./storage.js";
+import { currentLook, loadRecentFolders, loadSectionOrder, saveSectionOrder } from "./storage.js";
 import { flipGroup, Fold, useGroupOpen } from "./sidebar-fold.js";
 import type { Identity, Project, RecentSession } from "./storage.js";
-import { teamColour } from "../teammate-look.js";
 import { ContextMenu, InlineEdit, MenuButton, relTime, useConfirm, type Confirmation, type MenuItem } from "./ui.js";
 import type { WorkspaceUsage } from "./workspace-types.js";
 import { isLocal, planLimits, planNow } from "./edition.js";
@@ -71,6 +71,7 @@ import { markUnread, useUnread } from "./unread.js";
 import { noticeDue, UsageNotice, useUsageSharing } from "./UsageSharing.js";
 import { folderName } from "./Workspace.js";
 import { NEW_THREAD, NEW_THREAD_ON_OPEN } from "./threads-data.js";
+import { threadDrag } from "./tab-open.js";
 import { isCodeChat } from "./ide/code-chats.js";
 
 /** A count of lines as a row says it: exact under ten thousand, then "16k", "1.2M". */
@@ -107,7 +108,8 @@ export interface SidebarProps {
   activeSid: string | null;
   /** On the new-session page opened from a project's "New session here": the project it will go in, shown in the list. */
   draftProject?: string | undefined;
-  view: "home" | "session" | "connections" | "agents" | "automations" | "people" | "library" | "crew" | "board" | "deepdive" | "mcp" | "skills" | "review" | "needs" | "settings" | "usage";
+  view:
+    | "home" | "session" | "connections" | "agents" | "automations" | "people" | "library" | "crew" | "board" | "deepdive" | "mcp" | "skills" | "review" | "needs" | "settings" | "usage";
   /** Whether the chat list is showing beside the rail. */
   panelOpen: boolean;
   /** Whether the session list shows beside the rail: false when the sidebar's button folded it and the rail stayed. */
@@ -288,14 +290,6 @@ function PanelResize() {
   );
 }
 
-/** A folder's mark, as herdr's: its first letter on a tile in one of the muted hues, the same one each time. */
-function RepoTile({ name }: { name: string }) {
-  return (
-    <span className="sb-tile" style={{ background: teamColour(name) }} aria-hidden>
-      {(name.replace(/^[^A-Za-z0-9]+/, "")[0] ?? "?").toUpperCase()}
-    </span>
-  );
-}
 
 /**
  * How a group stands, said on its own line even folded: how many are working. What waits on you is said once, in Needs you at
@@ -656,7 +650,7 @@ function OssRail({ p }: { p: SidebarProps }) {
   const mates = t ? ownOf(t) : [];
   const mateNeeds = mates.filter((m) => m.status === "waiting").length;
   const agentsDot = useAgentsDot(mates, crew);
-  const onPage = ["needs", "board", "deepdive", "mcp", "skills", "review", "automations", "agents", "usage", "settings"].includes(p.view ?? "");
+  const onPage = RAIL_PAGES.includes(p.view ?? "");
   // A place's page is lit; else the list you are in, Sessions or Agents.
   // Agents always opens the Agents page; Sessions leaves a page, or a crew chat, for a new session.
   const go = (place: "code" | "team") => {
@@ -832,7 +826,8 @@ function OssRail({ p }: { p: SidebarProps }) {
   // What waits on you that no session row counts (a workflow at its Your OK, a crew mate's ask): on the Agent Board, where it is
   // answered, now there is no Needs you button to count it (Arun, 2026-11-20). Not a coding session's ask: Sessions counts those.
   const boardWaits = p.attention.needs.filter((n) => !n.sid || isTeamSid(n.sid) || isCodeChat(n.sid)).length;
-  add({ id: "board", icon: "board", label: "Agent Board", go: p.onOpenBoard, render: () => item({ id: "board", icon: "board", label: "Agent Board", on: p.view === "board", go: p.onOpenBoard, warm: "board", n: boardWaits || undefined, needs: true }) });
+  // Captains: goals, Captains and the board in one page (Arun, 2026-12-04; CaptainsPage.tsx), in the board's slot on the rail.
+  add({ id: "board", icon: "rocket", label: "Captains", go: p.onOpenBoard, render: () => item({ id: "board", icon: "rocket", label: "Captains", on: p.view === "board", go: p.onOpenBoard, warm: "board", n: boardWaits || undefined, needs: true }) });
   if (p.onOpenDeepDive) add({ id: "deepdive", icon: "puzzle", label: "Deep Dive", go: p.onOpenDeepDive });
   // MCP servers and Skills, one place with a tab each (Arun, 2026-11-20): lit on either.
   if (p.onOpenCustomize) {
@@ -908,8 +903,12 @@ function OssRail({ p }: { p: SidebarProps }) {
 
 const RailCustomize = lazy(() => import("./rail-customize.js").then((m) => ({ default: m.RailCustomize })));
 
-/** Three faces when the crew has fewer than three of its own, so the icon is always a group. */
-const CREW_ICON_SEEDS = ["v2:rail-a", "v2:rail-b", "v2:rail-c"];
+/**
+ * Three faces when the crew has fewer than three of its own, so the icon is always a group: violet in front, blue and sunflower
+ * behind, pinned (teammate-look.ts "~c<n>"), the same shapes as before (Arun, 2026-12-05: "make this default like when there are
+ * no agents like change the colors for the mascot here like purple blue yellow").
+ */
+const CREW_ICON_SEEDS = ["v2:rail-a~c1", "v2:rail-b~c3", "v2:rail-c~c8"];
 /**
  * The Agents place's icon: three of the crew's faces in a small group, the first three of your own crew, made up from Friday's
  * when it has fewer (Arun, 2026-11-17: "use like the mascots like three of them grouped together as the button icon thing for the
@@ -1717,6 +1716,29 @@ function SessionsList({ p }: { p: SidebarProps }) {
   const mgr = useManagers(p.identityForApi, isLocal());
   const [mgrOpen, setMgrOpen] = useState<string | null>(null);
   const [mgrSetup, setMgrSetup] = useState<{ project?: string; folder?: string } | null>(null);
+  // A Captain for a project in one click from its card (Arun, 2026-12-04: "adding the captain should be for projects in the coding
+  // session side panel"; the New Captain sheet's folder list was the hard part). Asks before bringing work in; its page opens on
+  // "What should it get done?".
+  const [capAdding, setCapAdding] = useState<string | null>(null);
+  // A project's own folder for its Captain is capFolder (project-captain.ts): never Friday's worktree copy of it or a crew mate's
+  // home; a folder Friday made counts now (Arun, 2026-12-05: "Build it", projects + Captains mock). `key` is the card's, so only
+  // its rocket waits; `projectId` a project you made, so the Captain is that card's and no other's.
+  const addCaptain = async (name: string, folder: string, key: string, projectId?: string) => {
+    if (capAdding) return;
+    setCapAdding(key);
+    const faces = ["cap:ada", "cap:bo", "cap:cy", "cap:dee", "cap:eli", "cap:fay", "cap:gus", "cap:hal", "cap:ivy", "cap:jo"];
+    const look = faces[[...name].reduce((n, c) => n + c.charCodeAt(0), 0) % faces.length]!;
+    const ok = await mgr.create({ folder, name, look, level: "run", autonomy: "merge", startThreads: true, startQueued: true, checkWork: true, splitWork: true, tidyIdle: true, dailyWakes: 40, quiet: null, tool: "claude", model: "haiku", stepUp: "sonnet", ...(projectId ? { projectId } : {}) });
+    if (!ok) sayNotice(mgr.lastError() || `Couldn't add a Captain to ${name}.`);
+    const got = ok ? await api<{ managers?: ManagerView[] }>(p.identityForApi, "/api/managers").catch(() => null) : null;
+    setCapAdding(null);
+    const made = got?.managers?.find((x) => (projectId ? x.project.projectId === projectId : !x.project.projectId) && normFolder(x.project.folder) === normFolder(folder));
+    if (made) dispatchEvent(new CustomEvent("friday:captain", { detail: made.id }));
+  };
+  // A project you made has no folder yet: its rocket asks where it lives first (the mock's "Where does Launch plan live?"), then
+  // the folder is kept on the project and its Captain added there.
+  const [where, setWhere] = useState<{ id: string; x: number; y: number } | null>(null);
+  const liveIds = new Set(p.projects.map((x) => x.id));
   // Deleting a project is the one thing in this list that is not undoable, so it asks first.
   const [ask, confirmUI] = useConfirm();
   const [drop, setDrop] = useState<string | null>(null);
@@ -2034,6 +2056,14 @@ function SessionsList({ p }: { p: SidebarProps }) {
   const projectMenu = (proj: Project, count: number): MenuItem[] => [
     { label: isLocal() ? "New thread here" : "New session here", icon: "plus", onSelect: () => p.onNew(proj.id) },
     { label: "Rename", icon: "pencil", onSelect: () => setRenaming({ kind: "project", id: proj.id }) },
+    // Every project you made can have a Captain, folder or not (Arun, 2026-12-05: "Build it", projects + Captains mock).
+    ...((): MenuItem[] => {
+      if (!isLocal()) return [];
+      const m = captainOf(proj);
+      return m
+        ? [{ label: "Open its Captain", icon: "rocket", onSelect: () => dispatchEvent(new CustomEvent("friday:captain", { detail: m.id })) }]
+        : [{ label: "Add a Captain", icon: "rocket", onSelect: () => startCaptain(proj) }];
+    })(),
     { heading: "" },
     {
       label: "Delete project",
@@ -2043,6 +2073,60 @@ function SessionsList({ p }: { p: SidebarProps }) {
       onSelect: () => ask({ title: `Delete ${proj.name}?`, body: count ? "Its sessions go back to Recent." : undefined, action: "Delete project", onConfirm: () => p.deleteProject(proj.id) }),
     },
   ];
+
+  // A project you made and its Captain (Arun, 2026-12-05: "Build it", projects + Captains mock): its folder is the one picked for it,
+  // else its threads' own; its Captain the one added from it, else the one in that folder.
+  const projFolder = (proj: Project) => proj.folder ?? capFolder(sorted.filter((r) => r.projectId === proj.id));
+  const captainOf = (proj: Project) => managerFor(mgr.managers, { projectId: proj.id, folder: projFolder(proj) }, liveIds);
+  /** Its Captain added in its folder, kept on it; with none yet, asked where it lives first, under its card's head. */
+  const startCaptain = (proj: Project, from?: Element | null) => {
+    const folder = projFolder(proj);
+    if (folder) {
+      if (!proj.folder) p.updateProject(proj.id, { folder });
+      return void addCaptain(proj.name, folder, proj.id, proj.id);
+    }
+    // Under its head, a little in from the tile, as the mock has it; opened from its ⋯ or a right-click as from its rocket.
+    const head = (from?.closest("[data-proj-head]") ?? document.querySelector(`[data-proj-head="${CSS.escape(proj.id)}"]`))?.getBoundingClientRect();
+    if (head) setWhere({ id: proj.id, x: head.left + 88, y: head.bottom + 6 });
+  };
+  /** The folder picked for it, kept, then its Captain there. */
+  const liveIn = (proj: Project, folder: string) => {
+    p.updateProject(proj.id, { folder });
+    void addCaptain(proj.name, folder, proj.id, proj.id);
+  };
+  /** "Where does it live?": a folder of yours, a new one in ~/Friday/Projects, or one of the folders you worked in lately. */
+  const whereMenu = (proj: Project): MenuItem[] => {
+    const seen = new Set<string>();
+    const recent: { name: string; folder: string }[] = [];
+    const offer = (name: string, folder: string) => {
+      const k = normFolder(folder);
+      if (seen.has(k) || isCopyFolder(folder) || managerFor(mgr.managers, { folder }, liveIds)) return;
+      seen.add(k);
+      recent.push({ name, folder });
+    };
+    for (const r of sorted) for (const u of r.repos ?? []) if (u.path) offer(u.name, u.path);
+    for (const f of loadRecentFolders()) offer(baseWord(f), f);
+    const pick = window.fridayDesktop?.pickFolder;
+    return [
+      { heading: `Where does ${proj.name} live?` },
+      pick && {
+        label: "Choose a folder…",
+        icon: "folder",
+        onSelect: () => void pick().then((f) => f && liveIn(proj, f), () => sayNotice("The folder picker didn't open. Try again.")),
+      },
+      {
+        label: "Make a new one",
+        icon: "folderPlus",
+        after: <span className="sb-where-at">~/Friday/Projects</span>,
+        onSelect: () =>
+          void hostApi<{ folder: string }>(p.identityForApi, "/api/runner/folder.new", { method: "POST", body: JSON.stringify({ name: proj.name }) }).then(
+            (r) => liveIn(proj, r.folder),
+            (e: Error) => sayNotice(`Couldn't make a folder for ${proj.name}: ${e.message}`),
+          ),
+      },
+      ...(recent.length ? [{ heading: "" }, { heading: "Recent" }, ...recent.slice(0, 5).map((x): MenuItem => ({ label: folderName({ name: x.name, path: "" }), title: x.folder, mark: <RepoTile name={folderName({ name: x.name, path: "" })} />, onSelect: () => liveIn(proj, x.folder) }))] : []),
+    ];
+  };
 
   const row = (r: RecentSession, compact = false, quiet?: string, group?: string, linkedFrom?: string) => (
     <ChatRow
@@ -2113,55 +2197,64 @@ function SessionsList({ p }: { p: SidebarProps }) {
   // A thread that works in more than one repo (a multi-repo session, or lanes in different folders) is filed under its first, its
   // home, and listed under each of the others too, as a linked row at the end of that repo's card (Arun, 2026-11-30, mock B). Not
   // while it waits in Needs you, where it shows once.
+  // Cards are keyed by repo and folder, not by name alone: two repos called "web" in different folders are two cards, each with its
+  // own Captain (Arun, 2026-12-05: "Build it", projects + Captains mock). One folder by a name keeps the name as its key.
+  const cardOf = repoKeyer(sorted);
+  const homeKey = (r: RecentSession) => (r.repos?.[0] ? cardOf(r.repos[0]) : "");
   const linkedBy = new Map<string, RecentSession[]>();
   for (const r of sorted) {
     const home = r.repos?.[0];
     if (!home || inNeeds.has(r.sid)) continue;
     for (const u of r.repos!.slice(1)) {
-      if (u.made || u.name === home.name) continue;
-      const l = linkedBy.get(u.name) ?? [];
+      if (u.made || cardOf(u) === cardOf(home)) continue;
+      const l = linkedBy.get(cardOf(u)) ?? [];
       if (!l.includes(r)) l.push(r);
-      linkedBy.set(u.name, l);
+      linkedBy.set(cardOf(u), l);
     }
   }
-  // Sessions that work in a repo are filed under its name, not under Recent. Projects win.
+  // Sessions that work in a repo are filed under its card, not under Recent. Projects win.
   const repoGroups = (() => {
-    const by = new Map<string, { name: string; chats: RecentSession[] }>();
+    const by = new Map<string, { key: string; name: string; chats: RecentSession[] }>();
     for (const r of loose) {
       if (inNeeds.has(r.sid)) continue;
       const u = r.repos?.[0];
       if (!u) continue;
-      const g = by.get(u.name) ?? { name: u.name, chats: [] };
+      const g = by.get(cardOf(u)) ?? { key: cardOf(u), name: u.name, chats: [] };
       g.chats.push(r);
-      by.set(u.name, g);
+      by.set(cardOf(u), g);
     }
     // A folder Friday made for one session ("ask-clean-out-folder-2") is no group of its own: its session stays in Recent until a
     // second one works there (audit CODE-20 A, Arun 2026-11-04: one-session groups with letter tiles fragmented the list).
     // A repo whose only threads started elsewhere still has its card, holding their linked rows.
-    for (const name of linkedBy.keys()) if (!by.has(name)) by.set(name, { name, chats: [] });
-    return [...by.values()].filter((g) => (g.chats.length === 0 ? linkedBy.has(g.name) : g.chats.length > 1 || !g.chats[0]!.repos?.[0]?.made));
+    for (const key of linkedBy.keys()) if (!by.has(key)) by.set(key, { key, name: keyName(key), chats: [] });
+    return [...by.values()].filter((g) => (g.chats.length === 0 ? linkedBy.has(g.key) : g.chats.length > 1 || !g.chats[0]!.repos?.[0]?.made));
   })();
   const filed = new Set(repoGroups.flatMap((g) => g.chats.map((c) => c.sid)));
   // Each folder's project as its Manager reads it: where it is, how many threads run there, how many wait on you.
   // Every project with a thread, those whose threads all wait in Needs you included: they leave the project's card for Needs you,
-  // and the Captains bar said "Pick a project folder first" with none left (2026-11-28).
+  // and the Captains bar said "Pick a project folder first" with none left (2026-11-28). A folder Friday made is a project too.
   const mgrGroups = (() => {
-    const by = new Map<string, { name: string; chats: RecentSession[] }>(repoGroups.map((g) => [g.name, { name: g.name, chats: [...g.chats] }]));
+    const by = new Map<string, { key: string; name: string; chats: RecentSession[] }>(repoGroups.map((g) => [g.key, { key: g.key, name: g.name, chats: [...g.chats] }]));
     for (const r of loose) {
       const u = r.repos?.[0];
-      if (!u || u.made || !inNeeds.has(r.sid)) continue;
-      const g = by.get(u.name) ?? { name: u.name, chats: [] };
+      if (!u || !inNeeds.has(r.sid)) continue;
+      const g = by.get(cardOf(u)) ?? { key: cardOf(u), name: u.name, chats: [] };
       g.chats.push(r);
-      by.set(u.name, g);
+      by.set(cardOf(u), g);
     }
     return [...by.values()];
   })();
   const mgrProjects = new Map<string, ManagedProject>(
     mgrGroups
-      .map((g) => ({ g, folder: g.chats.find((c) => c.repos?.[0]?.path && !c.repos[0].made)?.repos?.[0]?.path ?? "" }))
+      .map((g) => ({ g, folder: capFolder(g.chats) ?? "" }))
       .filter((x) => x.folder)
-      .map(({ g, folder }) => [g.name, { name: g.name, folder, running: g.chats.filter((c) => p.attention.working.has(c.sid)).length, needs: loose.filter((c) => needSet.has(c.sid) && c.repos?.[0]?.name === g.name).length }]),
+      .map(({ g, folder }) => [g.key, { name: g.name, folder, running: g.chats.filter((c) => p.attention.working.has(c.sid)).length, needs: loose.filter((c) => needSet.has(c.sid) && homeKey(c) === g.key).length }]),
   );
+  // The faint parent folder after a name two shown projects share ("web  acme"), only then.
+  const dupWord = sameNameWord([
+    ...repoGroups.map((g) => ({ name: folderName({ name: g.name, path: "" }), folder: mgrProjects.get(g.key)?.folder ?? capFolder(g.chats) })),
+    ...p.projects.map((x) => ({ name: x.name, folder: projFolder(x) })),
+  ]);
   const unfiled = loose.filter((r) => !filed.has(r.sid) && !inNeeds.has(r.sid));
 
   const blocks = new Map<string, ReactNode>();
@@ -2178,9 +2271,22 @@ function SessionsList({ p }: { p: SidebarProps }) {
           const draft = p.draftProject === proj.id;
           const open = !proj.collapsed || draft;
           const isRenaming = renaming?.kind === "project" && renaming.id === proj.id;
+          // Its Captain's band across the card's top, as a repo's card has (Arun, 2026-12-05: "Build it", projects + Captains mock).
+          const cap = isLocal() ? captainOf(proj) : null;
+          const capProject: ManagedProject | undefined = cap ? { name: proj.name, folder: cap.project.folder, running: items.filter((c) => p.attention.working.has(c.sid)).length, needs: sorted.filter((r) => r.projectId === proj.id && needSet.has(r.sid)).length } : undefined;
+          const word = dupWord({ name: proj.name, folder: projFolder(proj) });
           return (
             <div key={proj.id} className={`sb-card sb-proj-card${drop === proj.id ? " sb-card-drop" : ""}`} data-folded={!open || undefined} {...dropZone(proj.id, !open)}>
+              {cap && (
+                <Fold open={open}>
+                  <ManagerPopover m={cap} p={capProject} api={mgr} open={mgrOpen === `line:${cap.id}`} onOpenChange={(v) => setMgrOpen(v ? `line:${cap.id}` : null)}>
+                    <CaptainStrip m={cap} p={capProject} />
+                  </ManagerPopover>
+                </Fold>
+              )}
               <div
+                data-proj-head={proj.id}
+                data-menu={where?.id === proj.id || undefined}
                 className="dass-row flex-row items-center"
                 role="button"
                 tabIndex={0}
@@ -2212,10 +2318,11 @@ function SessionsList({ p }: { p: SidebarProps }) {
                     }}
                   />
                 ) : (
-                  <span className="dass-row-title flex-none! max-w-[70%]" title={proj.name}>
+                  <span className="dass-row-title flex-none! max-w-[70%]" title={proj.folder ?? proj.name}>
                     {proj.name}
                   </span>
                 )}
+                {word && !isRenaming && <span className="sb-dup-word">{word}</span>}
                 <ChevronRightIcon className={`sb-fold-chev size-3 shrink-0 ${open ? "rotate-90" : ""}`} />
                 {/* Its count at the right, as every card's (Arun, 2026-11-19: "move the numbers ... on the right of section too"); folded,
                     the most pressing state as a chip; under the pointer, New thread and ⋯ in their place. */}
@@ -2223,6 +2330,22 @@ function SessionsList({ p }: { p: SidebarProps }) {
                   {!open && <GroupState words working={items.filter((c) => p.attention.working.has(c.sid)).length} needs={sorted.filter((r) => r.projectId === proj.id && needSet.has(r.sid)).length} />}
                   {!isRenaming && items.length > 0 && <span className="sb-group-count tabular-nums">{items.length}</span>}
                 <span className="dass-row-act">
+                  {isLocal() && !cap && (
+                    <button
+                      type="button"
+                      className="dass-rail-btn size-6"
+                      title={`Add a Captain to ${proj.name}`}
+                      aria-label={`Add a Captain to ${proj.name}`}
+                      data-testid="sb-add-captain"
+                      disabled={capAdding === proj.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        startCaptain(proj, e.currentTarget);
+                      }}
+                    >
+                      <Icon name="rocket" size={14} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="dass-rail-btn size-6"
@@ -2273,37 +2396,56 @@ function SessionsList({ p }: { p: SidebarProps }) {
       </div>,
     );
   for (const g of repoGroups) {
-    const id = `repo:${g.name}`;
+    const id = `repo:${g.key}`;
+    const mp = mgrProjects.get(g.key);
+    // Its Captain: the one in its folder, never one that belongs to a project you made (Arun, 2026-12-05: "Build it").
+    const cap = mp ? managerFor(mgr.managers, { folder: mp.folder }, liveIds) : null;
+    const shown = folderName({ name: g.name, path: "" });
+    const word = dupWord({ name: shown, folder: mp?.folder ?? capFolder(g.chats) });
     blocks.set(
       id,
       <Group
         label={
           <>
             {/* A coding app's scratch folder by a person's name for it, not "scratch-2026-11-03-c0317b" (Arun's e2e pass, 2026-11-04). */}
-            <RepoTile name={folderName({ name: g.name, path: "" })} />
-            <span className="truncate normal-case tracking-normal">{folderName({ name: g.name, path: "" })}</span>
+            <RepoTile name={shown} />
+            <span className="truncate normal-case tracking-normal">{shown}</span>
+            {word && <span className="sb-dup-word">{word}</span>}
           </>
         }
         fold={id}
         count={g.chats.length || undefined}
-        status={<GroupState words working={g.chats.filter((c) => p.attention.working.has(c.sid)).length} needs={loose.filter((c) => needSet.has(c.sid) && c.repos?.[0]?.name === g.name).length} />}
+        status={<GroupState words working={g.chats.filter((c) => p.attention.working.has(c.sid)).length} needs={loose.filter((c) => needSet.has(c.sid) && homeKey(c) === g.key).length} />}
         drag={dragSection(id)}
-        facts={<ProjectFacts chats={g.chats} linked={linkedBy.get(g.name)?.length ?? 0} facts={p.attention.facts} prs={p.attention.prs} />}
+        facts={<ProjectFacts chats={g.chats} linked={linkedBy.get(g.key)?.length ?? 0} facts={p.attention.facts} prs={p.attention.prs} />}
         strip={(() => {
           // Its Captain's strip (Arun, 2026-11-24: the B layout, "maybe i want this layout design", then "B strip, keep the bar").
-          const m = managerFor(mgr.managers, { name: g.name, folder: mgrProjects.get(g.name)?.folder });
-          if (!m) return undefined;
+          if (!cap) return undefined;
           return (
-            <ManagerPopover m={m} p={mgrProjects.get(g.name)} api={mgr} open={mgrOpen === `line:${m.id}`} onOpenChange={(v) => setMgrOpen(v ? `line:${m.id}` : null)}>
-              <CaptainStrip m={m} p={mgrProjects.get(g.name)} />
+            <ManagerPopover m={cap} p={mp} api={mgr} open={mgrOpen === `line:${cap.id}`} onOpenChange={(v) => setMgrOpen(v ? `line:${cap.id}` : null)}>
+              <CaptainStrip m={cap} p={mp} />
             </ManagerPopover>
           );
         })()}
         className={isLocal() && g.chats.some((c) => c.repos?.[0]?.path) ? "sb-repo-group" : ""}
         action={
           isLocal() && g.chats.some((c) => c.repos?.[0]?.path) ? (
+            <>
+            {/* Its rocket while its folder has no Captain at all: one in it that belongs to a project you made is that folder's. */}
+            {!!mp && !!capFolder(g.chats) && !mgr.managers.some((m) => normFolder(m.project.folder) === normFolder(mp.folder)) && (
+              <SidebarGroupAction
+                title={`Add a Captain to ${shown}`}
+                aria-label={`Add a Captain to ${shown}`}
+                className="sb-thr-add sb-cap-add top-1"
+                disabled={capAdding === g.key}
+                data-testid="sb-add-captain"
+                onClick={() => void addCaptain(g.name, capFolder(g.chats)!, g.key)}
+              >
+                <Icon name="rocket" size={14} />
+              </SidebarGroupAction>
+            )}
             <SidebarGroupAction
-              title={`New thread in ${folderName({ name: g.name, path: "" })} (${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘N" : "Ctrl+N"})`}
+              title={`New thread in ${shown} (${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘N" : "Ctrl+N"})`}
               className="sb-thr-add top-1"
               onClick={() => {
                 // The newest of its threads, with New thread open in its header.
@@ -2320,11 +2462,12 @@ function SessionsList({ p }: { p: SidebarProps }) {
             >
               <Icon name="plus" size={14} />
             </SidebarGroupAction>
+            </>
           ) : undefined
         }
       >
-        <CardRows rows={g.chats} row={(x) => row(x, false, undefined, g.name)} active={p.activeSid} />
-        {(linkedBy.get(g.name) ?? []).map((x) => row(x, false, undefined, g.name, folderName({ name: x.repos![0]!.name, path: "" })))}
+        <CardRows rows={g.chats} row={(x) => row(x, false, undefined, g.key)} active={p.activeSid} />
+        {(linkedBy.get(g.key) ?? []).map((x) => row(x, false, undefined, g.key, folderName({ name: x.repos![0]!.name, path: "" })))}
       </Group>,
     );
   }
@@ -2345,7 +2488,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
       <span>New project</span>
     </div>
   );
-  const defaults = [...(p.projects.length ? ["projects"] : []), ...repoGroups.map((g) => `repo:${g.name}`), "recent"];
+  const defaults = [...(p.projects.length ? ["projects"] : []), ...repoGroups.map((g) => `repo:${g.key}`), "recent"];
   const ids = order.filter((id) => defaults.includes(id));
   for (const id of defaults) if (!ids.includes(id)) ids.splice(id !== "recent" && ids.includes("recent") ? ids.indexOf("recent") : ids.length, 0, id);
   const move = (id: string, onto: string, after: boolean) => {
@@ -2379,6 +2522,12 @@ function SessionsList({ p }: { p: SidebarProps }) {
           if (!proj) return null;
           return <ContextMenu at={projectCtx} items={() => projectMenu(proj, sorted.filter((r) => r.projectId === proj.id).length)} onClose={() => setProjectCtx(null)} />;
         })()}
+      {where &&
+        (() => {
+          const proj = p.projects.find((x) => x.id === where.id);
+          if (!proj) return null;
+          return <ContextMenu at={where} width={272} items={() => whereMenu(proj)} onClose={() => setWhere(null)} />;
+        })()}
       {panelCtx && (
         <ContextMenu
           at={panelCtx}
@@ -2405,7 +2554,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
         })()
       ) : (
       <>
-      {isLocal() && <ManagersBar api={mgr} projects={mgrProjects} open={mgrOpen} setOpen={setMgrOpen} onAdd={(p) => setMgrSetup(p ? { project: p.name, folder: p.folder } : {})} />}
+      {/* The Captains bar is gone from the sessions list (Arun, 2026-12-04: "get rid of this too on the side bar"): Captains live on the Captains page. */}
       {isLocal() && <ManagerSetup api={mgr} projects={mgrSetup?.folder && mgrSetup.project && !mgrProjects.has(mgrSetup.project) ? [...mgrProjects.values(), { name: mgrSetup.project, folder: mgrSetup.folder }] : [...mgrProjects.values()]} {...(mgrSetup?.project ? { initial: mgrSetup.project } : {})} open={!!mgrSetup} onClose={() => setMgrSetup(null)} />}
       {needing.length > 0 && (
         <Group
@@ -2743,6 +2892,8 @@ function ChatRow({
       draggable={!renaming && !linkedFrom}
       onDragStart={(e) => {
         e.dataTransfer.setData(DRAG_TYPE, r.sid);
+        // And as a thread, for a coding thread's tab groups to open beside its own chat (TabGroups.tsx, mock o3).
+        threadDrag(e.dataTransfer, r.sid, r.invite);
         e.dataTransfer.effectAllowed = "move";
         markDragging(e.currentTarget);
       }}

@@ -35,7 +35,7 @@ function Bar({ name, row }: { name: string; row: AccountView["five"] }) {
 /** "Resets in 2h 05m" → "2h", for the ring's middle when a used-up 5 hours says when it's back. */
 
 export function AccountRow({ tool, v, inUse, page = false, end, act }: { tool: EngineTool; v: AccountView; inUse: boolean; page?: boolean; end?: ReactNode; /** Under its name and email: a press of its own (Use for new sessions), kept out of the bars' way. */ act?: ReactNode }) {
-  const five = v.out ? 100 : (v.five?.used ?? null);
+  const five = v.off ? null : v.out ? 100 : (v.five?.used ?? null);
   return (
     <li className={`acg-acct${page ? " page" : ""}`} aria-label={`${v.label} account`}>
       {page && (five !== null || v.week?.used != null ? <RailRing tool={tool} outer={five ?? v.week!.used!} inner={five !== null ? (v.week?.used ?? null) : null} /> : <span className="acg-ring-none" aria-hidden="true" />)}
@@ -47,7 +47,7 @@ export function AccountRow({ tool, v, inUse, page = false, end, act }: { tool: E
           {/* Its plan and where it stands, at the right of its name (Arun, 2026-11-17: "move the tags over to the right side"). */}
           <span className="acg-tags">
             {v.plan && <span className="acg-tag">{v.plan}</span>}
-            {v.out && <span className="acg-tag out">{v.out}</span>}
+            {v.out && <span className={`acg-tag out${v.off ? " off" : ""}`}>{v.out}</span>}
           </span>
         </div>
         {/* Its email as it is ("get rid of the hidden thing… and its logic for the emails too"). */}
@@ -60,6 +60,7 @@ export function AccountRow({ tool, v, inUse, page = false, end, act }: { tool: E
         {/* A model's own week, on the Usage page ("Weekly · Fable" as "Fable week"): the card over the rail keeps to the two. */}
         {page && v.more.map((r) => <Bar key={r.label} name={r.label.replace(/^(?:\S+ · )?Weekly · (.+)$/, "$1 week")} row={r} />)}
         {!v.week && !v.five && !v.out && <span className="acg-none">No reading yet: its limits show after its next turn.</span>}
+        {v.off && <span className="acg-none">Its limits show once it's signed in.</span>}
       </div>
       {end}
     </li>

@@ -109,3 +109,62 @@
 .gx-skel-text { display: flex; flex: 1; flex-direction: column; gap: 6px; min-width: 0; }
 .gx-failed { margin: 0; padding: 6px 0; color: var(--red); font-size: 12.5px; }
 .gx-unread { padding-block: 24px; }
+
+/* The Changes tab's git, as the approved mock git-c1 lays it out (Arun, 2026-12-05: "1-5", "ok looks good"): the branch a quiet
+   chip with what it goes into and the lines changed on its line, Staged and Changes as headings with their count at radius 5 and
+   their buttons at the end, one-line rows of 30px with no box round them, the name, its folder in faint type, the lines changed and
+   the letter; a row's buttons take the counts' place while it is pointed at. History a line a commit. */
+.gx-body { gap: 10px; padding: 0 0 16px; }
+.gx-head { gap: 0; padding: 12px 14px 8px; border-bottom: 0; }
+/* .gx-head too: the side panel's own .bench-body .branch-pill (style.css) comes later and would win. */
+.gx-head .gx-branch .branch-pill { height: 24px; gap: 5px; padding: 0 7px; border: 0; border-radius: 5px; background: var(--hover); color: var(--ink-2); font: 500 11.5px/1 var(--mono); }
+.gx-head .gx-branch .branch-pill:hover, .gx-head .gx-branch .branch-pill.on { background: var(--hover-strong); border-color: transparent; color: var(--ink); }
+.gx-head .gx-branch .branch-pill > svg:last-child { display: none; }
+.gx-into { flex: none; color: var(--faint); font: 400 12px/1 var(--mono); white-space: nowrap; }
+.gx-nums { display: inline-flex; align-items: center; gap: 6px; flex: none; font: 400 12px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.gx-nums .diff-add { color: var(--green); }
+.gx-nums .diff-del { color: var(--red); }
+.gx-total { font-size: 12px; }
+.gx-sec-head { min-height: 30px; padding: 0 8px 0 10px; margin: 0 6px; }
+.gx-sec-head h3 { gap: 6px; color: var(--ink-2); font-size: 12px; font-weight: 600; }
+.gx-sec.ok .gx-sec-head h3::before { content: none; }
+.gx-sec.bad .gx-sec-head h3 { color: var(--ink-2); }
+.gx-count { min-width: 0; height: auto; padding: 1px 5px; border-radius: 5px; background: var(--hover); color: var(--text-muted); font-size: 11px; font-weight: 500; line-height: 16px; }
+.gx-sec-acts .gx-icon { width: 24px; height: 24px; border-radius: 6px; }
+.gx-list { padding: 0; border: 0; border-radius: 0; background: none; }
+.gx-file + .gx-file { border-top: 0; }
+.gx-row { gap: 8px; height: 30px; margin: 0 6px; padding: 0 8px 0 0; border-radius: 6px; }
+.gx-file:hover > .gx-row, .gx-file.on > .gx-row, .gx-file:focus-within > .gx-row { background: var(--hover); }
+.gx-main { gap: 0; height: 30px; padding: 0 0 0 10px; border-radius: 6px; font-size: 13px; }
+.gx-main:hover { background: none; }
+.gx-name { flex: 0 1 auto; max-width: none; min-width: 0; font-weight: 400; }
+.gx-dir { flex: 0 1000 auto; margin-left: 5px; color: var(--faint); font-size: 12px; opacity: .8; }
+.gx-letter { width: 14px; height: auto; border-radius: 0; background: none !important; font: 500 11px/1 var(--font); text-align: center; }
+.gx-letter.is-modified { color: var(--amber); }
+.gx-letter.is-added { color: var(--green); }
+.gx-letter.is-deleted, .gx-letter.is-conflict { color: var(--red); }
+.gx-letter.is-renamed { color: var(--blue, #3b82f6); }
+/* Pointed at: its buttons over its counts, in the same place (mock git-c1, forest.py). */
+.gx-acts { display: none; opacity: 1; }
+.gx-file:hover .gx-acts, .gx-file:focus-within .gx-acts { display: inline-flex; }
+.gx-file:hover .gx-nums, .gx-file:focus-within .gx-nums { display: none; }
+@media (hover: none) { .gx-acts { display: inline-flex; } .gx-file .gx-nums { display: none; } }
+.gx-acts .gx-icon { width: 24px; height: 24px; border-radius: 6px; color: var(--ink); }
+.gx-file .gitp-hunks { padding: 4px 14px 10px 16px; }
+/* A clash: how it clashes in a red badge, Mark resolved beside it while pointed at, U at the end (mock git-c5). */
+.gx-clash .gx-resolve { display: none; height: 24px; border-radius: 6px; font-size: 12px; }
+.gx-clash:hover .gx-resolve, .gx-clash:focus-within .gx-resolve { display: inline-flex; }
+.gx-clash:hover .gx-letter, .gx-clash:focus-within .gx-letter { display: none; }
+.gx-clean { margin: 4px 14px 0; padding: 10px 12px; gap: 10px; border-radius: 9px; }
+.gx-clean b { font-weight: 500; }
+.gx-history { margin-top: 6px; }
+.gx-history .gx-sec-head { margin-bottom: 0; }
+.gx-unpushed { color: var(--amber); font-weight: 500; }
+.gx-log { margin: 0 6px; }
+.gx-commit:not(:last-child)::after { left: 14.75px; top: 20px; bottom: -10px; }
+.gx-commit-main { align-items: center; gap: 10px; height: 30px; padding: 0 8px 0 10px; border-radius: 6px; }
+.gx-dot { width: 9px; height: 9px; margin: 0; }
+.gx-subject { flex: 1; min-width: 0; font-weight: 400; font-size: 13px; }
+.gx-when { flex: none; color: var(--faint); font-size: 12px; }
+.gx-hunks { padding: 4px 8px 10px 26px; }
+.gitp-error { margin: 0 14px; }

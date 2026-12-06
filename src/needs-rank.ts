@@ -23,6 +23,8 @@ export type NeedKind =
   | "question"
   /** A coding tool ended its turn asking, in prose read into choices (ask-parse.ts). */
   | "ask"
+  /** An agent ended a turn on a decision for you, in prose (decisions.ts). */
+  | "decision"
   /** A command or a turn waiting on your OK. */
   | "approval"
   /** A plan waiting on your OK before the agent starts (Plan first). */
@@ -112,7 +114,7 @@ export interface Blocks {
 }
 
 /** How much each kind stops by itself: an agent asking first is stopped dead; a mention is somebody's word to read. */
-const BASE: Record<NeedKind, number> = { approval: 40, question: 40, ask: 40, plan: 40, held: 35, crew: 30, control: 25, review: 20, limit: 20, goal: 30, check: 10, handover: 15, stopped: 15, mention: 5 };
+const BASE: Record<NeedKind, number> = { approval: 40, question: 40, ask: 40, decision: 35, plan: 40, held: 35, crew: 30, control: 25, review: 20, limit: 20, goal: 30, check: 10, handover: 15, stopped: 15, mention: 5 };
 
 /** "4m", "2h", "3d". */
 export function waitedText(ms: number): string {

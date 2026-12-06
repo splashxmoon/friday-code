@@ -90,6 +90,8 @@ test("Add an agent: a Your models heading and a row per model, named and marked,
 async function fakeModel() {
   const asked: { model: string; system: string; last: string; tools: string[] }[] = [];
   const server = http.createServer((req, res) => {
+    // Only chat: Friday asking its model list for the window (runner/own-models.ts windowOf) is told there's none.
+    if (req.method !== "POST") return void res.writeHead(404).end();
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {

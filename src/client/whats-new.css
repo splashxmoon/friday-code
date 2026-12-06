@@ -1,5 +1,8 @@
 /* What's new after an update (WhatsNew.tsx): the crew's faces over the version, a sentence, four changes, the notes. */
-.wn-overlay { z-index: 990; overflow-y: auto; align-items: safe center; }
+/* Centred while it fits; taller than the window it starts at its top, the close in view, and scrolls (a centred grid put the top
+   out of reach at 900x640, 2026-12-05). */
+.wn-overlay { z-index: 990; display: flex; overflow-y: auto; }
+.wn-overlay > .wn { flex: none; margin: auto; }
 /* In the desktop app a sheet keeps clear of the window's own bar, 40px (the Mac's traffic lights, the minimise and close on
    Windows and Linux): centred in what's below it, as the app's dialogs are, so its close never sits in the part that drags. */
 html.desktop .wn-overlay { padding-top: 52px; }

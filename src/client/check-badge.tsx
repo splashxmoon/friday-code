@@ -13,7 +13,7 @@ import { Icon } from "./icons.js";
 import { StateRing } from "./presence.js";
 import { testWork } from "./proof-clips.js";
 
-export { checkStateOf, fixFirstText, type CheckState } from "../check-state.js";
+export { checkStateOf, fixFirstText, fixItText, type CheckState } from "../check-state.js";
 import { checkStateOf } from "../check-state.js";
 
 export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, canCheck, notify }: {

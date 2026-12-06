@@ -243,6 +243,19 @@ export function needsIn(state: SessionState, events: SessionEvent[], me: string,
         ...tool,
         ask: !secret,
       });
+    } else if (a.kind === "decision" && state.decisions?.[lane]) {
+      // A decision in prose at the end of a turn (decisions.ts): its options one tap each, sent as the dock over the box sends them.
+      const d = state.decisions[lane]!;
+      const choices = d.options.map((o) => ({ label: o.label, value: o.send }));
+      const picked = d.recommended ? choices.find((c) => c.label === d.recommended) : undefined;
+      const secret = touchesSecret(d.title, d.recommend);
+      out.push({
+        need: { ...base(a, "decision", who, [d.title, ...(d.more ?? [])].join(" ")), ...(d.recommend ? { detail: d.recommend } : {}), choices, free: true, ...(picked && !secret ? { suggestion: { answer: picked.value, reason: `${who}'s own recommendation.`, by: "asker" as const } } : {}), ...(secret ? { noSuggestion: "Friday doesn't suggest answers about keys or passwords." } : {}) },
+        act: { do: "say", sid: state.id, lane },
+        context,
+        ...tool,
+        ask: false,
+      });
     } else if (a.kind === "ask") {
       // A message from another session, held for someone who steers this agent.
       const h = (state.peersHeld ?? []).find((x) => x.seq === a.seq && x.lane === lane);
@@ -583,6 +596,10 @@ export class NeedsYou {
     const k = this.key("off", me.id);
     await this.d.redis.sadd(k, id.slice(0, 300));
     await this.d.redis.expire(k, 14 * 86_400);
+    // A decision in prose is put aside in its session as well, as the dock's "Not a decision" does, so the dock and the session
+    // don't keep it either (Arun, 2026-12-02: "be able to dimiss needs you too").
+    const m = /^([^~]+)~([^~]+)~decision~(\d+)$/.exec(id);
+    if (m) await this.d.handle(m[1]!, me, { type: "decision.dismiss", lane: m[2]!, seq: Number(m[3]) }).catch(() => undefined);
   }
 
   /**

@@ -88,6 +88,10 @@ export function clientBuildOptions(outdir: string, write: boolean): BuildOptions
     // The aicss components style themselves with CSS modules; class names are scoped at build time (cssModules).
     loader: { ".woff": "file", ".woff2": "file", ".ttf": "file", ".module.css": "local-css" },
     define: { "process.env.NODE_ENV": '"production"' },
+    // The open-source edition's scripts each get a map beside them, never loaded by the page (no sourceMappingURL comment): Point
+    // at it reads one only when someone points, to name the component and the file and line it is defined at (point-source.ts;
+    // Arun, 2026-12-02). Nothing is added to the scripts themselves, so no first load grows. The hosted client builds none.
+    ...(process.env.FRIDAY_EDITION === "local" ? { sourcemap: "external" as const, sourcesContent: false } : {}),
     write,
     logLevel: "error",
   };

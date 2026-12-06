@@ -251,7 +251,7 @@ export const APP_TOOLS: MeshToolDef[] = [
           additionalProperties: false,
         },
         tool: { type: "string", description: "Its coding tool (create, update): claude, codex, cursor… Yours if left out." },
-        folder: { type: "string", description: "The full path it works in (create, update); empty for a new project folder each run." },
+        folder: { type: "string", description: "The full path it works in (create, update); empty for a project folder of its own, kept between runs." },
         pr: { type: "boolean", description: "Open a pull request with what it changed (create, update)." },
       },
       ["action"],

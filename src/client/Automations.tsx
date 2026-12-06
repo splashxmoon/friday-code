@@ -657,7 +657,7 @@ function Row({
         <span className="mt-0.5 block truncate text-[13px] text-[var(--text-muted)]">
           {/* What starts it is the chip above; this line is who does it, and where. */}
           {a.says.who}
-          {a.who.tool !== "friday" ? ` · ${a.folder ? a.folder.split(/[\\/]/).filter(Boolean).at(-1) : "a new folder each run"}` : ""}
+          {a.who.tool !== "friday" ? ` · ${a.folder ? a.folder.split(/[\\/]/).filter(Boolean).at(-1) : "a folder of its own"}` : ""}
           {a.mine ? "" : ` · ${a.ownerName}'s`}
         </span>
         {/* Why it is off, when its owner is no longer in the workspace (offboard.ts). */}
@@ -823,7 +823,7 @@ function Chip({ on, onClick, children, disabled }: { on: boolean; onClick: () =>
 /**
  * Where an automation works: the same chooser as the message box's folder button, your repos and folders, search and Browse
  * (Arun, 2026-11-16: "add support for like the folder thing we have like repos, folders, etc"), in place of a path typed in a
- * box. Nothing picked is a new project folder each run, as before.
+ * box. Nothing picked is a project folder of its own, kept between runs (Arun, 2026-12-05: storage).
  */
 function WherePick({ identity, tool, folder, onFolder }: { identity: Identity; tool: EngineTool; folder: string; onFolder: (folder: string) => void }) {
   const btn = useRef<HTMLButtonElement>(null);
@@ -831,14 +831,14 @@ function WherePick({ identity, tool, folder, onFolder }: { identity: Identity; t
   const name = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
   return (
     <span className={cn("auto-where", !folder && "new")}>
-      <button ref={btn} type="button" className="auto-where-btn" aria-expanded={open} aria-label={folder ? `Works in ${name}, choose another folder` : "New folder each run, choose a folder"} title={folder || undefined} onClick={() => setOpen((o) => !o)}>
+      <button ref={btn} type="button" className="auto-where-btn" aria-expanded={open} aria-label={folder ? `Works in ${name}, choose another folder` : "Its own folder, choose a folder"} title={folder || undefined} onClick={() => setOpen((o) => !o)}>
         <FolderOpenIcon className="size-[15px] shrink-0 text-[var(--ink-3)]" />
-        <span className="auto-where-name">{folder ? name : "New folder each run"}</span>
+        <span className="auto-where-name">{folder ? name : "Its own folder"}</span>
         {folder && <span className="auto-where-sub">{folder}</span>}
         <ChevronDownIcon className="size-3.5 shrink-0 text-[var(--ink-3)]" />
       </button>
       {folder && (
-        <Tip label="No folder: a new one each run">
+        <Tip label="No folder: one of its own">
           <Button variant="ghost" size="icon-sm" aria-label="Remove this folder" onClick={() => onFolder("")}>
             <XIcon />
           </Button>

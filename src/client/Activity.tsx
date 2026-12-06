@@ -155,7 +155,6 @@ import { DropOverlay, pickable, uploadAll, useFileDragging } from "./Attach.js";
 import { AgentMark, Avatar, FridayMark, Icon, type IconName } from "./icons.js";
 import { WakeMark } from "./wake-mark.js";
 import { RouteWhy, RoutedForecast, useLearned } from "./RouteWhy.js";
-import { useRunForecast } from "./runForecast.js";
 import { forValue, rankTools, taskTier } from "../routing.js";
 import { glanceOf } from "./gauge.js";
 import { refreshToolLimits, useToolLimits } from "./toolLimits.js";
@@ -217,7 +216,7 @@ import { useModelLaneRows } from "./model-lane-add.js";
 import { laneOwnModel } from "../model-lane.js";
 import { groupAt, laneAt } from "./lane-at.js";
 import { askWheel, handStraight, KeepGoingAction, mentionCrew, openKeepGoing, useCrewTargets } from "./crew-at.js";
-import { lazy, Suspense } from "react";
+import { cloneElement, lazy, Suspense } from "react";
 // A sandboxed thread's Sandbox menu (SessionSandbox.tsx): loaded with the first one, so the session screen stays in budget.
 const SessionSandbox = lazy(() => import("./SessionSandbox.js").then((m) => ({ default: m.SessionSandbox })));
 // The kit's Approval Card (affectUI Pro, rebuilt by hand; components/affect-pro), loaded with the first go-ahead (kit experiment).
@@ -262,6 +261,9 @@ import { openBring } from "./crew-carry-open.js";
 import { TintedMentions, type Tinted } from "./mention-tint.js";
 import { teamColour } from "./teammate-block.js";
 import { Face, teamNow } from "./Teammates.js";
+import { PinnedLine, useDocked } from "./decision-dock-store.js";
+// The dock itself waits for its own chunk: a session link draws without it (test/client-bundle.test.ts).
+const DecisionDock = lazy(() => import("./DecisionDock.js").then((m) => ({ default: m.DecisionDock })));
 import { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { handedOn as handedLane } from "../session/projection.js";
 import { isOwnModel } from "../own-model-id.js";
@@ -276,12 +278,15 @@ import { isCodeChat } from "./ide/code-chats.js";
 import { getMode, IdeChatContext, ideHint } from "./ide/mode.js";
 import { agentNameFor, laneNamesFrom } from "./agent-name.js";
 import { keyOf as commandKey } from "../test-proof.js";
-import { recordProofClip, testWork, useClipMode } from "./proof-clips.js";
-import { CheckBadge, checkStateOf, fixFirstText } from "./check-badge.js";
+import { recordProofClip, testWork, useClipMode, useProofClips } from "./proof-clips.js";
+import { verdictIndex, verdictWords } from "../verdict-read.js";
+const EvidenceCard = lazy(() => import("./EvidenceCard.js").then((m) => ({ default: m.EvidenceCard })));
+const TriesLine = lazy(() => import("./EvidenceCard.js").then((m) => ({ default: m.TriesLine })));
+import { CheckBadge, checkStateOf, fixFirstText, fixItText } from "./check-badge.js";
 import { hasUiChange } from "../preview-check.js";
 import { openSettings } from "./openSettings.js";
 import { summarySections } from "../agent/compact.js";
-import { agentState, lowerWord, phaseRing, plainError, PHASE_WORD, saysItAll, type AgentRing } from "../agent-state.js";
+import { agentState, approvers, lowerWord, phaseRing, plainError, PHASE_WORD, saysItAll, steersLane, type AgentRing } from "../agent-state.js";
 import { askIosPreview, isLocalUrl, lookOf, openInPreview, pageAppears, servedUrlIn } from "./previewBus.js";
 import { failedWords, latestTests, prefillComposer, ReviewCard, secondReviewOf, testsIn, type TestRun } from "./RunReview.js";
 import { CLASS_LABEL, headlineClass, mayApprove } from "../command-class.js";
@@ -306,6 +311,7 @@ import { forkSession } from "./github-menu.js";
 import { untilOf } from "./team-api.js";
 import { finishingOrder, heldOrder, roomOrder, type OrderInfo } from "./agent-order.js";
 import { initials, tabOwner, tabRing, tabState, tabsThatFit, tabWords } from "./agent-tab.js";
+import { subModelWords } from "../sub-model.js";
 import { SUBAGENT_CALL, Subagents, SubagentsDock, subagentRowOf, subagentState, type SubagentRow } from "./Subagents.js";
 import { subTasksIn } from "./Tasks.js";
 import type { Plan } from "../plan-types.js";
@@ -489,7 +495,7 @@ interface Ctx {
   /** This column's box, while it is there: what quote() puts a quote in, and "Edit and send again" puts a sent one's back in. */
   quoteBox: { current: QuoteBox | null };
   /** Open the panel that holds what a run produced. */
-  onOpen?: (what: "files" | "tree" | "preview") => void;
+  onOpen?: (what: "files" | "tree" | "preview", picked?: boolean) => void;
   /** Where the newest commit sits in the log. */
   lastCommitSeq: number;
   /** The last time a separate copy's work was brought into its folder. */
@@ -561,6 +567,8 @@ function setupLine(ev: SessionEvent): boolean {
 }
 
 const HIDDEN = new Set<string>([
+  // A run's verdict (verdict.ts): said by its evidence card under the reply it is about, never a row of its own.
+  "proof.verdict",
   // A compaction undone: its Compacted line says so itself ("Undone"), so the undo is no row of its own (2026-11-28, the feed test).
   "context.restored",
   // Friday ending a crew mate's turn that went on with nothing to show: the run's error end that follows says why (app.ts watchQuiet).
@@ -616,6 +624,7 @@ const HIDDEN = new Set<string>([
   "proof.posted",
   "proof.shot",
   "suggestion.dismissed",
+  "decision.dismissed",
   "lane.removed",
   "lane.renamed",
   "lane.cleared",
@@ -1229,7 +1238,7 @@ export function Activity({
   invite: string;
   notify: (m: string) => void;
   identity: Identity;
-  onOpen?: (what: "files" | "tree" | "preview") => void;
+  onOpen?: (what: "files" | "tree" | "preview", picked?: boolean) => void;
   onConnect?: (lane: string, tool?: EngineTool | "", from?: string) => void;
   agents?: AgentView[];
   presence?: PresenceMember[];
@@ -1939,6 +1948,8 @@ export function Activity({
   const quoteBox = useRef<QuoteBox | null>(null);
   const quoteTo = useRef<(text: string, from: string | null) => void>(() => {});
   const quote = useCallback((text: string, from: string | null) => quoteTo.current(text, from), []);
+  // Pinned over the box (DecisionDock.tsx): the feed's own question cards step aside for it.
+  const docked = useDocked(sid);
   // The same object until something it holds changes. Made fresh on every draw, it was new on every frame of streamed
   // text, so every run block and notice in the feed redrew (and re-read every tool call) sixty times a second.
   // `state` is changed in place by each event, which changes `events` too, so `events` stands for both.
@@ -2031,7 +2042,7 @@ export function Activity({
       const c = ctxRef.current;
       const cwd = c.state.engines[lane]?.cwd;
       if (!cwd) continue;
-      void hostApi(c.identity, `/api/runner/describe?path=${encodeURIComponent(cwd)}`).then(
+      void hostApi(c.identity, `/api/runner/describe?path=${encodeURIComponent(cwd)}&parked=1`).then(
         () => reconnectLane(ctxRef.current, lane, true),
         () => {},
       );
@@ -2167,7 +2178,7 @@ export function Activity({
         if (!a || !isLocalUrl(href) || !onOpen) return;
         e.preventDefault();
         openInPreview(href, sid);
-        onOpen("preview");
+        onOpen("preview", true);
       }}
     >
       {removeUI}
@@ -2637,13 +2648,13 @@ export function Activity({
           {/* The subagents at work now, the chat's last thing under every reply while they run, new replies coming in above it (Arun,
               2026-11-29: "pinned at the bottom of the chat like it is there even work is being done above it like the responses"). Their
               reply's own card keeps the record once they are back (SubagentsDock). */}
-          {!state.options.team && filter !== "team" && <SubagentsDock tasks={subTasksIn(events)} lane={pin ?? (laneFilter !== ALL ? laneFilter : null)} agentOf={(l) => ({ name: agentNameFor(state, l), ...(state.engines[l]?.tool ? { tool: state.engines[l]!.tool! } : {}) })} />}
+          {!state.options.team && filter !== "team" && <SubagentsDock tasks={subTasksIn(events)} lane={pin ?? (laneFilter !== ALL ? laneFilter : null)} agentOf={(l) => ({ name: agentNameFor(state, l), ...(state.engines[l]?.tool ? { tool: state.engines[l]!.tool! } : {}), ...(subModelWords(state.engines[l]?.model) ? { model: subModelWords(state.engines[l]?.model) } : {}) })} />}
           {/* Crew mates at work with no live reply here yet: typing, under the last message (open-source edition). */}
           {isLocal() && ctx.state.options.team && filter !== "team" && <CrewTyping sid={ctx.sid} {...(laneFilter !== ALL ? { only: laneFilter } : {})} />}
           {/* An agent's question to you, in the chat, never floating over it (Arun, 2026-11-17: "make sure like the decisions card thing
               is on the chat and not hovering above it or overlapping it"): under the reply that asked when that reply is here, else
               at the chat's end, with who is asking. */}
-          {questionsTo(state, me.id)
+          {!docked && questionsTo(state, me.id)
             .filter((q) => !pin || q.lane === pin)
             .map((q) => (
               <FeedQuestion key={q.lane} ctx={ctx} q={q} />
@@ -2701,11 +2712,31 @@ export function Activity({
           <PlanApproval ctx={ctx} events={events} lane={target} />
           {/* In a crew's room, a teammate's questions at the end of its answer, docked here as its chat has them under the answer: the
               same card from the same ask, so answering in either place (or in Needs you) clears both (audit CREW-1, 2026-11-04). */}
-          {state.options.team && laneFilter === ALL && !pin && roomAsks(state, (l) => reviewVia(state, me, l) === "instruct").map((a) => (
+          {!docked && state.options.team && laneFilter === ALL && !pin && roomAsks(state, (l) => reviewVia(state, me, l) === "instruct").map((a) => (
             <div key={`ask-${a.lane}`} className="needs-anchor">
               <AskCard ctx={ctx} lane={a.lane} seq={a.seq} asks={a.questions} />
             </div>
           ))}
+          {/* Everything waiting on you here, pinned over the box until answered (DecisionDock.tsx, Arun 2026-12-02). */}
+          <Suspense fallback={null}>
+          <DecisionDock
+            sid={sid}
+            state={state}
+            meId={me.id}
+            events={events}
+            lane={pin ?? null}
+            who={(l) => ((mate) => ({ name: mate?.name ?? agentNameFor(state, l), mark: mate ? <Face seed={mate.look ?? mate.name} size={16} /> : agentLook(state, l, 14).mark }))(mateOn(l))}
+            render={{
+              approval: (seq) => ((ev) => (ev ? <PermissionCard ev={ev} ctx={ctx} docked /> : null))(events.find((e): e is Ev<"engine.approval"> => e.seq === seq && e.body.type === "engine.approval")),
+              question: (q) => <ChatQuestion ctx={ctx} q={q} />,
+              ask: (l, seq, asks) => <AskCard ctx={ctx} lane={l} seq={seq} asks={asks} />,
+            }}
+            send={(l, text) => send({ type: "instruct", text, ...(l !== MAIN_LANE ? { lane: l } : {}) }).then((r) => (r.ok || ctx.notify(r.error ?? "Couldn't send that."), r.ok))}
+            dismiss={(l, seq) => send({ type: "decision.dismiss", lane: l, seq }).then((r) => (r.ok || ctx.notify(r.error ?? "Couldn't put it aside."), r.ok))}
+            onReply={(l) => (pick(l), laneFilter !== ALL && setLaneFilter(l), requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(`[data-slot="session.box"] textarea`)?.focus()))}
+            onShow={(seq) => jumpTo(seq)}
+          />
+          </Suspense>
           {/* ⌘F in this chat (ChatFind.tsx). */}
           <ChatFind primary={!secondary} />
           {/* Words selected in the chat, quoted into the box and sent to whoever wrote them (QuoteSelection). */}
@@ -2925,7 +2956,7 @@ async function reconnectLane(ctx: Ctx, lane: string, quiet = false): Promise<voi
       // Brought back by itself (quiet): only if this computer doesn't already have it on the way back. Every window showing the
       // session asked, and each start took the lane from the one before mid-turn (Edge Defense, 2026-10-25: Codex attached
       // three times in six seconds, its turn stopped each time).
-      body: JSON.stringify({ sid: ctx.sid, invite: ctx.invite, ...(e.tool ? { tool: e.tool } : {}), cwd: e.cwd, mode: modeOf(e), ...(e.handMode ? { handMode: e.handMode } : {}), ...(e.fullAccess ? { fullAccess: true } : {}), lane, ...(e.model ? { model: e.model } : {}), ...(e.account ? { account: e.account.id } : {}), ...(e.copyOf ? { copyOf: e.copyOf } : {}), ...(e.shared ? { share: true } : {}), ...(quiet ? { ifOffline: true } : {}) }),
+      body: JSON.stringify({ sid: ctx.sid, invite: ctx.invite, ...(e.tool ? { tool: e.tool } : {}), cwd: e.cwd, mode: modeOf(e), ...(e.handMode ? { handMode: e.handMode } : {}), ...(e.fullAccess ? { fullAccess: true } : {}), lane, ...(e.model ? { model: e.model } : {}), ...(e.account ? { account: e.account.id } : {}), ...(e.copyOf ? { copyOf: e.copyOf } : {}), ...(e.shared ? { share: true } : {}), ...(quiet ? { ifOffline: true } : {}), restore: true }),
     });
   } catch (err) {
     if (!quiet) ctx.notify(`Couldn't reconnect: ${(err as Error).message}`);
@@ -3019,6 +3050,8 @@ function SystemAsk({ ev }: { ev: Ev<"instruction"> }) {
         ? "Friday handed the failing checks to the agent"
         : t.startsWith("[review]")
           ? "Friday passed the new review comments to the agent"
+          : ev.body.verify
+            ? `Friday sent its check back to the agent · try ${/\(try (\d+) of/.exec(t)?.[1] ?? "2"} of 3`
           : t.startsWith("The check failed: ")
             ? "The Captain sent the failing check back to the agent"
             : t.startsWith("[Friday] The parts of ")
@@ -4357,6 +4390,8 @@ function LiveAnswer({ text }: { text: string }) {
 
 const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, drafting, folded = false, handed = false }: { item: RunItem; ctx: Ctx; active: boolean; latest: boolean; /** The step its agent is writing out now, in words (step-words.ts draftingWords): said in place of "Thinking about what to do next". */ drafting?: string; /** A crew mate has this lane's work now (handedOn): given, so the run's row redraws the moment it is handed or taken back. */ handed?: boolean; /** Null when the run isn't streaming. The words themselves are drawn by LiveStream, so this block doesn't redraw for each one. */ typing: Typing | null; /** An older finished run: one line until it is opened. */ folded?: boolean }) {
   const [unfolded, setUnfolded] = useState(false);
+  // Pinned over the box (DecisionDock.tsx): what this reply asked shows as one thin line here.
+  const pinned = useDocked(ctx.sid);
   /** The reason box under the answer, open after a thumb down. */
   /** Who this run's work is being handed to, once one of the agents in the bar is picked. */
   const [handTo, setHandTo] = useState<string | null>(null);
@@ -4461,7 +4496,6 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
   const named = useNamedFiles(ctx.sid, ctx.invite, lane, chatty && item.ended ? namedPaths(msgs.map((m) => m.body.text)) : [], item.startedTs ?? msgs[0]?.ts, chatty && !!item.ended && !ctx.replaying);
   const [reviewOpen, setReviewOpen] = useState(false);
   // About how long is left while it works (runForecast.ts): asked before the folded return, so the hooks run in the same order.
-  const forecast = useRunForecast(ctx.identity, ctx.state, ctx.events, lane, active, ctx.me.id, ctx.replaying);
   // When its live clock starts: the press that sent it, when this page sent it.
   const since = active ? liveSince(ctx.sid, lane, item.startedTs ?? msgs[0]?.ts) : undefined;
   // An older run: the facts that decide whether to open it, on one line. Before the steps, the receipt and the hand-off are
@@ -4470,6 +4504,18 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
   // than before and took the whole app down (React #300, Arun's video harness session, 2026-11-22).
   const laneDiff = ctx.state.diffs?.[lane];
   const clipMode = useClipMode(ctx.sid, ctx.invite);
+  // Done means proven (verdict.ts): whether Friday checks finished runs by itself, the person's setting (on unless turned off).
+  const verifies = useProofClips(ctx.identity)?.verify !== false;
+  // "Checking…" waits 20 seconds for the verdict's first event (checkSoon below); drawn again once they are up, so it never stays
+  // after them in a session where nothing else happens (no verdict came: the run had nothing to check).
+  const [, wake] = useState(0);
+  const soonUntil = latest && item.ended ? item.ended.ts + 20_000 : 0;
+  useEffect(() => {
+    const left = soonUntil - Date.now();
+    if (!soonUntil || left <= 0) return;
+    const t = setTimeout(() => wake((n) => n + 1), left + 50);
+    return () => clearTimeout(t);
+  }, [soonUntil]);
   const [recording, setRecording] = useState(false);
   // What the agent drew as it worked, in its reply under its words (and still there when the reply is folded).
   let drawn: ReactNode = null;
@@ -4562,6 +4608,8 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
       ...(t?.summary ? { summary: t.summary } : {}),
       ...(t?.doing ? { doing: t.doing } : {}),
       ...(t?.steps ? { steps: t.steps } : {}),
+      // The model it runs on: as its tool said, else as it was sent off ("haiku"), else the lead's own.
+      ...(((m) => (m ? { model: m } : {}))(subModelWords(t?.model) || subModelWords(typeof args.model === "string" ? args.model : undefined) || subModelWords(ctx.state.engines[lane]?.model))),
     };
   };
   // The thinking and the tool calls are the working-out, not the answer, so each folds to a line: a stretch of thinking to
@@ -4847,7 +4895,6 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
   const runLog = blocks.some((x) => x.kind === "work" || x.kind === "think") ? (
     <RunMeta
       noTime
-      forecast={forecast}
       files={carded ? [] : changed}
       tokensApart={usedApart}
       live={active}
@@ -5010,7 +5057,15 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
   // own, and a proof clip when it changed a page. Shown on the latest run that changed something, until proof of it is in the chat.
   const endSeq = item.ended?.seq ?? 0;
   // Looked for only on the card that could offer it, not on every card the feed draws (spec 13).
-  const proven = () => eventsAfter(ctx.events, endSeq).some((e) => e.seq > endSeq && (e.lane ?? MAIN_LANE) === lane && (e.body.type === "proof.tests" || e.body.type === "proof.clip" || e.body.type === "proof.status"));
+  const proven = () => eventsAfter(ctx.events, endSeq).some((e) => e.seq > endSeq && (e.lane ?? MAIN_LANE) === lane && (e.body.type === "proof.tests" || e.body.type === "proof.clip" || e.body.type === "proof.status" || e.body.type === "proof.verdict"));
+  // Its verdict (verdict.ts), when Friday checked it: the evidence card under the reply says it, in place of the badge and test card.
+  const checkedV = item.ended ? (verdictIndex(ctx.events).get(`${lane}:${endSeq}`) ?? null) : null;
+  // Needs you: ask the same agent once more to fix the first failure, for someone who can steer it. Said at the foot of the reply's
+  // one card (ReviewCard), or on the check itself when nothing changed.
+  // Offered only when there is something to send (fixItText): a run held back by its review alone had the button and sent nothing.
+  const fixIt = checkedV && latest && !ctx.replaying && checkedV.phase === "needs" ? ((via, text) => (via && text ? () => void ctx.send({ type: via, text, ...(lane !== MAIN_LANE ? { lane } : {}) }) : undefined))(reviewVia(ctx.state, ctx.me, lane), fixItText(checkStateOf(ctx.events, lane, endSeq))) : undefined;
+  // Just ended with changes, in a coding session that checks its runs: "Checking…" until the verdict's first event lands (a moment).
+  const checkSoon = !checkedV && verifies && latest && !active && !chatty && !ctx.state.options.team && !ctx.state.options.work && ended?.outcome === "done" && changed.length > 0 && !!item.ended && Date.now() - item.ended.ts < 20_000;
   // One way to check a run: its badge, when it changed files and ran no test ("Done · unverified", CheckBadge), else Test it here.
   // Check it is proof's offer: only where proof is on (the IDE's chats, once turned on, Arun 2026-11-25); a Captain's own check still
   // shows its result here.
@@ -5129,6 +5184,20 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
     </div>
   );
 
+  // What it changed, the foot of the reply's one card (below): only a run that did something here.
+  const changeSet =
+    (item.ended &&
+      turnFiles.length > 0 &&
+      !chatty &&
+      // Only a run that did something here: one with no words and no steps was a tool's folder report, its whole change set
+      // measured from wherever it stands, not this run's work (Arun, 2026-11-13).
+      msgs.some((m) => m.body.text.trim() || m.body.toolCalls.length) &&
+      !ctx.state.options.work && ( // A Work session's changes are its outputs, in the rail: no diff to review (Arun, 2026-10-26: "get rid of this for work").
+        <MateResult on={resulted} lane={lane} title={plainLine(item.ask?.text ?? "")} files={turnFiles} tests={tests} failing={stillFailing.length} branch={branchNow()} sid={ctx.sid} page={finalMsg?.body.text.match(/https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?[^\s)>\]`'"]*/)?.[0]}>
+          {review ? cloneElement(review, { listed: true, ...(fixIt ? { onFix: fixIt } : {}) }) : review}
+        </MateResult>
+      )) ||
+    null;
   return (
     <RunFacts.Provider value={item.ended ? { files: changed.length, tests: tests?.status ?? null } : { files: null, tests: null, pending: true }}>
     <div className={`rsp ${landed ? "landed" : ""}${look ? ` ${look.className}` : ""}${chatty ? " rsp-chat" : ""}`} style={look?.style}>
@@ -5186,7 +5255,9 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
       {/* A reply that is only writing, with no step yet, has the same line from its first word: "Writing its answer · 6s", where it
           showed its words and nothing live (spec 13, "Where it sits still" 2). The same line, in the same place, lists its steps once
           it takes one. */}
-      {(hasWork || (active && !mate && typing === "answering" && !waitsOnPerson(ctx.state, lane))) && !chatty && (
+      {/* Any live turn of a coding tool, steps or none yet, is this one line (Arun, 2026-12-02: a message mid-turn cut its block and
+          the new one drew the old "Working" spinner line instead of this one). A carried-on turn says the step under way. */}
+      {(hasWork || (active && !mate && !waitsOnPerson(ctx.state, lane))) && !chatty && (
         <RunLine
           blocks={blocks}
           live={active}
@@ -5194,25 +5265,12 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
           took={took}
           waiting={waitsOnPerson(ctx.state, lane)}
           writing={typing === "answering"}
-          {...(active && drafting ? { drafting } : {})}
-          {...(forecast ? { forecast } : {})}
+          {...((d) => (active && d ? { drafting: d } : {}))(drafting || (item.carryOn && !hasWork ? (doingNow(ctx.events, lane)?.text ?? LIVE_WORDS.thinking) : ""))}
         />
       )}
       {/* While any of them works they are pinned at the chat's foot (SubagentsDock); here once they are back, as the record. */}
-      {blocks.map((x) => (x.kind === "subs" && !x.rows.some((r) => r.state === "working") ? <Subagents key={x.key} rows={x.rows} lead={{ name: agentNameFor(ctx.state, lane), tool: ctx.state.engines[lane]?.tool }} /> : null))}
+      {blocks.map((x) => (x.kind === "subs" && !x.rows.some((r) => r.state === "working") ? <Subagents key={x.key} rows={x.rows} lead={{ name: agentNameFor(ctx.state, lane), tool: ctx.state.engines[lane]?.tool, ...(subModelWords(ctx.state.engines[lane]?.model) ? { model: subModelWords(ctx.state.engines[lane]?.model) } : {}) }} /> : null))}
 
-      {/* While it works with no step yet to show (thinking), one live line under the reply says so: with no ring on its mark, the
-          reply was its name over nothing until its first step (Arun, 2026-10-30: "there needs to be a visual thing in the chat to
-          show that the claude is working"). Once it has steps, their own live line ("Working · 9s") says it. A teammate says it in
-          its head instead. */}
-      {/* Timed from the press that sent it ("Thinking · 3s"), so it is moving from the first moment (Arun, 2026-11-04: "there
-          should be something there instantly from the coding agent"). Its thinking, as it streams, takes this line's place. */}
-      {active && !mate && !runLog && typing !== "answering" && !waitsOnPerson(ctx.state, lane) && (
-        <div className="rsp-live">
-          <Working label={drafting || (item.carryOn ? (doingNow(ctx.events, lane)?.text ?? LIVE_WORDS.thinking) : blocks.length ? LIVE_WORDS.thinking : LIVE_WORDS.starting)} {...(since !== undefined ? { since } : {})} />
-          {forecast && !item.carryOn && <span className="rsp-live-fc">{forecast}</span>}
-        </div>
-      )}
       {/* What its steps showed it (a screenshot it took, a picture it read), in the chat as well as in the step (Arun, 2026-11-18). */}
       {pictures.length > 0 && <PictureStrip pictures={pictures} max={5} />}
       {made.length > 0 && <MadeFiles files={made} lane={lane} {...(ctx.onOpen ? { onMore: () => ctx.onOpen!("tree") } : {})} />}
@@ -5236,10 +5294,17 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
       {/* Asked you to decide (ask_human): the card in the chat, under the reply that asked, as well as docked over the box; the same
           question either way, so answering one clears both (Arun, 2026-11-17: "when an agent asks for a decision as well, make sure
           we load the decision card in the chat too"). */}
-      {active && ((q) => (q ? <div className="rsp-ask-inline" data-needs={lane} data-ask={q.seq}><ChatQuestion ctx={ctx} q={q} /></div> : null))(questionsTo(ctx.state, ctx.me.id).find((x) => x.lane === lane))}
+      {active && ((q) => (q ? pinned ? <PinnedLine sid={ctx.sid} kind="question" lane={lane} seq={q.seq} who={agentNameFor(ctx.state, lane)} what="a question" /> : <div className="rsp-ask-inline" data-needs={lane} data-ask={q.seq}><ChatQuestion ctx={ctx} q={q} /></div> : null))(questionsTo(ctx.state, ctx.me.id).find((x) => x.lane === lane))}
       {typing && typing !== "waiting" && <LiveStream sid={ctx.sid} lane={lane} {...(!runLog && since !== undefined ? { since } : {})} />}
       {/* "Done · unverified" is the way to check it, not a label (spec 13): Check it, Checking…, then how the tests went, Fix it. */}
-      {verdict && finalMsg && !resulted && !chatty && (
+      {checkSoon && (
+        <span className="rsp-check" role="status">
+          <span className="rsp-verdict none checking" title="Friday is checking the work">
+            <StateRing state="working" title="Checking" /> Checking…
+          </span>
+        </span>
+      )}
+      {verdict && finalMsg && !resulted && !chatty && !checkedV && !checkSoon && (
         <CheckBadge
           verdict={verdict}
           title={tests?.command}
@@ -5300,6 +5365,36 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
           <MessageResponse {...LIVE}>{asking ? askProse(said.body) : saysNoUpdate(finalMsg.body.text) ? "_Nothing new since the last run._" : said.body}</MessageResponse>
         </StreamingResponse>
       )}
+      {/* One card under the reply (2026-12-05 mock, "good to build"): the check and what proves it on top (EvidenceCard.tsx), the
+          files it changed and Review, Commit or Fix it under them (ReviewCard), where they were two cards with a row between. */}
+      {(checkedV || changeSet) && (
+        <div className={cn("turn-card", checkedV && changeSet && "both", checkedV && `is-${verdictWords(checkedV).tone}`)}>
+          {checkedV && (
+        <Suspense fallback={null}>
+          <EvidenceCard
+            v={checkedV}
+            events={ctx.events}
+            lane={lane}
+            sid={ctx.sid}
+            invite={ctx.invite}
+            agent={agentNameFor(ctx.state, lane)}
+            onOpenChanges={ctx.onOpen && latest ? () => ctx.onOpen!("files") : undefined}
+            startOpen={latest}
+            onFix={changeSet ? undefined : fixIt}
+            // Who reviews it, picked right on the card (ReviewWith.tsx): the owner's own tools, on this computer.
+            pick={isLocal() && !ctx.replaying && ctx.me.role === "owner" ? { invite: ctx.invite, onError: (m: string) => ctx.notify(m) } : undefined}
+            onCheckPage={isLocal() && latest && clipMode && clipMode !== "off" && ctx.me.role !== "viewer" ? () => void recordProofClip(ctx.sid, ctx.invite, lane).catch((e: Error) => ctx.notify(e.message)) : undefined}
+          />
+        </Suspense>
+      )}
+          {changeSet}
+        </div>
+      )}
+      {checkedV && (
+        <Suspense fallback={null}>
+          <TriesLine v={checkedV} events={ctx.events} lane={lane} agent={agentNameFor(ctx.state, lane)} />
+        </Suspense>
+      )}
       {/* The next steps it suggested toward a goal of its own (teammate-goals.ts), each with what it waits on and the go for it: under its words, as the mock has it. */}
       {chatty && ((asked) => asked.length > 0 && (
         <Suspense fallback={null}>
@@ -5319,9 +5414,10 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
       )}
       {/* The coding tool ended this answer asking something: its choices, answered here, for whoever can steer it. Gone once
           the lane has its next instruction or starts again, which is when the projection drops the ask. */}
-      {asking && (
+      {asking && (pinned ? <PinnedLine sid={ctx.sid} kind="ask" lane={lane} seq={finalMsg.seq} who={agentNameFor(ctx.state, lane)} what="a question" /> : (
         <AskCard ctx={ctx} lane={lane} seq={finalMsg.seq} asks={ctx.state.asks[lane]!.questions} />
-      )}
+      ))}
+      {pinned && finalMsg && ctx.state.decisions?.[lane]?.seq === finalMsg.seq && steersLane(ctx.state, ctx.me.id, lane) && <PinnedLine sid={ctx.sid} kind="decision" lane={lane} seq={finalMsg.seq} who={agentNameFor(ctx.state, lane)} what="to decide" />}
       {/* A crew mate asking for an app (request_app; mate-apps.tsx), under what it said: Read, Draft or Act, Not now or Allow, its answer its next message. */}
       {chatty && artCalls.some((c) => /(^|__)request_app$/.test(c.name)) && (
         <Suspense fallback={null}>
@@ -5390,7 +5486,7 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
             onPick={(id) => {
               if (id && id !== handTo && mayRestart(id)) {
                 const cwd = ctx.state.engines[id]!.cwd;
-                void hostApi(ctx.identity, `/api/runner/describe?path=${encodeURIComponent(cwd)}`).then(() => reconnectLane(ctx, id), () => {});
+                void hostApi(ctx.identity, `/api/runner/describe?path=${encodeURIComponent(cwd)}&parked=1`).then(() => reconnectLane(ctx, id), () => {});
               }
               setHandTo(id);
             }}
@@ -5481,18 +5577,6 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
             </li>
           ))}
         </ul>
-      )}
-      {item.ended &&
-        turnFiles.length > 0 &&
-        !chatty &&
-        // Only a run that did something here: one with no words and no steps was a tool's folder report, its whole change set
-        // measured from wherever it stands, not this run's work (Arun, 2026-11-13).
-        msgs.some((m) => m.body.text.trim() || m.body.toolCalls.length) &&
-        !ctx.state.options.work && // A Work session's changes are its outputs, in the rail: no diff to review (Arun, 2026-10-26: "get rid of this for work").
-        (
-        <MateResult on={resulted} lane={lane} title={plainLine(item.ask?.text ?? "")} files={turnFiles} tests={tests} failing={stillFailing.length} branch={branchNow()} sid={ctx.sid} page={finalMsg?.body.text.match(/https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?[^\s)>\]`'"]*/)?.[0]}>
-          {review}
-        </MateResult>
       )}
       {reviewable && reviewOpen && <div className="change-set mr-review">{review}</div>}
       </div>
@@ -7196,8 +7280,9 @@ function useAskKeys(on: boolean): { card: React.RefObject<HTMLDivElement | null>
   return { card, keys };
 }
 
-function PermissionCard({ ev, ctx }: { ev: Ev<"engine.approval">; ctx: Ctx }) {
+function PermissionCard({ ev, ctx, docked = false }: { ev: Ev<"engine.approval">; ctx: Ctx; /** Drawn in the dock over the box (DecisionDock.tsx): the card itself; in the feed then, one thin line. */ docked?: boolean }) {
   const { state, me, send } = ctx;
+  const pinned = useDocked(ctx.sid) && !docked;
   const b = ev.body;
   const lane = ev.lane ?? MAIN_LANE;
   const { waiting, mayDrive, allowedKinds, may, viaInstruct, hostWait } = answerRights(state, me, lane, b);
@@ -7224,6 +7309,7 @@ function PermissionCard({ ev, ctx }: { ev: Ev<"engine.approval">; ctx: Ctx }) {
     );
   const said = waiting ? undefined : ctx.events.find((e): e is Ev<"instruction"> => e.body.type === "instruction" && e.body.approval?.id === b.id);
   if (said) return <ApprovalReceipt ask={ev} said={said} ctx={ctx} />;
+  if (pinned && waiting && may && !hostWait && approvers(state, lane)?.ids.includes(me.id)) return <PinnedLine sid={ctx.sid} kind="approval" lane={lane} seq={ev.seq} who={who} what={b.scope === "commands" ? (b.items.length === 1 ? "to run a command" : `to run ${b.items.length} commands`) : "before it goes on"} />;
   const answer = async (approve: boolean, task = false) => {
     if (approve && hostWait) return;
     setBusy(true);
@@ -7608,6 +7694,8 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
     case "proof.clip":
       return <Suspense fallback={null}><ProofClipCard ev={ev} sid={ctx.sid} invite={ctx.invite} /></Suspense>;
     case "proof.tests": {
+      // A run Friday checked by itself shows its tests in its evidence card (EvidenceCard.tsx), not a second card.
+      if (verdictIndex(ctx.events).has(`${ev.lane ?? MAIN_LANE}:${b.run}`)) return null;
       // Fix it on the card of a failing check (Friday's run of the tests after the lane's latest run), for someone who may steer it,
       // until a later run moves on: where the reply's badge offered it above the answer before (the redesign of 2026-11-27).
       const lane = ev.lane ?? MAIN_LANE;
@@ -7703,8 +7791,9 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
       const done = !!b.prUrl && !!state.pr?.merged;
       return (
         <Notice ev={ev} icon={CheckIcon} tone={b.error ? "danger" : "control"}>
-          {who} committed {b.files} file{b.files === 1 ? "" : "s"}
-          {b.branch ? ` to ${b.branch}` : ""}: “{b.message.split("\n")[0]}”
+          {/* A pull request opened from the Changes tab's PR form, with no commit of its own (core.ts folder.pr). */}
+          {b.prOnly ? `${who} opened a ${b.draft ? "draft " : ""}pull request` : `${who} committed ${b.files} file${b.files === 1 ? "" : "s"}`}
+          {b.branch ? ` ${b.prOnly ? "for" : "to"} ${b.branch}` : ""}: “{b.message.split("\n")[0]}”
           {b.prUrl && b.base && !/^(main|master|trunk|develop)$/.test(b.base) ? ` · stacked on ${b.base}` : ""}
           {b.pushed && !b.prUrl && " · pushed"}
           {b.error && ` · not pushed: ${b.error}`}
@@ -7947,7 +8036,15 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
         <Notice ev={ev} icon={b.action === "pull" ? CheckIcon : Undo2Icon} tone="control">
           {b.action === "pull"
             ? `${who} pulled the upstream's new commits${b.note ? `: ${b.note.split("\n").find((l) => /files? changed|Already up to date|Fast-forward/.test(l)) ?? ""}` : ""}`
-            : `${who} threw away the changes to ${b.paths?.length === 1 ? b.paths[0] : `${b.paths?.length ?? 0} files`} in the Git panel`}
+            : b.action === "sync"
+              ? `${who} synced the branch with its upstream`
+              : b.action === "force"
+                ? `${who} force pushed the branch, with lease`
+                : b.action === "abort"
+                  ? `${who} aborted the ${b.note || "merge"}`
+                  : b.action === "continue"
+                    ? `${who} finished the ${b.note || "merge"}`
+                    : `${who} threw away the changes to ${b.paths?.length === 1 ? b.paths[0] : `${b.paths?.length ?? 0} files`} in the Git panel`}
         </Notice>
       );
     case "folder.restored": {

@@ -32,7 +32,7 @@ export interface LocalTool {
   /** Its accounts on that computer, when it has more than one (Claude Code, Codex: runner/accounts.ts). */
   /** Who its own sign-in is, where the tool keeps that (Claude Code, Codex). */
   email?: string;
-  accounts?: { id: string; label: string; loggedIn: boolean | null; out?: boolean; outUntil?: number | null; /** The one new sessions start on (accounts.ts preferredAccount). */ preferred?: true; /** Who it is signed in as. */ email?: string }[];
+  accounts?: { id: string; label: string; loggedIn: boolean | null; out?: boolean; outUntil?: number | null; /** The one new sessions start on (accounts.ts preferredAccount). */ preferred?: true; /** Who it is signed in as. */ email?: string; /** Another account here signed in as the same login (its name). */ sameAs?: string }[];
 }
 
 export interface LinkStatus {
@@ -148,10 +148,13 @@ const machineChanged = () => {
   if (typeof window !== "undefined") queueMicrotask(() => window.dispatchEvent(new Event("friday:machine")));
 };
 
-/** A session's view says where it runs (sessionComputer), from its first render, so a terminal it opens at once is there too. */
-export function useSessionMachine(on: string | null): void {
+/**
+ * A session's view says where it runs (sessionComputer), from its first render, so a terminal it opens at once is there too.
+ * Undefined says nothing: another thread's chat drawn beside the one in view (TabGroups.tsx) leaves it to that one.
+ */
+export function useSessionMachine(on: string | null | undefined): void {
   const me = useRef({}).current;
-  if (sessionOwner !== me || sessionOn !== on) {
+  if (on !== undefined && (sessionOwner !== me || sessionOn !== on)) {
     const changed = sessionOn !== on;
     sessionOwner = me;
     sessionOn = on;

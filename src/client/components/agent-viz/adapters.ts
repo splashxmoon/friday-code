@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import type { Goal, ManagerAct, ManagerThread } from "../../../managers.js";
 import type { RoomRun, RoomRunStep } from "../../../team-workflow-model.js";
 import type { EngineTool } from "../../../types.js";
+import { subModelWords } from "../../../sub-model.js";
 import type { AgentCrewProps, CrewAgent } from "./AgentCrew.js";
 import type { FleetAgent, FleetSub } from "./AgentFleet.js";
 import type { AgentHandoffProps, HandoffAgent, HandoffItem } from "./AgentHandoff.js";
@@ -226,6 +227,8 @@ export interface SubLike {
   start: number;
   end?: number;
   seq: number;
+  /** The model it runs on, as its tool said ("claude-haiku-5-5"), or already in words. */
+  model?: string;
 }
 const SUB_STATUS: Record<SubLike["status"], VizStatus> = { running: "working", done: "done", error: "failed", stopped: "idle" };
 
@@ -244,7 +247,8 @@ export function sessionCrews(subs: SubLike[], agentOf: (lane: string) => { name:
       return {
         id: s.key,
         name: clip(s.description, 48),
-        ...(s.agentType && s.agentType !== "general-purpose" ? { model: s.agentType } : {}),
+        // Its kind and the model it runs on (Arun, 2026-12-02: "also show the model that is running as a subagent as well").
+        ...(((k) => (k ? { model: k } : {}))([s.agentType && s.agentType !== "general-purpose" ? s.agentType : "", subModelWords(s.model)].filter(Boolean).join(" · "))),
         status: st,
         doing: clip(st === "working" ? (s.doing ?? "Starting…") : (s.summary?.replace(/^\s*\[harness:[^\]]*\]\s*/i, "") ?? (st === "failed" ? "Failed" : st === "idle" ? "Stopped before it was done" : "Done")), 140),
         handed: { from: a.name, text: clip(s.description, 80), at: s.start },

@@ -19,10 +19,18 @@ export interface ProofClips {
   before: boolean;
   phone: boolean;
   pr: boolean;
+  /** Friday checks every finished run that changed files by itself (verdict.ts): on until turned off (Arun, 2026-12-02). */
+  verify: boolean;
+  /** Who reviews a checked run (verdict.ts): "auto" (a different tool than the one that did it), a tool by name, or "off". */
+  review: string;
+  /** A check walks the changed page in a real browser, recorded (spec 19, walk.ts): on until turned off. */
+  walks: boolean;
+  /** And at a phone's width once a laptop's passes: on until turned off. */
+  walkPhone: boolean;
 }
 
 /** Off until turned on (Arun, 2026-11-25: "make the proofs off by default"), and only ever in the IDE's chats. */
-export const PROOF_CLIPS_DEFAULT: ProofClips = { on: false, auto: false, before: false, phone: false, pr: true };
+export const PROOF_CLIPS_DEFAULT: ProofClips = { on: false, auto: false, before: false, phone: false, pr: true, verify: true, review: "off", walks: true, walkPhone: true };
 
 let current: ProofClips | null = null;
 const listeners = new Set<(p: ProofClips) => void>();
@@ -111,3 +119,10 @@ export function useClipMode(sid: string, invite: string): ClipMode | null {
   }, [sid, invite]);
   return m;
 }
+
+/** The coding tools that could review a lane's work here (Review with; Arun, 2026-12-02): installed, signed in, not its author. */
+export const reviewersHere = (sid: string, invite: string, lane: string) =>
+  ask<{ tools: import("../types.js").EngineTool[]; author?: import("../types.js").EngineTool }>(`${sessionUrl(sid, invite, "proof/reviewers")}&${new URLSearchParams({ lane })}`);
+/** Pick who reviews a run: the one to review it while it is being checked, or its review again with that tool once it was. */
+export const reviewWith = (sid: string, invite: string, lane: string, run: number, tool: import("../types.js").EngineTool) =>
+  ask<{ picked?: string; reviewing?: string }>(sessionUrl(sid, invite, "proof/review"), { method: "POST", body: JSON.stringify({ lane, run, tool }) });

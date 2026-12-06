@@ -1,9 +1,6 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { Icon } from "./icons.js";
+import { useEffect, useSyncExternalStore } from "react";
 import { openOutside } from "./openOutside.js";
 import { isLocal } from "./edition.js";
-import { Note, SettingsGroup, SettingsRow as Row } from "@/components/dass";
-import { Switch } from "@/components/ui/switch";
 
 /**
  * The open-source edition's anonymous usage counts, as the person sees them (../usage.ts says what is sent and what never is):
@@ -80,36 +77,5 @@ export function UsageNotice() {
   );
 }
 
-/** Settings › Data & backup: the switch, and why it may be off from outside. */
-export function UsageSharingSetting() {
-  const s = useUsageSharing();
-  const [error, setError] = useState("");
-  return (
-    <>
-      <SettingsGroup title="Privacy">
-        <Row
-          label="Share anonymous usage"
-          hint={
-            s?.offBy
-              ? `Off: ${s.offBy} is set where Friday runs.`
-              : "How often Friday is opened, sessions started, and which coding tools it finds, with a random id for this install. Never your code, prompts, files, paths or accounts."
-          }
-        >
-          <button type="button" className="usage-what" onClick={() => void openOutside(WHAT)}>
-            What's sent <Icon name="external" size={12} />
-          </button>
-          <Switch
-            aria-label="Share anonymous usage"
-            checked={!!s && s.on && !s.offBy}
-            disabled={!s || !!s.offBy}
-            onCheckedChange={(on) => {
-              setError("");
-              void save({ on, told: true }).then((ok) => ok || setError("Couldn't save that. Try again."));
-            }}
-          />
-        </Row>
-      </SettingsGroup>
-      <Note ok={false}>{error}</Note>
-    </>
-  );
-}
+/** Turn sharing on or off, answering the question too; false when it didn't save. Settings' switch is settings/rows.tsx. */
+export const saveUsageSharing = (on: boolean) => save({ on, told: true });

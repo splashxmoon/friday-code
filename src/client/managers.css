@@ -273,10 +273,10 @@ h3.mgr-p-label { margin: 0 0 4px; font-size: 11px; line-height: 18px; letter-spa
    its state, one line: face, Captain and mode, how it stands. */
 /* The Captain as its card's top line (Arun, 2026-11-27, the approved mock): one 30px row with a hairline under it, its face 16px,
    "Captain" and its mode, how it stands at the end, a chip when something works, asks or is ready, else in a word. */
-.sb-tray.sb-card .mgr-band { display: flex; align-items: center; gap: 7px; width: 100%; height: 30px; margin: 0; padding: 0 10px; border: 0; border-bottom: 1px solid var(--border); border-radius: 10px 10px 0 0; background: none; color: var(--text-muted); font-size: 12px; text-align: left; }
-.sb-tray.sb-card .mgr-band:hover { background: var(--hover); }
-.sb-tray.sb-card .mgr-band:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
-.sb-tray.sb-card .mgr-band.off .mgr-face { opacity: .55; }
+:is(.sb-tray.sb-card, .sb-card.sb-proj-card) .mgr-band { display: flex; align-items: center; gap: 7px; width: 100%; height: 30px; margin: 0; padding: 0 10px; border: 0; border-bottom: 1px solid var(--border); border-radius: 10px 10px 0 0; background: none; color: var(--text-muted); font-size: 12px; text-align: left; }
+:is(.sb-tray.sb-card, .sb-card.sb-proj-card) .mgr-band:hover { background: var(--hover); }
+:is(.sb-tray.sb-card, .sb-card.sb-proj-card) .mgr-band:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+:is(.sb-tray.sb-card, .sb-card.sb-proj-card) .mgr-band.off .mgr-face { opacity: .55; }
 .mgr-band-t { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 5px; font-size: 12px; white-space: nowrap; }
 .mgr-band-t b { font-weight: 500; color: var(--ink); }
 .mgr-band-lv { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font-size: 12px; }

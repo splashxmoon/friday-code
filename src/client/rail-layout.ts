@@ -14,7 +14,8 @@ import { useSyncExternalStore } from "react";
 // sure if you right click on the rail the customize option will appear"): every place is on the rail by default; one switched off
 // in Customize rail is off it, still in the palette. A layout kept before this (no `v`) has the Agent Board and Deep Dive, which
 // were behind the ⋯ by default, put back on the rail once.
-export type RailPlace = "sessions" | "agents" | "automations" | "review" | "board" | "customize" | "deepdive";
+export type RailPlace =
+  | "sessions" | "agents" | "automations" | "review" | "board" | "customize" | "deepdive";
 export interface RailLayout {
   order: RailPlace[];
   /** Off the rail, in their order. */

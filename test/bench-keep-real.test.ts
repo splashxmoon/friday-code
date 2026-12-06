@@ -291,12 +291,14 @@ test("the real Terminal: one screen and one start, through the Diff and back, th
 test("the Diff stays on the agent picked, through a switch and into a new view of the session", async (t) => {
   const a = session("s5", true);
   await a.draw({ tab: "files" });
-  const lanes = (el: FakeElement) => walk(el).filter((n) => n.getAttribute("role") === "tab" && n.className.includes("ch-agent"));
-  const picked = (el: FakeElement) => lanes(el).find((n) => n.getAttribute("aria-selected") === "true")?.textContent;
-  // Everyone's, and each of the two agents'.
-  assert.equal(lanes(a.el).length, 3);
+  // The "Whose changes" picker (2026-12-05: one picker over the tree, where a row of agent tabs was), on All agents with each
+  // agent's name beside its folder; a name opens that agent's own changes.
+  const picked = (el: FakeElement) => walk(el).find((n) => n.getAttribute("aria-label") === "Whose changes")?.textContent;
+  const names = (el: FakeElement) => walk(el).filter((n) => n.className.includes("ch-who-name"));
   const first = picked(a.el);
-  await click(lanes(a.el).find((n) => n.getAttribute("aria-selected") !== "true"));
+  assert.equal(first, "All agents");
+  assert.equal(names(a.el).length, 2, "each of the two agents");
+  await click(names(a.el)[0]);
   const second = picked(a.el);
   assert.notEqual(second, first);
   await a.draw({ tab: "tree" });

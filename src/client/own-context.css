@@ -37,3 +37,7 @@
 .oc-said { color: var(--ink); }
 .oc-acts { display: flex; justify-content: flex-end; gap: 6px; }
 @media (max-width: 640px) { .oc-row { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
+/* A window to fit to, for a server that doesn't say one (OwnContext.tsx). */
+.oc-fit { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2, var(--ink)); }
+.oc-fit input { width: 96px; height: 30px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.oc-fit input:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }

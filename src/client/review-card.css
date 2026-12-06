@@ -44,3 +44,43 @@ html.dark .change-card.change-card { --cc-ring: 0 0 0 .5px rgb(255 255 255 / .1)
 .sr-block .sr-body b { font-weight: 500; }
 .sr-block .sr-act { width: 28px; height: 28px; border-radius: 6px; transition: background-color .14s ease, color .14s ease; }
 .sr-block .sr-done, .sr-block .sr-hidden { font-size: 12px; line-height: 16px; }
+
+/* The reply's one card (Activity turn-card, 2026-12-05 mock, "good to build"): the check on top (EvidenceCard), the files it changed
+   listed under it, then a quiet foot with the count and Review, Commit or Fix it (ReviewCard listed). One ring, one radius; the
+   pieces inside lose their own. Under it, a quiet line of how many times Friday sent it back (TriesLine). */
+.turn-card {
+  --cc-ring: 0 0 0 .5px var(--border-strong), 0 1px 1px -1px rgb(0 0 0 / .1), 0 1px 2px rgb(0 0 0 / .05);
+  display: flex; flex-direction: column; width: 100%; max-width: 600px; min-width: 0; margin: 12px 0 2px;
+  border-radius: 12px; background: var(--card); box-shadow: var(--cc-ring); overflow: hidden; font-variant-numeric: tabular-nums;
+}
+html.dark .turn-card { --cc-ring: 0 0 0 .5px rgb(255 255 255 / .1), 0 1px 2px rgb(0 0 0 / .4); }
+.turn-card > .evc, .turn-card .change-set, .turn-card .change-card.change-card, .turn-card .mr-strip-wrap { max-width: none; margin: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.turn-card .evc-head, .turn-card .evc[data-open] .evc-head { border-radius: 0; min-height: 44px; }
+.turn-card .evc-word { font-weight: 600; }
+.turn-card .evc-foot:not(:has(> :not(.evc-sp))) { display: none; }
+.turn-card.both .change-set { border-top: .5px solid var(--border); }
+.turn-card.both .cc-tests { display: none; }
+.turn-card .change-card.listed { display: flex; flex-direction: column; }
+.turn-card .change-card.listed > * { order: 1; }
+.turn-card .change-card.listed > .cc-head { order: 5; min-height: 46px; border-top: .5px solid var(--border); background: color-mix(in srgb, var(--ink) 2.5%, transparent); }
+.turn-card .change-card.listed > .cc-files > li:first-child { border-top: 0; }
+.turn-card .change-card.listed > .cc-files > li { border-top: 0; }
+.turn-card .change-card.listed .cc-row { height: 32px; }
+.turn-card .change-card.listed > :is([role="alert"], .cc-err) { order: 6; }
+.turn-card .cc-split.second > .cc-btn { box-shadow: var(--cc-ring); }
+.turn-card .cc-fix { display: inline-flex; align-items: center; gap: 6px; }
+.turn-tries { display: flex; align-items: center; gap: 6px; margin: 8px 0 0 2px; color: var(--text-muted); font-size: 12px; line-height: 16px; }
+/* Narrow (a phone, a side column): the foot's count keeps its words and the buttons wrap under it; the check's clock steps aside so
+   its sum has the room. */
+.turn-card .change-card.listed > .cc-head { flex-wrap: wrap; row-gap: 6px; }
+.turn-card .change-card.listed > .cc-head > .cc-toggle { flex: none; }
+@media (max-width: 600px) { .turn-card .evc-time { display: none; } }
+
+/* The arrow at a file row's end unfolds its lines there; the row itself opens the file's change as a tab beside the chat, where
+   the session has tab groups (TabGroups.tsx; Arun, 2026-12-05). Over the row's own arrow, so the row looks as it did. */
+.cc-files > li { position: relative; }
+.cc-car-btn { position: absolute; top: 0; right: 0; width: 40px; height: 36px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.turn-card .change-card.listed .cc-car-btn { height: 32px; }
+.cc-files > li:has(> .cc-car-btn:hover) > .cc-row { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.cc-files > li:has(> .cc-car-btn:hover) .cc-car { color: var(--ink); }
+.cc-car-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }

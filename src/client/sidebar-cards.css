@@ -153,3 +153,17 @@ html .sb-scroll .sb-card .sb-tree .sb-row[data-active="true"]:not(:focus-visible
 /* One line each, slimmer (Arun, 2026-11-28: "i just want on line like this also make it slimmer ... reduce the padding"). */
 html .sb-panel-inner .sb-scroll .sb-card .sb-tree .dass-row.sb-row { min-height: 30px; padding: 2px 6px 2px 8px !important; }
 html .sb-panel-inner .sb-scroll .dass-row.sb-row { min-height: 30px; padding: 2px 6px 2px 8px !important; }
+.sb-tray.sb-card .sb-cap-add { right: 34px; }
+
+/* Every project card can get a Captain (Arun, 2026-12-05: "Build it", projects + Captains mock). Two shown projects with one name say
+   their parent folder after it, faint ("web  acme"), only then. */
+.sb-dup-word { flex: 0 1 auto; min-width: 0; overflow: hidden; margin-left: 6px; color: var(--faint); font-size: 13px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.sb-tray.sb-card [data-sidebar="group-label"] > span:first-child > .sb-dup-word { margin-left: -3px; }
+/* Its rocket and + stay while "Where does it live?" is open from them. */
+.sb-proj-card > .dass-row[data-menu] .dass-row-act { display: inline-flex; }
+.sb-proj-card > .dass-row[data-menu] .sb-proj-end > :not(.dass-row-act) { display: none; }
+/* The menu's ~/Friday/Projects beside "Make a new one", and a recent folder's tile in an icon's place. */
+.menu .sb-where-at { margin-left: auto; padding-left: 10px; color: var(--faint); font-size: 12px; font-weight: 400; }
+.menu-label-line:has(> .sb-where-at) { display: flex; }
+.menu .menu-mark:has(> .sb-tile) { width: 16px; height: 16px; }
+.menu .menu-mark > .sb-tile { width: 16px; height: 16px; border-radius: 4px; font-size: 9.5px; }

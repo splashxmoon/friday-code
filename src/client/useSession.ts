@@ -32,7 +32,7 @@ export type ConnState = "connecting" | "live" | "reconnecting" | "rejected" | "r
  * everywhere else ignores it and a refusal still shows up as a toast. Pass
  * `quiet: true` when the caller shows the error itself.
  */
-export type Send = (cmd: Record<string, unknown>) => Promise<{ ok: boolean; error?: string; /** The lane a lane.add made. */ lane?: string }>;
+export type Send = (cmd: Record<string, unknown>) => Promise<{ ok: boolean; error?: string; /** The lane a lane.add made. */ lane?: string; /** A git move's whole answer and what stopped it (git-flow.ts), for Show output and Fix it. */ detail?: { output: string; stage: string } }>;
 
 type ServerMsg =
   /** `since`: the events are only those after it, for a page that asked with what it already holds. */
@@ -50,7 +50,7 @@ type ServerMsg =
   | { kind: "presence"; members: PresenceMember[]; anonymous?: number }
   | { kind: "focus"; id: string; at: Focus | null }
   | { kind: "invites"; invites: Record<string, string> | null }
-  | { kind: "result"; id?: string; ok: boolean; error?: string; lane?: string }
+  | { kind: "result"; id?: string; ok: boolean; error?: string; lane?: string; detail?: { output: string; stage: string } }
   /** Said just before the server closes the socket, because the hosted server's proxy drops a close's own code and reason. */
   | { kind: "closing"; code: number; reason: string };
 
@@ -221,7 +221,7 @@ export function useSession(sid: string, invite: string, who: Identity) {
   sidNow.current = sid;
   /** Last seq acknowledged as read, and when the tab was last hidden. */
   const acked = useRef(0);
-  const replies = useRef(new Map<string, { resolve: (r: { ok: boolean; error?: string }) => void; quiet: boolean }>());
+  const replies = useRef(new Map<string, { resolve: (r: Awaited<ReturnType<Send>>) => void; quiet: boolean }>());
   const seq = useRef(0);
   const awaySince = useRef(0);
 
@@ -408,7 +408,7 @@ export function useSession(sid: string, invite: string, who: Identity) {
           if (m.id === "ping") return;
           const waiting = m.id ? replies.current.get(m.id) : undefined;
           if (m.id) replies.current.delete(m.id);
-          waiting?.resolve({ ok: m.ok, ...(m.error ? { error: m.error } : {}), ...(typeof m.lane === "string" ? { lane: m.lane } : {}) });
+          waiting?.resolve({ ok: m.ok, ...(m.error ? { error: m.error } : {}), ...(typeof m.lane === "string" ? { lane: m.lane } : {}), ...(m.detail && typeof m.detail.output === "string" ? { detail: { output: m.detail.output, stage: String(m.detail.stage ?? "") } } : {}) });
           // A dialog that shows its own error asks for quiet; everything else toasts.
           if (!m.ok && m.error && !waiting?.quiet) setToast(m.error);
           return;

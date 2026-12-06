@@ -2,7 +2,7 @@ import { isOwnModel, ownModelParts } from "../own-model-id.js";
 import { ProviderError, type Completion, type CompletionRequest, type LLM } from "./llm.js";
 
 /** Asks somebody's computer to do something, with word back as it goes: the link to it, or this machine when it is theirs. */
-export type ViaComputer = (userId: string, method: string, params: Record<string, unknown>, onProgress: (v: unknown) => void) => Promise<unknown>;
+export type ViaComputer = (userId: string, method: string, params: Record<string, unknown>, onProgress: (v: unknown) => void, signal?: AbortSignal) => Promise<unknown>;
 
 /**
  * Friday's model, or somebody's own.
@@ -27,9 +27,10 @@ export class OwnModelLLM implements LLM {
       const p = v as { d?: string; r?: string } | null;
       if (p?.d) req.onDelta?.(p.d);
       if (p?.r) req.onReasoning?.(p.r);
-    });
+    }, req.signal);
     call.catch(() => {});
-    // Stopping the run stops waiting at once; the computer finishes its call on its own and the answer is let go.
+    // Stopping the run stops waiting at once, and on this computer ends the request to the model too (the signal goes along); through
+    // the link from elsewhere the computer finishes its call on its own and the answer is let go.
     const stopped = new Promise<never>((_, reject) => req.signal.addEventListener("abort", () => reject(new ProviderError(499, "Stopped.")), { once: true }));
     const done = (await Promise.race([call, stopped])) as Completion;
     return { text: done.text ?? "", toolCalls: done.toolCalls ?? [], finishReason: done.finishReason ?? "", ...(done.usage ? { usage: done.usage } : {}), ...(done.reasoning ? { reasoning: done.reasoning } : {}), model: req.model };

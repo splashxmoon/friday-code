@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AddAccount, ACCOUNT_TOOLS, Pending, useAccountActions } from "./Accounts.js";
+import { AddAccount, ACCOUNT_TOOLS, SignInLine, standingOf, useAccountActions } from "./Accounts.js";
 import { AccountRow } from "./account-glance.js";
 import { EngineMark } from "./BrandMarks.js";
 import { accountViews, type AccountView } from "./gauge.js";
@@ -37,21 +37,32 @@ function ToolAccounts({ identity, tool, read, onChanged }: { identity: Identity;
           </button>
         )}
       </header>
-      {a.adding && <AddAccount identity={identity} tool={tool.tool} taken={a.rows.map((r) => r.label)} onCancel={() => a.setAdding(false)} onAdded={(id, login) => (a.setAdding(false), a.setSigning({ id, login }), onChanged())} />}
+      {a.adding && <AddAccount identity={identity} tool={tool.tool} taken={a.rows.map((r) => r.label)} onCancel={() => a.setAdding(false)} onAdded={a.onAdded} />}
       <ul className="acg-list">
         {rows.map(({ row, v }) => {
           const label = row.id === "default" && !a.many ? "Main" : row.label;
+          const s = a.signing.get(row.id);
+          const st = standingOf(row, s, a.name);
+          // Not signed in (or a sign-in under way or failed): no limits from before, which were another sign-in's or none, and its
+          // one action, Sign in, under its name where "Use for new sessions" goes, never over the limits' times (2026-12-04 audit).
+          const ready = st.kind === "ok" || st.kind === "out" || st.kind === "same";
           return (
             <AccountRow
               key={v.id}
               tool={tool.tool}
-              v={{ ...v, label, email: v.email ?? row.email ?? (row.id === "default" ? (tool.email ?? (read && read !== "none" ? read.emails?.[tool.tool] : undefined) ?? null) : null), ...(row.loggedIn === false ? { out: "Signed out" } : {}) }}
+              v={{ ...v, label, email: v.email ?? row.email ?? (row.id === "default" ? (tool.email ?? (read && read !== "none" ? read.emails?.[tool.tool] : undefined) ?? null) : null), ...(ready ? {} : { plan: null, five: null, week: null, more: [], out: st.badge, off: true }), ...(st.kind === "same" ? { out: st.badge } : {}) }}
               inUse={a.many && row.id === a.pick.id}
               page
               act={
-                // Switching new sessions to it, a press on its row under its name rather than an item in its menu (Arun,
+                s ? (
+                  <SignInLine s={s} name={a.name} onCancel={() => a.cancelSignIn(row.id)} onRetry={() => void a.signIn(row.id)} />
+                ) : !ready || st.kind === "same" ? (
+                  <button type="button" className="acg-use acg-signin" disabled={a.busy === row.id} onClick={() => void a.signIn(row.id)}>
+                    {row.email || st.kind === "same" ? "Sign in again" : "Sign in"}
+                  </button>
+                ) : // Switching new sessions to it, a press on its row under its name rather than an item in its menu (Arun,
                 // 2026-11-26: "oriented for ease of switching"). Sessions already running stay where they are.
-                a.many && row.id !== a.pick.id && row.loggedIn !== false ? (
+                a.many && row.id !== a.pick.id ? (
                   <button type="button" className="acg-use" onClick={() => a.prefer(row.id)} title="New sessions start on this account. Sessions already running stay where they are.">
                     Use for new sessions
                   </button>
@@ -59,11 +70,6 @@ function ToolAccounts({ identity, tool, read, onChanged }: { identity: Identity;
               }
               end={
                 <span className="acg-end">
-                  {row.loggedIn === false && (
-                    <button type="button" className="btn primary small" disabled={a.busy === row.id} onClick={() => void a.signIn(row.id)}>
-                      Sign in
-                    </button>
-                  )}
                   <MenuButton className="icon-btn tiny" label={`${label}: more`} icon="more" end compact width={260} items={() => a.menu(row)().filter(Boolean) as never} />
                 </span>
               }
@@ -71,7 +77,6 @@ function ToolAccounts({ identity, tool, read, onChanged }: { identity: Identity;
           );
         })}
       </ul>
-      {a.signing && <Pending login={a.signing.login} tool={tool.tool} />}
       {a.confirm && (
         <p className="acct-confirm">
           {a.confirm === "default" ? `Signs ${a.name} out on this computer, for everything that uses it, not just Friday.` : `Signs ${a.rows.find((r) => r.id === a.confirm)?.label ?? "it"} out and takes it off this computer. Its conversations stay.`}

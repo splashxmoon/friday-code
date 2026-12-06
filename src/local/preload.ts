@@ -86,6 +86,8 @@ contextBridge.exposeInMainWorld("fridayDesktop", {
       return () => void ipcRenderer.off("friday:tray-shown", h);
     },
   },
+  /** Point at it (point-it.tsx): the part of the window a rectangle covers, as a PNG data URL; a Preview tab's page by its webview's id. */
+  pointCapture: (rect: { x: number; y: number; width: number; height: number }, wcId?: number): Promise<string | null> => ipcRenderer.invoke("friday:point-capture", rect, wcId ?? 0),
   /** Hosts (desktop-hosts.ts, spec 15): the switcher's list, a host's window opened, and Settings › Hosts. */
   hosts: {
     list: (): Promise<unknown> => ipcRenderer.invoke("friday:hosts-list"),

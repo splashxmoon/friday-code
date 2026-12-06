@@ -1,4 +1,4 @@
-import { commandFailed } from "./receipt.js";
+import { commandFailed, isTestRun, piecesOf } from "./receipt.js";
 import { MAIN_LANE, type SessionEvent } from "./types.js";
 
 /**
@@ -31,12 +31,20 @@ export function claimOf(text: string): { kind: ClaimKind; words: string } | null
 }
 
 /** Whether a command is one that checks `kind`. */
+/**
+ * Whether a command runs that kind of check: a piece of it whose program is one (Arun, 2026-12-02: a run that only did
+ * `cat /tmp/live-attack-test/…; date` showed as "Ran the tests", passed, because a folder's name held the word). Tests are
+ * receipt.ts's isTestRun; the others the same way, by what each piece starts with, never a word anywhere in it.
+ */
+const PM = String.raw`(?:npm|pnpm|yarn|bun)\s+(?:(?:run|run-script)\s+)?`;
+const RUNS: Record<Exclude<ClaimKind, "tests">, RegExp> = {
+  build: new RegExp(String.raw`^(?:${PM}[\w:-]*build[\w:-]*(?:\s|$)|(?:cargo|go|swift|dotnet|zig)\s+build\b|tsc\s+(?:-b|--build)\b|(?:next|vite|nuxt|astro|remix)\s+build\b|(?:\./)?gradlew?\s+(?:\S+\s+)*?(?:build|assemble)\b|(?:\./)?mvnw?\s+(?:\S+\s+)*?(?:package|compile|install)\b|make(?:\s+(?:all|build))?(?:\s|$)|xcodebuild\b|webpack\b|esbuild\b|rollup\b)`, "i"),
+  lint: new RegExp(String.raw`^(?:${PM}[\w:-]*lint[\w:-]*(?:\s|$)|eslint\b|ruff\b|flake8\b|pylint\b|biome\s+(?:lint|check)\b|cargo\s+clippy\b|golangci-lint\b|stylelint\b|rubocop\b|swiftlint\b)`, "i"),
+  types: new RegExp(String.raw`^(?:${PM}(?:typecheck|type-check|check-types|types|tsc)(?::[\w-]+)?(?:\s|$)|tsc(?:\s|$)(?!.*(?:-b|--build)\b)|vue-tsc\b|mypy\b|pyright\b|basedpyright\b)`, "i"),
+};
 export function checks(kind: ClaimKind, command: string): boolean {
-  const c = command.toLowerCase();
-  if (kind === "tests") return /\b(test|tests|pytest|jest|vitest|mocha|rspec|go test|cargo test|phpunit|playwright test|node --test)\b/.test(c);
-  if (kind === "build") return /\b(build|compile|cargo build|go build|tsc -b|next build|vite build|gradle|mvn)\b/.test(c);
-  if (kind === "lint") return /\b(lint|eslint|ruff|flake8|clippy|golangci|biome)\b/.test(c);
-  return /\b(tsc|typecheck|type-check|mypy|pyright|check-types)\b/.test(c);
+  if (kind === "tests") return isTestRun(command);
+  return piecesOf(command).some((p) => RUNS[kind].test(p));
 }
 
 /** The last command in the turn (seqs `from` to `to`) that checks `kind`, and whether it passed; null when none ran. */

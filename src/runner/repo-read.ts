@@ -9,8 +9,12 @@ import { previewCommand, previewStatusLive, startPreview } from "./preview.js";
 import { iosCommand, iosRun, iosStatus } from "./ios.js";
 import { describeEnvironment, folderVars } from "./environment.js";
 import { killTree, NON_INTERACTIVE, readBackground, shellLine, startBackground, stopBackground } from "./background.js";
-import { applyPatch, baseCopy, toplevel, treeOf, branchesOf, checkpoint, commitAll, compareOf, diffTrees, discardFiles, gitDiffOf, logOf, prDetailJson, prFailures, prFeedback, prStatusJson, publish, pullOf, renameBranchOf, remoteOf, restore, showOf, stageFiles, statusOf, switchTo, unstageFiles, dropBaseCopy } from "./git.js";
+import { applyPatch, baseCopy, toplevel, treeOf, branchesOf, checkpoint, commitAll, compareOf, diffTrees, discardFiles, gitDiffOf, logOf, prDetailJson, prFailures, prFeedback, prStatusJson, publish, pullOf, renameBranchOf, remoteOf, restore, showOf, stageFiles, switchTo, unstageFiles, dropBaseCopy } from "./git.js";
 import { templatedBody } from "./pr-template-read.js";
+import { abortOf, commitFailure, commitStaged, continueOf, fetchOf, flowStatusOf, GitFlowError, pushOf, syncOf } from "./git-flow.js";
+
+/** A git-flow failure as the Changes tab reads it: the reason, and git's whole answer with what stopped it when there is one. */
+const flowError = (e: Error) => (e instanceof GitFlowError ? { error: e.message, output: e.output, stage: e.stage } : { error: e.message });
 import { prProof, type PrProofResult } from "./pr-proof.js";
 
 /**
@@ -103,7 +107,7 @@ const envNames = (text: string) => [...envVars(text).values()].map((n) => `${n}=
 
 export type RepoOp = RepoCall["op"];
 /** What each op needs the host to have allowed. Anything above it is refused. */
-const NEEDS: Record<RepoOp, EngineMode> = { tree: "plan", read: "plan", search: "plan", symbol: "plan", write: "edits", edit: "edits", shell: "full", baseline: "full", checkpoint: "edits", restore: "edits", commit: "edits", publish: "full", remote: "plan", branches: "plan", switch: "edits", prcomments: "plan", prstatus: "plan", prchecks: "plan", prdetail: "plan", preview: "full", ios: "full", environment: "plan", context: "plan", bgstart: "full", bgread: "plan", bgstop: "plan", diff: "plan", commands: "plan", terminal: "plan", apply: "edits", status: "plan", log: "plan", show: "plan", gitdiff: "plan", compare: "plan", stage: "edits", unstage: "edits", hunk: "edits", discard: "edits", pull: "edits", renamebranch: "edits" };
+const NEEDS: Record<RepoOp, EngineMode> = { tree: "plan", read: "plan", search: "plan", symbol: "plan", write: "edits", edit: "edits", shell: "full", baseline: "full", checkpoint: "edits", restore: "edits", commit: "edits", publish: "full", remote: "plan", branches: "plan", switch: "edits", prcomments: "plan", prstatus: "plan", prchecks: "plan", prdetail: "plan", preview: "full", ios: "full", environment: "plan", context: "plan", bgstart: "full", bgread: "plan", bgstop: "plan", diff: "plan", commands: "plan", terminal: "plan", apply: "edits", status: "plan", log: "plan", show: "plan", gitdiff: "plan", compare: "plan", stage: "edits", unstage: "edits", hunk: "edits", discard: "edits", pull: "edits", renamebranch: "edits", push: "full", fetch: "full", sync: "full", abort: "edits", continue: "edits" };
 const RANK: Record<EngineMode, number> = { plan: 0, edits: 1, full: 2 };
 
 export interface RepoRequest extends RepoCall {
@@ -127,7 +131,7 @@ export async function readRepo(root: string, req: RepoRequest): Promise<string> 
   // A command a person approved on a Manual machine runs there, and so does a push they pressed for: "Commit and push" is
   // the same yes as a permission card. An uploaded folder, which is Friday's own server, never takes that road.
   // A preview is asked about first (below), so on a Manual machine it is let as far as the question.
-  const need = ((req.op === "shell" || req.op === "bgstart" || req.op === "publish") && req.approved) || req.op === "preview" || req.op === "ios" ? (req.isolate ? NEEDS[req.op] : "edits") : NEEDS[req.op];
+  const need = ((req.op === "shell" || req.op === "bgstart" || req.op === "publish" || req.op === "push" || req.op === "fetch" || req.op === "sync") && req.approved) || req.op === "preview" || req.op === "ios" ? (req.isolate ? NEEDS[req.op] : "edits") : NEEDS[req.op];
   if (need === undefined) return "Unknown request.";
   if (RANK[mode] < RANK[need]) {
     return need === "full"
@@ -231,7 +235,7 @@ export async function readRepo(root: string, req: RepoRequest): Promise<string> 
   if (req.op === "status" || req.op === "log" || req.op === "show" || req.op === "gitdiff" || req.op === "compare" || req.op === "stage" || req.op === "unstage" || req.op === "discard" || req.op === "hunk" || req.op === "pull" || req.op === "renamebranch") {
     try {
       if (req.op === "renamebranch") return JSON.stringify(await renameBranchOf(base, req.ref ?? ""));
-      if (req.op === "status") return JSON.stringify(await statusOf(base));
+      if (req.op === "status") return JSON.stringify(await flowStatusOf(base));
       if (req.op === "log") return JSON.stringify({ commits: await logOf(base, req.limit ?? 30, req.path || undefined) });
       if (req.op === "show" || req.op === "gitdiff") {
         const files = req.op === "show" ? await showOf(base, req.ref ?? "") : await gitDiffOf(base, !!req.staged, req.path || undefined);
@@ -256,21 +260,45 @@ export async function readRepo(root: string, req: RepoRequest): Promise<string> 
       return JSON.stringify({ error: (e as Error).message });
     }
   }
+  // The Changes tab's flow (git-flow.ts): push, publish or force push with lease, fetch, sync, and a merge's Abort and Continue.
+  // A failure says git's whole answer and what stopped it, for Show output and Fix it.
+  if (req.op === "push" || req.op === "fetch" || req.op === "sync" || req.op === "abort" || req.op === "continue") {
+    try {
+      if (req.op === "push") return JSON.stringify(await pushOf(base, !!req.force));
+      if (req.op === "fetch") return JSON.stringify(await fetchOf(base));
+      if (req.op === "sync") return JSON.stringify(await syncOf(base));
+      if (req.op === "abort") return JSON.stringify(await abortOf(base));
+      return JSON.stringify(await continueOf(base));
+    } catch (e) {
+      return JSON.stringify(flowError(e as Error));
+    }
+  }
   // Git operations answer in JSON either way, so a refusal ("nothing to
   // commit") reaches the person as the reason, wherever the folder lives.
   if (req.op === "restore" || req.op === "commit" || req.op === "publish" || req.op === "switch") {
     try {
       if (req.op === "restore") return JSON.stringify(await restore(base, req.ref ?? "", req.until));
       if (req.op === "switch") return JSON.stringify(await switchTo(base, req.branch ?? "", !!req.create));
-      if (req.op === "commit") return JSON.stringify(await commitAll(base, req.message ?? "", req.branch || undefined, req.only));
+      // What is staged, as it is staged, when the Changes tab asks for that (Arun, 2026-12-05: "commit what's staged").
+      if (req.op === "commit" && req.staged) return JSON.stringify(await commitStaged(base, req.message ?? ""));
+      if (req.op === "commit") {
+        try {
+          return JSON.stringify(await commitAll(base, req.message ?? "", req.branch || undefined, req.only));
+        } catch (e) {
+          const out = (e as Error & { output?: string }).output;
+          if (!out) return JSON.stringify({ error: (e as Error).message });
+          const f = await commitFailure(base, out);
+          return JSON.stringify({ error: (e as Error).message, output: f.output, stage: f.stage });
+        }
+      }
       const [title, ...rest] = (req.message ?? "").split("\n");
-      const published = await publish(base, { pr: !!req.pr, title: title ?? "", body: req.pr ? await templatedBody(base, rest.join("\n").trim(), req.prParts) : rest.join("\n").trim(), ...(req.base ? { base: req.base } : {}) });
+      const published = await publish(base, { pr: !!req.pr, title: title ?? "", body: req.pr ? await templatedBody(base, rest.join("\n").trim(), req.prParts) : rest.join("\n").trim(), ...(req.base ? { base: req.base } : {}), ...(req.pr && req.draft === true ? { draft: true } : {}) });
       // The session's proof clip in the description it was just opened with (Arun, 2026-11-21: "add clips to PRs"): its GIFs onto
       // friday-proof and the proof block added. A clip that can't go in says why beside a pull request that opened all the same.
       const proof = req.pr && req.proof && published.prCreated && published.prUrl ? await publishedProof(base, published.prUrl, req.proof) : undefined;
       return JSON.stringify({ ...published, ...(proof ? { proof } : {}) });
     } catch (e) {
-      return JSON.stringify({ error: (e as Error).message });
+      return JSON.stringify(flowError(e as Error));
     }
   }
   // With `query` "tree": only the tree `ref` holds, so a baseline is found by the files it ran on, not by which snapshot.

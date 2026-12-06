@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { shortPaths } from "./shortPaths.js";
 import type { BoardCard, BoardColumn, WeekStats } from "../board.js";
 import type { Need, NeedMark } from "../needs-rank.js";
@@ -25,7 +25,7 @@ import { useCodeChats } from "./ide/code-chats.js";
 import { foldersOf, useIdeRoot } from "./ide/mode.js";
 import { codeWhere, folderName, openWaiting } from "./ide/waiting.js";
 import { cn } from "@/lib/utils";
-import { CLASS_LABEL, headlineClass } from "../command-class.js";
+import { CLASS_LABEL, commandRisk, headlineClass } from "../command-class.js";
 import "./board.css";
 import { Badge, Button, Checkbox, EmptyState, IconButton, SegmentedControl, Skeleton } from "@/components/affect";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -427,16 +427,37 @@ export function firstChoice(n: Need): string | null {
 /** The commands a go-ahead asks to run: each on its own line when there are several, else the one in its words' backticks. */
 const commandsOf = (n: Need): string[] => (n.detail ? n.detail.split("\n").filter(Boolean) : [...n.text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).slice(0, 1));
 
-/** The riskiest kind among a go-ahead's commands, as the thread's permission card chips it (Activity.tsx riskOf): red deletes, amber the rest a person should look at. */
-const RISK_ORDER = ["destructive", "deploy", "publish", "other", "install", "git", "build", "checks", "read"] as const;
-export function commandRisk(items: readonly string[]): { label: string; tone: "bad" | "warn" | "" } | null {
-  if (!items.length) return null;
-  const kinds = new Set(items.map((i) => headlineClass(i)));
-  const k = RISK_ORDER.find((x) => kinds.has(x));
-  if (!k) return null;
-  return { label: CLASS_LABEL[k].chip ?? CLASS_LABEL[k].label, tone: k === "destructive" ? "bad" : CLASS_LABEL[k].careful || k === "install" ? "warn" : "" };
-}
+export { commandRisk };
 const runKey = () => (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘↵" : "Ctrl ↵");
+
+/**
+ * The question, in full (Arun, 2026-12-02: "the text is getting off"): wrapping however long; past six lines it folds with Show all,
+ * never cut off without a way to read the rest.
+ */
+function NeedQuestion({ text }: { text: string }) {
+  const el = useRef<HTMLParagraphElement>(null);
+  const [all, setAll] = useState(false);
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const p = el.current;
+    if (!p || all) return;
+    const ro = new ResizeObserver(() => setLong(p.scrollHeight > p.clientHeight + 1));
+    ro.observe(p);
+    return () => ro.disconnect();
+  }, [text, all]);
+  return (
+    <div className="bd-need-qbox">
+      <p ref={el} className="bd-need-q" data-all={all || undefined}>
+        {withCode(text)}
+      </p>
+      {(long || all) && (
+        <button type="button" className="bd-need-all link-btn" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show less" : "Show all"}
+        </button>
+      )}
+    </div>
+  );
+}
 
 /**
  * One thing waiting on you, answered here (design A), drawn as an approval request (the shared kit's Approval Gates card, radius
@@ -445,7 +466,7 @@ const runKey = () => (/Mac|iPhone|iPad/.test(navigator.platform || navigator.use
  * branch, Reply for words of your own, and the answers, the main one last on the right. A go-ahead reads as the thread's
  * permission card does: Don't a quiet button (Esc), Run it the main one (⌘↵), the keys shown while the card has the keyboard.
  */
-export function NeedCard({ need, card, busy, error, solo, onAnswer, onOpen, where }: { need: Need; card?: BoardCard; busy: boolean; error: string; solo: boolean; onAnswer: (value: string, edited?: boolean, always?: boolean) => void; onOpen: () => void; /** One of Code's chats: marked "Code" as its card is, opening in Code. */ where?: { folder: string } | undefined }) {
+export function NeedCard({ need, card, busy, error, solo, onAnswer, onOpen, onDismiss, where }: { need: Need; card?: BoardCard; busy: boolean; error: string; solo: boolean; onAnswer: (value: string, edited?: boolean, always?: boolean) => void; onOpen: () => void; /** Off this list without an answer (Arun, 2026-12-02: "be able to dimiss needs you too"). */ onDismiss?: () => void; /** One of Code's chats: marked "Code" as its card is, opening in Code. */ where?: { folder: string } | undefined }) {
   const [replying, setReplying] = useState(false);
   const [draft, setDraft] = useState("");
   const agent = card ? (solo ? card.agent.replace(/^[^']+'s /, "") : card.agent) : need.who;
@@ -501,18 +522,37 @@ export function NeedCard({ need, card, busy, error, solo, onAnswer, onOpen, wher
         ) : holds ? (
           <Badge tone="warning">{holds[0]!.toUpperCase() + holds.slice(1)}</Badge>
         ) : null}
+        {onDismiss && (
+          <button type="button" className="bd-need-dismiss" aria-label="Dismiss" title={need.kind === "decision" ? "Dismiss: not a decision for you" : "Dismiss: off this list; the agent still waits in its chat"} disabled={busy} onClick={onDismiss}>
+            <XIcon className="size-3.5" aria-hidden />
+          </button>
+        )}
       </div>
-      <p className="bd-need-q">{withCode(need.text)}</p>
-      {lines.length > 0 && <pre className="bd-need-pre">{lines.slice(0, 6).join("\n")}</pre>}
+      <NeedQuestion text={need.text} />
+      {/* An open decision's detail is the agent's own words, a quiet line; a command's lines stay in their well. */}
+      {lines.length > 0 && (need.kind === "decision" ? <p className="bd-need-rec">{lines.join(" ")}</p> : <pre className="bd-need-pre">{lines.join("\n")}</pre>)}
       {note ? (
         <p className="bd-need-note">{note}</p>
-      ) : suggested && need.suggestion ? (
+      ) : suggested && need.suggestion && !(need.kind === "decision" && choices.some((c) => c.value === need.suggestion!.answer)) ? (
         <p className="bd-need-why">
           {need.suggestion.by === "asker" ? `${agent} recommends` : "Friday suggests"} <b>{suggested}</b>
           {need.suggestion.reason && need.suggestion.by !== "asker" ? `: ${need.suggestion.reason}` : ""}
         </p>
       ) : null}
       {need.noSuggestion && <p className="bd-need-why">{need.noSuggestion}</p>}
+      {/* An open decision's choices are sentences: each its own row that wraps, its agent's pick marked, never a button that runs
+          off the card (Arun, 2026-12-02, a screenshot of them spilling out). */}
+      {need.kind === "decision" && choices.length > 0 && !replying && (
+        <div className="bd-need-opts" role="group" aria-label="Choices">
+          {choices.map((c, i) => (
+            <button key={c.value} type="button" className="bd-need-opt" data-pick={c.value === need.suggestion?.answer || undefined} disabled={busy} onClick={() => yes(c.value)}>
+              <span className="bd-need-opt-k" aria-hidden>{i + 1}</span>
+              <span className="bd-need-opt-t">{c.label}</span>
+              {c.value === need.suggestion?.answer && <span className="bd-need-opt-rec">Recommended</span>}
+            </button>
+          ))}
+        </div>
+      )}
       {replying ? (
         <div className="bd-need-reply">
           <Textarea
@@ -558,7 +598,7 @@ export function NeedCard({ need, card, busy, error, solo, onAnswer, onOpen, wher
               </Button>
             )}
             {ordered
-              .filter((c) => c !== no)
+              .filter((c) => c !== no && need.kind !== "decision")
               .map((c) => (
                 <Button key={c.value} variant={c.value === first ? "primary" : "secondary"} className={goAhead && c.value === first ? "bd-keyed" : undefined} disabled={busy} aria-keyshortcuts={goAhead && c.value === first ? "Meta+Enter Control+Enter" : undefined} iconRight={goAhead && c.value === first ? <kbd>{runKey()}</kbd> : undefined} title={goAhead && c.value === first && offerAlways && always ? "Run it, and from now on without asking" : undefined} onClick={() => yes(c.value)}>
                   {c.label}
@@ -608,7 +648,7 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
   );
 }
 
-export function Board({ identity, recents, projects, onOpen: openAgents, onNew, onReview, solo = false, needs = [], off }: { identity: Identity; recents: RecentSession[]; projects: Project[]; onOpen: (sid: string) => void; onNew: () => void; /** A pull request asked of you: Code Review. */ onReview?: () => void; solo?: boolean; /** What the Needs you page lists, not put off (Attention.tsx). */ needs?: NeedMark[]; off?: Set<string> }) {
+export function Board({ identity, recents, projects, onOpen: openAgents, onNew, onReview, solo = false, needs = [], off, embedded = false }: { identity: Identity; recents: RecentSession[]; projects: Project[]; onOpen: (sid: string) => void; onNew: () => void; /** A pull request asked of you: Code Review. */ onReview?: () => void; solo?: boolean; /** What the Needs you page lists, not put off (Attention.tsx). */ needs?: NeedMark[]; off?: Set<string>; /** The Captains page's sessions board (CaptainsPage.tsx): its header is the page's, so none of its own. */ embedded?: boolean }) {
   // Code's chats in the folders these sessions work in (and the one Code has open), beside them, each marked "Code" and opening in
   // Code, never as a page of Agents (Arun, 2026-11-20: "Agents' own board shows Code chats for the same folder, read-only rows
   // that open in Code"). They are listed here only: App keeps them out of Agents' sidebar and its own list.
@@ -630,6 +670,19 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
     const t = setTimeout(() => setSaid(""), 4000);
     return () => clearTimeout(t);
   }, [said]);
+  // Dismissed: off the list and every count at once; a decision in prose is put aside in its session too (needs-you.ts dismiss).
+  const dismissNeed = async (n: Need) => {
+    setGone((g) => new Set(g).add(n.id));
+    try {
+      await api(identity, "/api/needs-you/dismiss", { method: "POST", body: JSON.stringify({ id: n.id }) });
+      setSaid(n.kind === "decision" ? "Dismissed" : `Dismissed: ${n.who} still waits in its chat`);
+    } catch {
+      setGone((g) => (g.delete(n.id), new Set(g)));
+      setNeedError({ id: n.id, text: "Couldn't dismiss it. Try again." });
+    }
+    dispatchEvent(new Event("friday:attention"));
+    void loadNeeds();
+  };
   const answer = async (n: Need, value: string, edited = false, always = false) => {
     if (answering) return;
     setAnswering(n.id);
@@ -853,7 +906,7 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
       {/* Its columns go by the board's own width, not the window's (Arun, 2026-10-22: "make this four columns"): with the
           sidebar open a wide window still had room for four, and got two. */}
       <div className="page-inner @container">
-        <PageHeader title="Agent Board" titleRef={heading} />
+        {embedded ? <h1 ref={heading} tabIndex={-1} className="sr-only">Sessions board</h1> : <PageHeader title="Agent Board" titleRef={heading} />}
         {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(null)} />}
 
         {/* One row: finding on the left, which cards and the week on the right, all 32px and centred on one line. */}
@@ -1004,7 +1057,7 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
                 ) : (
                   <div className="grid grid-cols-1 items-start gap-3 @min-[720px]:grid-cols-2 @min-[1180px]:grid-cols-3">
                     {open.map((n) => (
-                      <NeedCard key={n.id} need={n} card={cardOf(n.where.sid)} solo={solo} busy={answering === n.id} error={needError?.id === n.id ? needError.text : ""} onAnswer={(v, edited, always) => void answer(n, v, edited, always)} onOpen={() => onOpen(n.where.sid ?? "")} where={codeBySid.get(n.where.sid ?? "")} />
+                      <NeedCard key={n.id} need={n} card={cardOf(n.where.sid)} solo={solo} busy={answering === n.id} error={needError?.id === n.id ? needError.text : ""} onAnswer={(v, edited, always) => void answer(n, v, edited, always)} onOpen={() => onOpen(n.where.sid ?? "")} onDismiss={() => void dismissNeed(n)} where={codeBySid.get(n.where.sid ?? "")} />
                     ))}
                     {rest.map((c) => (
                       <Card key={c.id} card={c} onOpen={onOpen} solo={solo} focused={focus === c.id} onFocus={() => setFocus(c.id)} action={codeBySid.has(c.sid) ? null : actionOf(c)} where={codeBySid.get(c.sid)} />

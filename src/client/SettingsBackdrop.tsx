@@ -1,7 +1,8 @@
 /**
  * Settings › Backdrop (backdrop.tsx): describe one and an agent makes it in the backdrops folder (Arun,
  * 2026-11-20: "make it easy to prompt but also have the section in the settings too"), pick one of Friday's own, yours, or none,
- * add a picture or video of your own, and how it shows: dim, blur and motion.
+ * add a picture or video of your own, and how it shows: dim, blur and motion. Since the Settings redesign (2026-12-04) it is a row
+ * in General › Appearance (a dropdown of them, and Make one for the maker and gallery in a dialog), with how it shows under More.
  */
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { ENGINE_NAMES, ENGINE_TOOLS, type EngineTool } from "../types.js";
@@ -14,8 +15,10 @@ import { addJob, jobOfDraft, JobCard, openSession, useJobs } from "./backdrop-jo
 import { startSession } from "./start-session.js";
 import type { Identity } from "./storage.js";
 import { MenuButton } from "./ui.js";
-import { Note, SettingsGroup, SettingsRow as Row } from "@/components/dass";
+import { Note } from "@/components/dass";
+import { Select } from "@/components/affect";
 import { Button, Switch, Choice } from "./settings-kit.js";
+import { SetRow } from "./settings/kit.js";
 
 const IDEAS = ["A slow ocean at night", "Rain running down a window", "Soft aurora over snow", "Paper and ink", "Warm sunset haze", "Stars drifting past"];
 /** For changing one: the changes people ask of a backdrop most. */
@@ -30,7 +33,8 @@ const brief = (said: string, dir: string) =>
 const change = (said: string, dir: string, b: FolderBackdrop) =>
   `Change the Friday backdrop "${b.name}" in the folder ${b.id}/ here: ${said.trim()}\n\nFollow AGENTS.md in this folder (${dir}). Change that folder's files in place, nothing outside it, and keep what isn't asked to change. Friday shows each save at once, so the person watches it as you go. Check it before you are done.`;
 
-export function BackdropSection({ identity }: { identity: Identity }) {
+/** The maker and the gallery: describe one, pick one, add a picture or video. In Make one's dialog. */
+export function BackdropMaker({ identity }: { identity: Identity }) {
   const view = useBackdrops();
   const pick = usePick();
   useEffect(() => {
@@ -111,8 +115,6 @@ export function BackdropSection({ identity }: { identity: Identity }) {
 
   const none = pick.id === "none";
   const yours = view?.backdrops ?? [];
-  const pickedOne = yours.find((b) => `f:${b.id}` === pick.id);
-  const moves = pickedOne ? pickedOne.kind !== "image" : BUILTINS.find((b) => `b:${b.id}` === pick.id)?.moves;
   return (
     <section className="flex flex-col gap-6">
       {/* Describe one: an agent makes it in the backdrops folder, and it is picked as soon as it is saved. */}
@@ -271,50 +273,101 @@ export function BackdropSection({ identity }: { identity: Identity }) {
         </div>
       </div>
       {note && <Note ok={note.ok}>{note.text}</Note>}
-      <p className="bd-made">Light or dark follows the backdrop: Friday turns dark over a dark one and light over a light one. Appearance's choice is back with None, and in Code.</p>
-
-      <SettingsGroup title="How it shows">
-        <Row label="Dim" hint="So words read easily">
-          <Choice<`${Dim}`>
-            label="Dim"
-            disabled={none}
-            value={`${pick.dim}`}
-            onChange={(v) => choose({ dim: Number(v) as Dim })}
-            options={[
-              ["0", "None"],
-              ["20", "Light"],
-              ["40", "Medium"],
-              ["60", "Strong"],
-            ]}
-          />
-        </Row>
-        <Row label="Blur" hint="Softens it, for a busy picture.">
-          <Choice<`${Blur}`>
-            label="Blur"
-            disabled={none}
-            value={`${pick.blur}`}
-            onChange={(v) => choose({ blur: Number(v) as Blur })}
-            options={[
-              ["0", "None"],
-              ["8", "Soft"],
-              ["24", "Strong"],
-            ]}
-          />
-        </Row>
-        <Row label="Motion" hint={moves === false ? "This one is still." : "Off shows a still frame. Off on its own when your computer or Appearance asks for less motion."}>
-          <Switch aria-label="Motion" disabled={none || moves === false} checked={pick.motion} onCheckedChange={(on) => choose({ motion: on })} />
-        </Row>
-        <Row label="Folder" hint="Each backdrop is a folder here">
-          <div className="bd-folder">
-            <code title={dir}>{dir}</code>
-            {files && dir && (
-              <Button type="button" variant="outline" size="sm" onClick={() => show(dir)}>
-                Open
-              </Button>
-            )}
-          </div>
-        </Row>
-      </SettingsGroup>
+      <p className="bd-made">Light or dark follows the backdrop while one shows.</p>
     </section>
+  );
+}
+
+/**
+ * Appearance › Backdrop: which one shows, as a dropdown, and Make one, which opens the maker and the gallery in the card under the
+ * row (in place, not a dialog: its menus, the coding tool and each backdrop's, open over it).
+ */
+export function BackdropRow({ identity }: { identity: Identity }) {
+  const view = useBackdrops();
+  const pick = usePick();
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    startBackdrops();
+    void reloadBackdrops();
+  }, []);
+  const yours = view?.backdrops ?? [];
+  return (
+    <>
+      <SetRow label="Backdrop" setting="backdrop" help="What fills the window behind Friday: one of Friday's own, a picture or video of yours, or one an agent makes from a few words. Light or dark follows it while it shows.">
+        <Button variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          {open ? "Done" : "Make one"}
+        </Button>
+        <Select
+          className="set-select-backdrop"
+          aria-label="Backdrop"
+          value={pick.id}
+          onChange={(id) => choose({ id })}
+          options={[{ value: "none", label: "None" }, ...BUILTINS.map((b) => ({ value: `b:${b.id}`, label: b.name })), ...yours.map((b) => ({ value: `f:${b.id}`, label: b.name }))]}
+        />
+      </SetRow>
+      {open && (
+        <div className="set-row2 set-row-stack bd-maker-row">
+          <BackdropMaker identity={identity} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** How the backdrop shows, under Appearance's More: dim, blur, motion, and the folder they live in. */
+export function BackdropMoreRows() {
+  const view = useBackdrops();
+  const pick = usePick();
+  const [files, setFiles] = useState<OpenTarget | null>(null);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    void openTargets().then((t) => setFiles(t.find((x) => x.id === "files") ?? null));
+  }, []);
+  const dir = view?.dir ?? "";
+  const none = pick.id === "none";
+  const pickedOne = (view?.backdrops ?? []).find((b) => `f:${b.id}` === pick.id);
+  const moves = pickedOne ? pickedOne.kind !== "image" : BUILTINS.find((b) => `b:${b.id}` === pick.id)?.moves;
+  return (
+    <>
+      <SetRow label="Backdrop dim" setting="backdrop-dim" help="So words read easily over it.">
+        <Choice<`${Dim}`>
+          label="Dim"
+          disabled={none}
+          value={`${pick.dim}`}
+          onChange={(v) => choose({ dim: Number(v) as Dim })}
+          options={[
+            ["0", "None"],
+            ["20", "Light"],
+            ["40", "Medium"],
+            ["60", "Strong"],
+          ]}
+        />
+      </SetRow>
+      <SetRow label="Backdrop blur" setting="backdrop-blur" help="Softens a busy picture.">
+        <Choice<`${Blur}`>
+          label="Blur"
+          disabled={none}
+          value={`${pick.blur}`}
+          onChange={(v) => choose({ blur: Number(v) as Blur })}
+          options={[
+            ["0", "None"],
+            ["8", "Soft"],
+            ["24", "Strong"],
+          ]}
+        />
+      </SetRow>
+      <SetRow label="Backdrop motion" setting="backdrop-motion" help={moves === false ? "This one is still." : "Off shows a still frame. Off on its own when your computer or Appearance asks for less motion."}>
+        <Switch aria-label="Motion" disabled={none || moves === false} checked={pick.motion} onCheckedChange={(on) => choose({ motion: on })} />
+      </SetRow>
+      {/* The folder's path under the label, cut short with "…" at its start: a long one squeezed the label to a word a line (audit 2026-12-04). */}
+      <SetRow label="Backdrops folder" setting="backdrop-folder" sub={dir ? <code className="set-path" title={dir}>{dir}</code> : undefined}>
+        {files && dir && (
+          <Button type="button" variant="outline" size="sm" onClick={() => void openIn(files, dir).then((err) => setNote(err || ""))}>
+            Open
+          </Button>
+        )}
+      </SetRow>
+      {note && <Note ok={false}>{note}</Note>}
+    </>
   );
 }

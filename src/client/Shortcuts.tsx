@@ -101,7 +101,28 @@ export const SHORTCUTS: { title: string; keys: [string[], string][] }[] = [
  * window menu. Added as the list is drawn, not as this file loads: a chunk can load before the edition is said (local-edition.ts).
  */
 const TALK: [string[], string] = [IS_MAC ? ["⌥", "Space"] : ["⌃", "⇧", "Space"], "Talk instead of typing (hold, or tap: Settings › Voice)"];
-const shortcutGroups = () => (isLocal() ? SHORTCUTS.map((g) => (g.title === "Message box" ? { ...g, keys: [...g.keys.slice(0, 4), TALK, ...g.keys.slice(4)] } : g)) : SHORTCUTS);
+/** Point at it (point-key.ts), the open-source edition's (Arun, 2026-12-02). */
+const LOCAL_ANYWHERE: [string[], string][] = [
+  [["⌥", "⇧"], "Hold to point at something in Friday and send it to an agent"],
+];
+/** A coding session's tab groups (TabGroups.tsx; Arun, 2026-12-05), the open-source edition's. */
+const LOCAL_TABS = {
+  title: "Tabs",
+  keys: [
+    [["⌘", "T"], "New thread"],
+    [["⌘", "P"], "Open a file in a tab"],
+    [["⌘", "⇧", "]"], "Next tab"],
+    [["⌘", "⇧", "["], "Previous tab"],
+    [["⌃", "Tab"], "The tab you used before (else the session before)"],
+    [["⌘", "W"], "Close the tab"],
+    [["⌥", "⌘", "W"], "Close every file"],
+    [["⌘", "\\"], "Split right"],
+  ] as [string[], string][],
+};
+const shortcutGroups = () =>
+  isLocal()
+    ? SHORTCUTS.flatMap((g) => (g.title === "Message box" ? [{ ...g, keys: [...g.keys.slice(0, 4), TALK, ...g.keys.slice(4)] }] : g.title === "Anywhere" ? [{ ...g, keys: [...g.keys.slice(0, -2), ...LOCAL_ANYWHERE, ...g.keys.slice(-2)] }] : g.title === "In a session" ? [g, LOCAL_TABS] : [g]))
+    : SHORTCUTS;
 
 /** The list, as the "?" sheet and Settings › Shortcuts both show it: one source, so the two can't drift apart. */
 export function ShortcutList() {

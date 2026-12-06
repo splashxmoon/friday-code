@@ -11,6 +11,7 @@ import { rememberAsk, walkAsks } from "./askHistory.js";
 import { NoMachine, connectThisComputer, hostApi, useMachine } from "./local.js";
 import { RunsOn } from "./Computers.js";
 import { HeroTitle } from "./HeroTitle.js";
+import { HeroMascot } from "./HeroMascot.js";
 import "./home.css";
 import { MachineBadge } from "./MachineBadge.js";
 import type { Identity, RecentSession } from "./storage.js";
@@ -40,6 +41,7 @@ import { CircleDotIcon, GitPullRequestIcon } from "lucide-react";
 const DailyBriefCard = lazy(() => import("./DailyBrief.js").then((m) => ({ default: m.DailyBriefCard })));
 const openBrief = () => dispatchEvent(new CustomEvent("friday:brief", { detail: {} }));
 import { markOwnFolder } from "./gs-marks.js";
+import { takePendingModel } from "./localModelStore.js";
 import { useVoice, VoiceBar, VoiceButton, VoiceLive } from "./VoiceMic.js";
 // Only Code's column shows it: loaded when it is drawn, not with the first screen (test/client-bundle.test.ts).
 // Auto in the tool picker, all of it (ide/auto-tool.tsx).
@@ -244,9 +246,9 @@ export function Code({
   }, []);
   // Code Review's "See it through": kept past the preset being cleared, for as long as the box still names a pull request.
   const shepherd = useRef(!!preset?.shepherd);
-  // The brief is used once: it belongs to the visit that carried it here.
+  // The brief is used once: it belongs to the visit that carried it here. So is a project's folder (presetFolder below keeps it).
   useEffect(() => {
-    if (preset?.brief) onPresetUsed?.();
+    if (preset?.brief || preset?.folder) onPresetUsed?.();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Which model Friday Code runs, when it is Friday Code doing the work.
   // Smart routing left on is kept on, whatever model the workspace starts sessions on (a default of "" used to win over it).
@@ -257,6 +259,19 @@ export function Code({
   useEffect(() => {
     if (!choseModel.current && defaults?.model && !smartRoutingOn()) setFridayModelId(defaults.model);
   }, [defaults?.model]);
+  // A local model picked in Settings with "Use in a session": this box on it, Friday Code doing the work (LocalModels.tsx).
+  useEffect(() => {
+    const take = () => {
+      const m = takePendingModel();
+      if (!m) return;
+      choseModel.current = chose.current = true;
+      setEngine("");
+      setFridayModelId(m);
+    };
+    take();
+    addEventListener("friday:use-model", take);
+    return () => removeEventListener("friday:use-model", take);
+  }, []);
   const [agentId, setAgentId] = useState(initialAgentId ?? "");
   /** Commands allowed in advance, carried from a template saved out of an earlier session. */
   const [allow, setAllow] = useState<string[]>([]);
@@ -993,6 +1008,7 @@ export function Code({
           input.current?.focus();
         }}
       >
+        <HeroMascot />
         {shortcuts.popover}
         <div className="composer-inner">
           <AttachedRow files={files} onChange={setFiles} />

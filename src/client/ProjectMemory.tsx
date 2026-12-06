@@ -6,6 +6,7 @@ import type { Identity } from "./storage.js";
 import { relTime, useConfirm } from "./ui.js";
 import { Choice, Switch } from "./settings-kit.js";
 import { RuleForm, RuleHow, type RuleDraft } from "./RuleForm.js";
+import { SetRow } from "./settings/kit.js";
 
 const KINDS: [BrainKind, string][] = [
   ["decision", "Decision"],
@@ -56,26 +57,20 @@ export function ProjectMemory({ identity }: { identity: Identity }) {
   const check = (repo: string, e: BrainEntry, take: boolean) => void act(() => api(identity, `/api/brain/check?${q(repo, `&id=${e.id}`)}`, { method: "POST", body: JSON.stringify({ take }) }));
   const putRule = (repo: string, id: string | null, r: RuleDraft) => void act(() => api(identity, `/api/brain/rule?${q(repo, id ? `&id=${id}` : "")}`, { method: "POST", body: JSON.stringify(r) })).then((ok) => ok && setRule(null));
   return (
-    <div className="settings-block set-card mem-card brain-card">
+    <div className="settings-block set-card mem-card brain-card set-card2">
       {confirmUI}
-      <div className="set-row">
-        <div>
-          {/* Its title with how many lessons it holds, as the kit's memory panel counts its memories. */}
-          <div className="set-label">
-            Project memory
-            {state.repos.length > 0 && <span className="mem-count">{state.repos.reduce((n, r) => n + r.count, 0)}</span>}
-          </div>
-          <div className={`muted small${state.enabled ? "" : " mem-off"}`}>
-            {state.enabled
-              ? "What agents learned working on each repository: decisions, pitfalls and their fixes, conventions. Every agent starting on one, in any tool, is told what bears on its task. Agents add to it as they work; put anything wrong right here."
-              : "Agents learn nothing from their runs, and nobody is briefed. What is listed is kept until you delete it."}
-            {state.mayToggle === false && " Only admins and owners turn learning off or on."}
-          </div>
-        </div>
+      {/* Learning on or off as a row of its own, what it does behind its "?" (the Settings redesign, Arun 2026-12-04). */}
+      <SetRow
+        label="Learn from every run"
+        setting="memory"
+        meta={state.repos.length > 0 ? `${state.repos.reduce((n, r) => n + r.count, 0)} lessons` : undefined}
+        help="What agents learned working on each repository: decisions, pitfalls and their fixes, conventions. Every agent starting on one, in any tool, is told what bears on its task. Put anything wrong right here."
+        sub={!state.enabled ? "Off: agents learn nothing and nobody is briefed. What is listed is kept until you delete it." : state.mayToggle === false ? "Only admins and owners turn learning off or on." : undefined}
+      >
         <Switch aria-label="Learn from every run" checked={state.enabled} disabled={state.mayToggle === false} onCheckedChange={(on) => void act(() => api(identity, "/api/brain/settings", { method: "POST", body: JSON.stringify({ enabled: on }) }))} />
-      </div>
+      </SetRow>
       {state.repos.length === 0 ? (
-        <p className="mem-empty">Nothing learned yet. It fills in as agents finish work in a repository.</p>
+        <SetRow label="What they learned" meta="Nothing yet" help="It fills in as agents finish work in a repository." />
       ) : (
         <div className="brain-repos">
           {state.repos.map((r) => (

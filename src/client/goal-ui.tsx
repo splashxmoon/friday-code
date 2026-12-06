@@ -23,6 +23,7 @@ export const NEEDS_WORDS: Record<GoAhead, string> = {
   computer: "Changes your computer",
   takeover: "Needs you to sign in",
   safety: "Turns off a safety check",
+  rule: "Your rule says ask",
 };
 
 const shortDay = (at: number) => new Date(at).toLocaleDateString([], { month: "short", day: "numeric" });
