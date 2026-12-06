@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { releaseOp } from "../src/runner/release.js";
+import { linePath, releaseOp } from "../src/runner/release.js";
 import type { GateResult } from "../src/release-gates.js";
 
 const scratch = await mkdtemp(path.join(tmpdir(), "friday-release-test-"));
@@ -107,6 +107,16 @@ test("a release's gates: checked in order, approved by hand, and published only 
   assert.equal(l.results.cover!.state, "approve");
   assert.equal(l.results.publish!.state, "locked");
   assert.equal(l.said, false);
+});
+
+// On Windows a gate's line runs in Git Bash, which reads a backslash as an escape: the "Export check" gate above got a {tmp}
+// folder with every separator gone and failed there (public CI, v0.4.11). sh reads the line the same way, so it shows it here.
+test("a Windows folder filled into a gate's line reaches the program whole through Git Bash", { skip: process.platform === "win32" }, () => {
+  const tmp = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\friday-release-ab12";
+  const got = (p: string) => execFileSync("/bin/sh", ["-c", `node -e "process.stdout.write(process.argv[1])" ${p}`], { encoding: "utf8" });
+  assert.equal(got(tmp), "C:UsersRUNNER~1AppDataLocalTempfriday-release-ab12", "filled in as it was");
+  assert.equal(got(linePath(tmp, "win32")), "C:/Users/RUNNER~1/AppData/Local/Temp/friday-release-ab12");
+  assert.equal(linePath("/tmp/friday-release-ab12", "darwin"), "/tmp/friday-release-ab12");
 });
 
 test("without a checklist: Friday's default, or Arun's for Friday's own repository; a broken one says why", async () => {

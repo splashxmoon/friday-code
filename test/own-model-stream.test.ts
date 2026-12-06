@@ -263,9 +263,12 @@ test("compaction keeps fewer of the newest turns when they are big, at least one
 
 test("a server's window from its model list: llama.cpp's meta.n_ctx on any port, vLLM's max_model_len; the owner's own figure wins", async (t) => {
   const home = mkdtempSync(path.join(tmpdir(), "friday-ownwin-"));
-  const was = process.env.HOME;
-  process.env.HOME = home;
-  t.after(() => (process.env.HOME = was));
+  // os.homedir() reads USERPROFILE on Windows and HOME elsewhere: both, or models.json is looked for in the runner's own home.
+  const was = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  Object.assign(process.env, { HOME: home, USERPROFILE: home });
+  t.after(() => {
+    for (const [k, v] of Object.entries(was)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+  });
   const s = http.createServer((req, res) => {
     if (req.url === "/v1/models") return void res.end(JSON.stringify({ data: [{ id: "big.gguf", meta: { n_ctx: 8192, n_ctx_train: 1048576 } }, { id: "vl", max_model_len: 32768 }] }));
     res.writeHead(404).end();

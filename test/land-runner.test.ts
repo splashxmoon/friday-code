@@ -22,6 +22,8 @@ async function repo(check: string): Promise<string> {
   execFileSync("git", ["init", "-q", "-b", "main", dir]);
   g(dir, "config", "user.email", "t@x");
   g(dir, "config", "user.name", "T");
+  // Files read back as written: Windows runners check out with CRLF (core.autocrlf), git's doing, not the landing's.
+  g(dir, "config", "core.autocrlf", "false");
   await writeFile(path.join(dir, "package.json"), JSON.stringify({ name: "x", private: true, scripts: { test: "node check.mjs" } }, null, 2));
   await writeFile(path.join(dir, "check.mjs"), check);
   await writeFile(path.join(dir, "app.txt"), "one\ntwo\nthree\n");
@@ -37,7 +39,7 @@ async function branch(dir: string, name: string, edit: () => Promise<void>, msg 
   g(dir, "commit", "-qm", msg);
   g(dir, "checkout", "-q", "main");
 }
-const budget = (dir: string, v: number, note: string) => async () => writeFile(path.join(dir, "bundle.test.ts"), `// The budget.\n// ${note}\nconst SESSION = ${v};\nexport {};\n`);
+const budget = (dir: string, v: number, note: string, eol = "\n") => async () => writeFile(path.join(dir, "bundle.test.ts"), `// The budget.\n// ${note}\nconst SESSION = ${v};\nexport {};\n`.replace(/\n/g, eol));
 async function until(id: string, done: (j: LandJob) => boolean): Promise<LandJob> {
   for (let i = 0; i < 600; i++) {
     const j = (await landOp("land.status", { id })) as LandJob;
@@ -121,7 +123,8 @@ if (b < 981) { console.log("A session link downloads 980.2 KB brotli before it c
 console.log("ℹ pass 7"); console.log("ℹ fail 0");
 `;
   const dir = await repo(check);
-  await branch(dir, "big", budget(dir, 979, "To 979 for big."));
+  // Its budget file in CRLF, as a project made on Windows keeps it: the raise writes its two lines the same way.
+  await branch(dir, "big", budget(dir, 979, "To 979 for big.", "\r\n"));
   const started = (await landOp("land.start", { root: dir, target: "main", branches: ["big"], mode: "land", run: { unit: true } })) as LandJob;
   let j = await until(started.id, (x) => x.done || x.steps.some((s) => s.state === "ask"));
   const unit = j.steps.find((s) => s.key === "unit")!;
@@ -132,7 +135,8 @@ console.log("ℹ pass 7"); console.log("ℹ fail 0");
   j = await until(started.id, (x) => x.done);
   assert.equal(j.ok, true, j.said);
   const text = await readFile(path.join(dir, "bundle.test.ts"), "utf8");
-  assert.match(text, /\/\/ To 981 on \w{3} \d{1,2} \d{4} for landing big: 980\.2 KB measured\.\nconst SESSION = 981;/);
+  assert.match(text, /\/\/ To 981 on \w{3} \d{1,2} \d{4} for landing big: 980\.2 KB measured\.\r\nconst SESSION = 981;\r\n/);
+  assert.doesNotMatch(text, /[^\r]\n/, "no line of it ends in a bare LF");
   assert.match(g(dir, "log", "-1", "--format=%s"), /^Raise the size budget: SESSION to 981 KB \(980\.2 measured\)$/);
 });
 

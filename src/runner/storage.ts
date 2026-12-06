@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { lstat, mkdir, readFile, readdir, readlink, rename, rm, stat, utimes } from "node:fs/promises";
-import { devNull, homedir, tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { dropWorktree, forgetParked, inSparePool, inWorktreeLine, isSpareCopy, madeHere, parkedLanes, parkLane, PARK_IDLE_MS, sweepWorktrees, worktreeRoot } from "./git.js";
@@ -279,10 +279,16 @@ const projectsTrash = () => path.join(trashRoot(), "projects");
 export async function emptyProject(dir: string): Promise<boolean> {
   const names = await readdir(dir).catch(() => null);
   if (!names || names.length !== 1 || names[0] !== ".git") return false;
-  const g = (args: string[]) => run("git", ["-C", dir, ...args], { timeout: 15_000 }).then((r) => r.stdout.trim());
+  const g = (args: string[]) => {
+    const p = run("git", ["-C", dir, ...args], { timeout: 15_000 });
+    p.child.stdin?.end();
+    return p.then((r) => r.stdout.trim());
+  };
   try {
     // Friday's own checkpoints of a run (refs/friday/…) are commits too: kept, so long as every one of them holds no file either.
-    const [branches, subject, trees, empty, copies] = await Promise.all([g(["rev-list", "--branches"]), g(["log", "-1", "--format=%s"]), g(["log", "--all", "--format=%T"]), g(["hash-object", "-t", "tree", devNull]), g(["worktree", "list", "--porcelain"])]);
+    // The empty tree is hashed from empty input, not from os.devNull: Git for Windows refuses \\.\nul as a path, so no made
+    // folder ever counted as empty there (public CI, v0.4.11).
+    const [branches, subject, trees, empty, copies] = await Promise.all([g(["rev-list", "--branches"]), g(["log", "-1", "--format=%s"]), g(["log", "--all", "--format=%T"]), g(["hash-object", "-t", "tree", "--stdin"]), g(["worktree", "list", "--porcelain"])]);
     return branches.split("\n").filter(Boolean).length === 1 && subject === "Starting point" && trees.split("\n").every((t) => t === empty) && copies.split("\n").filter((l) => l.startsWith("worktree ")).length === 1;
   } catch {
     return false;

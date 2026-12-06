@@ -90,6 +90,12 @@ async function checklistOf(top: string): Promise<{ list: Checklist; source: "rep
 
 const home = () => homedir();
 const at = (top: string, p: string) => path.resolve(top, p);
+/**
+ * A path filled into a command gate's line ({tmp}, {home}): forward slashes on Windows, where the line runs in Git Bash, which
+ * reads each backslash as an escape (C:\Users\me\AppData\Local\Temp reached the program as C:UsersmeAppDataLocalTemp; public
+ * CI, v0.4.11). PowerShell, cmd and the programs themselves take forward slashes as well.
+ */
+export const linePath = (p: string, platform: NodeJS.Platform = process.platform): string => (platform === "win32" ? p.replace(/\\/g, "/") : p);
 
 async function versionOf(top: string, list: Checklist, kept: Kept): Promise<string> {
   if (kept.version) return kept.version;
@@ -197,7 +203,7 @@ async function look(top: string): Promise<unknown> {
 async function runCommand(top: string, g: Gate, version: string, title: string | null): Promise<GateResult> {
   const l = liveOf(top, version);
   const tmp = /\{tmp\}/.test(g.run!) ? await mkdtemp(path.join(tmpdir(), "friday-release-")) : undefined;
-  const cmd = fill(g.run!, { version, home: home(), ...(tmp ? { tmp } : {}), ...(title ? { title } : {}) });
+  const cmd = fill(g.run!, { version, home: linePath(home()), ...(tmp ? { tmp: linePath(tmp) } : {}), ...(title ? { title } : {}) });
   const t0 = Date.now();
   l.results[g.id] = { id: g.id, state: "run", detail: cmd, at: t0 };
   const r = runStep(top, cmd, { FRIDAY_NO_TELEMETRY: "1" });

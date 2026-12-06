@@ -989,8 +989,11 @@ export async function dropWorktree(dir: string, force: boolean | "committed" = t
   if (!(await unlinkDeps(real))) return false;
   // Its kept snapshot index is named for the top as git spells it, so that is asked for while git can still answer.
   const top = await git(real, ["rev-parse", "--show-toplevel"]).then((s) => s.trim(), () => null);
+  // Removed from the repository, not from inside the copy, which Windows won't delete while it is git's working folder (parkLane).
+  const common = await git(real, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).then((s) => path.resolve(s.trim()), () => "");
+  const from = !common ? real : path.basename(common) === ".git" ? path.dirname(common) : common;
   // Retried: on Windows a file git, an editor or a virus scan still holds for a moment fails the delete with EBUSY (CI, 2026-11-02).
-  await inWorktreeLine(real, () => git(real, ["worktree", "remove", "--force", real])).catch(() => rm(real, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  await inWorktreeLine(from, () => git(from, ["worktree", "remove", "--force", real])).catch(() => rm(real, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   if (top) for (const f of [keptIndex(top), `${keptIndex(top)}.exclude`]) await rm(f, { force: true }).catch(() => {});
   return true;
 }
@@ -1104,7 +1107,9 @@ export async function parkLane(dir: string, bytes = 0): Promise<"parked" | "not-
     const top0 = path.join(top, "node_modules");
     if (await lstat(top0).then((s) => s.isSymbolicLink(), () => false)) await unlink(top0).catch(() => rmdir(top0)).catch(() => {});
     if (!(await unlinkDeps(top))) return undo();
-    const removed = await inWorktreeLine(top, () => git(top, ["worktree", "remove", "--force", top])).then(() => true, () => false);
+    // Asked from the repository, not from inside the copy: on Windows a folder that is a process's working folder can't be
+    // deleted, so git run in it emptied the copy and then failed, and every park there ended "failed" (public CI, v0.4.11).
+    const removed = await inWorktreeLine(root, () => git(root, ["worktree", "remove", "--force", top])).then(() => true, () => false);
     if (!removed) return undo();
     // Its branch, checked: what it had is there whatever became of the folder.
     const kept = (await git(root, ["rev-parse", "--verify", "-q", `refs/heads/${branch}`]).catch(() => "")).trim();

@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
+import os, { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
@@ -16,6 +17,9 @@ process.env.FRIDAY_HOME = path.join(home, ".friday");
 process.env.FRIDAY_WORKTREES = path.join(home, ".friday", "worktrees");
 process.env.FRIDAY_STACKS = path.join(home, ".friday", "stacks.json");
 process.env.CLAUDE_CONFIG_DIR = path.join(home, ".claude");
+// As on Windows: os.devNull is \\.\nul there, which Git for Windows won't open as a path (emptyProject hashed it, CI v0.4.11).
+Object.defineProperty(os, "devNull", { value: "\\\\.\\nul" });
+syncBuiltinESMExports();
 const { addWorktree, dropWorktree, parkLane, parkedLane, restoreLane, relinkDeps } = await import("../src/runner/git.js");
 const { emptyProject, measure, retireProject, tidy } = await import("../src/runner/storage.js");
 const { keptProject, projectFolder } = await import("../src/runner/local-api.js");
@@ -34,6 +38,8 @@ function monorepo(name: string): string {
   for (const f of ["server/index.js", "packages/web/index.js", "a/b/c/index.js", "a/b/c/d/index.js", "tools/run.py"]) writeFileSync(path.join(repo, f), "1\n");
   writeFileSync(path.join(repo, ".env"), "PORT=3000\nKEY=secret\n");
   git(repo, "init", "-q", "-b", "main");
+  // Files read back as written: Windows runners check out with CRLF (core.autocrlf), git's doing, not the park's.
+  git(repo, "config", "core.autocrlf", "false");
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "init");
   return repo;
