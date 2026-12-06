@@ -195,7 +195,9 @@ async function look(top: string): Promise<unknown> {
     notes: { path: list.notes ? fill(list.notes, { version, home: "~" }) : null, text: notes?.slice(0, 60_000) ?? null, title: notes ? notesTitle(notes) : null },
     places: changelog ? (results[changelog.id]?.found ?? []) : [],
     also: list.also ?? [],
-    running: l.queue.length > 0 || Object.values(l.results).some((r) => r.state === "run"),
+    // From what this look shows as well as what is live now: a gate read as running before the checks above were awaited, and
+    // done by the end, read "not running" beside a gate still shown running, and a page that stops asking then kept it so (CI).
+    running: l.queue.length > 0 || [...Object.values(l.results), ...Object.values(results)].some((r) => r.state === "run"),
   };
 }
 
