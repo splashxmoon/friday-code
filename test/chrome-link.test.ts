@@ -1,6 +1,6 @@
 // Friday for Chrome's link (src/chrome-link.ts): pairing with the code on screen, which requests the extension's token lets in,
 // commands down its socket and their answers, and a go-ahead's one-use pass.
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import type { WebSocket } from "ws";
@@ -40,6 +40,10 @@ class FakeSocket extends EventEmitter {
   }
 }
 const tick = () => new Promise((r) => setTimeout(r, 5));
+// A command's deadline timer is unref'd (it never holds Friday open), so a test awaiting one would let Node's loop run dry on a
+// quiet CI runner and cancel the file ("Promise resolution is still pending", public CI for v0.4.10 and v0.4.11): this holds it.
+const alive = setInterval(() => {}, 1000);
+after(() => clearInterval(alive));
 
 async function paired(link: ChromeLink) {
   const { code } = link.newCode();
