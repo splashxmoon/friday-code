@@ -18,9 +18,11 @@ delete process.env.CODEX_HOME;
 const log = path.join(home, "fake.log");
 const modeFile = path.join(home, "mode");
 const usageFile = path.join(home, "usage.json");
+const delayFile = path.join(home, "delay");
 process.env.FAKE_LOG = log;
 process.env.FAKE_MODE_FILE = modeFile;
 process.env.FAKE_USAGE_FILE = usageFile;
+process.env.FAKE_DELAY_FILE = delayFile;
 
 const FAKE = `#!/usr/bin/env node
 import { appendFileSync, readFileSync } from "node:fs";
@@ -33,7 +35,8 @@ if (args.includes("/usage")) {
   out({ type: "result", subtype: "success", is_error: false, session_id: "fake-session", result: "You are currently using your subscription\\n\\nCurrent session: 50% used · resets Oct 28 at 4pm (America/New_York)\\nCurrent week (all models): 20% used · resets Oct 31 at 8pm (America/New_York)\\nCurrent week (Fable): 43% used · resets Oct 31 at 8pm (America/New_York)\\n\\nLast 24h · 12 requests" });
   process.exit(0);
 }
-const reply = (id, response) => out({ type: "control_response", response: { subtype: "success", request_id: id, response } });
+const delay = Number(read(process.env.FAKE_DELAY_FILE, "0")) || 0;
+const reply = (id, response) => setTimeout(() => out({ type: "control_response", response: { subtype: "success", request_id: id, response } }), delay);
 let buf = "";
 process.stdin.on("data", (d) => {
   buf += d;
@@ -135,7 +138,10 @@ test("/usage's text, for a Claude Code too old for get_usage: each window, its r
 test("asked of Claude Code when the limits are read: once per five minutes, in Friday's own folder, with nothing of the person's loaded", async () => {
   await writeFile(usageFile, JSON.stringify(TEAM));
   await writeFile(modeFile, "ok");
+  // Slower to answer than its whole window, as a cold start on Windows CI was: the window runs from the answer, not the ask.
+  await writeFile(delayFile, String(CLAUDE_ASK.everyMs + 300));
   const l = await readLimits();
+  await writeFile(delayFile, "0");
   assert.equal(l.claudePlan, "Team");
   assert.equal(l.claudeFrom, "account");
   assert.equal(l.claudeWhy, undefined);

@@ -526,9 +526,10 @@ export function askClaudeUsage(account?: string): Promise<void> {
   const was = claudeAsks.get(key);
   if (was && Date.now() < was.until) return was.read;
   if (Date.now() - claudeStartedAt < CLAUDE_ASK.startingMs) return was?.read ?? Promise.resolve();
-  const entry = { until: Date.now() + CLAUDE_ASK.everyMs, read: Promise.resolve() };
+  const entry = { until: Date.now() + CLAUDE_ASK.everyMs, read: Promise.resolve(), backedOff: false };
   const backOff = (why?: string) => {
     entry.until = Date.now() + CLAUDE_ASK.backOffMs;
+    entry.backedOff = true;
     if (why) claudeWhyNot.set(key, why);
   };
   const turn = probing.then(async () => {
@@ -566,7 +567,9 @@ export function askClaudeUsage(account?: string): Promise<void> {
     // as a fault in the session (2026-10-28 QA; Arun: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
     backOff(`${p.failed.replace(/\.$/, "")} when asked for its limits. They show here after its next turn.`);
   });
-  entry.read = turn.catch(() => backOff());
+  // Its window runs from when the answer came, not from when it was asked: an ask slower than its window (a cold start on
+  // Windows CI took over 1.6 s) let the next read ask again at once (public CI, v0.4.11).
+  entry.read = turn.catch(() => backOff()).then(() => void (entry.backedOff || (entry.until = Math.max(entry.until, Date.now() + CLAUDE_ASK.everyMs))));
   probing = entry.read;
   claudeAsks.set(key, entry);
   return entry.read;
