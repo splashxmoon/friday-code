@@ -203,6 +203,18 @@ export const keepRunState = (c: CheckIn, had: CheckIn | undefined): CheckIn =>
   !had ? c : { ...c, ...(had.last ? { last: had.last } : {}), ...(c.on && had.fired ? { fired: had.fired } : {}), ...(c.on && had.error && JSON.stringify(had.on) === JSON.stringify(c.on) ? { error: had.error } : {}) };
 
 /**
+ * A time zone's clock, made once. Making one was most of what checkInDue cost, and nextRun asks it thousands of times for one
+ * routine's next time: 16 ms on an M-series Mac, ten times that on a CI runner, holding up the server (and the Routines page) each
+ * time a routine was listed or changed. Now 1.4 ms.
+ */
+const clocks = new Map<string, Intl.DateTimeFormat>();
+const clockIn = (tz: string): Intl.DateTimeFormat => {
+  let f = clocks.get(tz);
+  if (!f) clocks.set(tz, (f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })));
+  return f;
+};
+
+/**
  * The slot a check-in is due in at `now` (one run per slot), or null. Due from its time for a while after, not only in that
  * minute: a computer asleep or a timer held back at 9:00 still has its stand-up at 9:20. Up to two hours late for one at a time
  * of day, a quarter of an hour into the hour for hourly ones.
@@ -211,7 +223,7 @@ export function checkInDue(c: CheckIn, now: Date): string | null {
   // A wake is woken by what it watches, never by the clock.
   if (c.on) return null;
   const at = (d: Date) => {
-    const parts = new Intl.DateTimeFormat("en-US", { timeZone: c.tz, hourCycle: "h23", weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(d);
+    const parts = clockIn(c.tz).formatToParts(d);
     const get = (t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? "";
     const hh = get("hour") === "24" ? "00" : get("hour");
     return { hh, minutes: Number(hh) * 60 + Number(get("minute")), date: `${get("year")}-${get("month")}-${get("day")}`, day: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday")) };

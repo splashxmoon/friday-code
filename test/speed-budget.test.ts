@@ -129,51 +129,66 @@ test("a new event costs about the same in a 20,000-event session as in a 1,000-e
   };
   const nodes = (n: { childNodes: unknown[] }): number => 1 + n.childNodes.reduce<number>((a, c) => a + nodes(c as never), 0);
 
-  const INCOMING = 30;
+  // A warm-up block, then up to three measurements of three rounds, ten new events to each feed a round.
+  const WARM = 5, BLOCK = 10, ROUNDS = 3, TRIES = 3;
   const feeds = [1_000, 20_000].map((n) => {
     const el = container();
-    return { n, log: feedLog(n + INCOMING), el, root: createRoot(el as never), each: [] as number[], nodes: 0 };
+    return { n, log: feedLog(n + WARM + TRIES * ROUNDS * BLOCK), el, root: createRoot(el as never), at: n, nodes: 0 };
   });
   t.after(() => feeds.forEach((f) => f.root.unmount()));
+  const add = async (f: (typeof feeds)[number]) => {
+    const next = draw(f.log.slice(0, ++f.at));
+    const t0 = performance.now();
+    await render(f.root, next);
+    return performance.now() - t0;
+  };
+  for (const f of feeds) await render(f.root, draw(f.log.slice(0, f.n)));
+  // Warmed up first, and what a new event redraws counted then: the feed's first draw is its newest few items, the rest of its window
+  // a tick later (Activity.tsx FIRST_WINDOW), so counted straight after the first draw it read 261 elements against 547.
   for (const f of feeds) {
-    await render(f.root, draw(f.log.slice(0, f.n)));
+    for (let i = 0; i < WARM; i++) await add(f);
     f.nodes = nodes(f.el as never);
   }
   // One event at a time, as a socket brings them: ten to one feed, then ten to the other, three times over, so whatever else the
   // machine is doing meanwhile slows both alike. (Event by event in turn measured the 20,000-event feed half as fast again: each
   // draw of the other feed between its own left it starting cold.) The state is folded before the clock starts: the page keeps it
   // as events come (useSession), it is not the feed's cost.
-  for (let round = 0; round < 3; round++)
-    for (const f of feeds)
-      for (let i = 1; i <= INCOMING / 3; i++) {
-        const next = draw(f.log.slice(0, f.n + round * (INCOMING / 3) + i));
-        const t0 = performance.now();
-        await render(f.root, next);
-        f.each.push(performance.now() - t0);
-      }
   const med = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
-  const [small, big] = feeds.map((f) => ({ ...f, ms: med(f.each) }));
-  t.diagnostic(`feed: each new event ${small!.ms.toFixed(1)} ms at 1,000 events, ${big!.ms.toFixed(1)} ms at 20,000 (${times(big!.ms, small!.ms)}); ${small!.nodes} and ${big!.nodes} elements drawn`);
+  const measure = async () => {
+    const each = feeds.map(() => [] as number[]);
+    for (let round = 0; round < ROUNDS; round++) for (const [k, f] of feeds.entries()) for (let i = 0; i < BLOCK; i++) each[k]!.push(await add(f));
+    const [small, big] = each.map(med) as [number, number];
+    return { small, big, budget: Math.max(4 * small, small + 3) };
+  };
+  // Measured again when over its budget, at most twice: on a busy machine (CI runs six test files at once on three cores) the
+  // 20,000-event feed's blocks take most of the time, so a burst from another file lands in them far more often than in the other's
+  // (4.2× once on GitHub's macOS runner, 2026-12-05). A feed that really grew is over every time.
+  const tries: Awaited<ReturnType<typeof measure>>[] = [];
+  do tries.push(await measure());
+  while (tries.at(-1)!.big > tries.at(-1)!.budget && tries.length < TRIES);
+  const { small: smallMs, big: bigMs, budget } = tries.at(-1)!;
+  const [small, big] = [{ ...feeds[0]!, ms: smallMs }, { ...feeds[1]!, ms: bigMs }];
+  t.diagnostic(`feed: each new event ${tries.map((m) => `${m.small.toFixed(1)} ms at 1,000 events, ${m.big.toFixed(1)} ms at 20,000 (${times(m.big, m.small)})`).join("; measured again: ")}; ${small.nodes} and ${big.nodes} elements drawn per event`);
 
-  // Drawn whole, the 20,000-event feed was 167,000 elements, all drawn again on each event; its newest part is a few hundred.
+  // Drawn whole, the 20,000-event feed was 167,000 elements, all drawn again on each event; its newest part is about 3,000, the
+  // same as the 1,000-event feed's.
   assert.ok(
-    big!.nodes < 5_000,
-    `A 20,000-event feed drew ${big!.nodes.toLocaleString("en")} elements, over its budget of 5,000 (its newest part is a few hundred): it draws far more than that, so every new event redraws all of it. Look at Activity.tsx's FEED_WINDOW and feed-window.ts (test/feed-window.test.ts).`,
+    big.nodes < 5_000,
+    `A 20,000-event feed drew ${big.nodes.toLocaleString("en")} elements, over its budget of 5,000 (its newest part is about 3,000): it draws far more than that, so every new event redraws all of it. Look at Activity.tsx's FEED_WINDOW and feed-window.ts (test/feed-window.test.ts).`,
   );
   // Some of an event's cost grows with the log (a pass or two over its events, ~0.15 ms a thousand): about 2× at 20,000 against
   // 1,000, idle or with five more copies of this test running.
   // What once worked over the whole log on every event made it 5× (15 ms against 3, before 6573fc43). So 4×, or 3 ms more where
   // the cost at 1,000 is tiny.
-  const budget = Math.max(4 * small!.ms, small!.ms + 3);
   assert.ok(
-    big!.ms <= budget,
-    `A new event costs ${big!.ms.toFixed(1)} ms in a 20,000-event session against ${small!.ms.toFixed(1)} ms in a 1,000-event one (${times(big!.ms, small!.ms)}, budget 4×): something the feed does per event goes over the whole log. Measure with \`npx tsx --import ./test/css.mjs scripts/perf-feed.tsx\` and look at what Activity.tsx works out on each draw (log-memo.ts, the group carry in test/feed-group-carry.test.ts, agent-order.ts).`,
+    big.ms <= budget,
+    `A new event costs ${big.ms.toFixed(1)} ms in a 20,000-event session against ${small.ms.toFixed(1)} ms in a 1,000-event one (${times(big.ms, small.ms)}, budget 4×, measured ${tries.length} times): something the feed does per event goes over the whole log. Measure with \`npx tsx --import ./test/css.mjs scripts/perf-feed.tsx\` and look at what Activity.tsx works out on each draw (log-memo.ts, the group carry in test/feed-group-carry.test.ts, agent-order.ts).`,
   );
   // And never a long task by itself: 60 ms is fifteen times what it costs on a laptop. Held where the machine is of a laptop's speed
   // (a 1,000-event feed under 10 ms); on one ten times slower, as GitHub's macOS runners are (40 ms at 1,000, 2026-11-25), the 4×
   // budget above is what says the feed grew, and a fixed 60 ms would only say the machine is slow.
-  if (small!.ms < 10) assert.ok(big!.ms < 60, `A new event costs ${big!.ms.toFixed(1)} ms in a 20,000-event session, over 60 ms: see scripts/perf-feed.tsx.`);
-  else t.diagnostic(`a slow machine (${small!.ms.toFixed(1)} ms at 1,000 events): the 60 ms ceiling is left to the 4× budget`);
+  if (small.ms < 10) assert.ok(big.ms < 60, `A new event costs ${big.ms.toFixed(1)} ms in a 20,000-event session, over 60 ms: see scripts/perf-feed.tsx.`);
+  else t.diagnostic(`a slow machine (${small.ms.toFixed(1)} ms at 1,000 events): the 60 ms ceiling is left to the 4× budget`);
 });
 
 test("Friday starts on a long history about as fast as on none, holds little more of it in memory, and a 20,000-event session's opening message stays small", { timeout: 120_000 }, (t) => {

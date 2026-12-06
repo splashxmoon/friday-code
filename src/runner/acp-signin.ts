@@ -33,8 +33,14 @@ export type SignInStart =
 
 /** How long the person has to finish. */
 const WAIT_MS = 10 * 60_000;
-/** How long the sign-in route waits for the tool's link before answering the page without one. */
+/** How long the sign-in route waits for the tool's link, from asking it to sign in, before answering the page without one. */
 const LINK_MS = 8_000;
+/**
+ * How long a tool has to start and say how it signs in. Apart from the link's wait: a slow start (Antigravity unpacking
+ * itself, node started on a busy Windows runner) used to use that up, and the route answered with no link, a terminal
+ * sign-in or the tool's own login command lost with it (Windows CI, 2026-12-02).
+ */
+const START_MS = 30_000;
 const PROMPT = "Open the following link to authenticate the ACP server:";
 
 type Current = SignInState & { child?: CliProcess; done: Promise<void> };
@@ -232,8 +238,12 @@ export async function startAcpSignIn(tool: EngineTool, bin: string, opts: { wait
   };
   const giveUp = setTimeout(() => fail("The sign-in wasn't finished in time. Start it again."), opts.waitMs ?? WAIT_MS);
   giveUp.unref?.();
-  const linkWait = setTimeout(() => reply(me.url ? { url: me.url } : {}), opts.linkMs ?? LINK_MS);
-  linkWait.unref?.();
+  const waitLink = (ms: number) => {
+    const t = setTimeout(() => reply(me.url ? { url: me.url } : {}), ms);
+    t.unref?.();
+    return t;
+  };
+  let linkWait = waitLink(START_MS);
 
   const send = (o: Record<string, unknown>) => {
     try {
@@ -251,9 +261,15 @@ export async function startAcpSignIn(tool: EngineTool, bin: string, opts: { wait
     else if (me.phase === "waiting") heardLink(webLink(line));
   };
   let err = "";
+  let errLine = "";
   child.stderr?.on("data", (d: Buffer) => {
     err = (err + d.toString()).slice(-8_000);
-    for (const l of d.toString().split(/\r?\n/)) heard(l);
+    // Whole lines: a pipe can hand a long line over in pieces, and half a link is a page that doesn't exist.
+    const lines = (errLine + d.toString()).split(/\r?\n/);
+    errLine = (lines.pop() ?? "").slice(-8_000);
+    for (const l of lines) heard(l);
+    // A link on a line not ended yet (a prompt that waits there) counts once something follows it.
+    if (/https:\/\/[^\s"'<>]+[\s"'<>]/.test(errLine)) heard(errLine);
   });
   child.on("error", () => fail(`${a.tool === "acp" ? "The agent" : tool} couldn't be started.`));
   child.on("exit", () => {
@@ -323,6 +339,9 @@ export async function startAcpSignIn(tool: EngineTool, bin: string, opts: { wait
         }
         set({ phase: "waiting" });
         send({ id: 1, method: "authenticate", params: { methodId } });
+        // The link's wait starts once it is asked to sign in, however long it took to start.
+        clearTimeout(linkWait);
+        linkWait = waitLink(opts.linkMs ?? LINK_MS);
       } else if (m?.id === 1) {
         if (m.error) {
           // A tool that doesn't take that method signs in its old way.

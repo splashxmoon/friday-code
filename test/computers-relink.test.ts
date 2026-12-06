@@ -55,8 +55,8 @@ test("why a link can't be had is sorted: removed, a new certificate, refused, or
 
 test("a link from a new code is a new pairing; the one it was set up with is the pairing it keeps; two resumes hold one link", async (t) => {
   // Something at the paired address that takes the connection and drops it: Friday there not letting other computers in.
-  let tries = 0;
-  const there = net.createServer((s) => (tries++, s.destroy()));
+  const tries: number[] = [];
+  const there = net.createServer((s) => (tries.push(Date.now()), s.destroy()));
   await new Promise<void>((r) => there.listen(0, "127.0.0.1", () => r()));
   const port = (there.address() as net.AddressInfo).port;
   const kv = memKV();
@@ -71,16 +71,20 @@ test("a link from a new code is a new pairing; the one it was set up with is the
   assert.equal(await join.pairedWith(link("ABCDEFGH")), true, "the service restarting with the link it was set up with");
   assert.equal(await join.pairedWith(link("ZZZZZZZZ")), false, "added again by SSH or a command: a new code, paired anew");
 
+  const before = Date.now();
   await Promise.all([join.resume(), join.resume()]);
-  await until(() => tries >= 1, "a first try");
+  // The first try turned away, by what it says, rather than a pause a busy Windows runner overran (CI, 2026-12-02).
+  await until(async () => !!(await join.state()).hub?.problem, "a first try turned away", 30_000);
   await new Promise((r) => setTimeout(r, 1200));
-  assert.equal(tries, 1, "one holding of the link, not two taking turns");
+  // A second holding tries beside the first, at once; the one holding tries again only after its pause (1.6 s or more).
+  assert.equal(tries.filter((at) => at - tries[0]! < 1_000).length, 1, "one holding of the link, not two taking turns");
   const st = await join.state();
   assert.equal(st.hub?.connected, false);
   assert.equal(st.hub?.problem?.kind, "refused");
   assert.match(st.hub?.problem?.said ?? "", /isn't letting other computers in on port/);
   assert.equal(st.hub?.problem?.repair, false);
-  assert.ok(st.hub?.tried && Date.now() - st.hub.tried < 5000, "when it last tried");
+  // A try of this run's, however long it took: tried is stamped as a try starts, and the first one can take seconds there.
+  assert.ok(st.hub?.tried && st.hub.tried >= before && st.hub.tried <= Date.now(), "when it last tried");
   assert.equal(lines.filter((l) => /can't link to Studio/.test(l)).length, 1, "said in the log once, not every try");
 });
 

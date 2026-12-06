@@ -11,7 +11,8 @@ import { acpSignInState, cancelAcpSignIn, pickMethod, startAcpSignIn, webLink } 
 import { loginStatus } from "../src/runner/adapters.js";
 import { openConversation } from "../src/runner/model-lists.js";
 
-type How = { methods?: unknown[]; caps?: unknown; authError?: { code: number; message: string }; elicit?: string; print?: string; sessionError?: string };
+// `print` in pieces is written 200 ms apart, one line; `slowMs` holds back its answer to `initialize`, a slow start.
+type How = { methods?: unknown[]; caps?: unknown; authError?: { code: number; message: string }; elicit?: string; print?: string | string[]; sessionError?: string; slowMs?: number };
 async function standIn(how: How): Promise<{ bin: string; dir: string; sent: () => string; go: () => Promise<void> }> {
   const dir = await mkdtemp(path.join(tmpdir(), "friday-acp-signin-"));
   const bin = path.join(dir, "agent.mjs");
@@ -29,10 +30,10 @@ process.stdin.on("data", (d) => {
     const m = JSON.parse(buf.slice(0, i));
     buf = buf.slice(i + 1);
     appendFileSync(${JSON.stringify(path.join(dir, "sent.txt"))}, (m.method ?? ("answer " + m.id + " " + JSON.stringify(m.result ?? m.error))) + " " + JSON.stringify(m.params?.methodId ?? m.params?.sessionId ?? "") + "\\n");
-    if (m.method === "initialize") say({ id: m.id, result: { protocolVersion: 1, agentCapabilities: how.caps ?? {}, ...(how.methods ? { authMethods: how.methods } : {}) } });
+    if (m.method === "initialize") { const id = m.id; setTimeout(() => say({ id, result: { protocolVersion: 1, agentCapabilities: how.caps ?? {}, ...(how.methods ? { authMethods: how.methods } : {}) } }), how.slowMs ?? 0); }
     if (m.method === "authenticate") {
       if (how.authError) { say({ id: m.id, error: how.authError }); continue; }
-      if (how.print) process.stderr.write(how.print + "\\n");
+      if (how.print) [how.print].flat().forEach((p, i, all) => setTimeout(() => process.stderr.write(p + (i === all.length - 1 ? "\\n" : "")), i * 200));
       if (how.elicit) say({ id: 50, method: "elicitation/create", params: { mode: "url", elicitationId: "e1", url: how.elicit, message: "Sign in" } });
       const t = setInterval(() => { if (existsSync(${JSON.stringify(go)})) { clearInterval(t); say({ id: m.id, result: {} }); } }, 50);
     }
@@ -123,6 +124,25 @@ test("a printed link counts too; one that only says to run a command goes to the
     assert.deepEqual(await startAcpSignIn("qwen", key.bin, { linkMs: 3_000 }), { fallback: true }, "a key alone: as before");
   } finally {
     await rm(key.dir, { recursive: true, force: true });
+  }
+});
+
+test("a tool slow to start keeps its terminal sign-in, and a link printed in pieces is the whole link", async () => {
+  // Slower to answer `initialize` than the link's wait: that wait starts once it is asked to sign in (Windows CI, 2026-12-02).
+  const t = await standIn({ methods: [{ id: "login", type: "terminal", args: ["auth", "login"] }], slowMs: 1_500 });
+  try {
+    const r = await startAcpSignIn("gemini", t.bin, { linkMs: 1_000 });
+    assert.ok("terminal" in r, JSON.stringify(r));
+    assert.deepEqual(r.terminal.argv.slice(-2), ["auth", "login"]);
+  } finally {
+    await rm(t.dir, { recursive: true, force: true });
+  }
+  const p = await standIn({ methods: [{ id: "device", name: "Sign in with your account" }], print: ["Go to https://example.com/de", "vice?code=AB12 and enter it"] });
+  try {
+    assert.deepEqual(await startAcpSignIn("droid", p.bin, { linkMs: 5_000 }), { url: "https://example.com/device?code=AB12" });
+    cancelAcpSignIn("droid");
+  } finally {
+    await rm(p.dir, { recursive: true, force: true });
   }
 });
 
