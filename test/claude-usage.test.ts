@@ -139,9 +139,11 @@ test("asked of Claude Code when the limits are read: once per five minutes, in F
   await writeFile(usageFile, JSON.stringify(TEAM));
   await writeFile(modeFile, "ok");
   // Slower to answer than its whole window, as a cold start on Windows CI was: the window runs from the answer, not the ask.
+  // Awaited itself, as a read waits only SOURCE_BUDGET_MS (2.5 s) for it; the read after it is inside the window, so it asks nothing.
   await writeFile(delayFile, String(CLAUDE_ASK.everyMs + 300));
-  const l = await readLimits();
+  await askClaudeUsage();
   await writeFile(delayFile, "0");
+  const l = await readLimits();
   assert.equal(l.claudePlan, "Team");
   assert.equal(l.claudeFrom, "account");
   assert.equal(l.claudeWhy, undefined);
