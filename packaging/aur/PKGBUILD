@@ -1,6 +1,6 @@
 pkgname=friday-bin
 _pkgname=friday
-pkgver=0.4.4
+pkgver=0.4.13
 pkgrel=1
 pkgdesc='One app for all your coding agents: Claude Code, Codex, Cursor and more, side by side, on your own computer'
 arch=('x86_64')
@@ -15,7 +15,7 @@ source=("LICENSE-$pkgver::https://raw.githubusercontent.com/splashxmoon/friday-c
 source_x86_64=("Friday-$pkgver-x86_64.AppImage::$url/releases/download/v$pkgver/Friday-x86_64.AppImage")
 noextract=("Friday-$pkgver-$CARCH.AppImage")
 sha256sums=('a18343685dd04ccfd2369f3cc810de6ab52e6eaf6ee8192ff2287025f74ebd1d')
-sha256sums_x86_64=('36b1b947cbaae0a5e2bc929e95d5b85b9aa15292c1b9b4cc97bc362bf4a28155')
+sha256sums_x86_64=('5b75e7578e5d439b23406835a510260eadd0dc0c02aa0bb678103a6aacf47653')
 
 prepare() {
   chmod +x "Friday-$pkgver-$CARCH.AppImage"
