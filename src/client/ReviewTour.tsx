@@ -11,7 +11,7 @@ import { IdeLink } from "./ide/IdeLink.js";
 import { reviews, useReviews } from "./prWatch.js";
 import type { Identity } from "./storage.js";
 import { isTyping } from "./ui.js";
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, CompassIcon, ExternalLinkIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { CheckIcon, CompassIcon, ExternalLinkIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 // The kit's pieces: the tour only opens inside Code Review, which loads on its own.
@@ -137,7 +137,9 @@ export function ReviewTour({ identity, pr, files, onClose }: { identity: Identit
     ? `${at === 0 ? "First, because" : "Read it closely:"} it ${phrase(step.risks)}.`
     : step.mechanical
       ? "Lines moved or imports only: a quick look."
-      : size > 300
+      : !size
+        ? "" /* No line counts came with this file (a big pull request's file list): no "A small change: 0 lines". */
+        : size > 300
         ? `A big change: ${size} lines.`
         : size > 60
           ? `A medium change: ${size} lines.`
@@ -178,9 +180,11 @@ export function ReviewTour({ identity, pr, files, onClose }: { identity: Identit
 
         <div className="rt-detail">
           {/* Why it comes here, then the file as a diff card: its row of 36 (folder quiet, name in ink, the lines changed), its lines. */}
-          <p className={cn("rt-why", step.risks.length && "rt-why-risk")}>
-            <b>Why</b> {why}
-          </p>
+          {why && (
+            <p className={cn("rt-why", step.risks.length && "rt-why-risk")}>
+              <b>Why</b> {why}
+            </p>
+          )}
 
           {/* What your agents found in it, as the agent's note: each pointing at its line below. */}
           {here.length > 0 ? (
@@ -216,9 +220,11 @@ export function ReviewTour({ identity, pr, files, onClose }: { identity: Identit
               </span>
               {/* In the IDE (Arun, 2026-11-20: "Every file mention opens in the IDE"): the pull request checked out in a copy, this file open there. */}
               {isLocal() && diffs?.get(f.path)?.status !== "removed" && <IdeLink className="link-btn shrink-0 text-[12px]" prFile={{ identity, url: pr.url, title: pr.title, path: f.path }} />}
-              <span className="rt-n">
-                <span className="text-[var(--green)]">+{f.additions}</span> <span className="text-[var(--red)]">−{f.deletions}</span>
-              </span>
+              {size > 0 && (
+                <span className="rt-n">
+                  <span className="text-[var(--green)]">+{f.additions}</span> <span className="text-[var(--red)]">−{f.deletions}</span>
+                </span>
+              )}
             </div>
             <div ref={diffBox} className="rt-lines" aria-label={`Diff of ${f.path}`}>
               {diffs === null ? (
@@ -270,7 +276,7 @@ export function ReviewTour({ identity, pr, files, onClose }: { identity: Identit
         <KitButton variant="ghost" icon={<ExternalLinkIcon />} onClick={() => openOutside(`${pr.url}/files`)}>
           On GitHub
         </KitButton>
-        <KitButton variant="secondary" className="ml-auto" disabled={at === 0} icon={<ChevronLeftIcon />} onClick={() => go(at - 1)}>
+        <KitButton variant="secondary" className="ml-auto" disabled={at === 0} onClick={() => go(at - 1)}>
           Back <Kbd keys="left" aria-hidden />
         </KitButton>
         {last ? (
@@ -278,7 +284,7 @@ export function ReviewTour({ identity, pr, files, onClose }: { identity: Identit
             Done
           </KitButton>
         ) : (
-          <KitButton className="rv-key" iconRight={<ChevronRightIcon />} onClick={() => go(at + 1)}>
+          <KitButton className="rv-key" onClick={() => go(at + 1)}>
             Next <Kbd keys="right" aria-hidden />
           </KitButton>
         )}

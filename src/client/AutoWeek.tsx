@@ -1,7 +1,6 @@
 import type { CSSProperties } from "react";
 import { ArrowRightIcon } from "lucide-react";
 import type { EngineTool } from "../types.js";
-import { ENGINE_NAMES } from "../types.js";
 import { EngineMark } from "./BrandMarks.js";
 import { Face } from "./Teammates.js";
 import "./auto-week.css";
@@ -71,12 +70,11 @@ export function AutoDoors({ crew, tools, crewCount, toolCount, onCrew, onTool }:
           </span>
           <span className="aw-door-text">
             <b>Your crew</b>
-            <span>Crew mates handing work to each other</span>
           </span>
           <span className="aw-door-foot">
-            <span>{crewCount ? `${crewCount} on autopilot` : crew.length ? `${crew.length} crew ${crew.length === 1 ? "mate" : "mates"} ready` : "Make a crew mate first"}</span>
+            <span>{crewCount ? `${crewCount} running` : crew.length ? "" : "Make a mate first"}</span>
             <span className="aw-door-go">
-              New crew workflow <ArrowRightIcon aria-hidden="true" />
+              New workflow <ArrowRightIcon aria-hidden="true" />
             </span>
           </span>
         </button>
@@ -91,12 +89,11 @@ export function AutoDoors({ crew, tools, crewCount, toolCount, onCrew, onTool }:
         </span>
         <span className="aw-door-text">
           <b>A coding tool</b>
-          <span>One tool, one job, on a trigger</span>
         </span>
         <span className="aw-door-foot">
-          <span>{toolCount ? `${toolCount} on autopilot` : tools.length ? `${tools.map((t) => ENGINE_NAMES[t]).slice(0, 2).join(" and ")}${tools.length > 2 ? ` and ${tools.length - 2} more` : ""} ready` : "Install a coding tool first"}</span>
+          <span>{toolCount ? `${toolCount} running` : tools.length ? "" : "Install a coding tool first"}</span>
           <span className="aw-door-go">
-            New coding tool job <ArrowRightIcon aria-hidden="true" />
+            New job <ArrowRightIcon aria-hidden="true" />
           </span>
         </span>
       </button>

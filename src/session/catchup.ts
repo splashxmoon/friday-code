@@ -35,14 +35,20 @@ const cut = (t: string, n: number) => {
  * has been handed an instruction on *this lane* before.
  */
 export function needsCatchUp(events: SessionEvent[], lane: string, hostId: string): boolean {
+  // And in *this folder*: a coding tool's conversation belongs to its folder (runner.ts resumeKey), so a lane started again in
+  // another one (a thread moved to another folder, folder-move.ts) has a fresh conversation there and is caught up once.
   let holder = "";
+  const at = new Map<string, string>();
+  const heard = new Set<string>();
   for (const ev of events) {
     if ((ev.lane ?? MAIN_LANE) !== lane) continue;
     const b = ev.body;
-    if (b.type === "engine.attached") holder = b.engine.hostId;
-    else if (b.type === "instructions.delivered" && holder === hostId) return false;
+    if (b.type === "engine.attached") {
+      holder = b.engine.hostId;
+      at.set(holder, b.engine.cwd ?? "");
+    } else if (b.type === "instructions.delivered" && holder) heard.add(`${holder}\0${at.get(holder) ?? ""}`);
   }
-  return true;
+  return !heard.has(`${hostId}\0${at.get(hostId) ?? ""}`);
 }
 
 /**

@@ -48,6 +48,9 @@ interface Node {
   address?: string;
   tools: { tool: string; name: string; loggedIn?: boolean | null }[];
   facts: MachineFacts | null;
+  /** Agent slots free there now (machine-pool.ts), and whether you keep work off it. */
+  free?: number;
+  kept?: boolean;
   problem?: string;
   /** A machine that runs on its own (a host, opened here over SSH), not one lending its tools to this one. */
   host?: HostView;
@@ -55,10 +58,10 @@ interface Node {
 type Pos = Record<string, { x: number; y: number }>;
 
 function nodesOf(state: State, hosts: HostView[]): Node[] {
-  const here: Node = { id: "here", name: state.here?.name || "This computer", here: true, connected: true, platform: state.here?.platform, tools: state.here?.tools ?? [], facts: state.here?.facts ?? null };
+  const here: Node = { id: "here", name: state.here?.name || "This computer", here: true, connected: true, platform: state.here?.platform, tools: state.here?.tools ?? [], facts: state.here?.facts ?? null, ...(state.here?.free !== undefined ? { free: state.here.free } : {}) };
   return [
     here,
-    ...state.computers.map((c) => ({ id: c.id, name: c.name, here: false, connected: c.connected, platform: c.platform, seen: c.seen, address: c.address, tools: c.tools, facts: c.facts ?? null, problem: c.problem })),
+    ...state.computers.map((c) => ({ id: c.id, name: c.name, here: false, connected: c.connected, platform: c.platform, seen: c.seen, address: c.address, tools: c.tools, facts: c.facts ?? null, problem: c.problem, ...(c.free !== undefined ? { free: c.free } : {}), ...(c.kept ? { kept: true } : {}) })),
     ...hosts.map((h): Node => ({ id: `host-${h.id}`, name: h.label, here: false, connected: h.link === "up", seen: h.lastSeen, tools: [], facts: null, host: h })),
   ];
 }
@@ -303,8 +306,8 @@ function Tile({ n, x, y, best, open, dragging, onDown, onKey }: { n: Node; x: nu
     : !f
       ? "Linked"
       : f.agents
-        ? `${f.agents} running`
-        : "Idle";
+        ? `${f.agents} running${n.free !== undefined ? ` · ${n.free} free` : ""}`
+        : `Idle${n.free !== undefined && !n.kept ? ` · ${n.free} free` : ""}`;
   const here = (f?.platform ?? n.platform) === "darwin" ? "This Mac" : (f?.platform ?? n.platform) === "win32" ? "This PC" : "This computer";
   const status = n.here ? `${here} · ${doing}` : doing;
   return (

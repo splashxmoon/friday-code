@@ -12,6 +12,7 @@ import { Orb } from "@/components/aicss/Orb";
 import { StepList, tookFor, type Step } from "./Response.js";
 import { IdeChatContext } from "./ide/mode.js";
 import { goingOver, LIVE_WORDS } from "../step-words.js";
+import { foldReads } from "../ade-fold.js";
 
 // The kit's Tool Call Group and Thinking Loader (components/affect), fetched as this file loads, so they are in hand by the first turn
 // drawn, and kept out of the session screen's first download (test/client-bundle.test.ts).
@@ -37,6 +38,9 @@ function stepSays(s: Step): string {
   }
   return "";
 }
+const PLAN_STEP = /^(todo|todowrite|todo_write|update_plan)$/i;
+/** Calls that answer at once (a read, a write): their milliseconds say nothing, and four writes read "4ms" (ADE audit). */
+const INSTANT = new Set(["read", "edit", "search"]);
 const ThinkingLoader = lazy(() => thinkKit.then((m) => ({ default: m.ThinkingLoader })));
 // The kit's Thinking State (affectUI Pro, rebuilt; components/affect-pro): the working line's head, its pixel mark, the step under
 // way shining and its clock (kit experiment, 2026-11-28).
@@ -142,7 +146,8 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
   // The step opened in a kind: undefined follows the first failure, so its output shows without a press.
   const [shownStep, setShownStep] = useState<string | null | undefined>(undefined);
   const body = useId();
-  const steps = blocks.flatMap((b) => (b.kind === "work" && "steps" in b ? b.steps : []));
+  // A plan tool's calls are the turn's plan card (ade/AdeCards.tsx PlanCard), not steps in its tool group as well.
+  const steps = blocks.flatMap((b) => (b.kind === "work" && "steps" in b ? b.steps : [])).filter((s) => !PLAN_STEP.test(s.call?.name ?? ""));
   const thinks = blocks.filter((b): b is Extract<Block, { kind: "think" }> => b.kind === "think" && "thought" in b);
   const thoughtOwn = thinks.some((t) => t.thought.trim());
   const thoughtSecs = thinks.reduce((n, t) => n + t.secs, 0);
@@ -239,7 +244,7 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
   const doneLabel = ((t) => t.charAt(0).toUpperCase() + t.slice(1))(summary.replace(/\s*[·,]\s*\d+ failed\b/g, ""));
   const card = !empty && (
     <Suspense fallback={<div className="rl-card rl-wait"><span className="rl-done">{live ? toolsLine : doneLabel}</span></div>}>
-      <ToolCallGroup open={open} onOpenChange={setOpen} label={live ? (steps.length ? toolsLine : summary) : doneLabel} runningLabel={toolsLine} className="rl-tools">
+      <ToolCallGroup open={open} onOpenChange={setOpen} label={live ? (steps.length ? toolsLine : summary) : doneLabel} runningLabel={toolsLine} className="rl-tools" {...(!live && took >= 1000 ? { duration: took } : {})}>
         {inColumn ? (
           [
             thinks.length > 0 && (
@@ -270,7 +275,23 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
         ) : (
           [
             ...(thinks.length ? [<ToolCallCard key="think" name="thinking" summary={clip(thinks.map((t) => t.thought).join(" "), 90)} icon={<GroupIcon k="think" />} status="success" result={thinks.map((t) => t.thought).join("\n\n")} {...(thoughtSecs ? { duration: thoughtSecs * 1000 } : {})} />] : []),
-            ...steps.map((x) => {
+            // Reads and searches in a row are one line (ADE frame 1): "Looked at how the cart is totalled · cart.ts · tax.ts · 4 more".
+            ...foldReads(steps, (x) => (x.state !== "failed" && x.state !== "running" && (stepKind(x) === "read" || stepKind(x) === "search") ? (stepKind(x) as "read" | "search") : null), (x) => x.file ?? (stepKind(x) === "read" ? (x.target ?? "") : ""), (x) => x.thought ?? "").map((f) => {
+              if (f.kind === "reads") {
+                const ss = f.steps!;
+                return (
+                  <ToolCallCard
+                    key={`reads-${ss[0]!.id}`}
+                    name="read"
+                    className="rl-reads"
+                    summary={[f.title, ...f.files!, ...(f.more ? [`${f.more} more`] : [])].join(" · ")}
+                    icon={<GroupIcon k={ss.every((x) => stepKind(x) === "search") ? "search" : "read"} />}
+                    status="success"
+                    body={<StepList steps={ss} />}
+                  />
+                );
+              }
+              const x = f.step!;
               const status: ToolCallStatus = x.state === "running" ? "running" : x.state === "failed" ? "error" : "success";
               return (
                 <ToolCallCard
@@ -281,7 +302,7 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
                   status={status}
                   {...(x.call ? { args: x.call.args, startedAt: x.call.startedAt } : {})}
                   {...(x.call?.output ? { result: x.call.output.length > 6000 ? `${x.call.output.slice(0, 6000)}\n…` : x.call.output } : {})}
-                  {...(x.call?.ms !== undefined ? { duration: x.call.ms } : {})}
+                  {...(x.call?.ms !== undefined && !(INSTANT.has(stepKind(x)) && x.call.ms < 1000) ? { duration: x.call.ms } : {})}
                   {...(status === "error" ? { error: lastLine(x.call?.output ?? ""), defaultOpen: true } : {})}
                   {...(x.call && status !== "running" && RICH.has(stepKind(x)) && (stepKind(x) !== "edit" || editCounts(x.call.args))
                     ? {

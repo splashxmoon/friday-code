@@ -66,7 +66,7 @@ export function failuresOfCheck(c: VerifyCheck): TestFailure[] {
 
 /** "2 tests failed", "44 tests pass": a check in its own words. */
 export function checkTitle(c: VerifyCheck): string {
-  if (!c.ran) return `Couldn't run ${c.kind === "tests" ? "the tests" : "it"}`;
+  if (!c.ran) return c.unsure ? "Not proven" : `Couldn't run ${c.kind === "tests" ? "the tests" : "it"}`;
   if (c.kind !== "tests") return c.ok ? CHECK_LABEL[c.kind] : c.kind === "build" ? "The build failed" : c.kind === "lint" ? "The linter failed" : "The types don't check";
   if (!c.ok) {
     const n = c.failed || failuresOfCheck(c).length || c.failing?.length || 0;
@@ -135,9 +135,9 @@ export function fixedBy(events: readonly SessionEvent[], lane: string, endSeq: n
 
 /** Under the reply's one card: how many times Friday sent this chain back, in words (verdict.ts triesWords), never a try's number. */
 export function TriesLine({ v, events, lane, agent }: { v: VerdictBody; events: readonly SessionEvent[]; lane: string; agent: string }) {
-  const ladder = useMemo(() => ladderOf(events, lane, v).map((x) => x.v), [events.length, lane, v]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ladder = useMemo(() => ladderOf(events, lane, v).map((x) => x.v), [events, lane, v]); // eslint-disable-line react-hooks/exhaustive-deps
   // Sent back by a person's Fix it, not Friday: the card says that too, as it lands.
-  const by = useMemo(() => fixedBy(events, lane, v.run), [events.length, lane, v]); // eslint-disable-line react-hooks/exhaustive-deps
+  const by = useMemo(() => fixedBy(events, lane, v.run), [events, lane, v]); // eslint-disable-line react-hooks/exhaustive-deps
   const t = triesWords(v, ladder, agent, by);
   return t ? (
     <p className="turn-tries">
@@ -174,9 +174,10 @@ export function EvidenceCard({ v, events, lane, sid, invite, agent, onCheckPage,
   const [open, setOpen] = useState(startOpen);
   // Drawn once first opened, and kept: a long chat holds many of these, nearly all of them folded.
   const [drawn, setDrawn] = useState(startOpen);
-  // A newer run took its place as the newest: it folds to its line, as older ones are.
+  // A newer run took its place as the newest: it folds to its line, as older ones are. A check that turned out failed opens.
   useEffect(() => {
-    if (!startOpen) setOpen(false);
+    setOpen(startOpen);
+    if (startOpen) setDrawn(true);
   }, [startOpen]);
   const openPanel = (stage?: StageKey) => showVerify(sid, { lane, run: v.run, ...(stage ? { stage } : {}) });
   const running = v.stages.filter((s) => (s.state === "running" || s.state === "waiting") && s.key !== "claims" && s.key !== "scope");
@@ -311,11 +312,6 @@ function Body({ v, events, lane, sid, invite, agent, running, openPanel, onFix, 
           <li className="evc-row dim">
             <VMark m="wait" />
             <span className="evc-what">{r?.skipped ?? reviewStage.note ?? "Not reviewed"}</span>
-          </li>
-        ) : !reviewStage && v.phase !== "checking" ? (
-          <li className="evc-row dim">
-            <VMark m="wait" />
-            <span className="evc-what">Not reviewed</span>
           </li>
         ) : null}
         {(extra.length > 0 || judged) && (

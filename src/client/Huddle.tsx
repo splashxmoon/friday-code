@@ -26,9 +26,15 @@ export interface HuddleInfo {
 }
 
 /**
- * The huddles in what is on screen: every message between the same two agents, from one message of a person's to the next.
- * A message to the whole team keeps its own card (it is to everyone, not a conversation between two).
+ * The huddles in what is on screen: every message between the same two agents, from one message of a person's to the next,
+ * while they keep talking. Quiet for HUDDLE_GAP, the next message starts a card of its own where it is said (Arun, 2026-12-07,
+ * "bring back that old agent to agent communcation cards please!!!! in the chat"): in a session that runs on its own the person
+ * hardly writes, so a whole evening of one agent asking another for reviews was one card at the end, and the chat in between
+ * showed none of it. A message to the whole team keeps its own card (it is to everyone, not a conversation between two).
  */
+/** How long two agents can go without a word before what they say next is a new exchange, on a card of its own. */
+export const HUDDLE_GAP = 5 * 60_000;
+
 export function huddlesIn(events: readonly SessionEvent[], shown: (e: SessionEvent) => boolean, skip?: ReadonlyMap<number, unknown>): Map<number, HuddleInfo> {
   const out = new Map<number, HuddleInfo>();
   const open = new Map<string, HuddleInfo>();
@@ -43,7 +49,8 @@ export function huddlesIn(events: readonly SessionEvent[], shown: (e: SessionEve
     const to = e.lane ?? MAIN_LANE;
     const key = `${[b.mesh.fromLane, to].sort().join("|")}#${round}`;
     let h = open.get(key);
-    if (!h) open.set(key, (h = { key, evs: [], anchor: e.seq }));
+    if (h && e.ts - h.evs.at(-1)!.ts > HUDDLE_GAP) h = undefined;
+    if (!h) open.set(key, (h = { key: `${key}@${e.seq}`, evs: [], anchor: e.seq }));
     h.evs.push(e);
     h.anchor = e.seq;
     out.set(e.seq, h);

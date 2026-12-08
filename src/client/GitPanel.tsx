@@ -170,7 +170,8 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
             {folder && <span className="gx-dir">{folder}</span>}
             {entry?.from && <span className="gx-dir">from {entry.from.split("/").pop()}</span>}
           </button>
-          {size && (
+          {/* A binary file has no lines to count: git says 0 and 0, which reads as "nothing changed". */}
+          {size && (size[0] > 0 || size[1] > 0) && (
             <span className="gx-nums" aria-hidden={mayWork ? "true" : undefined}>
               <span className="diff-add">+{size[0]}</span>
               <span className="diff-del">−{size[1]}</span>

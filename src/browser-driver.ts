@@ -10,7 +10,7 @@ import { askSignIn, screenGate } from "./browser-screen.js";
 import { testPage } from "./test-page.js";
 import { MAIN_LANE } from "./types.js";
 
-export type BrowserAction = "open" | "read" | "click" | "type" | "press" | "scroll" | "back" | "screenshot";
+export type BrowserAction = "open" | "read" | "click" | "type" | "press" | "scroll" | "back" | "screenshot" | "console";
 
 export interface BrowserAsk {
   action: BrowserAction;
@@ -23,6 +23,8 @@ export interface BrowserAsk {
   new_tab?: boolean;
   /** open: out of the person's sight, on the agent's background page: its own test pages, never the Browser panel (test-page.ts). */
   background?: boolean;
+  /** console: every message, not only errors and warnings. */
+  all?: boolean;
 }
 
 export interface BrowserAnswer {
@@ -47,12 +49,12 @@ let driver: BrowserDriver | null = null;
 export const setBrowserDriver = (d: BrowserDriver | null): void => void (driver = d);
 export const browserDriver = (): BrowserDriver | null => driver;
 
-const ACTIONS: BrowserAction[] = ["open", "read", "click", "type", "press", "scroll", "back", "screenshot"];
+const ACTIONS: BrowserAction[] = ["open", "read", "click", "type", "press", "scroll", "back", "screenshot", "console"];
 
 export const BROWSER_TOOL = {
   name: "browser",
   description:
-    "Use the web in Friday's own browser, the Browser panel beside the chat, where the people in this session watch what you do. action: open (url; new_tab for a tab of its own), read (the page's text and its links, buttons and fields, each with a number), click (ref: that number), type (ref, text; submit to press Enter after), press (key: Enter, Escape, Tab, ArrowDown…), scroll (direction up or down), back, screenshot (see the page as an image). Read after you open or click to see what is there now. Use it for any site: research, checking a page, filling a form the person asked for. It has its own cookies, not the person's: for something that needs their accounts, use their own browser (Claude in Chrome, Codex's browser) if you have it. Never type passwords, card numbers or other secrets, and ask the person before you submit, send, post, buy or delete anything. A page that wants a sign-in is the person's to sign in on: Friday asks them when you go to type or press on it. The person may pause you or take over the page: your next action then waits until they let go, and you hear where the page is now. A page only you need, such as a test or check page you wrote that prints its results, opens with background: true, out of the person's sight (a page named like check.html or test.html always does): read or screenshot it there as usual.",
+    "Use the web in Friday's own browser, the Browser panel beside the chat, where the people in this session watch what you do. action: open (url; new_tab for a tab of its own), read (the page's text and its links, buttons and fields, each with a number), click (ref: that number), type (ref, text; submit to press Enter after), press (key: Enter, Escape, Tab, ArrowDown…), scroll (direction up or down), back, screenshot (see the page as an image), console (the page's recent errors and warnings with where they came from, to debug what you built; all for every message). Read after you open or click to see what is there now. Use it for any site: research, checking a page, filling a form the person asked for. It has its own cookies, not the person's: for something that needs their accounts, use their own browser (Claude in Chrome, Codex's browser) if you have it. Never type passwords, card numbers or other secrets, and ask the person before you submit, send, post, buy or delete anything. A page that wants a sign-in is the person's to sign in on: Friday asks them when you go to type or press on it. The person may pause you or take over the page: your next action then waits until they let go, and you hear where the page is now. A page only you need, such as a test or check page you wrote that prints its results, opens with background: true, out of the person's sight (a page named like check.html or test.html always does): read or screenshot it there as usual.",
   inputSchema: {
     type: "object",
     properties: {
@@ -65,6 +67,7 @@ export const BROWSER_TOOL = {
       direction: { type: "string", enum: ["up", "down"], description: "scroll: which way (a screen at a time)." },
       new_tab: { type: "boolean", description: "open: in a tab of its own rather than the one you used last." },
       background: { type: "boolean", description: "open: out of the person's sight, for a page only you need (your own test or check page and its logs). The next open without it goes back to the Browser panel." },
+      all: { type: "boolean", description: "console: every message the page logged, not only errors and warnings." },
     },
     required: ["action"],
     additionalProperties: false,
@@ -103,6 +106,7 @@ export function browserAsk(args: Record<string, unknown>): BrowserAsk | string {
     ask.key = key.slice(0, 30);
   }
   if (action === "scroll") ask.direction = args.direction === "up" ? "up" : "down";
+  if (action === "console" && args.all === true) ask.all = true;
   return ask;
 }
 

@@ -260,8 +260,8 @@ const css = /* css */ `
   --ui-pgnc-wash: rgba(0, 0, 0, 0.04);
   --ui-pgnc-active: var(--aui-subtle, rgba(0, 0, 0, 0.06));
   --ui-pgnc-surface: var(--aui-surface, #ffffff);
-  --ui-pgnc-shadow: 0 0 0 0.5px var(--aui-border, rgba(0, 0, 0, 0.06)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --ui-pgnc-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 2px 6px -1px rgba(0, 0, 0, 0.08), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-pgnc-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(0, 0, 0, 0.06)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-pgnc-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 2px 6px -1px rgba(0, 0, 0, 0.08), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   --ui-pgnc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   --ui-pgnc-radius: var(--aui-radius, 6px);
   --ui-pgnc-h: 28px;
@@ -372,8 +372,8 @@ const css = /* css */ `
   --ui-pgnc-wash: rgba(255, 255, 255, 0.06);
   --ui-pgnc-active: var(--aui-subtle, rgba(255, 255, 255, 0.09));
   --ui-pgnc-surface: var(--aui-surface, #1b1b1e);
-  --ui-pgnc-shadow: 0 0 0 0.5px var(--aui-border, rgba(255, 255, 255, 0.1)), 0 1px 2px rgba(0, 0, 0, 0.4);
-  --ui-pgnc-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.16)), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --ui-pgnc-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(255, 255, 255, 0.1)), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --ui-pgnc-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.16)), 0 2px 6px rgba(0, 0, 0, 0.4);
   --ui-pgnc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
   color-scheme: dark;
 }

@@ -1,11 +1,10 @@
 import { useSyncExternalStore } from "react";
 import type { EngineTool } from "../types.js";
 import { hostApi } from "./local.js";
-import type { Issue } from "../github-issue.js";
 import type { Identity, RecentSession } from "./storage.js";
 
 /**
- * Issues that start threads by themselves (Arun, 2026-11-16, "Do 2": as Devin takes work from a ticket): a project turned on
+ * Issues that start threads by themselves (Arun, 2026-11-16, "Do 2": as Devin takes work from a ticket; tickets since 2026-12-06, ship-loop.ts): a project turned on
  * from its thread card has every open GitHub issue carrying its label (`friday` unless changed) started as a thread of its own,
  * the issue its brief, in a worktree on friday/<number>-<title>, with the coding tool chosen when it was turned on. Read through
  * the gh this computer is signed in with (runner repo.items), every two minutes while Friday is open. Each issue starts once:
@@ -86,12 +85,11 @@ export function startIntake(identity: Identity, remember: () => (r: RecentSessio
           take(x.url);
           started++;
           try {
-            // Loaded with the first issue it starts, not with the app.
-            const [{ startSession }, { issueBranch, withIssue }] = await Promise.all([import("./start-session.js"), import("../github-issue.js")]);
-            const { issue } = await hostApi<{ issue: Issue }>(identity, `/api/runner/github.item?url=${encodeURIComponent(x.url)}`);
-            const branch = issueBranch(issue);
-            const { sid, invite, title } = await startSession(identity, { path, tool: it.tool, text: withIssue(`Labelled "${it.label}" on GitHub, so Friday started this thread on it. Work on the issue, and open a pull request for it when it's done.`, issue), aside: { branch, base: "HEAD" }, title: `#${issue.number} ${issue.title}` });
-            remember()({ sid, title, invite, role: "owner", openedAt: Date.now(), repos: [{ name: it.name, path, live: true, worktree: true, branch }] });
+            // A ticket now (Ticket → PR, ship-loop.ts): planned, started on friday/<number>-<title> in its own copy, checked, reviewed,
+            // and opened as a pull request for the person to merge. The server reads the issue through this computer's gh.
+            const { api } = await import("./api.js");
+            const { ticket } = await api<{ ticket: { sid?: string; invite?: string; title: string; branch: string; ref: { number?: number } } }>(identity, "/api/tickets", { method: "POST", body: JSON.stringify({ ref: x.url, folder: path, tool: it.tool, start: true, origin: "label" }) });
+            if (ticket.sid) remember()({ sid: ticket.sid, title: `#${ticket.ref.number ?? x.number} ${ticket.title}`, invite: ticket.invite ?? "", role: "owner", openedAt: Date.now(), repos: [{ name: it.name, path, live: true, worktree: true, branch: ticket.branch }] });
           } catch (e) {
             console.warn("[intake]", x.url, (e as Error).message);
           }

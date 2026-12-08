@@ -466,7 +466,7 @@ function EmptyMine({ onNew, onImport }: { onNew: () => void; onImport: () => voi
     <div className="skl-empty">
       <Icon name="book" size={28} strokeWidth={1.2} />
       <b>No skills of your own yet</b>
-      <p>A skill is a set of instructions every coding tool here can use. Write one, or bring one in from a GitHub repository.</p>
+      <p>Instructions every coding tool here can use.</p>
       <span className="skl-empty-acts">
         <KitButton type="button" size="sm" variant="secondary" onClick={onImport}>
           Import
@@ -891,7 +891,7 @@ function SkillEditor({ identity, folder, initial, submit, onCancel, onSaved }: {
         ) : (
           <div className="skl-md skl-preview">{body.trim() ? <MessageResponse>{body}</MessageResponse> : <p className="mdir-empty">Nothing to show yet.</p>}</div>
         )}
-        <small>Markdown. The steps, what to check, and how the agent knows it's done. Scripts and references go in the skill's folder.</small>
+        <small>Markdown</small>
       </div>
       {err && (
         <p className="msv-error" role="alert">

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Activity as Paused, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { SessionState } from "../session/projection.js";
 import { ENGINE_NAMES, MAIN_LANE, type EngineTool, type Member, type SessionEvent } from "../types.js";
@@ -24,6 +24,8 @@ import { getMode } from "./ide/mode.js";
 import { pickVerify, useVerify } from "./verify-open.js";
 import { LiveClock, TabRing, type Presence } from "./presence.js";
 import { isLocalUrl, takePendingPreview } from "./previewBus.js";
+import { PaneHead, usePaneCtx, useSplit } from "./split-layout.js";
+import { isPane, paneGroups } from "./layout-state.js";
 import "./tab-groups.css";
 
 // What a tab other than the chat shows loads with the first such tab (tab-bodies.tsx), and the file picker with ⌘P (Editor.tsx).
@@ -70,6 +72,8 @@ const TAB_DRAG = "application/x-friday-tab";
 
 /** The side panel's views, the kinds of tab a band menu opens (the rest are files, diffs and threads). */
 const VIEW_KINDS: ReadonlySet<L.TabKind> = new Set<L.TabKind>(["browser", "terminal", "changes", "pr", "check", "tree", "tasks", "canvas"]);
+/** The side views that follow the thread with the keyboard (split-layout.tsx): the browser's pages and the Thread tab stay this thread's. */
+const FOLLOWS: ReadonlySet<L.TabKind> = new Set<L.TabKind>(["changes", "check", "tasks", "tree", "pr", "terminal"]);
 /** The width the side panel had, for a view opened in a group of its own beside the chat: as wide as the panel it replaces. */
 const panelWidth = (sid: string): number => {
   try {
@@ -167,15 +171,26 @@ export function TabGroups(p: TabGroupsProps) {
   );
   const change = useCallback((f: (l: L.Layout) => L.Layout) => setLayout((l) => fix(f(l))), [fix]);
   useLayoutEffect(() => change((l) => l), [cardOn, change]);
-  const [width, setWidth] = useState(0);
+  // The groups' width, read as it changes, and drawn again only when that makes them too narrow or not (narrow below): drawn on
+  // every change, the sidebar folding or opening drew every pane's chat again (Arun, 2026-12-06: "the whole app is laggy when i
+  // close and open the side bar when im working in a thread or have multiple open").
+  const widthNow = useRef(0);
+  const layoutNow = useRef(layout);
+  layoutNow.current = layout;
+  const [, setShort] = useState(false);
   useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    const read = () => {
+      widthNow.current = el.clientWidth;
+      setShort(widthNow.current > 0 && widthNow.current < roomOf(layoutNow.current));
+    };
+    const ro = new ResizeObserver(read);
     ro.observe(el);
-    setWidth(el.clientWidth);
+    read();
     return () => ro.disconnect();
   }, []);
+  const width = widthNow.current;
   // While these show, the page says so (data-tabs): on a Mac the bars run up into the window's top row and the band's threads go
   // (tab-groups.css), and the bars at the row's ends keep clear of the window's buttons there, measured as the band is (WindowNav).
   useLayoutEffect(() => {
@@ -225,6 +240,12 @@ export function TabGroups(p: TabGroupsProps) {
   const anchor = useCallback(() => plusEls.current.get(live.current.focus) ?? plusEls.current.values().next().value ?? null, []);
   const verify = useVerify(sid);
   const threads = useContext(ThreadsCtx);
+  // Up to four threads in view, by a preset (split-layout.tsx; Arun, 2026-12-06: "split to be able to handle like 4 threads in view").
+  const split = useSplit({ sid, layout, live, change, root, status: p.state.run.status, narrow, sideWant: () => (L.allTabs(live.current).some(({ tab }) => tab.kind === "chat") ? L.CARD_OPEN : Math.max(L.CARD_OPEN, panelWidth(sid))) });
+  // The project's threads the strip lists (threads.tsx), told back by it: another thread's chat among them is its tab there.
+  const [listed, setListed] = useState<readonly string[]>([]);
+  // The side views show the thread with the keyboard last (Arun, 2026-12-06): another thread's, from its own screen beside this one.
+  const attachedCtx = usePaneCtx(split.attached !== sid ? split.attached : null);
 
   // ── opening ──
   // A side panel view in a group of its own beside the chat is as wide as the panel was; the chat takes the rest.
@@ -254,6 +275,7 @@ export function TabGroups(p: TabGroupsProps) {
         const ended = eventsNow.current.findLast((e) => e.body.type === "run.ended" && (e.lane ?? MAIN_LANE) === MAIN_LANE);
         if (ended) pickVerify(sid, { lane: MAIN_LANE, run: ended.seq });
       }
+      // Asked by a person (a card's Details, Open): the side panel comes back if it was closed, or the tab opened out of sight.
       if (d.spec.kind === "browser" && d.spec.url) return void openUrl(d.spec.url, Date.now(), { ...(d.quiet ? { quiet: true } : {}), ...(d.behind ? { behind: true } : {}) });
       openSpec(d.spec, { where: d.where ?? "beside", ...(d.preview ? { preview: true } : {}), ...(d.quiet ? { quiet: true } : {}), ...(d.behind ? { behind: true } : {}) });
     },
@@ -308,6 +330,13 @@ export function TabGroups(p: TabGroupsProps) {
     return () => removeEventListener(SIDE_PANEL, on);
   }, [sid, change]);
   useEffect(() => tellSide(sid, cardOn ? { has: !!side, open: !hidden } : null), [sid, cardOn, side, hidden]);
+  // A check's Details (verify-open.ts showVerify): the side panel shown again if it was closed, so the Check tab is in sight (Arun,
+  // 2026-12-06: "whenever i click on ... Details for the running tests card in the chat... the checks side panel should be able to open up").
+  useEffect(() => {
+    const on = (e: Event) => (e as CustomEvent<{ sid?: string }>).detail?.sid === sid && change((l) => L.collapse(l, false));
+    addEventListener("friday:open-verify", on);
+    return () => removeEventListener("friday:open-verify", on);
+  }, [sid, change]);
   useEffect(() => () => tellSide(sid, null), [sid]);
   const agents = useAgents();
   // A tab's link (Copy tab link), opened: that tab, once.
@@ -337,19 +366,25 @@ export function TabGroups(p: TabGroupsProps) {
   };
   /** Whether a group's tab in front is a browser page: ⌘T there opens another page, not a thread. */
   const pageFront = (gid: string) => !!live.current.groups[gid]?.active?.startsWith("browser:");
+  /**
+   * Where a view opened from a group's + goes: in that group, as its heading "New tab here" says (Arun, 2026-12-07: Pull request from
+   * the chat's + opened in the side panel instead). This reverses the 2026-12-06 audit's B5, which sent views from the chat's +
+   * beside it; the chat stays one tab away, and dragging a tab out still puts it beside.
+   */
+  const viewAt = (gid: string, _kind: L.TabKind) => gid;
   const plusItems = (gid: string) => (): MenuItem[] => [
     { heading: "New tab here" },
     { label: "New thread", icon: "compose", ...(pageFront(gid) ? {} : { hint: shortcut("⌘T") }), onSelect: newThread },
     { label: "Open file…", icon: "file", hint: shortcut("⌘P"), onSelect: () => setQuick({ where: gid }) },
     // A new page each time, as a browser's new tab (⌘T where a page is in front).
-    { label: "Browser", icon: "globe", ...(pageFront(gid) ? { hint: shortcut("⌘T") } : {}), onSelect: () => openSpec({ kind: "browser", fresh: true }, { where: gid }) },
-    { label: "Terminal", icon: "terminal", onSelect: () => openSpec({ kind: "terminal" }, { where: gid }) },
+    { label: "Browser", icon: "globe", ...(pageFront(gid) ? { hint: shortcut("⌘T") } : {}), onSelect: () => openSpec({ kind: "browser", fresh: true }, { where: viewAt(gid, "browser") }) },
+    { label: "Terminal", icon: "terminal", onSelect: () => openSpec({ kind: "terminal" }, { where: viewAt(gid, "terminal") }) },
     { heading: "" },
-    { label: "Tasks", icon: KIND_ICON.tasks, onSelect: () => openSpec({ kind: "tasks" }, { where: gid }) },
-    { label: "Changes", icon: "list", onSelect: () => openSpec({ kind: "changes" }, { where: gid }) },
-    { label: "Pull request", icon: "gitPullRequest", onSelect: () => openSpec({ kind: "pr" }, { where: gid }) },
-    { label: "Files", icon: KIND_ICON.tree, onSelect: () => openSpec({ kind: "tree" }, { where: gid }) },
-    { label: "Check", icon: "check", onSelect: () => openCheck(gid) },
+    { label: "Tasks", icon: KIND_ICON.tasks, onSelect: () => openSpec({ kind: "tasks" }, { where: viewAt(gid, "tasks") }) },
+    { label: "Changes", icon: "list", onSelect: () => openSpec({ kind: "changes" }, { where: viewAt(gid, "changes") }) },
+    { label: "Pull request", icon: "gitPullRequest", onSelect: () => openSpec({ kind: "pr" }, { where: viewAt(gid, "pr") }) },
+    { label: "Files", icon: KIND_ICON.tree, onSelect: () => openSpec({ kind: "tree" }, { where: viewAt(gid, "tree") }) },
+    { label: "Check", icon: "check", onSelect: () => openCheck(viewAt(gid, "check")) },
   ];
 
   /** A tab closed by a person: one of the side panel's views closed is their choice about the panel, as closing it was. */
@@ -408,6 +443,10 @@ export function TabGroups(p: TabGroupsProps) {
       files && { label: "Close all files", hint: shortcut("⌥⌘W"), onSelect: () => change(L.closeFiles) },
       (two || others || files) && !!active && { heading: "" },
       !!active && { label: "Copy tab link", onSelect: () => copy(linkOf(active), "Link copied") },
+      // Maximize and move, for a group that shows a thread (split-layout.tsx).
+      ...(g?.tabs.some(isPane) ? ((x) => (x.length ? [{ heading: "Pane" }, ...x] : []))(split.paneItems(gid)) : []),
+      // The layouts, in the chat's own group (the band's Layout button went, 2026-12-07).
+      ...(g?.tabs.some((t) => t.kind === "thread") ? split.layoutItems() : []),
     ];
     return items.filter((x): x is MenuItem => !!x);
   };
@@ -458,7 +497,9 @@ export function TabGroups(p: TabGroupsProps) {
     setDrag(id);
     setGhost({ x: e.clientX, y: e.clientY });
   };
-  const endDrag = () => (setDrag(null), setGhost(null), setDrop(null));
+  const endDrag = () => (setDrag(null), setGhost(null), setDrop(null), (paneDrag.current = false));
+  /** A pane's header picked up (split-layout.tsx): dropped on another pane, the two trade places. */
+  const paneDrag = useRef(false);
   // Another thread on its way here, from the sidebar or the thread strip (THREAD_DRAG): its chat opens where it is let go.
   const [ext, setExt] = useState<{ sid: string; invite: string } | null>(null);
   useEffect(() => {
@@ -497,6 +538,7 @@ export function TabGroups(p: TabGroupsProps) {
     return () => (removeEventListener("dragover", over), cancelAnimationFrame(frame));
   }, [drag]);
   const dropped = (e: ReactDragEvent<HTMLElement>) => {
+    const whole = paneDrag.current;
     const id = e.dataTransfer.getData(TAB_DRAG) || drag;
     const d = drop;
     const thread = !id && e.dataTransfer.types.includes(THREAD_DRAG) ? ext : null;
@@ -504,11 +546,16 @@ export function TabGroups(p: TabGroupsProps) {
     setExt(null);
     if (thread && d) {
       e.preventDefault();
+      split.custom();
       const at = d.zone === "bar" ? { index: d.index } : d.zone === "here" ? { index: live.current.groups[d.group]?.tabs.length ?? 0 } : { side: d.zone };
       return void change((l) => L.openAt(l, thread, d.group, at));
     }
     if (!id || !d) return;
     e.preventDefault();
+    // A thread's pane dropped on another thread's: the two trade places, the layout as it was (split-layout.tsx).
+    const fromG = L.groupOf(live.current, id);
+    if (d.zone === "here" && whole && fromG && live.current.groups[d.group]?.tabs.some(isPane) && paneGroups(live.current).length > 1) return void split.swap(fromG.id, d.group);
+    split.custom();
     if (d.zone === "bar") change((l) => L.move(l, id, d.group, d.index));
     else if (d.zone === "here") change((l) => L.move(l, id, d.group, l.groups[d.group]?.tabs.length ?? 0));
     else change((l) => L.moveToEdge(l, id, d.group, d.zone as "right" | "down"));
@@ -587,8 +634,9 @@ export function TabGroups(p: TabGroupsProps) {
       // ⌘\: split right.
       if (mod && !e.shiftKey && !e.altKey && e.code === "Backslash") {
         stop();
-        if (L.canSplit(l, l.focus)) change((x) => L.split(x, x.focus, "right"));
-        else dispatchEvent(new CustomEvent("friday:notice", { detail: "Open a second tab in this group to split it." }));
+        if (L.canSplit(l, l.focus) && !l.groups[l.focus]?.tabs.every(isPane)) change((x) => L.split(x, x.focus, "right"));
+        // A group of threads, or of one tab: the next thread of the project beside them (split-layout.tsx).
+        else split.addPane();
         return;
       }
       // ⌘T: a new thread in the project (⌘N still does too); where a browser page is in front of the focused group, a new page beside
@@ -629,7 +677,8 @@ export function TabGroups(p: TabGroupsProps) {
   };
   /** The top right group, whose bar ends with the header's buttons when there is no band for them. */
   // A collapsed group is out of sight: the bars at the ends are the ones that show.
-  const out = (k: L.Node) => "g" in k && k.g === hidden;
+  // And while a pane is maximized, every other part of the layout (split-layout.tsx).
+  const out = (k: L.Node) => ("g" in k && k.g === hidden) || split.hidden(k);
   const topRight = (node: L.Node): string => ("g" in node ? node.g : topRight((node.dir === "row" ? [...node.kids].reverse() : node.kids).find((k) => !out(k)) ?? node.kids[0]!));
   const topLeft = (node: L.Node): string => ("g" in node ? node.g : topLeft(node.kids.find((k) => !out(k)) ?? node.kids[0]!));
   const endGroup = narrow ? null : topRight(layout.root);
@@ -653,6 +702,22 @@ export function TabGroups(p: TabGroupsProps) {
       if (!L.findTab(live.current, id)) return false;
       change((l) => L.activate(l, id));
       return true;
+    },
+    // Another thread's chat in this bar's group, in front: its tab in the strip is the one pressed (one tab for it, not two).
+    shown: (other) => {
+      const g = L.threadGroup(live.current);
+      return !!g && g.active === L.tabId("chat", other);
+    },
+    closeShown: (other) => {
+      const g = L.threadGroup(live.current);
+      if (!g?.tabs.some((t) => t.id === L.tabId("chat", other))) return false;
+      closeTab(L.tabId("chat", other));
+      return true;
+    },
+    listed: setListed,
+    away: (other) => {
+      const g = L.groupOf(live.current, L.tabId("chat", other));
+      return !!g && g.id !== L.threadGroup(live.current)?.id;
     },
   });
   const threadLead = (gid: string, front: boolean) => {
@@ -749,7 +814,7 @@ export function TabGroups(p: TabGroupsProps) {
         }}
       >
         {lead}
-        {tabs.filter(({ tab }) => tab.kind !== "thread").map(({ tab, group }) => tabView(tab, group, layout.groups[group]?.active === tab.id && (!narrow || group === layout.focus)))}
+        {tabs.filter(({ tab, group }) => tab.kind !== "thread" && !(lead && tab.kind === "chat" && group === threadAt && listed.includes(tab.key))).map(({ tab, group }) => tabView(tab, group, layout.groups[group]?.active === tab.id && (!narrow || group === layout.focus)))}
       </div>
       <div className="tg-acts">
         <span className="tg-plus-wrap" ref={(el) => void (el ? plusEls.current.set(gid, el.querySelector("button") ?? el) : plusEls.current.delete(gid))}>
@@ -782,10 +847,16 @@ export function TabGroups(p: TabGroupsProps) {
     const focused = layout.focus === gid;
     const hasThread = g.tabs.some((t) => t.kind === "thread");
     const front = hasThread && g.active === L.tabId("thread", sid);
+    // Shown on screen now: not behind a maximized pane, not folded away in a narrow window.
+    const inSight = !split.hidden({ g: gid }) && (!narrow || focused);
+    // This thread waits on you while another pane has the keyboard: its bar in amber (split-layout.css).
+    const needsHere = split.panes > 1 && !focused && hasThread && p.state.run.status === "waiting_for_human";
+    // A side view of the thread with the keyboard last, where that is another thread drawn beside this one (split-layout.tsx).
+    const follow = attachedCtx && !g.tabs.some(isPane) ? attachedCtx : null;
     return (
       <section
         key={gid}
-        className={`tg-group${focused ? " focus" : ""}`}
+        className={`tg-group${focused ? " focus" : ""}${needsHere ? " sl-needs" : ""}`}
         data-group={gid}
         data-off={narrow && !focused ? "" : undefined}
         aria-label={hasThread ? "Chat" : nameOf(g.tabs.find((t) => t.id === g.active) ?? g.tabs[0]!)}
@@ -794,7 +865,32 @@ export function TabGroups(p: TabGroupsProps) {
         onPointerDownCapture={(e) => live.current.focus !== gid && !(e.target as HTMLElement).closest?.(".tg-end") && change((l) => L.focusGroup(l, gid))}
         onFocusCapture={(e) => live.current.focus !== gid && !(e.target as HTMLElement).closest?.(".tg-end") && change((l) => L.focusGroup(l, gid))}
       >
-        {!narrow && bar(gid, g.tabs.map((tab) => ({ tab, group: gid })), focused, endGroup === gid, hasThread ? threadLead(gid, front) : null, leadGroup === gid)}
+        {!narrow &&
+          (split.headed(gid) ? (
+            <PaneHead
+              gid={gid}
+              tab={g.tabs[0]!}
+              name={nameOf(g.tabs[0]!)}
+              focused={focused && split.panes > 1}
+              ring={threads?.ring(g.tabs[0]!.key, false)}
+              onDrag={(e) => (startDrag(e, g.tabs[0]!.id), (paneDrag.current = true))}
+              onDragEnd={endDrag}
+              onClose={() => closeTab(g.tabs[0]!.id)}
+              onOpen={() => dispatchEvent(new CustomEvent("friday:open-session", { detail: { sid: g.tabs[0]!.key, ...(g.tabs[0]!.invite ? { invite: g.tabs[0]!.invite } : {}) } }))}
+              items={() => split.paneItems(gid)}
+              needsAt={split.needsAt}
+              lead={leadGroup === gid}
+              trail={endGroup === gid}
+              end={endGroup === gid ? <div className="tg-end" ref={endRef} /> : undefined}
+            />
+          ) : (
+            bar(gid, g.tabs.map((tab) => ({ tab, group: gid })), focused, endGroup === gid, hasThread ? threadLead(gid, front) : null, leadGroup === gid)
+          ))}
+        {follow && split.panes > 1 && (
+          <p className="sl-follow" role="status">
+            Showing <b>{nameOf(L.findTab(layout, L.tabId("chat", follow.sid)) ?? { id: "", kind: "chat", key: follow.sid })}</b>
+          </p>
+        )}
         <div className="tg-bodies" onDragOver={(e) => bodyOver(e, gid)} onDrop={dropped}>
           {g.tabs.map((t) => {
             const on = g.active === t.id;
@@ -813,7 +909,10 @@ export function TabGroups(p: TabGroupsProps) {
             if (t.kind === "chat")
               return (
                 <div key={t.id} className="tg-pane tg-chat" data-kind="chat" data-on={on ? "" : undefined}>
-                  {t.invite && p.thread?.(t.key, t.invite, (title) => setTitles((all) => (all[t.id]?.title === title ? all : { ...all, [t.id]: { title, url: "" } })))}
+                  {/* Out of sight (a tab behind, a pane behind a maximized one): kept, its rendering paused until it shows again. */}
+                  <Paused mode={on && inSight ? "visible" : "hidden"}>
+                    {t.invite && p.thread?.(t.key, t.invite, (title) => setTitles((all) => (all[t.id]?.title === title ? all : { ...all, [t.id]: { title, url: "" } })))}
+                  </Paused>
                 </div>
               );
             return (
@@ -824,7 +923,9 @@ export function TabGroups(p: TabGroupsProps) {
                       tab={t}
                       ctx={{
                         ...ctxBase,
-                        shown: on && (!narrow || focused),
+                        // Its views of another thread where it follows that one: its changes, check, tasks, files, terminal.
+                        ...(follow && FOLLOWS.has(t.kind) ? { sid: follow.sid, invite: follow.invite, state: follow.state, events: follow.events, me: follow.me, send: follow.send } : {}),
+                        shown: on && (!narrow || focused) && !split.hidden({ g: gid }),
                         close: () => closeTab(t.id),
                         onPage: (pg) => {
                           setTitles((all) => (all[t.id]?.title === pg.title && all[t.id]?.url === pg.url ? all : { ...all, [t.id]: { title: pg.title, url: pg.url } }));
@@ -842,7 +943,7 @@ export function TabGroups(p: TabGroupsProps) {
           {(drag || ext) && <div className="tg-catch" aria-hidden />}
           {drop && drop.group === gid && drop.zone !== "bar" && (
             <div className={`tg-drop ${drop.zone}`} aria-hidden>
-              <span>{drop.zone === "right" ? "Drop to open on the right" : drop.zone === "down" ? "Drop to open below" : "Drop to open here"}</span>
+              <span>{drop.zone === "right" ? "Drop to open on the right" : drop.zone === "down" ? "Drop to open below" : paneDrag.current && layout.groups[gid]?.tabs.some(isPane) ? "Drop to swap the panes" : "Drop to open here"}</span>
             </div>
           )}
         </div>
@@ -868,7 +969,7 @@ export function TabGroups(p: TabGroupsProps) {
           // A collapsed group and the seam that leads to it are out of sight; the others share its room.
           const gone = out(k);
           return [
-            ...(i > 0 && !gone && !(i === 1 && out(node.kids[0]!))
+            ...(i > 0 && !gone && node.kids.slice(0, i).some((x) => !out(x))
               ? [
                   <Seam
                     key={`d${i}`}
@@ -901,11 +1002,11 @@ export function TabGroups(p: TabGroupsProps) {
     const ro = new ResizeObserver((all) => all.forEach((x) => { const el = x.target as HTMLElement; const row = el.classList.contains("tg-tabs") ? el : el.querySelector<HTMLElement>(":scope > .tg-tabs"); if (row) fitBar(row); }));
     rows.forEach((r) => (ro.observe(r), r.parentElement && ro.observe(r.parentElement)));
     return () => ro.disconnect();
-  }, [layout, narrow, width, titles, p.title, renaming]);
+  }, [layout, narrow, titles, p.title, renaming]);
   const all = L.allTabs(layout).filter(({ group }) => group !== hidden);
   const dragged = drag ? L.findTab(layout, drag) : null;
   return (
-    <div ref={root} className={`tg-root${narrow ? " narrow" : ""}${drag || ext ? " dragging" : ""}`} data-groups={order.length}>
+    <div ref={root} className={`tg-root${narrow ? " narrow" : ""}${drag || ext ? " dragging" : ""}`} data-groups={order.length} data-panes={split.panes} data-max={split.max ? "" : undefined}>
       {narrow && bar(layout.focus, all, true, true, threadAt ? threadLead(threadAt, layout.groups[threadAt]?.active === L.tabId("thread", sid) && layout.focus === threadAt) : null)}
       <div className="tg-area">{nodeView(layout.root, [])}</div>
       {dragged && ghost && createPortal(
@@ -996,7 +1097,6 @@ function shortBar(row: HTMLElement) {
   const cs = getComputedStyle(bar);
   let room = bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   for (const k of bar.children as HTMLCollectionOf<HTMLElement>) if (k !== row && !k.classList.contains("tg-fill")) room -= k.offsetWidth;
-  const was = bar.hasAttribute("data-short");
   let need = 0;
   for (const k of row.children as HTMLCollectionOf<HTMLElement>) {
     const name = k.classList.contains("tg-tab") ? k.querySelector<HTMLElement>(".tg-name") : null;
@@ -1004,9 +1104,17 @@ function shortBar(row: HTMLElement) {
       need += k.offsetWidth;
       continue;
     }
-    // Short, the name gives up its padding and a gap (tab-groups.css).
-    const whole = k.offsetWidth - name.clientWidth + name.scrollWidth + (was && k.hasAttribute("data-view") ? 9 : 0);
-    need += Math.min(240, Math.max(k.classList.contains("on") ? 104 : 88, whole));
+    // Tabs share the bar's width and give way together (tab-groups.css), so the views go short only when every tab at a readable
+    // named width (96px, the one in front 104px) still can't fit; before that each keeps its name, cut if need be (Arun, 2026-12-06:
+    // "fix the tab card things too it is bugged!!!!", a bar of four tabs gone to bare icons beside the Thread tab).
+    // A tab's whole width from what it holds (its mark, its whole name, count and ×), not its box, which is 200px whether it needs it or not.
+    const cs = getComputedStyle(k);
+    const kids = [...k.children] as HTMLElement[];
+    let whole = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderRightWidth) + (parseFloat(cs.columnGap) || 0) * Math.max(0, kids.length - 1);
+    // getBoundingClientRect, not offsetWidth: a tab's mark is an <svg>, which has no offsetWidth, and its NaN left every bar long,
+    // a narrow group's front tab running under its + so its × could not be clicked (local-thread-tab, 2026-12-06).
+    for (const c of kids) whole += c === name ? name.scrollWidth : c.getBoundingClientRect().width;
+    need += Math.max(k.classList.contains("on") ? 104 : 96, Math.ceil(whole));
   }
   bar.toggleAttribute("data-short", need > room + 1);
 }
@@ -1015,10 +1123,27 @@ function shortBar(row: HTMLElement) {
 function fitBar(row: HTMLElement) {
   row.style.setProperty("--tg-pad", "0px");
   shortBar(row);
+  // The Thread tab stays at the bar's start while the others scroll under it (tab-groups.css): the stops and the tab in front are
+  // read against the room after it (Arun, 2026-12-07, its group dragged narrow and the Thread tab scrolled out of sight).
+  // Only with room for a tab beside it: in a group squeezed under its bar's buttons, pinned, it hid every other tab for good.
   const cw = row.clientWidth;
+  const first = row.firstElementChild?.matches('.tg-tab[data-tab="card:card"]') ? (row.firstElementChild as HTMLElement) : null;
+  const front = row.querySelector<HTMLElement>(":scope > .tg-tab.on");
+  const beside = front && front !== first ? front.offsetWidth : Math.min(...([...row.children] as HTMLElement[]).filter((k) => k !== first).map((k) => k.offsetWidth));
+  const pinned = first && row.children.length > 1 && first.offsetWidth + beside <= cw + 0.5 ? first : null;
+  const pin = pinned?.offsetWidth ?? 0;
+  row.toggleAttribute("data-pin", !!pinned);
+  row.style.setProperty("--tg-pin", `${pin}px`);
   const end = row.scrollWidth;
+  // More tabs than room: its end fades (tab-groups.css), so the one cut there reads as more to scroll to, not a stray sliver.
+  row.toggleAttribute("data-over", end > cw + 1);
   if (end <= cw + 1) return void (row.scrollLeft = 0);
-  const starts = [...row.children].map((k) => (k as HTMLElement).offsetLeft).sort((a, b) => a - b);
+  const starts = ([...row.children] as HTMLElement[])
+    .filter((k) => k !== pinned)
+    .map((k) => k.offsetLeft - pin)
+    .filter((x) => x >= -0.5)
+    .sort((a, b) => a - b);
+  if (!starts.length) return void (row.scrollLeft = 0);
   // The last stop: the first tab from which the rest fit; the room after the last tab makes up the difference.
   const last = starts.find((x) => end - x <= cw) ?? starts[starts.length - 1]!;
   const pad = Math.max(0, Math.ceil(last - (end - cw)));
@@ -1027,9 +1152,9 @@ function fitBar(row: HTMLElement) {
   const kid = on ? ([...row.children] as HTMLElement[]).find((k) => k.contains(on)) : null;
   let lo = 0;
   let hi = last;
-  if (kid) {
+  if (kid && kid !== pinned) {
     lo = kid.offsetLeft + kid.offsetWidth - cw;
-    hi = Math.min(last, kid.offsetLeft);
+    hi = Math.min(last, kid.offsetLeft - pin);
   }
   const want = Math.min(Math.max(row.scrollLeft, lo), hi);
   const to = starts.find((x) => x >= want - 0.5 && x <= hi + 0.5) ?? hi;
@@ -1147,6 +1272,22 @@ export function ThreadTipLine({ state, tool }: { state: SessionState; tool?: Eng
 }
 
 /**
+ * A tab's least width: its padding, its parts and the gaps between them, its name whole; or, `named` false, without its name, as a
+ * side view goes short (its icon and count, shortBar).
+ */
+function partsWidth(tab: HTMLElement, named = true): number {
+  const c = getComputedStyle(tab);
+  const name = tab.querySelector<HTMLElement>(":scope > .tg-name");
+  // Short, a side view is its mark and count, 10px either side (tab-groups.css .tg-bar[data-short]): no name, no ×.
+  const shown = [...tab.children].filter((k) => (k === name ? named : named || !k.classList.contains("tg-x")) && (k === name || k.getBoundingClientRect().width > 0));
+  // Measured by their boxes: its mark is an <svg>, which has no offsetWidth.
+  const parts = shown.reduce((a, k) => a + (k === name ? k.scrollWidth : k.getBoundingClientRect().width), 0);
+  const gap = (parseFloat(c.columnGap) || 0) * Math.max(0, shown.length - 1);
+  const pad = named ? (parseFloat(c.paddingLeft) || 0) + (parseFloat(c.paddingRight) || 0) : 20;
+  return Math.ceil(parts + gap + pad + 2);
+}
+
+/**
  * The seam between two groups (Orca's pane resize, drawn as the side panel's own seam): a hairline that lights on hover, dragged to
  * move the room between the two either side of it, neither under its least. It reads the kids' sizes as they are on screen and
  * hands back every one of them in pixels, so what is put somewhere stays there (tab-layout.ts resizeTo). Focusable: the arrows nudge
@@ -1161,22 +1302,29 @@ function Seam({ dir, at, least, value, onSizes, onEven }: { dir: "row" | "col"; 
     const now = from ?? cells.map((c) => (row ? c.getBoundingClientRect().width : c.getBoundingClientRect().height));
     if (now.length !== least.length || at < 1 || at >= now.length) return null;
     const pair = now[at - 1]! + now[at]!;
-    // A group under the band's buttons on a Mac keeps their room too (.tg-trail), beside its first tab and its + and ···, so its tabs
-    // aren't squeezed to a few letters; within its least where that is room enough (Arun, 2026-12-05: "also allow for this to be
-    // dragged to be smaller in widht too", where its least and the buttons' room were added up).
-    const floor = (c: HTMLElement | undefined, min: number) => {
-      const bar = row && c ? c.querySelector<HTMLElement>(".tg-bar[data-trail]") : null;
-      const t = bar?.querySelector<HTMLElement>(":scope > .tg-trail")?.offsetWidth ?? 0;
-      if (!bar || !t) return min;
-      // The first tab whole, its name never cut (the Thread tab's always shows).
-      const tab = bar.querySelector<HTMLElement>(".tg-tab");
-      const name = tab?.querySelector<HTMLElement>(".tg-name");
-      const first = tab ? tab.offsetWidth + (name ? name.scrollWidth - name.clientWidth : 0) : 0;
-      const acts = bar.querySelector<HTMLElement>(":scope > .tg-acts")?.offsetWidth ?? 0;
-      return Math.max(min, t + first + acts + 12);
+    // A group keeps the room its bar can't give up: its first tab whole (the Thread tab's name never cut), the tab in front or else
+    // the next at its least (a side view its icon and count, short; anything else 72px) so both show, its + and ···, the window's buttons at its
+    // end (.tg-end) and, on a Mac, the band's buttons over it (.tg-trail); more tabs than that scroll in the bar. Within its least
+    // where that is room enough (Arun, 2026-12-05: "also allow for this to be dragged to be smaller in widht too"; 2026-12-07: "i
+    // said this needs to be able to be shorter in width"), and never more than it has: a drag only narrows it to there, never
+    // throws it wider.
+    const floor = (c: HTMLElement | undefined, min: number, has: number) => {
+      const bar = row && c ? c.querySelector<HTMLElement>(".tg-bar") : null;
+      if (!bar) return min;
+      const w = (sel: string) => bar.querySelector<HTMLElement>(`:scope > ${sel}`)?.offsetWidth ?? 0;
+      // The room their own parts need, not their drawn width: tabs are one width each (200px, giving way together), and that width
+      // held the Thread tab's group near 400px.
+      const [first, ...rest] = [...bar.querySelectorAll<HTMLElement>(":scope > .tg-tabs > *")];
+      const gap = parseFloat(getComputedStyle(bar.querySelector(".tg-tabs") ?? bar).columnGap) || 0;
+      // Beside it, the tab in front as it stands (a side view in front keeps its name, up to 168px), or the next at its least.
+      const front = rest.find((t) => t.classList.contains("on"));
+      const next = rest[0];
+      const beside = front ? Math.min(168, partsWidth(front)) : next ? (next.matches(".tg-tab[data-view]") ? partsWidth(next, false) : 72) : 0;
+      const tabs = (first ? partsWidth(first) : 0) + (beside ? gap + beside : 0);
+      return Math.max(min, Math.min(has, w(".tg-trail") + w(".tg-end") + w(".tg-acts") + tabs + 12));
     };
-    const lo = Math.min(floor(cells[at - 1], least[at - 1]!), pair / 2);
-    const hi = pair - Math.min(floor(cells[at], least[at]!), pair / 2);
+    const lo = Math.min(floor(cells[at - 1], least[at - 1]!, now[at - 1]!), pair / 2);
+    const hi = pair - Math.min(floor(cells[at], least[at]!, now[at]!), pair / 2);
     const left = Math.max(lo, Math.min(hi, now[at - 1]! + by));
     const next = [...now];
     next[at - 1] = left;

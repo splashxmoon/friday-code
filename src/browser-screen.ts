@@ -72,7 +72,7 @@ export const screenLane = (sid: string, lane: string): Promise<boolean> => crewL
 
 // ── Before each action ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const words: Record<BrowserAction, string> = { open: "opening that page", read: "reading the page", click: "that click", type: "that typing", press: "that key", scroll: "that scroll", back: "going back", screenshot: "that picture" };
+const words: Record<BrowserAction, string> = { open: "opening that page", read: "reading the page", click: "that click", type: "that typing", press: "that key", scroll: "that scroll", back: "going back", screenshot: "that picture", console: "reading the console" };
 
 /**
  * Before a mate's action: on its way (null), or answered without it. A paused page or one the person has holds it until let go;

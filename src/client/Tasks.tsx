@@ -52,7 +52,7 @@ const TASK_OF: Partial<Record<AgentPhase, string>> = { working: "running", needs
  * Asked by every run's block on every event: read again only when a subagent's report or a stop is added, or it's another log
  * (log-memo.ts; spec 13, a long session read its whole log for each block on every event).
  */
-export const subTasksIn = (events: SessionEvent[]): SubTask[] => logMemo(subTasksKept, events, (l) => subTasksOf(l as SessionEvent[]), (e) => e.body.type === "agent.task" || e.body.type === "run.pause" || e.body.type === "run.cancel");
+export const subTasksIn = (events: SessionEvent[]): SubTask[] => logMemo(subTasksKept, events, (l) => subTasksOf(l as SessionEvent[]), (e) => e.body.type === "agent.task" || e.body.type === "run.pause" || e.body.type === "run.cancel" || e.body.type === "run.started" || e.body.type === "run.ended");
 const subTasksKept: Parameters<typeof logMemo<SubTask[]>>[0] = { current: null };
 
 /** One line in the tray, whoever or whatever is doing it. */

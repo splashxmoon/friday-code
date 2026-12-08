@@ -376,10 +376,10 @@ const css = /* css */ `
   --ui-selc-menu: var(--aui-surface, #ffffff);
   --ui-selc-glow: rgba(0, 0, 0, 0.045);
   --ui-selc-readonly: rgba(0, 0, 0, 0.02);
-  --ui-selc-shadow: 0 0 0 0.5px var(--aui-border, rgba(0, 0, 0, 0.08)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --ui-selc-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.13)), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
+  --ui-selc-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(0, 0, 0, 0.08)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-selc-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.13)), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
   --ui-selc-shadow-open: 0 0 0 1px var(--aui-border-strong, rgba(0, 0, 0, 0.28)), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
-  --ui-selc-shadow-menu: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 8px 24px -6px rgba(0, 0, 0, 0.14), 0 2px 6px -2px rgba(0, 0, 0, 0.06);
+  --ui-selc-shadow-menu: 0 0 0 var(--hair) rgba(0, 0, 0, 0.08), 0 8px 24px -6px rgba(0, 0, 0, 0.14), 0 2px 6px -2px rgba(0, 0, 0, 0.06);
   --ui-selc-danger: var(--aui-danger, #c4320a);
   --ui-selc-danger-edge: color-mix(in srgb, var(--aui-red, #f04438) 55%, transparent);
   --ui-selc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
@@ -441,7 +441,7 @@ const css = /* css */ `
 .ui-selc[data-open] .ui-selc__trigger { box-shadow: var(--ui-selc-shadow-open); }
 .ui-selc__trigger:focus-visible { outline: 2px solid var(--ui-selc-focus); outline-offset: 2px; }
 .ui-selc[data-invalid] .ui-selc__trigger { box-shadow: 0 0 0 1px var(--ui-selc-danger-edge), 0 1px 2px 0 rgba(0, 0, 0, 0.05); }
-.ui-selc__trigger:disabled { background: var(--ui-selc-readonly); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06); cursor: not-allowed; }
+.ui-selc__trigger:disabled { background: var(--ui-selc-readonly); box-shadow: 0 0 0 var(--hair) rgba(0, 0, 0, 0.06); cursor: not-allowed; }
 .ui-selc[data-disabled] { opacity: 0.55; }
 
 .ui-selc__value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -546,10 +546,10 @@ const css = /* css */ `
   --ui-selc-menu: var(--aui-surface, #1f1f22);
   --ui-selc-glow: rgba(255, 255, 255, 0.07);
   --ui-selc-readonly: rgba(255, 255, 255, 0.03);
-  --ui-selc-shadow: 0 0 0 0.5px var(--aui-border, rgba(255, 255, 255, 0.14)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --ui-selc-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.2)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-selc-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(255, 255, 255, 0.14)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-selc-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.2)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
   --ui-selc-shadow-open: 0 0 0 1px var(--aui-border-strong, rgba(255, 255, 255, 0.3)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --ui-selc-shadow-menu: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 12px 32px -8px rgba(0, 0, 0, 0.6);
+  --ui-selc-shadow-menu: 0 0 0 var(--hair) rgba(255, 255, 255, 0.12), 0 12px 32px -8px rgba(0, 0, 0, 0.6);
   --ui-selc-danger: var(--aui-danger, #ff8a7a);
   --ui-selc-danger-edge: color-mix(in srgb, var(--aui-red, #ff6b5f) 50%, transparent);
   --ui-selc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));

@@ -219,11 +219,12 @@ export function SectionHeader({
   return (
     <div className={cn("mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-2", className)}>
       <div className="min-w-0">
-        <h2 className="m-0 flex items-baseline gap-2 text-[15px] font-semibold tracking-[-0.01em] text-[var(--ink)]">
+        {/* The one section heading (2026-12-06 colour pass): 13/18 600 ink, a muted count, an optional 12px line; never capitals. */}
+        <h2 className="m-0 flex items-baseline gap-2 text-[13px] leading-[18px] font-semibold text-[var(--ink)]">
           {title}
           {count !== undefined && <span className="text-[13px] font-normal tabular-nums text-[var(--text-muted)]">{count}</span>}
         </h2>
-        {description && <p className="mt-0.5 mb-0 text-[13px] leading-snug text-[var(--text-muted)]">{description}</p>}
+        {description && <p className="mt-0.5 mb-0 text-[12px] leading-[16px] text-[var(--text-muted)]">{description}</p>}
       </div>
       {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
     </div>

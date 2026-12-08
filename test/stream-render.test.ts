@@ -77,8 +77,6 @@ test("200 deltas into one lane redraw only that lane's words: not the session, i
       if (i % 4 === 3) await frame();
     }
     await frame();
-    // The last words wait for the lane's next tenth of a second (LiveStream draws at most ten times a second).
-    await new Promise((r) => setTimeout(r, 130));
   });
   const took = performance.now() - t0;
   assert.equal(counts.session, before.session, "the session view (and so the feed) did not redraw");
@@ -86,7 +84,9 @@ test("200 deltas into one lane redraw only that lane's words: not the session, i
   assert.equal(counts.seo, before.seo, "the other lane did not redraw");
   const redrew = counts.main - before.main;
   assert.ok(redrew >= 1, "the streaming lane redrew");
-  assert.ok(redrew <= Math.ceil(took / 100) + 2, `at most ten times a second, not once a delta or a frame (${redrew} in ${Math.round(took)} ms)`);
+  // Once a frame at most, with every word that came in it (Arun, 2026-12-06: "it needs to be more smoother and faster"; it was at
+  // most ten times a second, three or four words at a time): 199 deltas over 51 frames, not once a delta.
+  assert.ok(redrew <= 51 + 2, `at most once a frame, not once a delta (${redrew} redraws for 199 deltas in ${Math.round(took)} ms)`);
   const text = el.all("lane-main")[0]!.textContent;
   assert.match(text, /^Plan/);
   assert.match(text, /word198/, "every word is on screen");

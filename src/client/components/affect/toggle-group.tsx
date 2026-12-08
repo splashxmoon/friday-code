@@ -194,7 +194,7 @@ const css = /* css */ `
   --ui-tglc-fill: rgba(0, 0, 0, 0.06);
   --ui-tglc-track: var(--aui-subtle, rgba(0, 0, 0, 0.04));
   --ui-tglc-card: var(--aui-surface, #ffffff);
-  --ui-tglc-card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-tglc-card-shadow: 0 0 0 var(--hair) rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   --ui-tglc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   --ui-tglc-ease: cubic-bezier(0.25, 0.9, 0.3, 1);
   /* Size: md – 28px chips, 4px 10px */
@@ -287,7 +287,7 @@ const css = /* css */ `
 .ui-tglc__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* Buttons (default): separate chips with a hairline; many of them wrap onto the next line */
-.ui-tglc[data-variant="buttons"] .ui-tglc__item { box-shadow: inset 0 0 0 0.5px var(--ui-tglc-line); }
+.ui-tglc[data-variant="buttons"] .ui-tglc__item { box-shadow: inset 0 0 0 var(--hair) var(--ui-tglc-line); }
 
 /* Tray: a compact light-gray track; pressed items are raised in white */
 .ui-tglc[data-variant="tray"] {
@@ -329,7 +329,7 @@ const css = /* css */ `
   --ui-tglc-fill: rgba(255, 255, 255, 0.08);
   --ui-tglc-track: var(--aui-subtle, rgba(255, 255, 255, 0.05));
   --ui-tglc-card: var(--aui-surface, #2c2c2f);
-  --ui-tglc-card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --ui-tglc-card-shadow: 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4);
   --ui-tglc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
 }
 `;

@@ -77,7 +77,7 @@ function draw(error: unknown): void {
   // The stack's first line is the message, in Chromium; said once, above it, only where it isn't.
   const lines = (e.stack ?? "").split("\n").slice(0, 6);
   stack.textContent = [loop && !lines[0]?.includes(e.message) ? e.message : "", ...lines].filter(Boolean).join("\n");
-  stack.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;font:12px/18px var(--mono, ui-monospace, monospace);color:var(--text-muted, #929292);background:color-mix(in srgb, var(--ink, #ededed) 3%, transparent);box-shadow:inset 0 0 0 .5px var(--border-strong, rgb(127 127 127 / .3));border-radius:8px;padding:8px 12px;margin:0;max-height:40vh;overflow:auto";
+  stack.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;font:12px/18px var(--mono, ui-monospace, monospace);color:var(--text-muted, #929292);background:color-mix(in srgb, var(--ink, #ededed) 3%, transparent);box-shadow:inset 0 0 0 var(--hair, 1px) var(--border-strong, rgb(127 127 127 / .3));border-radius:8px;padding:8px 12px;margin:0;max-height:40vh;overflow:auto";
   const row = document.createElement("div");
   row.style.cssText = "display:flex;align-items:center;gap:8px;height:44px;box-sizing:border-box;padding:0 8px 0 12px;border-top:1px solid var(--border, rgb(127 127 127 / .2))";
   const button = (label: string, kind: "primary" | "secondary" | "ghost", act: () => void) => {
@@ -88,7 +88,7 @@ function draw(error: unknown): void {
       kind === "primary"
         ? "background:var(--accent, #ededed);color:var(--on-accent, #141414);box-shadow:none"
         : kind === "secondary"
-          ? "background:var(--card, #1f1f1f);color:var(--ink, #ededed);box-shadow:0 0 0 .5px var(--border-strong, rgb(127 127 127 / .35)),0 1px 2px rgb(0 0 0 / .08)"
+          ? "background:var(--card, #1f1f1f);color:var(--ink, #ededed);box-shadow:0 0 0 var(--hair, 1px) var(--border-strong, rgb(127 127 127 / .35)),0 1px 2px rgb(0 0 0 / .08)"
           : "background:none;color:var(--text-muted, #929292);box-shadow:none;margin-right:auto";
     b.style.cssText = `height:28px;padding:0 10px;border:0;border-radius:6px;font:inherit;font-size:13px;line-height:20px;font-weight:500;cursor:pointer;${look}`;
     b.onclick = act;

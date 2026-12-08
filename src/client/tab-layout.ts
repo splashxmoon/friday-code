@@ -252,12 +252,24 @@ export function pin(l: Layout, id: string): Layout {
   return n;
 }
 
-/** The group to the right of (or under) the chat, where files and the browser open: the first group after the chat's. */
+/** A group showing a thread: this one's chat or another thread's (layout-state.ts panes). */
+const showsThread = (g: Group | undefined): boolean => !!g?.tabs.some((t) => t.kind === "thread" || t.kind === "chat");
+
+/**
+ * The group to the right of (or under) the chat, where files and the browser open: the first group after the chat's. With other
+ * threads in view, the side views' group (the Thread tab's, else the first that shows no thread), never another thread's pane; none
+ * when every other group is one (a group is made for it then).
+ */
 export function besideThread(l: Layout): string | null {
   const order = groupOrder(l.root);
   const home = threadGroup(l)?.id ?? order[0]!;
+  const card = groupOf(l, CARD_ID)?.id;
+  if (card && card !== home && !l.groups[card]!.tabs.some((t) => t.kind === "chat")) return card;
+  const free = order.filter((g) => g !== home && !showsThread(l.groups[g]));
   const i = order.indexOf(home);
-  return order[i + 1] ?? (i > 0 ? order[i - 1]! : null);
+  const next = order[i + 1] ?? (i > 0 ? order[i - 1]! : null);
+  if (next && !showsThread(l.groups[next])) return next;
+  return free[0] ?? null;
 }
 
 /**
@@ -300,7 +312,8 @@ export function open(l: Layout, spec0: TabSpec, opts: { where?: "focus" | "besid
     const b = besideThread(n);
     if (b) gid = b;
     else {
-      const home = threadGroup(n)?.id ?? groupOrder(n.root)[0]!;
+      // Beside the chat; with other threads in view, after the last of them, so no thread's pane is split for it.
+      const home = allTabs(n).some(({ tab }) => tab.kind === "chat") ? groupOrder(n.root).at(-1)! : (threadGroup(n)?.id ?? groupOrder(n.root)[0]!);
       n = addGroup(n, home, "right");
       gid = groupOrder(n.root)[groupOrder(n.root).indexOf(home) + 1]!;
       // Its width, where it stands beside the chat in a row: the chat takes the rest.
@@ -490,9 +503,16 @@ export function moveToEdge(l: Layout, id: string, gid: string, side: "right" | "
 }
 
 /**
+ * The most other threads open beside this one, each a live chat of its own: four threads in view at once (Arun, 2026-12-06: "split
+ * to be able to handle like 4 threads in view"; layout-state.ts arranges them).
+ */
+export const MAX_CHATS = 3;
+
+/**
  * Another thread dropped on the groups (dragged from the sidebar or the thread strip): its chat opens as a tab where it was let go,
- * on a group's edge (a new group there), in a bar at a place, or at the end of a group. One other thread at a time: each is a live
- * chat of its own, so a second one takes the first one's place. This thread itself, dropped, is its own tab, moved as a tab is.
+ * on a group's edge (a new group there), in a bar at a place, or at the end of a group. Up to MAX_CHATS other threads: one more
+ * takes the place of the one in the group it is dropped on, else of the first one open. This thread itself, dropped, is its own
+ * tab, moved as a tab is.
  */
 export function openAt(l: Layout, spec: { sid: string; invite: string }, gid: string, at: { side: "right" | "down" } | { index: number }): Layout {
   if (!l.groups[gid]) return l;
@@ -501,7 +521,8 @@ export function openAt(l: Layout, spec: { sid: string; invite: string }, gid: st
   const id = tabId("chat", spec.sid);
   if (groupOf(l, id)) return "side" in at ? moveToEdge(l, id, gid, at.side) : move(l, id, gid, at.index);
   let n = l;
-  const other = allTabs(n).find(({ tab }) => tab.kind === "chat");
+  const chats = allTabs(n).filter(({ tab }) => tab.kind === "chat");
+  const other = chats.length >= MAX_CHATS ? (chats.find((c) => c.group === gid) ?? chats[0]) : undefined;
   // The chat it replaces leaves its place to this one; its group goes with it when that was all it held, unless it is the target.
   if (other) {
     const g = n.groups[other.group]!;
@@ -719,7 +740,8 @@ export function need(l: Layout, node: Node, dir: "row" | "col"): number {
   if ("g" in node) {
     if (node.g === hiddenGroup(l)) return 0;
     const tabs = l.groups[node.g]?.tabs ?? [];
-    return dir === "row" ? (tabs.some((t) => t.kind === "thread") ? CHAT_MIN : tabs.some((t) => t.kind === "card") ? CARD_MIN : GROUP_MIN) : GROUP_MIN_H;
+    // Another thread's chat wants the room this one's does: its replies and its own message box (layout-state.ts PANE_MIN_W).
+    return dir === "row" ? (tabs.some((t) => t.kind === "thread" || t.kind === "chat") ? CHAT_MIN : tabs.some((t) => t.kind === "card") ? CARD_MIN : GROUP_MIN) : GROUP_MIN_H;
   }
   const each = node.kids.map((k) => need(l, k, dir));
   return node.dir === dir ? each.reduce((a, b) => a + b, 0) : Math.max(...each);
@@ -851,8 +873,8 @@ export function parse(raw: string | null, sid: string): Layout | null {
       const key = kind === "thread" ? sid : keyOf({ kind, key: t.key });
       const id = tabId(kind, key);
       if (seen.has(id) || (kind !== "thread" && !key)) continue;
-      // Another thread's chat needs its link, is never this thread, and there is one at most.
-      if (kind === "chat" && (typeof t.invite !== "string" || !t.invite || key === sid || [...seen].some((x) => x.startsWith("chat:")))) continue;
+      // Another thread's chat needs its link, is never this thread, and there are MAX_CHATS at most.
+      if (kind === "chat" && (typeof t.invite !== "string" || !t.invite || key === sid || [...seen].filter((x) => x.startsWith("chat:")).length >= MAX_CHATS)) continue;
       seen.add(id);
       tabs.push({ id, kind, key, ...(t.preview ? { preview: true } : {}), ...(kind === "chat" ? { invite: t.invite! } : {}), ...(kind === "browser" && pageUrl(t.url) ? { url: t.url } : {}) });
     }

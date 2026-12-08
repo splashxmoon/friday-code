@@ -187,14 +187,18 @@ export class TeamWorkflows {
     });
   }
 
-  private async addRun(id: string, run: WorkflowRun): Promise<void> {
+  protected async addRun(id: string, run: WorkflowRun): Promise<void> {
     await this.d.redis.multi().lpush(this.runsKey(id), JSON.stringify(run)).ltrim(this.runsKey(id), 0, 49).exec();
     this.d.changed?.();
+    await this.runChanged(id, run);
   }
 
+  /** Told after a run is added or changes where it stands (a coding-tool automation's mirrors it onto its own run, auto-flows.ts). */
+  protected async runChanged(_id: string, _run: WorkflowRun): Promise<void> {}
+
   /** A run changed where it stands, by its id: under the workflow's lock, so two changes at once don't undo each other. */
-  private updateRun(id: string, runId: string, change: Partial<WorkflowRun>): Promise<WorkflowRun | null> {
-    return this.d.teammates.locked(`workflow-runs:${id}`, async () => {
+  private async updateRun(id: string, runId: string, change: Partial<WorkflowRun>): Promise<WorkflowRun | null> {
+    const next = await this.d.teammates.locked(`workflow-runs:${id}`, async () => {
       const list = await this.d.redis.lrange(this.runsKey(id), 0, 49);
       for (let i = 0; i < list.length; i++) {
         const r = JSON.parse(list[i]!) as WorkflowRun;
@@ -206,6 +210,8 @@ export class TeamWorkflows {
       }
       return null;
     });
+    if (next) await this.runChanged(id, next);
+    return next;
   }
 
   /** Counted against its runs a day (UTC). Over the limit: false, and not counted. */
@@ -237,8 +243,8 @@ export class TeamWorkflows {
 
   // ── where it runs ────────────────────────────────────────────────────
 
-  /** Where `w` runs: its room, or the Crew room. */
-  protected async place(room: string, _w?: Workflow): Promise<Place | null> {
+  /** Where `w` runs: its room, or the Crew room. `run`: the run it is for (a coding-tool automation's runs each have their own session). */
+  protected async place(room: string, _w?: Workflow, _run?: WorkflowRun): Promise<Place | null> {
     if (room === TEAM_ROOM) {
       const sid = await this.d.teamSid();
       return { room, sid, name: "the Crew room", lanes: Object.fromEntries((await this.d.teammates.list()).map((t) => [t.id, t.lane])) };
@@ -284,6 +290,22 @@ export class TeamWorkflows {
     return null;
   }
 
+  /** What must be put right before `w` can run, in words, or null: its ready check's worst (workflowChecks). */
+  protected async unready(w: Workflow): Promise<string | null> {
+    const [mates, rooms, all] = await Promise.all([this.d.teammates.list(), this.d.teammates.rooms(), this.list()]);
+    return workflowChecks(w, { mates, rooms: rooms.map((r) => ({ id: r.id, name: r.name, members: Object.keys(r.lanes) })), workflows: all }).find((c) => c.level === "fix")?.text ?? null;
+  }
+
+  /** A stage's board tasks (workflowTasks): each step's own task, named for who does it. */
+  protected tasksFor(w: Workflow, nameOf: (mate: string) => string, input: string, stage: number, from?: string): ReturnType<typeof workflowTasks> {
+    return workflowTasks(w, nameOf, input, stage, from);
+  }
+
+  /** How the lead is told to land a finished run that asked for a pull request (landing). */
+  protected prLine(_w: Workflow): string {
+    return "Land it: merge your teammates' branches into one branch, run the full tests and fix what fails, then open one pull request with gh pr create for the person to review. Don't merge it, push to the default branch or deploy.";
+  }
+
   /**
    * While a run's board is being worked on, after each look at it: any change to the run besides its steps as the board has them
    * (the hosted service's asks of other keepers). Nothing here.
@@ -314,10 +336,10 @@ export class TeamWorkflows {
    * way moving on to its next stage, or back to an earlier one, which waits for a busy board rather than being skipped. Your OK's
    * stage posts nothing: the run waits for you.
    */
-  private async post(w: Workflow, run: WorkflowRun, cont = false): Promise<WorkflowRun> {
+  protected async post(w: Workflow, run: WorkflowRun, cont = false): Promise<WorkflowRun> {
     const set = async (change: Partial<WorkflowRun>) => (run = (await this.updateRun(w.id, run.id, change)) ?? { ...run, ...change });
     try {
-      const place = await this.place(w.room, w);
+      const place = await this.place(w.room, w, run);
       if (!place) throw new Error("Its room isn't there any more. Pick where it runs.");
       // Sent back to be fixed by someone else (WorkflowStep.fixBy): that step is theirs, this once.
       const order = packSteps(w.steps).map((s) => (run.from && run.fixBy && s.id === run.from ? { ...s, mate: run.fixBy } : s));
@@ -327,9 +349,8 @@ export class TeamWorkflows {
       if (!stage) throw new Error("Its steps changed while it ran, so it can't go on.");
       if (stage.gate?.kind === "approve") return await this.waitForOk(w, run, stage.gate, order, place.name, set);
       return await this.d.teammates.locked(`workflow-post:${place.sid}`, async () => {
-        const [mates, rooms, all] = await Promise.all([this.d.teammates.list(), this.d.teammates.rooms(), this.list()]);
-        const fix = workflowChecks(w, { mates, rooms: rooms.map((r) => ({ id: r.id, name: r.name, members: Object.keys(r.lanes) })), workflows: all }).find((c) => c.level === "fix");
-        if (fix) throw new Error(`${fix.text}.`);
+        const fix = await this.unready(w);
+        if (fix) throw new Error(`${fix}.`);
         const state = await this.d.store.state(place.sid);
         const active = await this.active(place.sid);
         if ((state.board && boardBusy(state)) || active) {
@@ -339,7 +360,8 @@ export class TeamWorkflows {
           await this.d.redis.zadd(this.waitingKey(), since, `${w.id} ${run.id}`);
           return await set({ status: "waiting", roomName: place.name, note: `${why} It starts when that's done.`, waitingSince: since, waitingCont: cont });
         }
-        const members = Object.values(place.lanes).filter((l) => state.lanes.some((x) => x.id === l));
+        // A team's main lane is its room, nobody's agent; anywhere else it is the session's first agent (agent-mesh.ts lanesOf).
+        const members = Object.values(place.lanes).filter((l) => (l === MAIN_LANE ? !state.options.team : state.lanes.some((x) => x.id === l)));
         // Led by the room's lead, or, where only some may take the run's work, by the room's lead if it is one of them, else the
         // first of them online.
         const can = await this.runnable(w, place, state);
@@ -352,7 +374,7 @@ export class TeamWorkflows {
         if (missing) throw new Error(`One of its crew mates isn't in ${place.name}.`);
         const held = can && here.map((s) => laneOfMate(s.mate)).find((l) => !can.lanes.includes(l));
         if (held && !can.asks) throw new Error(can.why(held));
-        const tasks = workflowTasks({ ...w, steps: order }, (mate) => laneName(state, laneOfMate(mate)), run.carry ?? run.input ?? "", at, run.from);
+        const tasks = this.tasksFor({ ...w, steps: order }, (mate) => laneName(state, laneOfMate(mate)), run.carry ?? run.input ?? "", at, run.from);
         const fromName = laneName(state, lead);
         // As Friday, from the lead: the lead hears how it went when it is through, and its report is the run's last word.
         const by = this.byOf(w);
@@ -625,7 +647,7 @@ export class TeamWorkflows {
     if ((wired ? run?.status !== "done" : ref.last === false) || (state?.board && boardBusy(state))) return `[Friday] That board was part of the workflow “${w.name}”: Friday hands what it came to on to its next part. Don't post a board or open a pull request; end with a short report.`;
     return [
       `[Friday] That board was the workflow “${w.name}”.`,
-      w.outcomes.pr && !prSaid ? "Land it: merge your teammates' branches into one branch, run the full tests and fix what fails, then open one pull request with gh pr create for the person to review. Don't merge it, push to the default branch or deploy." : "",
+      w.outcomes.pr && !prSaid ? this.prLine(w) : "",
       "Then end with its report in a few lines: what each step came to, and anything that needs the person.",
     ]
       .filter(Boolean)
@@ -729,7 +751,7 @@ export class TeamWorkflows {
         await this.updateRun(w.id, run.id, { status: "skipped", note: "Its room's board wasn't free within 12 hours.", ended: now.getTime() });
         continue;
       }
-      const place = await this.place(w.room, w);
+      const place = await this.place(w.room, w, run);
       const state = place ? await this.d.store.state(place.sid).catch(() => null) : null;
       if (place && ((state?.board && boardBusy(state)) || (await this.active(place.sid)))) continue;
       if (!(await this.d.redis.zrem(this.waitingKey(), entry))) continue;

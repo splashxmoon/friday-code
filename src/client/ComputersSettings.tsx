@@ -389,7 +389,7 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
                   </span>
                 </span>
               ) : (
-                "Paste the link from Add a computer on your main computer."
+                "Paste the link from your main computer."
               )
           }
         >

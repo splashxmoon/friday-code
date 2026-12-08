@@ -10,7 +10,7 @@
 /* The chat's top edge, softened: what scrolls up goes under a short fade rather than a hard line under the switch. */
 .feed-toolbar.agent-switch::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 12px; background: linear-gradient(var(--bg), transparent); pointer-events: none; }
 .feed-toolbar.agent-switch :is(.lane-tabs-wrap, .lane-tabs) { margin: 0; }
-.feed-toolbar.agent-switch .lane-tabs-wrap, .feed-toolbar.agent-switch.split-rail > .lane-tabs { display: inline-flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; max-width: 100%; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+.feed-toolbar.agent-switch .lane-tabs-wrap, .feed-toolbar.agent-switch.split-rail > .lane-tabs { display: inline-flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; max-width: 100%; padding: 3px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); }
 .feed-toolbar.agent-switch .lane-tabs { display: flex; gap: 2px; min-width: 0; padding: 0; border-radius: 0; background: none; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain; -webkit-mask-image: none; mask-image: none; }
 .feed-toolbar.agent-switch .lane-tabs-wrap .lane-tabs.over { padding-right: 0; }
 .feed-toolbar.agent-switch .lane-tabs-wrap .lane-tabs.over:not(.fade-l, .fade-r) { -webkit-mask-image: none; mask-image: none; }
@@ -20,7 +20,7 @@
 .feed-toolbar.agent-switch .lane-tabs.fade-r { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
 .feed-toolbar.agent-switch .lane-tabs.fade-l { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px); mask-image: linear-gradient(90deg, transparent, #000 28px); }
 .feed-toolbar.agent-switch .lane-tabs.fade-l.fade-r { -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
-.feed-toolbar.agent-switch .lane-tab { --tab-ground: var(--card); height: 28px; gap: 7px; padding: 0 12px 0 6px; border: 0 !important; border-radius: 7px; background: none; color: var(--ink-2); font: 500 13px/1 var(--font); box-shadow: none; }
+.feed-toolbar.agent-switch .lane-tab { --tab-ground: var(--card); height: 28px; gap: 7px; padding: 0 12px 0 6px; border: 0 !important; border-radius: var(--r-md); background: none; color: var(--ink-2); font: 500 13px/1 var(--font); box-shadow: none; }
 .feed-toolbar.agent-switch .lane-tab:first-child { padding: 0 12px; }
 .feed-toolbar.agent-switch .lane-tab:hover:not(.on) { background: var(--hover); color: var(--ink); }
 .feed-toolbar.agent-switch .lane-tab.on { --tab-ground: var(--hover-strong); background: var(--hover-strong) !important; color: var(--ink); box-shadow: none; }
@@ -38,9 +38,9 @@
 .feed-toolbar.agent-switch .lane-tab.on > svg:last-child { width: 14px; height: 14px; margin-left: -3px; padding: 1.5px; }
 .feed-toolbar.agent-switch .lane-tab-lead { width: 12px; height: 12px; margin-left: -3px; }
 .feed-toolbar.agent-switch .lane-tab-unread { min-width: 16px; height: 16px; }
-.feed-toolbar.agent-switch .lane-add { flex: none; width: 28px; height: 28px; margin: 0; border: 0; border-radius: 7px; background: none; color: var(--ink-2); }
+.feed-toolbar.agent-switch .lane-add { flex: none; width: 28px; height: 28px; margin: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--ink-2); }
 .feed-toolbar.agent-switch .lane-add:hover, .feed-toolbar.agent-switch .lane-add[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
-.feed-toolbar.agent-switch .lane-more { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 10px; border: 0; border-radius: 7px; background: none; color: var(--ink-2); font: 500 13px/1 var(--font); white-space: nowrap; }
+.feed-toolbar.agent-switch .lane-more { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 10px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink-2); font: 500 13px/1 var(--font); white-space: nowrap; }
 .feed-toolbar.agent-switch .lane-more:hover { background: var(--hover); color: var(--ink); }
 .feed-toolbar.agent-switch .lane-more.on { background: var(--hover-strong); color: var(--ink); }
 .feed-toolbar.agent-switch .lane-more .lane-tab-mark { width: 20px; height: 20px; }
@@ -48,7 +48,7 @@
 .feed-toolbar.agent-switch .lane-more-n { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .agent-switch-div { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--border-strong); }
 .feed-toolbar.agent-switch .lane-view-wrap { margin: 0; }
-.feed-toolbar.agent-switch .lane-view { width: 28px; height: 28px; padding: 0; justify-content: center; border: 0; border-radius: 7px; background: none; color: var(--ink-2); }
+.feed-toolbar.agent-switch .lane-view { width: 28px; height: 28px; padding: 0; justify-content: center; border: 0; border-radius: var(--r-md); background: none; color: var(--ink-2); }
 .feed-toolbar.agent-switch .lane-view:hover { background: var(--hover); color: var(--ink); }
 .feed-toolbar.agent-switch .lane-view[aria-pressed="true"] { background: var(--hover-strong); color: var(--ink); }
 .feed-toolbar.agent-switch .lane-view:focus-visible { outline: none; }

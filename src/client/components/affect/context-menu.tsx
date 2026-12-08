@@ -777,7 +777,7 @@ const css = /* css */ `
   --ui-ctxc-glow: rgba(0, 0, 0, 0.035);
   --ui-ctxc-danger: var(--aui-red, #f04438);
   --ui-ctxc-danger-glow: color-mix(in srgb, var(--aui-red, #f04438) 8%, transparent);
-  --ui-ctxc-shadow: var(--aui-shadow-popover, 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 12px 32px -8px rgba(0, 0, 0, 0.16));
+  --ui-ctxc-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 12px 32px -8px rgba(0, 0, 0, 0.16));
   --ui-ctxc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   --ui-ctxc-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
   --ui-ctxc-radius: calc(var(--aui-radius-lg, 10px) + 2px);
@@ -926,7 +926,7 @@ const css = /* css */ `
   --ui-ctxc-glow: rgba(255, 255, 255, 0.06);
   --ui-ctxc-danger: var(--aui-red, #ff6b5f);
   --ui-ctxc-danger-glow: color-mix(in srgb, var(--aui-red, #ff6b5f) 14%, transparent);
-  --ui-ctxc-shadow: var(--aui-shadow-popover, 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.14)), 0 12px 32px -8px rgba(0, 0, 0, 0.6));
+  --ui-ctxc-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.14)), 0 12px 32px -8px rgba(0, 0, 0, 0.6));
   --ui-ctxc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
   color-scheme: dark;
 }

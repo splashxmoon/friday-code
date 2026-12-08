@@ -156,7 +156,7 @@ export function PrPanel({ state, events, sid, invite, send, me, shown, onTab }: 
       ? { word: "Closed", tone: "danger", icon: "gitPullRequest" }
       : draft
         ? { word: "Draft", tone: "neutral", icon: "gitPullRequest" }
-        : { word: "Open", tone: "success", icon: "gitPullRequest" };
+        : { word: "Open", tone: "info", icon: "gitPullRequest" };
   const ago = (ts: number) => ((t) => (t === "now" ? "just now" : /\d$/.test(t) ? t : `${t} ago`))(relTime(ts));
   // Whose work it is: what the panel's "Send to" buttons name.
   const agentName = engine?.tool ? engineName(engine.tool) : "the agent";

@@ -123,8 +123,6 @@ function Greeting({ name }: { name: string }) {
         {word}
         {first ? `, ${first}` : ""}
       </span>
-      <span className="dot" aria-hidden />
-      <span className="day">{new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</span>
     </p>
   );
 }
@@ -1242,9 +1240,9 @@ export function Code({
             />
             {/* Which of its accounts, for a tool with more than one on the computer: each with how much of it is used. */}
             {/* What the agent may do without asking: read and propose, ask before it runs a command, or run freely. Applies to whichever agent is chosen. */}
-            {/* Full access said as what it is: a shield, in amber (Arun, 2026-11-16: "add like a shield or something next to the full
-                access text and make the full access text yellow too and get rid of the secondary texts too"). Each choice its icon,
-                its name alone; what each means is in its tip. */}
+            {/* Full access said as what it is: a shield (Arun, 2026-11-16: "add like a shield or something next to the full access
+                text… and get rid of the secondary texts too"), in neutral ink since the colour pass (2026-12-06), amber being for
+                needs you only. Each choice its icon, its name alone; what each means is in its tip. */}
             <MenuButton
               className={`agent-pill mode-pill${mode === "full" ? " mode-full" : ""}`}
               label="Permissions"
@@ -1327,7 +1325,19 @@ export function Code({
           <div className="composer-below">
             <span className="cw-where">
               {folder ? (
-                <FolderPill identity={identity} folder={folder} dirs={dirs} onDirs={setDirs} branch={branchChoice} onChangeFolder={(from) => window.dispatchEvent(new CustomEvent(PICK_FOLDER, { detail: { from } }))} />
+                <FolderPill
+                  identity={identity}
+                  folder={folder}
+                  dirs={dirs}
+                  onDirs={setDirs}
+                  branch={branchChoice}
+                  onChangeFolder={(from) => window.dispatchEvent(new CustomEvent(PICK_FOLDER, { detail: { from } }))}
+                  clear={
+                    <button type="button" className="cw-clear" aria-label={picked?.resume ? "Remove this session and folder" : "Remove this folder"} title="Remove this folder" onClick={() => (setPicked(null), setBranch(""), setNewBranch(true), setPickBranch(""))}>
+                      <Icon name="x" size={12} />
+                    </button>
+                  }
+                />
               ) : (
               <button
                 type="button"
@@ -1347,13 +1357,9 @@ export function Code({
                 <Icon name="chevronDown" size={12} className="menu-pill-caret" />
               </button>
               )}
-              {folder && (
-                <button type="button" className="cw-clear" aria-label={picked?.resume ? "Remove this session and folder" : "Remove this folder"} title="Remove this folder" onClick={() => (setPicked(null), setBranch(""), setNewBranch(true), setPickBranch(""))}>
-                  <Icon name="x" size={12} />
-                </button>
-              )}
             </span>
-            {!folder && <span className="composer-below-note">{`${toolName || "The agent"} starts in a new project folder`}</span>}
+            {/* No note under it: the folder chip already says New folder. */}
+            {!folder && <span className="composer-below-note" aria-hidden="true" />}
             {/* The sandbox (runner/sandbox.ts), at the right of where it works (Arun, 2026-11-30: "put the docker thing where the like folder
                 picker thing is under the input chat and place it to the right side"): for the tools its image has. */}
             {hasMachine && sandboxable && (
@@ -1495,7 +1501,7 @@ function LinkDialog({ onClose }: { onClose: () => void }) {
             <Icon name="x" size={14} />
           </button>
         </div>
-        <p className="muted small">Your repositories are on your computer, not on Friday. They show up here once it’s connected.</p>
+        <p className="muted small">Connect it to see your repositories.</p>
         <NoMachine />
       </div>
     </div>

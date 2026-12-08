@@ -5,7 +5,7 @@
 .chg-views { display: flex; align-items: stretch; flex: none; gap: 18px; height: 38px; padding: 0 16px; border-bottom: 1px solid var(--border); }
 .chg-view {
   position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 0 1px; border: 0; background: none;
-  color: var(--text-muted); font: 500 12.5px/1 var(--font); cursor: pointer; transition: color var(--t-hover) var(--ease-out);
+  color: var(--text-muted); font: 500 13px/1 var(--font); cursor: pointer; transition: color var(--t-hover) var(--ease-out);
 }
 .chg-view svg { flex: none; opacity: .8; }
 .chg-view:hover { color: var(--ink); }
@@ -13,7 +13,7 @@
 .chg-view[aria-selected="true"] { color: var(--ink); }
 .chg-view[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--ink); }
 .chg-view:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--r-sm); }
-.chg-n { min-width: 18px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--hover-strong); color: var(--ink-2); font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
+.chg-n { min-width: 18px; height: 17px; padding: 0 5px; border-radius: var(--r-md); background: var(--hover-strong); color: var(--ink-2); font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
 .chg-view[aria-selected="true"] .chg-n { background: var(--ink); color: var(--bg); }
 .chg-body { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
 .chg-body[hidden] { display: none; }
@@ -21,7 +21,7 @@
 /* The card of panels' keys (Workbench.tsx): 1 to 9, a keycap at each row's end, brighter on the row under the pointer. */
 .bench-picker-key {
   display: inline-grid; place-items: center; flex: none; min-width: 20px; height: 20px; margin-left: auto; padding: 0 5px;
-  border: 1px solid var(--border); border-radius: 5px; background: transparent; color: var(--faint); font: 500 11px/1 var(--font);
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: transparent; color: var(--faint); font: 500 11px/1 var(--font);
 }
 .bench-picker-item:hover .bench-picker-key, .bench-picker-item:focus-visible .bench-picker-key { color: var(--ink-2); border-color: var(--border-strong); }
 .bench-picker-item .bench-switch-n, .bench-picker-item .bench-switch-dot { margin-left: auto; }

@@ -15,7 +15,7 @@
 :global([data-theme="light"]) {
   --orb-fg: #1a1a1a;
   --orb-pill-bg: #ffffff;
-  --orb-pill-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08),
+  --orb-pill-shadow: 0 0 0 var(--hair) rgba(0, 0, 0, 0.08),
     0 1px 2px rgba(0, 0, 0, 0.05), 0 2px 4px rgba(0, 0, 0, 0.02);
   --orb-label: var(--faint);
   --orb-rest-ink: 0.14;
@@ -26,7 +26,7 @@
 :global(.dark) {
   --orb-fg: #f5f5f5;
   --orb-pill-bg: #1a1a1a;
-  --orb-pill-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12),
+  --orb-pill-shadow: 0 0 0 var(--hair) rgba(255, 255, 255, 0.12),
     0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 4px rgba(0, 0, 0, 0.3);
   --orb-label: #a3a3a3;
   --orb-rest-ink: 0.2;
@@ -51,18 +51,18 @@
   gap: 7px;
   height: 30px;
   padding: 0 11px 0 5px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: var(--orb-pill-bg, #ffffff);
   /* A hairline ring rather than a border, so it can't affect layout, plus
      a tight contact shadow and a wider ambient one. */
-  box-shadow: var(--orb-pill-shadow, 0 0 0 0.5px rgba(0, 0, 0, 0.08),
+  box-shadow: var(--orb-pill-shadow, 0 0 0 var(--hair) rgba(0, 0, 0, 0.08),
     0 1px 2px rgba(0, 0, 0, 0.05), 0 2px 4px rgba(0, 0, 0, 0.02));
 }
 
 .pillLabel {
   font-family: var(--font, system-ui, sans-serif);
   font-size: 12px;
-  font-weight: 425;
+  font-weight: 400;
   line-height: 1;
   color: var(--orb-label, var(--faint));
   white-space: nowrap;

@@ -31,6 +31,12 @@ const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 export const useThreadCard = () => useSyncExternalStore(subscribe, () => card);
 /** Whether the card shows now. */
 export const cardShown = (c: typeof card) => (c.wide ? c.open : c.peek);
+/**
+ * Whether the card shows docked beside the chat, alone: what the session screen draws by, so it is drawn again when the card comes
+ * or goes there and not for the room crossing its line under a closed card, or the card peeking (Arun, 2026-12-06: "the whole app
+ * is laggy when i close and open the side bar").
+ */
+export const useCardDocked = () => useSyncExternalStore(subscribe, () => card.wide && cardShown(card));
 export function toggleThreadCard() {
   if (card.wide) {
     write(OPEN_KEY, !card.open);

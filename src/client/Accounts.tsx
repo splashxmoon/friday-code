@@ -208,9 +208,9 @@ export type Standing = { kind: "signing" | "failed" | "expired" | "off" | "same"
 export function standingOf(a: Row, s: SignIn | undefined, toolName: string, now = Date.now()): Standing {
   if (s?.phase === "waiting") return { kind: "signing", badge: "Signing in…", tone: "info", note: s.login?.url ? "Finish in the page that opened" : s.login?.command && !s.login.opened ? "Run the sign-in on this computer" : "Finish in the window that opened" };
   if (s?.phase === "failed") return { kind: "failed", badge: "Sign-in failed", tone: "danger", note: s.reason || "The sign-in didn't finish." };
-  if (s?.phase === "expired") return { kind: "expired", badge: "Timed out", tone: "warning", note: "The sign-in page wasn't finished in time." };
-  if (a.loggedIn === false) return a.email ? { kind: "off", badge: "Signed out", tone: "danger", note: "Its sign-in expired, or it was signed out." } : { kind: "off", badge: "Not signed in", tone: "neutral", note: "Sign in to use it." };
-  if (a.sameAs) return { kind: "same", badge: `Same as ${a.sameAs}`, tone: "warning", note: `The same login as ${a.sameAs}: one account, one limit.` };
+  if (s?.phase === "expired") return { kind: "expired", badge: "Timed out", tone: "warning", note: "Not finished in time." };
+  if (a.loggedIn === false) return a.email ? { kind: "off", badge: "Signed out", tone: "warning", note: "Its sign-in expired." } : { kind: "off", badge: "Not signed in", tone: "neutral", note: "Sign in to use it." };
+  if (a.sameAs) return { kind: "same", badge: `Same as ${a.sameAs}`, tone: "warning", note: "One login, one limit." };
   if (a.out && !(a.outUntil && a.outUntil <= now)) return { kind: "out", badge: a.outUntil ? `Back ${clock(a.outUntil)}` : "Out of usage", tone: "warning", note: "" };
   return { kind: "ok", badge: "", tone: "success", note: "" };
 }
@@ -218,7 +218,7 @@ export function standingOf(a: Row, s: SignIn | undefined, toolName: string, now 
 /** How it reads in the one-line list: its state's colour and words. */
 function standing(a: Row): { tone: "done" | "queued" | "blocked" | "quiet"; text: string } {
   if (a.out) return { tone: "queued", text: a.outUntil ? `Back ${clock(a.outUntil)}` : "Out of usage" };
-  if (a.loggedIn === false) return { tone: "blocked", text: "Signed out" };
+  if (a.loggedIn === false) return { tone: "queued", text: "Signed out" };
   return { tone: "done", text: "Ready" };
 }
 
@@ -284,14 +284,14 @@ export function AddAccount({ identity, tool, taken, onAdded, onCancel, row = fal
           Team seats are "assigned to one named individual, and only that person may use it", and OpenAI's business seats the same. */}
       {clash ? (
         <p role="alert" className="acct-add-note bad">
-          You already have an account called {clash}. Give this one another name.
+          You already have an account called {clash}.
         </p>
       ) : err ? (
         <p role="alert" className="acct-add-note bad">
           {err}
         </p>
       ) : (
-        <p className="acct-add-note">{tool === "codex" ? "Codex's sign-in opens in your browser, for the other ChatGPT account." : `${name}'s sign-in opens in your browser, for the other account.`} Only accounts that are yours.</p>
+        <p className="acct-add-note">Signs in through your browser. Your own accounts only.</p>
       )}
     </form>
   );
@@ -346,6 +346,8 @@ export function useAccountActions(identity: Identity, tool: LocalTool, onChanged
   const [renaming, setRenaming] = useState<{ id: string; label: string } | null>(null);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
+  /** The row the error is about, said there rather than under the list (Arun, 2026-12-07); "" for one about none. */
+  const [errOn, setErrOn] = useState("");
   const name = ENGINE_NAMES[tool.tool];
   const pick = rows.find((a) => a.id === pickId) ?? rows[0]!;
   const many = rows.length > 1;
@@ -378,6 +380,7 @@ export function useAccountActions(identity: Identity, tool: LocalTool, onChanged
       onChanged();
     } catch (e) {
       setErr((e as Error).message);
+      setErrOn(id);
     } finally {
       setBusy("");
     }
@@ -415,7 +418,7 @@ export function useAccountActions(identity: Identity, tool: LocalTool, onChanged
     });
   const prefer = (id: string) => {
     setErr("");
-    void setPreferred(identity, tool.tool, id).then(onChanged, (e: Error) => (pickedNow.delete(tool.tool), setErr(e.message), dispatchEvent(new Event("friday-account-default"))));
+    void setPreferred(identity, tool.tool, id).then(onChanged, (e: Error) => (pickedNow.delete(tool.tool), setErr(e.message), setErrOn(id), dispatchEvent(new Event("friday-account-default"))));
   };
   const rename = (id: string, label: string) => {
     const l = label.trim();
@@ -430,14 +433,14 @@ export function useAccountActions(identity: Identity, tool: LocalTool, onChanged
     signing.get(a.id)?.phase === "waiting"
       ? { label: "Cancel the sign-in", icon: "x" as const, onSelect: () => cancelSignIn(a.id) }
       : a.loggedIn !== false && { label: "Sign in again", icon: "refresh" as const, sub: "To switch it to another login", onSelect: () => void signIn(a.id) },
-    a.id === "default" ? a.loggedIn !== false && { label: `Sign out of ${name}`, icon: "logout" as const, danger: true, onSelect: () => setConfirm(a.id) } : { label: "Remove", icon: "trash" as const, sub: "From this computer: its conversations stay", danger: true, onSelect: () => setConfirm(a.id) },
+    a.id === "default" ? a.loggedIn !== false && { label: `Sign out of ${name}`, icon: "logout" as const, onSelect: () => setConfirm(a.id) } : { label: "Remove", icon: "trash" as const, sub: "From this computer: its conversations stay", danger: true, onSelect: () => setConfirm(a.id) },
   ];
   const onAdded = (id: string, login: Login | null, error?: string) => {
     setAdding(false);
     started(id, login, error);
     onChanged();
   };
-  return { rows, preferred, pick, many, name, adding, setAdding, signing, confirm, setConfirm, renaming, setRenaming, busy, err, signIn, cancelSignIn, signOut, remove, rename, menu, prefer, onAdded };
+  return { rows, preferred, pick, many, name, adding, setAdding, signing, confirm, setConfirm, renaming, setRenaming, busy, err, errOn, signIn, cancelSignIn, signOut, remove, rename, menu, prefer, onAdded };
 }
 
 /** "Signs Work out and takes it off this computer", with Keep and the act itself: the same in every list. */
@@ -698,7 +701,7 @@ export function AccountPicker({ identity, tool, value, onChange, onChanged }: { 
       {accounts.length > 1 && (
         <div className="acct-chips" role="radiogroup" aria-label={`${ENGINE_NAMES[tool.tool]} account`}>
           {accounts.map((x) => {
-            const st = x.out ? { tone: "queued", text: x.outUntil ? `back ${clock(x.outUntil)}` : "out" } : x.loggedIn === false ? { tone: "blocked", text: "signed out" } : { tone: "quiet", text: tightest(usage?.find((y) => y.id === x.id)) };
+            const st = x.out ? { tone: "queued", text: x.outUntil ? `back ${clock(x.outUntil)}` : "out" } : x.loggedIn === false ? { tone: "queued", text: "signed out" } : { tone: "quiet", text: tightest(usage?.find((y) => y.id === x.id)) };
             return (
               <button
                 key={x.id}
@@ -775,7 +778,8 @@ export function useAccountChoice(identity: Identity, tool: LocalTool | undefined
         label: a.label,
         ...(a.id === preferred ? { main: true } : {}),
         ...((a.email ?? u?.email) ? { email: (a.email ?? u?.email)! } : {}),
-        ...(out ? { out: true, note: until ? `Out until ${clock(until)}` : "Out of usage" } : a.loggedIn === false ? { off: true, note: "Signed out" } : w ? { used: w.usedPercent! / 100, note: `${Math.round(w.usedPercent!)}% ${(w.label ?? "").toLowerCase()}`.trim() } : {}),
+        ...(out ? { out: true, note: until ? `Out until ${clock(until)}` : "Out of usage" } : a.loggedIn === false ? { off: true, note: "Signed out" } : w ? { used: w.usedPercent! / 100, note: `${Math.round(w.usedPercent!)}% ${(w.label ?? "").toLowerCase()}`.trim(), ...(w.resetsAt ? { resets: w.resetsAt } : {}), ...(w.label ? { window: w.label.toLowerCase() } : {}) } : {}),
+        ...(u?.plan ? { plan: u.plan } : {}),
       };
     }),
   };

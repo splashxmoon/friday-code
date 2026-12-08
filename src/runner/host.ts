@@ -205,6 +205,9 @@ export class LinkHost {
           void found.then((tools) => resolve({ owner, machine: this.machine, tools: current ?? tools, checked }));
         } else if (m.kind === "call" && typeof m.id === "string" && typeof m.method === "string") {
           void this.answer(m.id, m.method, m.params ?? {});
+        } else if (m.kind === "cancel" && typeof m.id === "string") {
+          // The asker stopped waiting (a run's Stop there): a call that can end early does (HostContext.signal).
+          this.asked.get(m.id)?.abort();
         } else if (m.kind === "term" && linked) {
           this.terms.handle(m as unknown as TermIn);
         }
@@ -232,10 +235,17 @@ export class LinkHost {
     };
   }
 
+  /** Calls being answered, each with what stops it when the asker sends `cancel`. */
+  private readonly asked = new Map<string, AbortController>();
+
   private async answer(id: string, method: string, params: Record<string, unknown>): Promise<void> {
+    const ac = new AbortController();
+    if (this.asked.size < 500) this.asked.set(id, ac);
     try {
       // Progress goes back on the same call, so the server can show the answer as it is written.
-      const value = await callHost(method, params, { ...this.context, progress: (v) => this.send({ kind: "progress", id, value: v }) });
+      const value = await callHost(method, params, { ...this.context, progress: (v) => this.send({ kind: "progress", id, value: v }), signal: ac.signal });
+      this.asked.delete(id);
+      if (ac.signal.aborted) return void this.log(`${method} stopped`);
       this.send({ kind: "result", id, ok: true, value });
       this.log(`${method} ok`);
       // Signing in is the one thing that changes what this machine offers.
@@ -246,6 +256,8 @@ export class LinkHost {
         this.send({ kind: "tools", tools: await scanTools() });
       }
     } catch (e) {
+      this.asked.delete(id);
+      if (ac.signal.aborted) return void this.log(`${method} stopped`);
       this.send({ kind: "result", id, ok: false, error: (e as Error).message });
       this.log(`${method} failed: ${(e as Error).message}`);
     }

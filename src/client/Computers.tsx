@@ -29,6 +29,9 @@ export interface LinkedComputer {
   /** What it is and has now (placement.ts), from a Friday that answers `machine.facts`. */
   facts?: MachineFacts | null;
   address?: string;
+  /** Agent slots free there now (machine-pool.ts), and whether you keep the pool's work off it. */
+  free?: number;
+  kept?: boolean;
 }
 /** Why this computer can't link to the one it is used from (join.ts JoinProblem). */
 export interface JoinProblem {
@@ -39,7 +42,7 @@ export interface JoinProblem {
 }
 export interface State {
   /** This computer: its name, the coding tools signed in here, and what it is and has now. */
-  here?: { name: string; platform: string; tools: { tool: string; name: string; loggedIn?: boolean | null }[]; facts: MachineFacts | null };
+  here?: { name: string; platform: string; tools: { tool: string; name: string; loggedIn?: boolean | null }[]; facts: MachineFacts | null; free?: number };
   computers: LinkedComputer[];
   joined: { hub: { name: string; connected: boolean; address?: string; since?: number; tried?: number; problem?: JoinProblem; version?: string } | null; version?: string; error?: string } | null;
   /** The Friday this computer runs. */

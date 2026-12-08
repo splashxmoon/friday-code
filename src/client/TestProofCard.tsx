@@ -41,8 +41,9 @@ export function TestProofCard({ ev, sid, by, onFix }: { ev: SessionEvent; sid: s
   if (b.type !== "proof.tests" || !b.runs?.length) return null;
   const runs = b.runs;
   const ok = runs.every((r) => r.ok);
-  const failed = runs.reduce((n, r) => n + (r.failed ?? (r.ok ? 0 : r.failing?.length || 1)), 0);
-  const title = ok ? "Tests passed" : failed === 1 ? "1 test failing" : `${failed} tests failing`;
+  // Counted only from what the runner printed: a failed run whose failures weren't printed is "Tests failed", never "1 test failing".
+  const failed = runs.reduce((n, r) => n + (r.failed || (r.ok ? 0 : r.failing?.length || 0)), 0);
+  const title = ok ? "Tests passed" : !failed ? "Tests failed" : failed === 1 ? "1 test failing" : `${failed} tests failing`;
   const who = b.by === "friday" ? "Friday ran them: the reply said the tests pass, and nothing in its turn ran them" : `Run by ${by || "the agent"} in this turn`;
   const hide = (on: boolean) => (setHidden(on), keep(sid, ev.seq, on));
   const one = runs.length === 1 ? runs[0]! : null;

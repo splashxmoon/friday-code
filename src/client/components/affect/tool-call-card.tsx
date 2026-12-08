@@ -321,10 +321,12 @@ function CodeSection({ label, value, cap }: { label: string; value: unknown; cap
     const el = pre.current;
     const inner = el?.firstElementChild;
     if (!el || !inner) return;
-    const ro = new ResizeObserver(() => setHeight(el.scrollHeight));
+    // Kept only as far as it changes what is drawn (capped or not, and how far it opens up to OPEN_MAX): the block's height changes
+    // with every width the feed is laid out at, and each change drew the card again as the sidebar folded or opened.
+    const ro = new ResizeObserver(() => setHeight(el.scrollHeight > cap + 24 ? Math.min(el.scrollHeight, OPEN_MAX + 1) : 0));
     ro.observe(inner);
     return () => ro.disconnect();
-  }, [text]);
+  }, [text, cap]);
 
   const capped = height > cap + 24;
 
@@ -546,7 +548,7 @@ const css = /* css */ `
   --ui-tclc-lit: var(--aui-purple, #a651f0);
   --ui-tclc-shine: rgba(255, 255, 255, 0.82);
   /* Strokes are shadows: a 0.5px hairline plus a soft lift */
-  --ui-tclc-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-tclc-shadow: 0 0 0 var(--hair) rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   --ui-tclc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   --ui-tclc-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
   --ui-tclc-mono: var(--aui-font-mono, ui-monospace, "SF Mono", Menlo, monospace);
@@ -769,7 +771,7 @@ const css = /* css */ `
   overflow: hidden;
   border-radius: calc(var(--aui-radius-sm, 5px) + 3px);
   background: var(--ui-tclc-code);
-  box-shadow: inset 0 0 0 0.5px var(--ui-tclc-line);
+  box-shadow: inset 0 0 0 var(--hair) var(--ui-tclc-line);
   color: var(--ui-tclc-muted);
   font-family: var(--ui-tclc-mono);
   font-size: 12px;
@@ -823,7 +825,7 @@ const css = /* css */ `
   padding: 8px 8px 8px 12px;
   border-radius: calc(var(--aui-radius-sm, 5px) + 3px);
   background: var(--ui-tclc-red-bg);
-  box-shadow: inset 0 0 0 0.5px var(--ui-tclc-red-line);
+  box-shadow: inset 0 0 0 var(--hair) var(--ui-tclc-red-line);
 }
 .ui-tclc__error > .ui-tclc__err { flex: none; align-self: flex-start; width: 16px; height: 16px; margin-top: 6px; }
 .ui-tclc__error-text {
@@ -988,7 +990,7 @@ const css = /* css */ `
   --ui-tclc-num: var(--aui-orange, #f2a15c);
   --ui-tclc-lit: #cfaff5;
   --ui-tclc-shine: #ffffff;
-  --ui-tclc-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-tclc-shadow: 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
   --ui-tclc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
 }
 `;

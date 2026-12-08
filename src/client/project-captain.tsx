@@ -1,4 +1,3 @@
-import { teamColour } from "../teammate-look.js";
 import type { RecentSession, RepoUse } from "./storage.js";
 
 /**
@@ -8,7 +7,8 @@ import type { RecentSession, RepoUse } from "./storage.js";
  */
 
 /** A folder as the page compares them: no trailing slash, any case (the server's folderKey resolves links too). */
-export const normFolder = (x: string) => x.replace(/[\\/]+$/, "").toLowerCase();
+// macOS's /var, /tmp and /etc are links into /private: a folder read through its link (the runner's real path) is the same one.
+export const normFolder = (x: string) => x.replace(/[\\/]+$/, "").replace(/^\/private(?=\/(?:var|tmp|etc)\/)/, "").toLowerCase();
 /** Friday's own copies of a project (~/.friday/…) and crew mates' homes (~/Friday/teammates/Ivy): never a project of yours. */
 export const isCopyFolder = (x: string) => /[\\/]\.friday[\\/]|[\\/]teammates[\\/]/i.test(x);
 /** The folder a folder is in, by its name: "acme" for ~/code/acme/web. */
@@ -103,10 +103,18 @@ export function sameNameWord(shown: readonly { name: string; folder?: string }[]
   return (p) => ((folders.get(p.name.toLowerCase())?.size ?? 0) > 1 && p.folder ? parentWord(p.folder) : "");
 }
 
-/** A folder's mark, as herdr's: its first letter on a tile in one of the muted hues, the same one each time. */
+/**
+ * A project's tile hue: one of the kind colours (style.css --k-*), never a state's, keyed on its name as a person reads it (case and
+ * punctuation aside), so the same project has the same tile in every place (2026-12-07 audit: a teammate hue made one project's
+ * tile amber in the sidebar and coral in a menu, which read as needs-you and failed).
+ */
+const TILE_HUES = ["--k-blue", "--k-violet", "--k-teal", "--k-indigo", "--k-slate", "--k-rose"];
+export const tileHue = (name: string) => `var(${TILE_HUES[[...name.toLowerCase().replace(/[^a-z0-9]+/g, "")].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 2166136261) % TILE_HUES.length]})`;
+
+/** A folder's mark, as herdr's: its first letter on a tile in one of the kind hues, the same one each time. */
 export function RepoTile({ name }: { name: string }) {
   return (
-    <span className="sb-tile" style={{ background: teamColour(name) }} aria-hidden>
+    <span className="sb-tile" style={{ background: tileHue(name) }} aria-hidden>
       {(name.replace(/^[^A-Za-z0-9]+/, "")[0] ?? "?").toUpperCase()}
     </span>
   );

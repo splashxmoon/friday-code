@@ -1,7 +1,8 @@
 // Two stand-ins for the GitHub CLI in one file, picked by what the test sets:
 // - FAKE_GH_DIR (CI in the IDE, Arun, 2026-11-19, wave 3): answers from files in that folder, so a spec can turn a check from running
-//   to failed, or take the pull request away, while it runs: pr.json (gh pr view), checks.json (gh pr checks, exit 8 on a failure),
-//   log-<job>.txt (gh run view --job <job> --log-failed).
+//   to failed, or take the pull request away, while it runs: pr.json (gh pr view), checks.json (gh pr checks, exit 8 on a failure;
+//   checks-<n>.json for one pull request), log-<job>.txt (gh run view --job <job> --log-failed); and Ticket → PR's and the CI fixer's
+//   calls (issue view, pr create, pr merge, run rerun, pr list), below.
 // - FAKE_GH_STATE (stacked pull requests): keeps its pull requests and every call it was given in that JSON file, and answers the
 //   few calls Friday makes: auth status, pr create, pr edit, pr view.
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -16,6 +17,58 @@ if (process.env.FAKE_GH_DIR) {
   // An automation watching a repository (automations.ts gh.watch): who's signed in, and the open issues in issues.json.
   if (args[0] === "api" && args[1] === "user") process.stdout.write("ada\n");
   else if (args[0] === "issue" && args[1] === "list") process.stdout.write(read("issues.json") ?? "[]");
+  // Watching for failing checks (gh.watch "ci"): the default branch, and the workflow runs on it in runs.json, newest first.
+  else if (args[0] === "repo" && args[1] === "view") process.stdout.write("main\n");
+  else if (args[0] === "run" && args[1] === "list") process.stdout.write(read("runs.json") ?? "[]");
+  // /friday in pull request comments (pr-commands.ts): the comments in pr-comments.json, permissions in perm-<login>.txt, and the
+  // reactions and replies Friday posts, kept in posted.json for the spec to read.
+  else if (args[0] === "api" && /\/issues\/comments\?/.test(args[1] ?? "")) process.stdout.write(read("pr-comments.json") ?? "[]");
+  else if (args[0] === "api" && /\/pulls\/comments\?/.test(args[1] ?? "")) process.stdout.write("[]");
+  else if (args[0] === "api" && /\/collaborators\/[^/]+\/permission$/.test(args[1] ?? "")) process.stdout.write(`${(read(`perm-${args[1].split("/").at(-2)}.txt`) ?? "read").trim()}\n`);
+  else if (args[0] === "api" && args[1] === "-X") {
+    const [method, route] = [args[2], args[3]];
+    const field = (args[args.indexOf("-f") + 1] ?? "").replace(/^(content|body)=/, "");
+    const posted = JSON.parse(read("posted.json") ?? "[]");
+    const id = posted.length + 1;
+    posted.push({ id, method, route, field });
+    writeFileSync(path.join(dir, "posted.json"), JSON.stringify(posted, null, 2));
+    process.stdout.write(method === "DELETE" ? "" : JSON.stringify({ id, html_url: `https://github.com/${route}#${id}` }));
+  }
+  // Ticket → PR and the CI fixer (ship-loop.ts): an issue in issue-<n>.json; a pull request opened from a ticket kept as pr-<n>.json
+  // (the number from next-pr.txt, the repository from repo.txt) with created.json for the spec to read; a merge marks it merged; a
+  // re-run of failed jobs logged in reruns.log, after-rerun.json (if there) becoming checks.json; the person's own in prs-mine.json.
+  else if (args[0] === "issue" && args[1] === "view") {
+    const issue = read(`issue-${args[2]}.json`);
+    if (issue === null) {
+      process.stderr.write(`GraphQL: Could not resolve to an issue with the number of ${args[2]}.\n`);
+      process.exit(1);
+    }
+    process.stdout.write(issue);
+  } else if (args[0] === "pr" && args[1] === "create") {
+    const flag = (n) => (args.indexOf(n) >= 0 ? args[args.indexOf(n) + 1] : undefined);
+    const number = Number((read("next-pr.txt") ?? "501").trim());
+    writeFileSync(path.join(dir, "next-pr.txt"), String(number + 1));
+    const repo = (read("repo.txt") ?? "acme/site").trim();
+    const url = `https://github.com/${repo}/pull/${number}`;
+    const body = flag("--body-file") && existsSync(flag("--body-file")) ? readFileSync(flag("--body-file"), "utf8") : "";
+    writeFileSync(path.join(dir, `pr-${number}.json`), JSON.stringify({ number, title: flag("--title"), url, headRefName: flag("--head"), headRefOid: `head${number}`, baseRefName: flag("--base"), body, isCrossRepository: false, state: "OPEN", author: { login: "ada" } }));
+    const created = JSON.parse(read("created.json") ?? "[]");
+    created.push({ number, url, head: flag("--head"), base: flag("--base"), title: flag("--title"), body });
+    writeFileSync(path.join(dir, "created.json"), JSON.stringify(created, null, 2));
+    process.stdout.write(`${url}\n`);
+  } else if (args[0] === "pr" && args[1] === "merge") {
+    const pr = JSON.parse(read(`pr-${args[2]}.json`) ?? "null");
+    if (!pr) {
+      process.stderr.write("no pull request found\n");
+      process.exit(1);
+    }
+    writeFileSync(path.join(dir, `pr-${args[2]}.json`), JSON.stringify({ ...pr, state: "MERGED" }));
+    appendFileSync(path.join(dir, "merges.log"), `${args[2]}\n`);
+  } else if (args[0] === "run" && args[1] === "rerun") {
+    appendFileSync(path.join(dir, "reruns.log"), `${args[2]}\n`);
+    if (existsSync(path.join(dir, "after-rerun.json"))) renameSync(path.join(dir, "after-rerun.json"), path.join(dir, "checks.json"));
+  } else if (args[0] === "pr" && args[1] === "list") process.stdout.write(read("prs-mine.json") ?? "[]");
+  else if (args[0] === "pr" && args[1] === "view" && read(`pr-${args[2]}.json`) !== null) process.stdout.write(read(`pr-${args[2]}.json`));
   else if (args[0] === "pr" && args[1] === "view") {
     const pr = read("pr.json");
     if (pr === null) {
@@ -24,7 +77,7 @@ if (process.env.FAKE_GH_DIR) {
     }
     process.stdout.write(pr);
   } else if (args[0] === "pr" && args[1] === "checks") {
-    const checks = read("checks.json") ?? "[]";
+    const checks = read(`checks-${args[2]}.json`) ?? read("checks.json") ?? "[]";
     process.stdout.write(checks);
     process.exit(JSON.parse(checks).some((c) => c.bucket === "fail") ? 8 : 0);
   } else if (args[0] === "run" && args[1] === "view") {

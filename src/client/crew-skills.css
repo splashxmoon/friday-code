@@ -42,7 +42,7 @@
 .sk-proposed .tm-proposed-acts { margin-top: 2px; }
 .sk-proposed .tm-sub { white-space: normal; }
 .sk-steps { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: var(--r-md); background: var(--hover); }
-.sk-steps p { margin: 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.5; }
+.sk-steps p { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.5; }
 .sk-steps .sk-steps-when { color: var(--ink); font-weight: 500; }
 .sk-steps .sk-steps-now { color: var(--text-muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent); }
 .sk-steps pre { max-height: 240px; margin: 0; overflow: auto; color: var(--ink); font: inherit; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }

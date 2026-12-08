@@ -33,6 +33,9 @@ export async function iosLiveUrl(udid: string): Promise<{ url: string } | { erro
       s.listen(0, "127.0.0.1", () => resolve());
     });
     port = (s.address() as { port: number }).port;
+    // It lives as long as the runner, never longer: never what keeps Friday, or a test of it, running (release check, 2026-12-07:
+    // local-preview-switch's process sat 30 minutes on this server after its test was done).
+    s.unref();
     server = s;
   }
   return { url: `http://127.0.0.1:${port}/${TOKEN}/view/${udid}` };

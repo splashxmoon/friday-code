@@ -178,7 +178,13 @@ test("the real Preview keeps its tabs and pages through the Diff, a swap, anothe
   await click(walk(s.el).find((n) => n.getAttribute("aria-label") === "Open a new tab"));
   const bar = () => tags(s.el, "input").find((n) => n.className.includes("browser-url"))!;
   await act(async () => (propsOf(bar()).onChange as (e: unknown) => void)({ target: { value: "localhost:5173/settings" } }));
-  await act(async () => (propsOf(bar().parentElement!).onSubmit as (e: unknown) => void)({ preventDefault() {} }));
+  // The address's form: the bar itself, or (the browser panel rework, 2026-12-06) the toolbar around the address and its server chip.
+  const form = () => {
+    let n: FakeElement | null = bar().parentElement as FakeElement | null;
+    while (n && typeof propsOf(n).onSubmit !== "function") n = n.parentElement as FakeElement | null;
+    return n!;
+  };
+  await act(async () => (propsOf(form()).onSubmit as (e: unknown) => void)({ preventDefault() {} }));
   await settle();
   const pages = () => tags(s.el, "webview");
   const before = pages();

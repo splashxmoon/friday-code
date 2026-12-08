@@ -1,0 +1,46 @@
+/* The quick start's box (QuickStart.tsx, desktop-quick.ts): the window is the box. A line for the task, the guesses as chips, what
+   to carry on instead, and the keys. Theme tokens throughout; its own solid surface, so it reads the same on Windows and Linux,
+   where the window has no vibrancy behind it. */
+html.quick-view, html.quick-view body { margin: 0; overflow: hidden; background: transparent; }
+html.quick-view #root { display: block; }
+
+.qs { margin: 1px; border-radius: 14px; background: var(--ch-pop, var(--card)); box-shadow: 0 0 0 var(--hair) var(--border-strong); color: var(--ink); font: 13px/1.45 var(--font); overflow: hidden; }
+
+.qs-in { display: flex; align-items: flex-start; gap: 11px; padding: 16px 18px 12px; }
+.qs-mark { display: grid; flex: none; place-items: center; width: 22px; height: 22px; margin-top: 2px; border-radius: 6px; box-shadow: inset 0 0 0 1.5px var(--acc); color: var(--acc-text, var(--acc)); }
+.qs-text { flex: 1; min-width: 0; min-height: 26px; max-height: 96px; margin: 0; padding: 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font: 400 18px/26px var(--font); letter-spacing: -.01em; caret-color: var(--acc); }
+.qs-text::placeholder { color: var(--text-muted); }
+
+.qs-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; padding: 0 18px 14px; }
+.qs-chip { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; max-width: min(260px, 100%); height: 26px; padding: 0 9px; border: 0; border-radius: 7px; background: color-mix(in srgb, var(--ink) 4%, transparent); box-shadow: inset 0 0 0 1px var(--border); color: var(--ink-2); font: inherit; font-size: 12.5px; cursor: default; }
+.qs-chip:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.qs-chip:focus-visible { outline: 0; box-shadow: inset 0 0 0 1px var(--acc), 0 0 0 2px color-mix(in srgb, var(--acc) 25%, transparent); }
+.qs-chip > svg { flex: none; color: var(--text-muted); }
+.qs-chip.new > svg { color: var(--acc-text, var(--acc)); }
+.qs-chip b { overflow: hidden; color: var(--ink); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.qs-chip b.mono { font: 500 12px/1 var(--mono); }
+.qs-why { overflow: hidden; margin-left: 4px; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+
+.qs-carry { padding: 4px 0 6px; border-top: 1px solid var(--border); }
+.qs-carry-h { padding: 6px 18px 3px; color: var(--text-muted); font-size: 11.5px; }
+.qs-row { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 18px; border: 0; background: none; color: var(--ink-2); font: inherit; text-align: left; cursor: default; }
+.qs-row.sel { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
+.qs-row-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qs-row em { flex: none; color: var(--text-muted); font-size: 12px; font-style: normal; }
+.qs-ring { flex: none; width: 12px; height: 12px; border-radius: 50%; }
+.qs-ring.working { box-shadow: inset 0 0 0 1.5px var(--live); }
+.qs-ring.working::after { content: ""; display: block; width: 6px; height: 6px; margin: 3px; border-radius: 50%; background: var(--live); }
+.qs-ring.needs { box-shadow: inset 0 0 0 1.5px var(--amber); }
+.qs-ring.needs::after { content: ""; display: block; width: 6px; height: 6px; margin: 3px; border-radius: 50%; background: var(--amber); }
+
+.qs-started { display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 18px; border-top: 1px solid var(--border); color: var(--ink-2); }
+.qs-started > svg { flex: none; color: var(--green); }
+.qs-started > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qs-started b { color: var(--ink); font-weight: 500; }
+
+.qs-foot { display: flex; align-items: center; gap: 14px; min-height: 40px; padding: 0 12px 0 18px; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--ink) 2%, transparent); color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.qs-foot kbd { display: inline-grid; place-items: center; min-width: 20px; height: 19px; margin-right: 4px; padding: 0 5px; border-radius: 5px; background: var(--card); box-shadow: 0 0 0 var(--hair) var(--border-strong); color: var(--ink-2); font: 11px var(--font); }
+.qs-err { overflow: hidden; color: var(--red); text-overflow: ellipsis; }
+.qs-go { display: inline-flex; align-items: center; gap: 2px; height: 28px; margin-left: auto; padding: 0 10px 0 6px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: 500 12.5px var(--font); cursor: default; }
+.qs-go:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.qs-go:disabled { color: var(--text-muted); }

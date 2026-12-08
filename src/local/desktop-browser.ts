@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { appAddress, browserKey, readOutput, secretField, setBrowserDriver, webPage, type BrowserAnswer, type BrowserAsk } from "../browser-driver.js";
 import { screenLane, signInPage, signInStep, type PageForSignIn } from "../browser-screen.js";
+import { ConsoleBuffer, consoleForAgent, levelOf } from "../page-console.js";
 import { MAIN_LANE } from "../types.js";
 
 interface Panel {
@@ -70,8 +71,25 @@ function ownApp(url: string): boolean {
   return appAddress(url, at, preview);
 }
 
+/**
+ * Each page's console, for the agents' `browser` tool (action console; the browser side panel rework, 2026-12-06): bounded and
+ * masked (page-console.ts), started again with each new document, as a browser's console is.
+ */
+const consoles = new WeakMap<WebContents, ConsoleBuffer>();
+function watchConsole(wc: WebContents): void {
+  if (consoles.has(wc)) return;
+  const b = new ConsoleBuffer();
+  consoles.set(wc, b);
+  wc.on("console-message", (e) => {
+    const d = e as unknown as { level?: string; message?: string; lineNumber?: number; sourceId?: string };
+    b.push({ level: levelOf(d.level), text: d.message ?? "", ...(d.sourceId ? { source: d.sourceId } : {}), ...(d.lineNumber ? { line: d.lineNumber } : {}) });
+  });
+  wc.on("did-navigate", () => b.clear());
+}
+
 /** Held to the web on its own: no page of Friday's, no file of this computer's, by a link, a script or a redirect. */
 function guard(wc: WebContents): void {
+  watchConsole(wc);
   if (guarded.has(wc)) return;
   guarded.add(wc);
   const refuse = (e: { url: string; preventDefault(): void }) => {
@@ -101,8 +119,12 @@ export function registerBrowser(getWin: () => BrowserWindow | null, fromApp: (e:
     if (!fromApp(e) || typeof sid !== "string" || typeof tab !== "string") return;
     const p = panels.get(sid) ?? { tabs: new Map<string, number>() };
     panels.set(sid, p);
-    if (typeof wcId === "number" && wcId > 0) p.tabs.set(tab, wcId);
-    else p.tabs.delete(tab);
+    if (typeof wcId === "number" && wcId > 0) {
+      p.tabs.set(tab, wcId);
+      // Its console from the first load, so an agent asked to debug a page the person opened reads what it already said.
+      const wc = alive(wcId);
+      if (wc) watchConsole(wc);
+    } else p.tabs.delete(tab);
     const w = waiting.get(sid);
     if (w && typeof wcId === "number" && wcId > 0 && !w.before.has(tab)) w.done(wcId);
   });
@@ -481,6 +503,8 @@ async function actOn(getWin: () => BrowserWindow | null, sid: string, lane: stri
       press(wc, ask.key!);
       await settled(wc, 5_000);
       return { output: `Pressed ${ask.key}.` };
+    case "console":
+      return { output: consoleForAgent(wc.getURL(), consoles.get(wc)?.entries() ?? [], { ...(ask.all ? { all: true } : {}) }) };
     case "scroll":
       await wc.executeJavaScript(`window.scrollBy({ top: ${ask.direction === "up" ? -1 : 1} * Math.round(innerHeight * 0.85) })`);
       return { output: `Scrolled ${ask.direction}. Read again to see what is there.` };

@@ -1,4 +1,6 @@
 import { sameFocus, type Focus } from "../focus.js";
+import { tolerateVerdict } from "../verdict-read.js";
+import { putCheckOut } from "./check-out.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { apply, roleOf, type SessionState } from "../session/projection.js";
 import { fillPatches } from "../session/patches.js";
@@ -47,6 +49,7 @@ type ServerMsg =
   | { kind: "pong" }
   /** What a lane's tool is doing in its own screen, from its hooks (runner/tool-hooks.ts); null once the screen is handed back. */
   | { kind: "live"; state: "working" | "waiting" | "ready" | null; step?: string; at: number; lane?: string }
+  | { kind: "check.out"; run: number; key: string; text: string; at: number; lane?: string }
   | { kind: "presence"; members: PresenceMember[]; anonymous?: number }
   | { kind: "focus"; id: string; at: Focus | null }
   | { kind: "invites"; invites: Record<string, string> | null }
@@ -333,6 +336,7 @@ export function useSession(sid: string, invite: string, who: Identity) {
           setConn("live");
           l.me = m.you;
           l.state = m.state;
+          m.events.forEach(tolerateVerdict);
           l.events = eventsAfterHello(l.events, m);
           // What a tool was doing in its own screen was said live: after a drop (a sleep, a restart) it is told again by its next hook.
           l.live = {};
@@ -350,6 +354,7 @@ export function useSession(sid: string, invite: string, who: Identity) {
           break;
         case "earlier":
           // All older than anything held: in pieces, newest first, and whole again once the last of them (no `more`) is in.
+          m.events.forEach(tolerateVerdict);
           l.events = [...m.events, ...l.events];
           l.partial = !!m.more;
           break;
@@ -360,6 +365,7 @@ export function useSession(sid: string, invite: string, who: Identity) {
           if (m.event.seq !== l.state.lastSeq + 1) return resyncNow();
           // A change set's patches that are the lane's last ones come as references to them: filled in before it is the last.
           fillPatches(m.event, l.state, (q) => (l.events[q - 1]?.seq === q ? l.events[q - 1] : l.events.find((e) => e.seq === q)));
+          tolerateVerdict(m.event);
           apply(l.state, m.event);
           l.events = [...l.events, m.event];
           setStreams(streamsAfter(l.streams, m));
@@ -377,6 +383,9 @@ export function useSession(sid: string, invite: string, who: Identity) {
           return rerenderSoon();
         case "pong":
           return;
+        case "check.out":
+          // The running check's output, for the Check panel only: nothing else redraws (check-out.ts).
+          return putCheckOut(sid, m);
         case "live": {
           const lane = m.lane ?? MAIN_LANE;
           const next = { ...l.live };

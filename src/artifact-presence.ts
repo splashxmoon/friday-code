@@ -32,7 +32,18 @@ const parse = (s: string): Record<string, unknown> => {
     const v = JSON.parse(s) as unknown;
     return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
   } catch {
-    return {};
+    // Stored calls are cut at 8,000 characters, so a canvas or app made whole never parses (Arun, 2026-12-07: the card for "Edge
+    // work board and log" never showed). Its name comes first, so pick the short fields out of what's there.
+    const out: Record<string, unknown> = {};
+    for (const k of ["title", "artifact", "kind", "quote"]) {
+      const m = new RegExp(`"${k}"\\s*:\\s*"((?:[^"\\\\]|\\\\.){0,400})"`).exec(s);
+      if (m) {
+        try {
+          out[k] = JSON.parse(`"${m[1]}"`);
+        } catch {}
+      }
+    }
+    return out;
   }
 };
 const str = (v: unknown) => (typeof v === "string" ? v : "");

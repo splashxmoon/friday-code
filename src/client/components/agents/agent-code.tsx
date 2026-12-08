@@ -162,7 +162,12 @@ export function useAgentCodeTokens(
   return null;
 }
 
-// Memoised: a file is hundreds of these, and a keystroke changes one of them.
+/** The same colouring, though worked out again: a block coloured again as each streamed line ends gives every line new tokens. */
+const sameTokens = (a: AgentCodeToken[] | undefined, b: AgentCodeToken[] | undefined) =>
+  a === b || (!!a && !!b && a.length === b.length && a.every((t, i) => t.content === b[i]!.content && t.offset === b[i]!.offset && t.light === b[i]!.light && t.dark === b[i]!.dark));
+
+// Memoised: a file is hundreds of these, and a keystroke changes one of them; a code block streaming in redraws only its new line
+// (Arun, 2026-12-06: "we need to improve the streaming of the responses in the coding session chat it needs to be more smoother and faster").
 export const AgentCodeLine = memo(function AgentCodeLine({
   code,
   tokens,
@@ -188,7 +193,7 @@ export const AgentCodeLine = memo(function AgentCodeLine({
         : code}
     </span>
   );
-});
+}, (a, b) => a.code === b.code && a.className === b.className && sameTokens(a.tokens, b.tokens));
 
 export function AgentCode({
   code,

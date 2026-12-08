@@ -247,9 +247,9 @@ const css = /* css */ `
   --ui-src-solid-hover: rgba(0, 0, 0, 0.8);
   --ui-src-on-solid: var(--aui-on-primary, #fcfcfc);
   /* Strokes are shadows: a 0.5px hairline plus a soft lift */
-  --ui-src-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --ui-src-shadow-hover: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 3px 0 rgba(0, 0, 0, 0.07);
-  --ui-src-shadow-pop: var(--aui-shadow-popover, 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 12px 28px -10px rgba(0, 0, 0, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
+  --ui-src-shadow: 0 0 0 var(--hair) rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-src-shadow-hover: 0 0 0 var(--hair) rgba(0, 0, 0, 0.1), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 3px 0 rgba(0, 0, 0, 0.07);
+  --ui-src-shadow-pop: var(--aui-shadow-popover, 0 0 0 var(--hair) rgba(0, 0, 0, 0.08), 0 12px 28px -10px rgba(0, 0, 0, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
   --ui-src-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   --ui-src-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
   box-sizing: border-box;
@@ -466,7 +466,7 @@ const css = /* css */ `
 }
 .ui-src__option:hover { background: var(--ui-src-wash); }
 /* The chosen one: a light blue fill with a hairline */
-.ui-src__option[aria-checked="true"] { background: var(--ui-src-accent-bg); box-shadow: inset 0 0 0 0.5px var(--ui-src-accent-line); }
+.ui-src__option[aria-checked="true"] { background: var(--ui-src-accent-bg); box-shadow: inset 0 0 0 var(--hair) var(--ui-src-accent-line); }
 .ui-src button.ui-src__option:focus-visible { outline-offset: -2px; }
 .ui-src__option-label { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; }
 .ui-src__mini { flex: none; }
@@ -531,9 +531,9 @@ const css = /* css */ `
   --ui-src-solid: var(--aui-primary, rgba(255, 255, 255, 0.9));
   --ui-src-solid-hover: rgba(255, 255, 255, 0.82);
   --ui-src-on-solid: var(--aui-on-primary, #161618);
-  --ui-src-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --ui-src-shadow-hover: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --ui-src-shadow-pop: var(--aui-shadow-popover, 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 12px 28px -10px rgba(0, 0, 0, 0.6), 0 1px 2px 0 rgba(0, 0, 0, 0.4));
+  --ui-src-shadow: 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-src-shadow-hover: 0 0 0 var(--hair) rgba(255, 255, 255, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-src-shadow-pop: var(--aui-shadow-popover, 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 12px 28px -10px rgba(0, 0, 0, 0.6), 0 1px 2px 0 rgba(0, 0, 0, 0.4));
   --ui-src-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
 }
 :where(.dark, [data-theme="dark"]) .ui-src__menu { background: var(--aui-overlay, #232326); }

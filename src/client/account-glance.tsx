@@ -34,7 +34,7 @@ function Bar({ name, row }: { name: string; row: AccountView["five"] }) {
 
 /** "Resets in 2h 05m" → "2h", for the ring's middle when a used-up 5 hours says when it's back. */
 
-export function AccountRow({ tool, v, inUse, page = false, end, act }: { tool: EngineTool; v: AccountView; inUse: boolean; page?: boolean; end?: ReactNode; /** Under its name and email: a press of its own (Use for new sessions), kept out of the bars' way. */ act?: ReactNode }) {
+export function AccountRow({ tool, v, inUse, page = false, end, act, below }: { tool: EngineTool; v: AccountView & { /** Something to know that isn't a limit (the same login as another): amber, never out of usage. */ warn?: string }; inUse: boolean; page?: boolean; end?: ReactNode; /** Under its name and email: a press of its own (Use for new sessions), kept out of the bars' way. */ act?: ReactNode; /** Across the row under its bars: its confirm, rename or error, in the row it is about. */ below?: ReactNode }) {
   const five = v.off ? null : v.out ? 100 : (v.five?.used ?? null);
   return (
     <li className={`acg-acct${page ? " page" : ""}`} aria-label={`${v.label} account`}>
@@ -48,6 +48,7 @@ export function AccountRow({ tool, v, inUse, page = false, end, act }: { tool: E
           <span className="acg-tags">
             {v.plan && <span className="acg-tag">{v.plan}</span>}
             {v.out && <span className={`acg-tag out${v.off ? " off" : ""}`}>{v.out}</span>}
+            {v.warn && <span className="acg-tag warn">{v.warn}</span>}
           </span>
         </div>
         {/* Its email as it is ("get rid of the hidden thing… and its logic for the emails too"). */}
@@ -63,6 +64,7 @@ export function AccountRow({ tool, v, inUse, page = false, end, act }: { tool: E
         {v.off && <span className="acg-none">Its limits show once it's signed in.</span>}
       </div>
       {end}
+      {below && <div className="acg-below">{below}</div>}
     </li>
   );
 }

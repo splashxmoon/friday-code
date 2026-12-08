@@ -112,6 +112,42 @@ export async function pageAppears(url: string, look: (port: number, path: string
   return false;
 }
 
+/**
+ * The session screen's way to look at an address (Activity.tsx registers it: the machine's runner, preview.fetch), for cards that
+ * have no identity of their own: the live preview card draws only once a look finds a page there.
+ */
+let looker: ((port: number, path: string) => Promise<PageLook>) | null = null;
+export function setPageLooker(f: ((port: number, path: string) => Promise<PageLook>) | null): void {
+  looker = f;
+}
+const found = new Map<string, Promise<string | null>>();
+/**
+ * The address to preview for what an agent printed or said: `url` if a page answers there, else its server's own root if that is a
+ * page (an API's /api/health printed by a server that also serves the app), else null. With no way to look, `url` as it was.
+ * Asked once per address.
+ */
+export function pageFor(url: string): Promise<string | null> {
+  const had = found.get(url);
+  if (had) return had;
+  const look = looker;
+  if (!look) return Promise.resolve(url);
+  const p = (async () => {
+    if (await pageAppears(url, look, [0, 2000, 5000])) return url;
+    let root: string | null = null;
+    try {
+      const u = new URL(url);
+      if (u.pathname !== "/" || u.search) root = `${u.origin}/`;
+    } catch {
+      return null;
+    }
+    return root && (await pageAppears(root, look, [0])) ? root : null;
+  })();
+  found.set(url, p);
+  // A miss is asked again later (a server still starting), not remembered for good.
+  void p.then((r) => r === null && setTimeout(() => found.delete(url), 30_000));
+  return p;
+}
+
 /** An address on a machine the page can't reach itself, sent through Friday instead: the ticket's address, then the page's path. */
 export function throughFriday(url: string, ticketUrl: string): string {
   const u = new URL(url);

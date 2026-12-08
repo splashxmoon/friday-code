@@ -24,6 +24,47 @@ function ToolAccounts({ identity, tool, read, onChanged }: { identity: Identity;
   const rows = a.rows
     .map((row) => ({ row, v: views.find((v) => v.id === row.id) ?? (a.rows.length === 1 && views.length === 1 ? views[0]! : ({ id: row.id, label: row.label, email: null, plan: null, five: null, week: null, out: "", more: [] } as AccountView)) }))
     .sort((x, y) => Number(a.many && y.row.id === a.pick.id) - Number(a.many && x.row.id === a.pick.id));
+  // What a row says across itself under its bars (Arun, 2026-12-07: the confirm and its error sat loose under the card): its
+  // Remove or Sign out asked, its new name, and what went wrong with it.
+  const below = (row: (typeof a.rows)[number]) => {
+    const confirming = a.confirm === row.id;
+    const renaming = a.renaming?.id === row.id;
+    const err = a.err && a.errOn === row.id ? a.err : "";
+    if (!confirming && !renaming && !err) return undefined;
+    return (
+      <>
+        {confirming && (
+          <p className="acct-confirm">
+            <span className="acct-confirm-text">{row.id === "default" ? `Signs ${a.name} out on this computer, for everything that uses it, not just Friday.` : `Signs ${row.label} out and takes it off this computer. Its conversations stay.`}</span>
+            <span className="acct-confirm-acts">
+              <button type="button" className="btn ghost small" onClick={() => a.setConfirm("")}>
+                Keep
+              </button>
+              <button type="button" className="btn destructive small" disabled={a.busy === row.id} onClick={() => void (row.id === "default" ? a.signOut(row.id) : a.remove(row.id))}>
+                {row.id === "default" ? "Sign out" : "Remove"}
+              </button>
+            </span>
+          </p>
+        )}
+        {renaming && (
+          <form className="acg-rename" onSubmit={(e) => (e.preventDefault(), a.rename(row.id, a.renaming!.label))}>
+            <input autoFocus value={a.renaming!.label} maxLength={40} aria-label={`New name for ${row.label}`} onChange={(e) => a.setRenaming({ id: row.id, label: e.target.value })} onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), a.setRenaming(null))} />
+            <button type="button" className="btn ghost small" onClick={() => a.setRenaming(null)}>
+              Cancel
+            </button>
+            <button type="submit" className="btn primary small">
+              Rename
+            </button>
+          </form>
+        )}
+        {err && (
+          <p role="alert" className="error small acg-row-err">
+            {err}
+          </p>
+        )}
+      </>
+    );
+  };
   return (
     <section className="acg-tool" aria-label={`${a.name} accounts`}>
       <header className="acg-head">
@@ -50,7 +91,7 @@ function ToolAccounts({ identity, tool, read, onChanged }: { identity: Identity;
             <AccountRow
               key={v.id}
               tool={tool.tool}
-              v={{ ...v, label, email: v.email ?? row.email ?? (row.id === "default" ? (tool.email ?? (read && read !== "none" ? read.emails?.[tool.tool] : undefined) ?? null) : null), ...(ready ? {} : { plan: null, five: null, week: null, more: [], out: st.badge, off: true }), ...(st.kind === "same" ? { out: st.badge } : {}) }}
+              v={{ ...v, label, email: v.email ?? row.email ?? (row.id === "default" ? (tool.email ?? (read && read !== "none" ? read.emails?.[tool.tool] : undefined) ?? null) : null), ...(ready ? {} : { plan: null, five: null, week: null, more: [], out: st.badge, off: true }), ...(st.kind === "same" && st.badge ? { warn: st.badge } : {}) }}
               inUse={a.many && row.id === a.pick.id}
               page
               act={
@@ -68,6 +109,7 @@ function ToolAccounts({ identity, tool, read, onChanged }: { identity: Identity;
                   </button>
                 ) : undefined
               }
+              below={below(row)}
               end={
                 <span className="acg-end">
                   <MenuButton className="icon-btn tiny" label={`${label}: more`} icon="more" end compact width={260} items={() => a.menu(row)().filter(Boolean) as never} />
@@ -77,31 +119,8 @@ function ToolAccounts({ identity, tool, read, onChanged }: { identity: Identity;
           );
         })}
       </ul>
-      {a.confirm && (
-        <p className="acct-confirm">
-          {a.confirm === "default" ? `Signs ${a.name} out on this computer, for everything that uses it, not just Friday.` : `Signs ${a.rows.find((r) => r.id === a.confirm)?.label ?? "it"} out and takes it off this computer. Its conversations stay.`}
-          <span className="acct-confirm-acts">
-            <button type="button" className="btn ghost small" onClick={() => a.setConfirm("")}>
-              Keep
-            </button>
-            <button type="button" className="btn destructive small" disabled={a.busy === a.confirm} onClick={() => void (a.confirm === "default" ? a.signOut(a.confirm) : a.remove(a.confirm))}>
-              {a.confirm === "default" ? "Sign out" : "Remove"}
-            </button>
-          </span>
-        </p>
-      )}
-      {a.renaming && (
-        <form className="acg-rename" onSubmit={(e) => (e.preventDefault(), a.rename(a.renaming!.id, a.renaming!.label))}>
-          <input autoFocus value={a.renaming.label} maxLength={40} aria-label="New name" onChange={(e) => a.setRenaming({ id: a.renaming!.id, label: e.target.value })} onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), a.setRenaming(null))} />
-          <button type="button" className="btn ghost small" onClick={() => a.setRenaming(null)}>
-            Cancel
-          </button>
-          <button type="submit" className="btn primary small">
-            Rename
-          </button>
-        </form>
-      )}
-      {a.err && <p role="alert" className="error small">{a.err}</p>}
+      {/* An error about no row (adding one), under the list with the rows' inset. */}
+      {a.err && !a.rows.some((r) => r.id === a.errOn) && <p role="alert" className="error small acg-err">{a.err}</p>}
     </section>
   );
 }
@@ -116,8 +135,10 @@ export function UsageAccounts({ identity, read }: { identity: Identity; read: Re
   return (
     <section className="acg-page" aria-label="Accounts">
       <div className="lh-section-head">
-        <h3 className="m-0 text-[13px] font-semibold text-[var(--ink)]">Accounts</h3>
-        <span className="text-[12px] text-[var(--text-muted)]">Friday never moves an agent between them by itself.</span>
+        {/* Its promise on hover, not a line under the heading (Arun, 2026-12-07: "Reduce secondary text"). */}
+        <h3 className="m-0 text-[13px] font-semibold text-[var(--ink)]" title="Friday never moves an agent between them by itself.">
+          Accounts
+        </h3>
       </div>
       {shown.map((t) => (
         <ToolAccounts key={t.tool} identity={identity} tool={t} read={read} onChanged={look} />

@@ -17,6 +17,7 @@ import {
 import { LanguageControl, SendWhenStopControl, SpeechControl, StartTalkingControl } from "../VoiceSettings.js";
 import { RecordClipsControl, ReviewControl, WalkControl, VerifyControl } from "./ChecksSettings.js";
 import { AutoUpdateControl, UsageSharingControl } from "./rows.js";
+import { FreehandControl } from "./freehand-row.js";
 
 /**
  * Every setting, by the words someone might look for it by (Arun, 2026-12-04, the Settings redesign: "search that finds
@@ -80,14 +81,15 @@ export const SETTINGS: SettingDef[] = [
   { id: "memory", page: "agents", card: "Memory", label: "Learn from every run", words: "memory lessons learned remember forget project brain" },
   { id: "computer-use", page: "agents", card: "Permissions", label: "Let agents use the screen", words: "computer use permission mouse keyboard control screen recording accessibility" },
   { id: "usage", page: "agents", card: "Usage", label: "Limits, costs and tokens", words: "usage budget spend cost plan tokens credits weekly" },
+  { id: "freehand", page: "agents", card: "Experimental", label: "Freehand", words: "experimental shell only no instructions nudges system prompt harness bare", control: ({ identity }) => <FreehandControl identity={identity} /> },
 
   // Checks & review
   { id: "verify", page: "checks", card: "After each run", label: "Check finished work", words: "verify verified checks tests done proven", control: ({ identity }) => <VerifyControl identity={identity} />, when: local },
   { id: "review", page: "checks", card: "After each run", label: "Second review by", words: "review another agent cross codex reviewer", control: ({ identity }) => <ReviewControl identity={identity} />, when: local },
-  { id: "walks", page: "checks", card: "After each run", label: "Walk the change in a browser", words: "walk browser video record page playwright e2e proof", control: ({ identity }) => <WalkControl identity={identity} />, when: local },
-  { id: "walk-phone", page: "checks", card: "After each run", label: "Walk at a phone's width too", words: "walk phone mobile 390", when: local },
-  { id: "proof-clips", page: "checks", card: "Proof clips", label: "Record proof clips", words: "proof clip video recording ide", control: ({ identity }) => <RecordClipsControl identity={identity} />, when: local },
-  { id: "proof-when", page: "checks", card: "Proof clips", label: "When to test", words: "proof pre-approved ask", when: local },
+  { id: "walks", page: "checks", card: "Proof", label: "Walk the change in a browser", words: "walk browser page playwright e2e proof check", control: ({ identity }) => <WalkControl identity={identity} />, when: local },
+  { id: "walk-phone", page: "checks", card: "Proof", label: "Walk at a phone's width too", words: "walk phone mobile 390", when: local },
+  { id: "proof-clips", page: "checks", card: "Proof", label: "Recordings", words: "proof clip video recording record offer never ide", control: ({ identity }) => <RecordClipsControl identity={identity} />, when: local },
+  { id: "proof-record", page: "checks", card: "Proof", label: "Recordings: offer, without asking, never", words: "proof pre-approved ask record offer", when: local },
   { id: "proof-before", page: "checks", card: "Proof clips", label: "Before and after", words: "proof clip", when: local },
   { id: "proof-pr", page: "checks", card: "Proof clips", label: "Add to pull requests", words: "proof clip gif pr", when: local },
   { id: "proof-phone", page: "checks", card: "Proof clips", label: "Also at phone width", words: "proof clip mobile 390", when: local },
@@ -100,6 +102,8 @@ export const SETTINGS: SettingDef[] = [
   { id: "this-computer", page: "devices", card: "This computer", label: "This computer", words: "machine connect connected runner" },
   { id: "keep-awake", page: "devices", card: "This computer", label: "Keep awake while agents run", words: "sleep idle caffeinate" },
   { id: "other-computers", page: "devices", card: "Other computers", label: "Other computers", words: "remote ssh host vm server linux mac mini always on add a computer paste link tunnel", when: local },
+  { id: "tailnet", page: "devices", card: "On your tailnet", label: "Your machines on Tailscale", words: "tailscale tailnet magicdns vpn find machines link set up", when: local },
+  { id: "agent-pool", page: "devices", card: "Agent slots", label: "Spread agent work across your computers", words: "pool slots scheduler machines concurrency cap parallel offline hand off", when: local },
 
   // Storage & data
   { id: "storage", page: "data", card: "Storage", label: "Storage", words: "disk space size clean up free delete copies worktrees trash cache", when: local },

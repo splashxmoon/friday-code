@@ -6,6 +6,7 @@ import { useUnread } from "./unread.js";
 import { hostApi, useMachine } from "./local.js";
 import { issueBranch, parseIssueUrl, parsePrLink, withIssue, withPr, type Issue, type Pr } from "../github-issue.js";
 import { startSession } from "./start-session.js";
+import { isBareTicket } from "../tickets.js";
 import { Icon } from "./icons.js";
 import { EngineMark } from "./BrandMarks.js";
 import { MenuButton, placeCard, relTime, useDismiss } from "./ui.js";
@@ -87,6 +88,14 @@ export interface ThreadBar {
   onDragThread: (e: ReactDragEvent<HTMLElement>, r: RecentSession) => void;
   /** Another thread's tab pressed: its chat brought to the front when it is open beside this one (true), else left to open it. */
   onOther: (sid: string) => boolean;
+  /** Another thread's chat is in front of this group: its tab here is the one pressed (split-layout.tsx, Single). */
+  shown?: (sid: string) => boolean;
+  /** Its × pressed while its chat is open in this group: that chat closed (true), the thread left in the strip. */
+  closeShown?: (sid: string) => boolean;
+  /** The threads the strip lists, told back as they change. */
+  listed?: (sids: string[]) => void;
+  /** Another thread in a pane of its own beside this one: its pane's header names it, so the strip leaves it out. */
+  away?: (sid: string) => boolean;
 }
 
 /**
@@ -131,11 +140,19 @@ export function ThreadTabs({ sid, title, project, identity, tool, running, onRen
   const allBtn = useRef<HTMLButtonElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const over = useOverflow(strip, sid);
+  // The threads listed, told to the tab group's bar as they change (split-layout.tsx): read after the draw, set further down.
+  const listedNow = useRef("");
+  const told = useRef<string | null>(null);
+  useEffect(() => {
+    if (told.current === listedNow.current) return;
+    told.current = listedNow.current;
+    bar?.listed?.(listedNow.current ? listedNow.current.split(",") : []);
+  });
   if (!d) return null;
   const here: RecentSession = d.recents.find((r) => r.sid === sid) ?? { sid, title, invite: "", role: "owner", openedAt: now };
   // The project's sessions you have: the one open here always, the others unless closed from the strip.
   const threads = d.recents
-    .filter((r) => r.sid !== sid && r.repos?.[0]?.name === project.name && !isTeamSid(r.sid) && !closed.includes(r.sid))
+    .filter((r) => r.sid !== sid && r.repos?.[0]?.name === project.name && !isTeamSid(r.sid) && !closed.includes(r.sid) && !bar?.away?.(r.sid))
     .concat(here)
     .sort((a, b) => a.openedAt - b.openedAt);
   const close = (r: RecentSession) => {
@@ -154,12 +171,13 @@ export function ThreadTabs({ sid, title, project, identity, tool, running, onRen
   const labelFor = (r: RecentSession) => (r.sid === sid ? title : labelOf(r));
   // A thread scrolled out of sight that waits on you: the All threads button says so, since its tab can't.
   const hiddenNeeds = over.hidden.some((x) => standing(d, x).state === "needs");
+  listedNow.current = threads.map((r) => r.sid).join(",");
   return (
     <div className="thr-tabs">
       <div ref={strip} className="thr-strip" role="tablist" aria-label={`Threads in ${name}`} data-l={over.left || undefined} data-r={over.right || undefined}>
         {threads.map((r) => {
           const here = r.sid === sid;
-          const front = here && (!bar || bar.front);
+          const front = here ? !bar || bar.front : !!bar?.shown?.(r.sid);
           return (
             <ThreadTab
               key={r.sid}
@@ -171,8 +189,8 @@ export function ThreadTabs({ sid, title, project, identity, tool, running, onRen
               unread={unread.has(r.sid)}
               closable={threads.length > 1}
               onOpen={() => (!here ? bar?.onOther(r.sid) || openSession(r.sid, r.invite) : front ? onRename?.() : bar?.onFront())}
-              onClose={() => close(r)}
-              renamable={front && !!onRename}
+              onClose={() => (!here && bar?.closeShown?.(r.sid)) || close(r)}
+              renamable={here && front && !!onRename}
               quiet={listing}
               {...(bar ? { mark: bar.mark(r.sid), card: true } : {})}
               {...(bar && here ? { onDrag: bar.onDrag, onDragEnd: bar.onDragEnd, onMenu: bar.onMenu } : bar ? { onDrag: (e: ReactDragEvent<HTMLElement>) => bar.onDragThread(e, r), onDragEnd: bar.onDragEnd } : {})}
@@ -543,6 +561,20 @@ function NewThread({ trigger, d, project, name, identity, tool: first, busy, onC
     setErr("");
     setSaid("");
     try {
+      // A ticket alone in the box (a GitHub issue link, or owner/name#12) is Ticket → PR: planned, worked on its own branch, checked,
+      // reviewed and opened as a pull request for you to merge (Tickets.tsx). With words of your own, it's a thread on the issue as before.
+      if (!from && isBareTicket(text)) {
+        const { api } = await import("./api.js");
+        const r = await api<{ ticket: { sid?: string; invite?: string; title: string } }>(identity, "/api/tickets", { method: "POST", body: JSON.stringify({ ref: text, folder: project.path, tool, start: true, origin: "box" }) });
+        setBusyNow(false);
+        if (r.ticket.sid) {
+          d.remember({ sid: r.ticket.sid, title: r.ticket.title, invite: r.ticket.invite ?? "", role: "owner", openedAt: Date.now(), repos: [{ name: project.name, path: project.path, live: true, worktree: true }] });
+          if (!again) return (onClose(), openSession(r.ticket.sid, r.ticket.invite ?? ""));
+        }
+        setTask("");
+        setSaid(`Ticket “${r.ticket.title}” is in Captains › Tickets`);
+        return;
+      }
       // An issue or pull request link pasted in the box is that issue or pull request, as on the new-session page.
       const pasted = !from ? (parsePrLink(text) ? { kind: "pr" as const, url: parsePrLink(text)!.url } : parseIssueUrl(text) ? { kind: "issue" as const, url: parseIssueUrl(text)!.url } : null) : null;
       const pick = from ?? pasted;

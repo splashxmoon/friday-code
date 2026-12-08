@@ -149,7 +149,7 @@ const css = /* css */ `
   padding: 0 var(--pad);
   border-radius: calc(var(--aui-radius-sm, 5px) - 1px);
   background: var(--ui-kbdc-bg);
-  box-shadow: inset 0 0 0 0.5px var(--ui-kbdc-edge);
+  box-shadow: inset 0 0 0 var(--hair) var(--ui-kbdc-edge);
   font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
   font-size: 10.5px;
   font-weight: 500;

@@ -13,7 +13,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
 import { clock, closingSaid, keepAlive } from "../heartbeat.js";
-import { UNGUARDED_IN_AUTO, TOOL_MODES, CLI_ID, ENGINE_MODELS, ENGINE_NAMES, ENGINE_TOOLS, isEngineEffort, modeRefusal, type Attachment, type EngineMode, type EngineTool, type ToolCommand, type DiffFile } from "../types.js";
+import { UNGUARDED_IN_AUTO, TOOL_MODES, CLI_ID, ENGINE_MODELS, ENGINE_NAMES, ENGINE_TOOLS, isEngineEffort, MODEL_DEFAULT_PICK, modeRefusal, type Attachment, type EngineMode, type EngineTool, type ToolCommand, type DiffFile } from "../types.js";
 import { ADAPTERS, DECIDE_YOURSELF, PLAN_REFUSES, askedItem, childEnv, claudeMcpServers, claudePictures, imageType, codexExec, findBin, forgetLoginStatus, launcher, loginStatusCached, loginStatusQuick, tooLongForArgv, withDirs, type Adapter, type AdapterOut, type Launch, type TurnSpec } from "./adapters.js";
 import { folderVars } from "./environment.js";
 import { applyCopy, baseAfterCommit, checkpoint, diffSince, diffTrees, dropShadow, reposInside, fetchBranch, repoInfo, sameTree, sessionBase, setSessionBase, shadowSnapshot, switchBranch, trackBranch, warmSnapshot, type RepoInfo, type Shadow } from "./git.js";
@@ -30,13 +30,16 @@ import { shellName } from "./background.js";
 import { Prespawn, spawnCli, WarmAcp, WarmClaude, type AcpHow, type CliProcess } from "./spawn-cli.js";
 import { CODEX_BUILTINS, expandCommand, skillCommands, toolCommandsIn } from "./tool-commands.js";
 import { skillsNote } from "./shared-skills.js";
-import { rulesNoteFor } from "./repo-rules.js";
+import { repoRulesFor } from "./repo-rules.js";
+import { freehandFiles, freehandNote } from "./freehand-note.js";
 import { parseContextReport, type ToolContext } from "./context-report.js";
 import { askFacts, type AskFacts } from "./ask-facts.js";
 import { MCP_ASK, decideMcp, projectMcp, type AcpMcpServer, type McpEntry } from "./mcp-servers.js";
 import { acpMount, claudeCodeServers, claudeDenied, claudeMountFile, codexMount, codexOwnServers, mateServers, mountedServers, type Held } from "./connections.js";
 import { LEVEL_LABEL, toolLevel, within, type MateApps } from "../mate-apps.js";
 import { nodeForScripts, refusedFlag } from "./adapters.js";
+import { claudeAnswerInput, claudeQuestions, DECIDE_GIVEN, NOBODY_ANSWERED, questionItem } from "../live-question.js";
+import type { Ask } from "../ask-parse.js";
 // Kept here too, where it was first.
 export { refusedFlag } from "./adapters.js";
 import { AUTO_MODE, autoModeRefused } from "./adapters.js";
@@ -47,6 +50,7 @@ import { dockerBin, dockerState, ensureDocker, howSignIn, nodeModulesVolume, rea
 import { binOf, detectFolder, folderSetup, imagePlan, loadSetup } from "./sandbox-setup.js";
 import { canScreenshot, holdOffOwnApp, screenshot } from "./screenshot.js";
 import { keepPictures } from "./tool-pictures.js";
+import { keepFull } from "./output-keep.js";
 import { firstWordMs, hungMs, isHung, neverStarted, quietMs, Silence, sleepWatch, treeCpu } from "./hung.js";
 import { localEdition } from "../local-edition.js";
 
@@ -100,6 +104,12 @@ export interface RunnerOptions {
   /** Its tool run in a Docker sandbox, its folders mounted and nothing else (sandbox.ts); `network` off cuts it off the internet. */
   sandbox?: { network: boolean };
   /** Attach to an existing lane. Defaults to the main lane. */
+  /**
+   * How long a turn cut off by a dropped connection keeps going for a reconnect to take on (keepTurn); KEEP_TURN_MS when unset. An
+   * agent sent to another of your computers keeps going for hours (machine-pool.ts): the laptop that sent it sleeping is the usual
+   * drop there, and what it did is waiting when the laptop wakes, its outbox capped as always (keepWhileDown).
+   */
+  keepTurnMs?: number;
   lane?: string;
   /** Or create a lane beside Friday Code, with this name (owners only). */
   newLane?: string;
@@ -126,6 +136,11 @@ export interface RunnerOptions {
    * can land on a teammate's computer or the person's other one. Without it the id is the CLI's to resolve, as chosen.
    */
   resumeIfHere?: boolean;
+  /**
+   * The conversation was carried here from another of the person's computers with the session's work (Continue on…,
+   * carry-conversation.ts): the session has its history already, so it isn't read from the file and posted again.
+   */
+  resumeCarried?: boolean;
   /**
    * Carry on from a copy of that conversation (Claude Code's --fork-session, Codex's thread/fork) rather than the conversation
    * itself: it was shared from a terminal where it is still open, and two writers on one transcript would garble it.
@@ -162,17 +177,17 @@ type ServerMsg =
    * `system`: what the lane's next turn will be told besides its instruction, so the CLI can be started before it comes.
    * `effort`: the lane's level (see laneEffort), so that CLI is started with the flag the first turn will carry.
    */
-  | { kind: "attached"; lane: string; laneName: string; imported?: boolean; system?: string; effort?: string; /** This server acknowledges turn ends (`turn.ack`): keep each until it does. */ acks?: boolean; /** A crew mate's apps (mate-apps.ts): its tool is handed only those. Absent: every app. */ apps?: MateApps; /** A crew mate in the Crew room or a room. */ crew?: boolean }
+  | { kind: "attached"; lane: string; laneName: string; imported?: boolean; system?: string; effort?: string; /** Freehand (freehand.ts): no standing note, no Friday MCP server. */ freehand?: boolean; /** Somebody is there to answer the tool's own questions (live-question.ts): they go to the person rather than "decide yourself". */ person?: boolean; /** This server acknowledges turn ends (`turn.ack`): keep each until it does. */ acks?: boolean; /** A crew mate's apps (mate-apps.ts): its tool is handed only those. Absent: every app. */ apps?: MateApps; /** A crew mate in the Crew room or a room. */ crew?: boolean }
   /** A turn's end the server has heard: it needn't be said again after a reconnect. */
   | { kind: "turn.ack"; id: string }
   /** An approval carries what was asked, read back from the log: the runner that asked may not be the one that hears the answer. */
   /** `command`: the message as typed when it is a lone `/command`, which the tool's own (see ownCommand) is used as instead. */
-  | { kind: "turn"; id: string; prompt: string; system: string; attachments?: Attachment[]; approval?: { id: string; approve: boolean; scope?: "commands" | "turn"; items?: string[] }; command?: string; /** The model an Auto lane runs this turn on (routing.ts), and how hard it thinks, for a tool that takes that. */ model?: string; effort?: string; /** The most this turn may do: someone other than the host's, on a lane switched automatically (capMode). */ mode?: EngineMode; /** This turn starts a run: take its checkpoint before the tool hears it, and say it (see turnCheckpoint). */ checkpoint?: boolean; /** Handed back after a dropped connection: the turn a runner before this one may still have running (see adopt). */ again?: boolean; /** A crew mate's apps (mate-apps.ts): its tool is handed only those. Absent: every app. */ apps?: MateApps; /** A crew mate in the Crew room or a room. */ crew?: boolean }
+  | { kind: "turn"; id: string; prompt: string; system: string; /** Freehand (freehand.ts): the tool gets the prompt and its own tools, nothing of Friday's. */ freehand?: boolean; /** Somebody is there to answer the tool's own questions (live-question.ts). */ person?: boolean; /** Cut short when Friday or its runner restarted: what to send instead of the prompt when the conversation is resumed here and nothing kept the turn going (restart-continue.ts). */ cutShort?: string; attachments?: Attachment[]; approval?: { id: string; approve: boolean; scope?: "commands" | "turn"; items?: string[] }; command?: string; /** The model an Auto lane runs this turn on (routing.ts), and how hard it thinks, for a tool that takes that. */ model?: string; effort?: string; /** The most this turn may do: someone other than the host's, on a lane switched automatically (capMode). */ mode?: EngineMode; /** This turn starts a run: take its checkpoint before the tool hears it, and say it (see turnCheckpoint). */ checkpoint?: boolean; /** Handed back after a dropped connection: the turn a runner before this one may still have running (see adopt). */ again?: boolean; /** A crew mate's apps (mate-apps.ts): its tool is handed only those. Absent: every app. */ apps?: MateApps; /** A crew mate in the Crew room or a room. */ crew?: boolean; /** A lost conversation carried on (Freehand): its turns, and the record at the start of `prompt` (TurnSpec.history). */ history?: TurnSpec["history"] }
   | { kind: "stop"; reason: string }
   /** A message for the turn running now, to read at its next step (Parser.steer); answered with `steer.result`. */
   | { kind: "steer"; id: string; text: string }
   /** A person's answer to what the tool is waiting on mid-turn (an `engine.approval` sent `live`). */
-  | { kind: "approval"; id: string; approve: boolean; /** Friday's own answer (a teammate's go-ahead while the person is away, or left unanswered): what to tell the tool. */ note?: string }
+  | { kind: "approval"; id: string; approve: boolean; /** Friday's own answer (a teammate's go-ahead while the person is away, or left unanswered): what to tell the tool. */ note?: string; /** The person's words, for the tool's own question (live-question.ts). */ answer?: string }
   /** Someone else in the session asking to read the folder this runner opened. */
   | ({ kind: "repo"; id: string } & Omit<RepoRequest, "mode">)
   | { kind: "released" }
@@ -579,6 +594,27 @@ export class Runner {
   get accountId(): string | null {
     return this.account?.id ?? null;
   }
+  /** In a turn: its tool's process is running. Between turns (on standby) it is not. */
+  get inTurn(): boolean {
+    return !!this.child;
+  }
+  /**
+   * Off an account the person is removing, between turns: its next turn starts on `to`, the same conversation, since an added
+   * account's folder shares its transcripts with the others (accounts.ts). False while a turn runs, which the person stops first.
+   */
+  async leaveAccount(id: string, to: string): Promise<boolean> {
+    if (this.account?.id !== id) return true;
+    if (this.child) return false;
+    const tool = this.opts.tool;
+    if (!hasAccounts(tool)) return true;
+    const next = await getAccount(tool, to).catch(() => null);
+    if (!next) return false;
+    // A process started ahead of the next turn has the old account's folder in its environment.
+    this.warm?.release();
+    this.account = next;
+    this.log(`${this.label} moves to the ${next.label} account: ${id} is being removed`);
+    return true;
+  }
   /** Its tool runs on an API key or a cloud provider, not on its host's own plan (api-key.ts). */
   private apiKey = false;
   /** The picked conversation couldn't be found, so this lane's CLI carries on in a fresh one, which has none of its memory. */
@@ -608,6 +644,21 @@ export class Runner {
   private apps: MateApps | undefined;
   /** A crew mate in the Crew room or a room (hub.ts mateCrew): its Claude Code is started without Claude in Chrome. */
   private crew = false;
+  /**
+   * Freehand (freehand.ts), as the server said for the last turn or as the lane attached: its tool is started with no standing note
+   * (no system prompt, no rules or skills note, no folders note) and without Friday's MCP server.
+   */
+  private freehand = false;
+  /**
+   * Somebody is there to answer the tool's own questions (Claude Code's AskUserQuestion, Codex's requestUserInput), as the server
+   * said for the last turn or as the lane attached: they go to the person as a question card. Off (Away, a crew's room, a server
+   * from before) the tool is told to decide for itself, as before (live-question.ts).
+   */
+  private person = false;
+  /** Friday's MCP server as this turn's tool gets it: none in Freehand. */
+  private get fridayMcp(): { spec: FridayMcp; url: string; urlFile: string; close(): void } | null {
+    return this.freehand ? null : this.friday;
+  }
   /** Of the servers given it, how each is held to its level, as read for its last turn: what appRefusal checks a call against. */
   private held: Record<string, Held> | null = null;
   /** Friday's own MCP server for this lane's tool, through which it talks to the other agents in the session (friday-mcp.ts). */
@@ -863,6 +914,10 @@ export class Runner {
       // whatever the spelling, and two subfolders of one repository as one place to write (see EngineHub.admit).
       real: real(o.cwd),
       root: real(this.repo?.root ?? o.cwd),
+      // In a git worktree, the repository's own folder, which names its project (EngineInfo.home).
+      // Where the folder picked sits in it (a project in a subfolder of its repository stays that subfolder), and in the person's
+      // own spelling when the copy was made from that very folder: a resolved link split one project's threads over two cards.
+      ...(homeFolder(this.repo, o.cwd, o.copyOf) ? { home: homeFolder(this.repo, o.cwd, o.copyOf)! } : {}),
       os: process.platform,
       machine: process.env.FRIDAY_MACHINE_NAME || hostname().replace(/\.local$/i, ""),
       shell: shellName(),
@@ -875,7 +930,7 @@ export class Runner {
       ...(this.following ? (this.repo?.branch ? { branch: this.repo.branch } : {}) : o.branch || this.repo?.branch ? { branch: o.branch || this.repo!.branch! } : {}),
       ...(o.lane ? { lane: o.lane } : {}),
       ...(o.newLane ? { newLane: o.newLane } : {}),
-      ...(o.resumeId ? { resumeId: o.resumeId, resumeTitle: o.resumeTitle ?? "", resumeMessages: String(o.resumeMessages ?? 0), ...(o.resumeTool ? { resumeTool: o.resumeTool } : {}) } : {}),
+      ...(o.resumeId ? { resumeId: o.resumeId, resumeTitle: o.resumeTitle ?? "", resumeMessages: String(o.resumeMessages ?? 0), ...(o.resumeTool ? { resumeTool: o.resumeTool } : {}), ...(o.resumeCarried ? { carried: "1" } : {}) } : {}),
       // A run's checkpoint is taken here, as its first turn is handed to the tool, rather than asked for first (turnCheckpoint).
       caps: "checkpoint,steer,ended",
       // Turns ended on a connection that went before the server acknowledged their end: said first, so it doesn't run them again.
@@ -924,6 +979,8 @@ export class Runner {
           effort = m.effort;
           this.apps = m.apps;
           this.crew = m.crew === true;
+          this.freehand = m.freehand === true;
+          this.person = m.person === true;
           this.work = workAsked(m);
           // Begun here, before anything else can run, so no turn starts ahead of it.
           if (o.include) this.included = o.include().catch(() => {});
@@ -1462,7 +1519,8 @@ export class Runner {
     // tool's own default runs instead. A model this tool doesn't list but no other tool does either (a custom id) still goes.
     const tool = this.opts.tool;
     const foreign = (m?: string) => !!m && !!tool && !ENGINE_MODELS[tool].includes(m) && ENGINE_TOOLS.some((t) => t !== tool && ENGINE_MODELS[t].includes(m));
-    const asked = model || (this.opts.model === "auto" ? "" : this.opts.model);
+    // The tool's own default, picked mid-run (MODEL_DEFAULT_PICK): over the model it was started with, and never passed on.
+    const asked = model === MODEL_DEFAULT_PICK ? "" : model || (this.opts.model === "auto" ? "" : this.opts.model);
     if (foreign(asked)) console.warn(`[runner] ${tool} was asked to run on ${asked}, another tool's model: running on its own default`);
     const runs = foreign(asked) ? "" : asked;
     // A kept Claude Code, or a tool spoken to over ACP, can be answered mid-turn, so Manual asks then, not once the turn is over (see
@@ -1477,24 +1535,27 @@ export class Runner {
     // A tool spoken to over ACP gets Friday's MCP server with the project's, passed with the conversation.
     const acpTool = !!this.opts.tool && !!ADAPTERS[this.opts.tool].interactive && !ADAPTERS[this.opts.tool].dialect;
     const dirs = this.opts.dirs ?? [];
-    // A tool with no flag for the folders beside its own is told them in its standing note instead (see withDirs).
-    const own = !!this.opts.tool && !!ADAPTERS[this.opts.tool].dirs;
+    // A tool with no flag for the folders beside its own, or one whose flag doesn't carry them in this mode (Codex in Plan or on
+    // Windows), is told them in its standing note instead (see withDirs).
+    const own = this.dirsByFlag();
     return {
       prompt,
       resumeId: this.resumeId,
       mode,
-      system: own ? this.noted(system) : withDirs(this.noted(system), dirs),
+      // Freehand: the repo's rules and, for a tool with no flag for them, the other folders, as plain facts (freehand-note.ts).
+      system: this.freehand ? this.freeNote() : own ? this.noted(system) : withDirs(this.noted(system), dirs),
       ...(dirs.length ? { dirs } : {}),
       ...(grant ? { grant } : {}),
       ...(runs ? { model: runs } : {}),
       ...(thinks ? { effort: thinks } : {}),
       ...(mcp.length ? { mcp } : {}),
       ...(ask ? { ask: true } : {}),
+      ...(this.person ? { person: true } : {}),
       // A crew mate's full mode is held to the go-ahead list (guardrails.ts, Arun 2026-11-03); a person's is Full access (2026-11-30).
       ...((this.guarded || this.opts.rules) && mode === "full" ? { guarded: true } : {}),
       ...(this.opts.rules?.keepOut.length ? { keepOut: this.opts.rules.keepOut } : {}),
-      ...(this.acpMcp.length || (this.friday && acpTool) || (this.conns && acpTool) ? { acpMcp: [...this.acpMcp, ...(this.friday && acpTool ? [acpEntry(this.friday.spec)] : []), ...(this.conns && acpTool ? this.conns.acp : [])] } : {}),
-      ...(this.friday ? { friday: this.friday.spec } : {}),
+      ...(this.acpMcp.length || (this.fridayMcp && acpTool) || (this.conns && acpTool) ? { acpMcp: [...this.acpMcp, ...(this.fridayMcp && acpTool ? [acpEntry(this.fridayMcp.spec)] : []), ...(this.conns && acpTool ? this.conns.acp : [])] } : {}),
+      ...(this.fridayMcp ? { friday: this.fridayMcp.spec } : {}),
       ...(this.conns ? { connections: this.conns.spec } : {}),
       ...(this.crew ? { crew: true } : {}),
       ...(this.skipFlags.size ? { skip: [...this.skipFlags] } : {}),
@@ -1518,12 +1579,31 @@ export class Runner {
     return Promise.all([this.loadRules(), this.loadSkillNote()]).then(() => {});
   }
   private rules = "";
+  /** The same rules as the people wrote them, for Freehand's note (freeNote). */
+  private ruleList: string[] = [];
   /** The folder's .friday/rules.md for this tool (Arun, 2026-11-19: "a rule every tool follows"). */
   private loadRules(): Promise<void> {
-    return rulesNoteFor(this.opts.cwd, this.opts.tool).then(
-      (n) => void (this.rules = n),
+    return repoRulesFor(this.opts.cwd, this.opts.tool).then(
+      (r) => void ((this.rules = r.note), (this.ruleList = r.rules)),
       () => {},
     );
+  }
+  /**
+   * Freehand's standing note (freehand-note.ts): the repo's rules, and the folders beside its own for a tool with no flag for them.
+   * Usually empty. Arun, 2026-12-07: "the coding tools are still able to function properly without our nudging and stuff".
+   */
+  private freeNote(): string {
+    return freehandNote(this.ruleList, this.dirsByFlag() ? [] : (this.opts.dirs ?? []));
+  }
+  /**
+   * Whether the tool is handed the folders beside its own by a flag or setting of its own this turn (Adapter.dirs, dirsIn). Codex's
+   * are its write sandbox's writable roots, which Plan, Manual before a yes and Windows don't have: there it was never told the
+   * folders existed (docs/freehand.md, call 9), and now hears them in its note like a tool with no flag.
+   */
+  private dirsByFlag(): boolean {
+    if (!this.opts.tool) return false;
+    const a = this.adapter();
+    return !!a.dirs && (a.dirsIn?.(this.mode) ?? true);
   }
   private loadSkillNote(): Promise<void> {
     const tool = this.opts.tool;
@@ -1559,7 +1639,7 @@ export class Runner {
   private spawnOptions(extra?: Record<string, string>) {
     // The folder's own variables (Environment, environment.ts) under the tool's own launch settings and what this turn adds.
     // FRIDAY_MESH_URL too, for an MCP server the tool starts from its own config with what it inherits (Cursor's; see friday-mcp.ts).
-    const mesh = this.friday ? { FRIDAY_MESH_URL: this.friday.url } : {};
+    const mesh = this.fridayMcp ? { FRIDAY_MESH_URL: this.fridayMcp.url } : {};
     // The account it runs as goes over everything else: a CLAUDE_CONFIG_DIR in the folder's variables would sign it in as another.
     const env = { ...childEnv(), ...folderVars(this.opts.cwd), ...this.launch.env, ...mesh, ...extra, ...accountEnv(this.opts.tool, this.account?.id) };
     return { cwd: this.opts.cwd, env };
@@ -1759,7 +1839,7 @@ export class Runner {
   /** Cut off mid-turn: the turn goes on, what it says is kept, and it is stopped after all if nobody takes it on in time. */
   private keepTurn(id: string): void {
     this.log(`${this.label}'s connection to Friday dropped mid-turn; the turn keeps going for when it is back`);
-    this.kept = { id, outbox: [], timer: setTimeout(() => this.dropKept(), KEEP_TURN_MS) };
+    this.kept = { id, outbox: [], timer: setTimeout(() => this.dropKept(), this.opts.keepTurnMs ?? KEEP_TURN_MS) };
     this.kept.timer.unref?.();
   }
 
@@ -1911,7 +1991,10 @@ export class Runner {
       const asked = this.live.get(m.id);
       if (!asked) return void this.adopted?.onMessage(m);
       this.live.delete(m.id);
-      if (asked.reply) asked.reply(m.approve);
+      // The tool's own question: the person's words are its answer (live-question.ts). A yes with none (an older page's Yes) leaves
+      // the choice to the tool, said so; a no (the card put aside) tells it nobody answered.
+      if (asked.answer) asked.answer(m.approve ? m.answer?.trim() || DECIDE_GIVEN : null);
+      else if (asked.reply) asked.reply(m.approve);
       else this.warm?.answer(asked.requestId, m.approve, asked.input, m.note ?? "The person driving said no to that. Don't try to get round it: do it another way, or ask them what they would rather.");
       this.log(`${m.approve ? "allowed" : "refused"} what it asked (${m.id})`);
       // The next one it asked meanwhile, now that this one is answered.
@@ -1933,6 +2016,8 @@ export class Runner {
     // A server from before apps per crew mate never says; one that does says every turn (undefined: every app).
     this.apps = m.apps;
     this.crew = m.crew === true;
+    this.freehand = m.freehand === true;
+    this.person = m.person === true;
     await this.shadowReady;
     await this.included;
     // A lent folder has no CLI to hand a turn to. The server doesn't send one —
@@ -1969,7 +2054,7 @@ export class Runner {
     const late = { over: false };
     const based = (m.checkpoint && !retry ? this.turnCheckpoint(m.id, late) : Promise.resolve()).then(() => this.ensureBase());
     await this.loadSkills();
-    const notedNow = this.noted(m.system);
+    const notedNow = this.freehand ? this.freeNote() : this.noted(m.system);
     const systemFiling = this.systemFileFor(notedNow);
     systemFiling.catch(() => {}); // awaited below, where it fails the turn; a turn stopped before then leaves it unread
     // One of the tool's own `/` commands, typed alone: sent as the tool takes it, and nothing put in front of it.
@@ -1980,7 +2065,14 @@ export class Runner {
     // after carries it.
     const bare = asTyped && !!adapter.interactive;
     let prompt = own ?? m.prompt;
-    const files = retry ?? (await this.download(m.attachments ?? []));
+    // Cut short when Friday or this runner restarted, in a conversation that already holds the turn (restart-continue.ts): resumed
+    // with a line to carry on where it was, rather than the task sent again. With no conversation to resume, the task goes whole.
+    const cutShort = !!m.cutShort && !own && !m.approval && !retry && !!this.resumeId;
+    if (cutShort) {
+      prompt = m.cutShort!;
+      this.log(`${this.label}'s last turn was cut short by a restart: carrying on conversation ${this.resumeId}`);
+    }
+    const files = cutShort ? [] : (retry ?? (await this.download(m.attachments ?? [])));
     const [mcp] = await Promise.all([this.mcpServers(), this.readAcpMcp(), this.readConnections()]);
     // An answer about the project's .mcp.json that came after the turn that asked had ended: kept, and the file read again, so a
     // yes counts in this very turn. A runner started since has no memory of the card: it is the same one when it reads the same.
@@ -1996,14 +2088,18 @@ export class Runner {
       // The answer is to Friday's question, not the tool's: it is told what was decided rather than handed a bare "yes".
       if ((mcpAnswered || m.approval.items?.[0]?.startsWith(MCP_ASK)) && !asTyped) prompt = `[Friday] The computer's owner ${m.approval.approve ? "allowed" : "said no to"} this project's MCP servers (its .mcp.json)${m.approval.approve ? ", so their tools are yours to use from here" : ""}. That answered a question of Friday's, not one of yours: nothing new is asked of you. If you had work under way, carry on with it; otherwise say in a line that you're ready.`;
     }
-    if (files.length && !asTyped) prompt += `\n\nFiles attached to the session, saved on this machine:\n${files.map((f) => `- ${f}`).join("\n")}`;
+    // Freehand: only where they are (freehand-note.ts); a tool that takes pictures as input is handed them that way below.
+    if (files.length && !asTyped && this.freehand) prompt += freehandFiles(files);
+    else if (files.length && !asTyped) prompt += `\n\nFiles attached to the session, saved on this machine:\n${files.map((f) => `- ${f}`).join("\n")}`;
     // Pictures, said to be looked at: a tool handed them as images sees them already, and one that isn't (Cursor, Amp, an ACP
     // tool that takes none) opens them itself, as it would a screenshot named to it at its own prompt.
-    if (files.some((f) => /\.(mp4|mov|m4v|webm|mkv|avi|mp3|wav|m4a|aac|ogg|flac)$/i.test(f)) && !asTyped) prompt += `\nThe videos and sounds among them are files to work with where they are (cut, transcribe, caption or edit them with the tools on this computer); copy one into your folder to keep it.`;
-    if (files.some((f) => imageType(f)) && !asTyped) prompt += `\nThe pictures among them (screenshots or images) are part of the request: look at each one, opening it with your file-reading tool if it isn't already shown to you.`;
+    if (files.some((f) => /\.(mp4|mov|m4v|webm|mkv|avi|mp3|wav|m4a|aac|ogg|flac)$/i.test(f)) && !asTyped && !this.freehand) prompt += `\nThe videos and sounds among them are files to work with where they are (cut, transcribe, caption or edit them with the tools on this computer); copy one into your folder to keep it.`;
+    if (files.some((f) => imageType(f)) && !asTyped && !this.freehand) prompt += `\nThe pictures among them (screenshots or images) are part of the request: look at each one, opening it with your file-reading tool if it isn't already shown to you.`;
     // Said with why it was stopped, and left to the new instruction: a cancel meant it, and isn't a reminder to do it anyway.
     // Kept until the turn has really gone: a turn tried again (the old way, or on a copy) rebuilds its prompt and would drop it.
     const carried = this.unrun;
+    // Not in Freehand: nothing of Friday's goes in front of the person's words, and what was stopped stays stopped.
+    if (this.unrun && this.freehand) this.unrun = null;
     if (this.unrun && !asTyped) {
       prompt = `[Friday] Before you started on the instruction below, ${this.stopReason || "it was stopped"}, so none of it was done. Only do it if the new instruction still wants it:\n${this.unrun}\n\n[Friday] Now:\n${prompt}`;
       this.unrun = null;
@@ -2055,7 +2151,8 @@ ${prompt}`;
       ...this.spec(prompt, m.system, mcp, grant, this.unpaid !== null && (m.model ?? "") === this.unpaid ? MODEL_FALLBACK[this.opts.tool] : m.model, m.effort),
       // A conversation picked up and resumed has never been told, and one that was told has not heard what changed since. A new
       // one always is: a turn the CLI gave no id for leaves the next to start another.
-      withSystem: !bare && (!this.resumeId || m.system !== this.sentSystem || notedNow !== this.sentNoted),
+      // Freehand's own note (usually none) by the same rule: a new conversation, or one that hasn't heard this note.
+      withSystem: !bare && (this.freehand ? !!notedNow && (!this.resumeId || notedNow !== this.sentNoted) : !this.resumeId || m.system !== this.sentSystem || notedNow !== this.sentNoted),
       ...(this.account && this.account.id !== DEFAULT_ACCOUNT ? { account: this.account.id } : {}),
       ...(systemFile ? { systemFile } : {}),
       ...(fork ? { fork } : {}),
@@ -2063,6 +2160,8 @@ ${prompt}`;
       ...(files.length && !asTyped ? { files } : {}),
       // Codex's own /review or /compact, typed alone: its app-server runs it (see CODEX_BUILTINS).
       ...(asTyped && this.opts.tool === "codex" && !this.legacyCodex ? builtinOf(prompt) : {}),
+      // A lost conversation's turns, for a tool that takes them as its own (Codex's app-server); the prompt still starts with them as text.
+      ...(m.history?.items.length && !asTyped && prompt.startsWith(m.history.record) ? { history: m.history } : {}),
     };
     this.blocked = null;
     this.live.clear();
@@ -2466,7 +2565,7 @@ ${prompt}`;
   /** What this machine, in Manual mode, last asked a person's permission for: an answer from an older server doesn't say. */
   private asked: { id: string; scope: "commands" | "turn"; items: string[] } | null = null;
   /** What the tool is waiting on a person for in the turn now running, by the id of the question put to them. */
-  private readonly live = new Map<string, { requestId: string; input: Record<string, unknown>; reply?: (allow: boolean) => void }>();
+  private readonly live = new Map<string, { requestId: string; input: Record<string, unknown>; reply?: (allow: boolean) => void; /** The tool's own question: answered with the person's words (live-question.ts). */ answer?: (text: string | null) => void }>();
   /** The .mcp.json card's id while it's up: answered for the next turn, it holds nothing up in this one. */
   private mcpCard: string | null = null;
   /**
@@ -2481,7 +2580,7 @@ ${prompt}`;
    * at a time, so a second card replaced the first, and the first could then never be answered: these wait their turn and
    * are put one after another, each once the one before is answered.
    */
-  private readonly waitingAsks: { scope: "commands" | "turn"; item: string; why?: string; guard?: GoAhead; hostsOwn?: boolean; requestId: string; input: Record<string, unknown>; reply?: (allow: boolean) => void }[] = [];
+  private readonly waitingAsks: { scope: "commands" | "turn"; item: string; why?: string; guard?: GoAhead; hostsOwn?: boolean; requestId: string; input: Record<string, unknown>; reply?: (allow: boolean) => void; questions?: Ask[]; answer?: (text: string | null) => void }[] = [];
 
   /** Where a teammate works, for its go-ahead list: its own folder or copy, and the projects it was given. */
   /** Whether this lane runs in Full access (Auto without the go-ahead list), for a restart that should keep it. */
@@ -2522,10 +2621,24 @@ ${prompt}`;
   /** Put an ask to the session as its card. */
   private putAsk(a: (typeof this.waitingAsks)[number]): string {
     const id = randomUUID().slice(0, 8);
-    this.live.set(id, { requestId: a.requestId, input: a.input, ...(a.reply ? { reply: a.reply } : {}) });
+    this.live.set(id, { requestId: a.requestId, input: a.input, ...(a.reply ? { reply: a.reply } : {}), ...(a.answer ? { answer: a.answer } : {}) });
     this.askedLive.add(a.item);
-    this.send({ kind: "event", body: { type: "engine.approval", id, scope: a.scope, items: [a.item], live: true, ...(a.why ? { why: a.why } : {}), ...(a.guard ? { guard: a.guard } : {}), ...(a.hostsOwn ? { hostsOwn: true } : {}), ...(a.scope === "commands" ? this.factsOf([a.item]) : {}) } });
+    this.send({ kind: "event", body: { type: "engine.approval", id, scope: a.scope, items: [a.item], live: true, ...(a.why ? { why: a.why } : {}), ...(a.guard ? { guard: a.guard } : {}), ...(a.hostsOwn ? { hostsOwn: true } : {}), ...(a.scope === "commands" ? this.factsOf([a.item]) : {}), ...(a.questions?.length ? { questions: a.questions } : {}) } });
     return id;
+  }
+  /**
+   * The tool's own question (live-question.ts): put to the person as its question card while somebody is there, or in a mode that
+   * asks them anyway (Manual, Plan); answered "decide for yourself" (`alone`) when nobody is, or when it asks nothing readable.
+   */
+  private question(asks: Ask[], requestId: string, input: Record<string, unknown>, answer: (text: string | null) => void, alone: () => void): void {
+    if (!asks.length || (!this.person && this.mode === "full")) {
+      alone();
+      this.log(`${this.label} asked the person something; nobody is there to answer, so it decides for itself`);
+      return;
+    }
+    const ask = { scope: "turn" as const, item: questionItem(asks), questions: asks, requestId, input, answer };
+    if (this.holding) this.waitingAsks.push(ask);
+    else this.putAsk(ask);
   }
   /** How the turn now running is stopped, for a tool that has a way of its own (see Parser.cancel). */
   private cancelTurn: (() => void) | null = null;
@@ -2536,7 +2649,11 @@ ${prompt}`;
   private async steerNow(id: string, text: string): Promise<void> {
     const steer = this.steerTurn;
     const ok = steer ? await steer(text).catch(() => false) : false;
-    this.send({ kind: "steer.result", id, ok });
+    // A tool that can't take a message mid-turn at all (one run a turn, an ACP tool with no steer), as against one not ready for
+    // it yet (a kept Claude Code still starting, Codex before its turn has an id): the server stops the turn and starts the next
+    // with the message rather than leave it waiting for the whole turn (T3 Code's fallback).
+    const never = !ok && !steer && !!this.child && !this.stopping && !this.warm;
+    this.send({ kind: "steer.result", id, ok, ...(never ? { never: true } : {}) });
     this.log(`${this.label} ${ok ? "was given a message mid-turn" : "couldn't take a message mid-turn; it waits for the next turn"}`);
   }
   /** Everything asked about while this turn ran, as the card worded it. */
@@ -2549,6 +2666,9 @@ ${prompt}`;
         this.send({ kind: "event", body: { type: "agent.task", ...task } });
         break;
       }
+      case "compacted":
+        this.send({ kind: "event", body: { type: "context.compacted", before: out.before ?? 0, ...(out.auto ? { auto: true } : {}) } });
+        break;
       case "usage":
         this.send({ kind: "event", body: { type: "agent.usage", input: out.input, cached: out.cached, output: out.output, ...(out.context ? { context: out.context, ...(out.window ? { window: out.window } : {}) } : {}), ...(out.cacheWrite ? { cacheWrite: out.cacheWrite } : {}), ...(out.reasoning ? { reasoning: out.reasoning } : {}), ...(out.model ? { model: out.model } : {}) } });
         break;
@@ -2566,6 +2686,18 @@ ${prompt}`;
         break;
       }
       case "ask": {
+        // Claude Code's own question for the person (AskUserQuestion): theirs to answer, in words, while it waits (live-question.ts).
+        if (out.tool === "AskUserQuestion") {
+          const asks = claudeQuestions(out.input);
+          const warm = this.warm;
+          const answer = (text: string | null) => {
+            if (out.reply) return out.reply(text !== null);
+            if (text === null) warm?.answer(out.requestId, false, out.input, NOBODY_ANSWERED);
+            else warm?.answer(out.requestId, true, claudeAnswerInput(out.input, asks, text), "");
+          };
+          this.question(asks, out.requestId, out.input, answer, () => (out.reply ? out.reply(false) : this.warm?.answer(out.requestId, false, out.input, DECIDE_YOURSELF)));
+          break;
+        }
         // Auto: nobody is asked, so what the tool would have asked about goes ahead, as for a person who always says yes. A
         // question for the person (Claude Code's AskUserQuestion) is the one thing not answered for them.
         if (this.mode === "full") {
@@ -2614,11 +2746,20 @@ ${prompt}`;
         else this.putAsk(ask);
         break;
       }
+      case "question":
+        // Codex's own question for the person (requestUserInput): its parser asks only when somebody is there (TurnSpec.person).
+        this.question(out.asks, out.requestId, {}, out.reply, () => out.reply(null));
+        break;
       case "blocked":
         this.blocked = { scope: out.scope, items: out.items };
         break;
       case "session":
-        this.resumeId = out.id;
+        // Kept at once, not only as the turn ends: a restart mid-turn (even a conversation's first) then resumes the conversation
+        // it was in, rather than starting it again (restart-continue.ts).
+        if (this.resumeId !== out.id) {
+          this.resumeId = out.id;
+          void this.saveResume().catch(() => {});
+        }
         break;
       case "delta":
         if (out.text) this.send({ kind: "delta", text: out.text, channel: out.channel, ...(out.art ? { art: out.art } : {}) });
@@ -2633,7 +2774,9 @@ ${prompt}`;
         // Its pictures as files on this computer, named by their paths (tool-pictures.ts): never their bytes in the log.
         {
           const pictures = out.pictures?.length ? keepPictures(out.pictures) : [];
-          this.send({ kind: "event", body: { type: "tool.result", callId: out.callId, name: out.name, output: out.output, isError: out.isError, ...(pictures.length ? { pictures } : {}) } });
+          // The whole of a long output as a file on this computer (output-keep.ts): the log has its head and tail and names the file.
+          const full = out.whole ? keepFull(out.whole, out.callId) : null;
+          this.send({ kind: "event", body: { type: "tool.result", callId: out.callId, name: out.name, output: out.output, isError: out.isError, ...(pictures.length ? { pictures } : {}), ...(full ? { full } : {}) } });
         }
         break;
       case "note":
@@ -2980,4 +3123,16 @@ async function dropClaudeConversation(id: string): Promise<void> {
   const root = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude"), "projects");
   const { readdir } = await import("node:fs/promises");
   for (const dir of await readdir(root).catch(() => [] as string[])) await unlink(path.join(root, dir, `${id}.jsonl`)).catch(() => {});
+}
+
+/**
+ * A worktree's folder as its repository's own (EngineInfo.home): the main checkout, at the same place inside it as the worktree's
+ * folder, so a project in a subfolder of a repository is named by that subfolder. Spelled as the folder the copy was made from when
+ * that is the same place, else as git says it. Nothing when the folder isn't in a worktree.
+ */
+export function homeFolder(repo: { root: string; home?: string } | null | undefined, cwd: string, copyOf?: string): string | undefined {
+  if (!repo?.home || real(repo.home) === real(repo.root)) return undefined;
+  const sub = path.relative(real(repo.root), real(cwd));
+  const at = sub && !sub.startsWith("..") && !path.isAbsolute(sub) ? path.join(real(repo.home), sub) : real(repo.home);
+  return copyOf && real(copyOf) === at ? copyOf : at;
 }

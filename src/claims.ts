@@ -38,9 +38,9 @@ export function claimOf(text: string): { kind: ClaimKind; words: string } | null
  */
 const PM = String.raw`(?:npm|pnpm|yarn|bun)\s+(?:(?:run|run-script)\s+)?`;
 const RUNS: Record<Exclude<ClaimKind, "tests">, RegExp> = {
-  build: new RegExp(String.raw`^(?:${PM}[\w:-]*build[\w:-]*(?:\s|$)|(?:cargo|go|swift|dotnet|zig)\s+build\b|tsc\s+(?:-b|--build)\b|(?:next|vite|nuxt|astro|remix)\s+build\b|(?:\./)?gradlew?\s+(?:\S+\s+)*?(?:build|assemble)\b|(?:\./)?mvnw?\s+(?:\S+\s+)*?(?:package|compile|install)\b|make(?:\s+(?:all|build))?(?:\s|$)|xcodebuild\b|webpack\b|esbuild\b|rollup\b)`, "i"),
-  lint: new RegExp(String.raw`^(?:${PM}[\w:-]*lint[\w:-]*(?:\s|$)|eslint\b|ruff\b|flake8\b|pylint\b|biome\s+(?:lint|check)\b|cargo\s+clippy\b|golangci-lint\b|stylelint\b|rubocop\b|swiftlint\b)`, "i"),
-  types: new RegExp(String.raw`^(?:${PM}(?:typecheck|type-check|check-types|types|tsc)(?::[\w-]+)?(?:\s|$)|tsc(?:\s|$)(?!.*(?:-b|--build)\b)|vue-tsc\b|mypy\b|pyright\b|basedpyright\b)`, "i"),
+  build: new RegExp(String.raw`^(?:${PM}[\w:-]*build[\w:-]*(?:\s|$)|(?:cargo|go|swift|dotnet|zig)\s+build\b|tsc\s+(?:-b|--build)\b|(?:next|vite|nuxt|astro|remix)\s+build\b|(?:\./)?gradlew?\s+(?:\S+\s+)*?(?:build|assemble)\b|(?:\./)?mvnw?\s+(?:\S+\s+)*?(?:package|compile|install)\b|make(?:\s+(?:all|build))?(?:\s|$)|xcodebuild\b(?![^|;&]*\stest\b)|webpack\b|esbuild\b|rollup\b)`, "i"),
+  lint: new RegExp(String.raw`^(?:${PM}[\w:-]*lint[\w:-]*(?:\s|$)|eslint\b|ruff\b|flake8\b|pylint\b|biome\s+(?:lint|check)\b|cargo\s+clippy\b|golangci-lint\b|go\s+vet\b|deno\s+lint\b|stylelint\b|rubocop\b|swiftlint\b)`, "i"),
+  types: new RegExp(String.raw`^(?:${PM}(?:typecheck|type-check|check-types|types|tsc)(?::[\w-]+)?(?:\s|$)|tsc(?:\s|$)(?!.*(?:-b|--build)\b)|vue-tsc\b|mypy\b|pyright\b|basedpyright\b|deno\s+check\b|cargo\s+check\b)`, "i"),
 };
 export function checks(kind: ClaimKind, command: string): boolean {
   if (kind === "tests") return isTestRun(command);

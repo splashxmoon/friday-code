@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import "./browser.css";
 import { createPortal } from "react-dom";
 import { BrowserStart } from "./WorkRail.js";
@@ -16,92 +16,19 @@ import { MenuButton, type MenuItem } from "./ui.js";
 import { IosPreview } from "./IosPreview.js";
 import { tabListKeys } from "./roving.js";
 import { PanelGuard } from "./guard.js";
+import { MAIN_LANE } from "../types.js";
+import { ConsoleBuffer, levelOf, reloadOf, type ConsoleEntry } from "../page-console.js";
+import { CrashCard, DeviceBar, EmptyStart, Foot, PointHint, PointNote, Toolbar } from "./browser/BrowserChrome.js";
+import { chipServer, DEFAULT_DEVICE, defaultRecipient, deviceById, deviceSize, fitScale, noteMessage, pathShown, portOf, RESPONSIVE_WIDTHS, scriptOf, serverState, startGuess, versionName, type AgentRef, type DeviceKind } from "./browser/panel-model.js";
+import { SourceMapper, projectFile, type Place } from "./browser/source-map.js";
+import { keepVersion, onVersions, versionLabel, versionsOf, SHOT_MAX_W, type PageVersion } from "./browser/versions.js";
+import { showingInPanel, takeWantedVersion } from "./browser/side-panel.js";
+import { OVERFLOW_SCRIPT } from "./point.js";
+import { openTab as openSideTab } from "./tab-open.js";
+import type { DrawerTab, NetRow, Overflow, RecordState } from "./browser/browser-modes.js";
 
-/** A server on this machine, as the Local servers menu lists it. */
-export interface LocalServer {
-  url: string;
-  /** What runs it: "npm run dev". */
-  command: string;
-  ready: boolean;
-  /** The project's own preview, as opposed to something the agent left running. */
-  preview: boolean;
-  /** Running on this computer but not in this project. */
-  elsewhere?: boolean;
-  /** How it is stopped: the preview's own stop, the background task Friday started, or whatever listens on the port. */
-  stop?: { task: string } | { port: number };
-}
-
-/**
- * The servers Friday can see running for this folder: the preview's own, and each command the agent left running in the
- * background that printed a local address. One per port, the preview's first.
- * ponytail: only servers Friday started or saw start; one started in a terminal outside Friday needs the runner to list ports.
- */
-export function localServers(info: PreviewInfo | null, tasks: { id?: string; command: string; running: boolean; log: string[] }[], found: FoundServer[] = []): LocalServer[] {
-  const out: LocalServer[] = [];
-  const seen = new Set<string>();
-  const add = (s: LocalServer) => {
-    const port = new URL(s.url).port || "80";
-    if (seen.has(port)) return;
-    seen.add(port);
-    out.push(s);
-  };
-  if (info) add({ url: info.url, command: info.command, ready: info.ready, preview: true });
-  for (const t of tasks) {
-    if (!t.running) continue;
-    const said = t.log.join("\n").match(/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::\d+)?\/?/gi)?.at(-1);
-    if (said) add({ url: said.replace("0.0.0.0", "localhost").replace(/\/$/, ""), command: t.command, ready: true, preview: false, ...(t.id ? { stop: { task: t.id } } : {}) });
-  }
-  // Then what the computer says is listening, whoever started it: an agent's own shell, a terminal, an agent's copy of the folder.
-  for (const f of found) add({ url: f.url, command: f.command, ready: true, preview: false, stop: { port: f.port }, ...(f.here ? {} : { elsewhere: true }) });
-  return out;
-}
-
-/** A web server the runner found listening on this computer (runner/ports.ts). */
-export interface FoundServer {
-  port: number;
-  url: string;
-  pid: number;
-  command: string;
-  cwd: string | null;
-  /** In this project: its folder, a folder inside it, or an agent's copy of it. Otherwise another dev server on the computer. */
-  here: boolean;
-}
-
-/**
- * Every web server running for `cwd`'s project, found by the runner from the computer's open ports, polled while shown. An
- * older Friday app doesn't know how to look, and says nothing: the list then has what Friday started, as before.
- */
-export function useLocalServers(identity: Identity, cwd: string | null, every = 5000): FoundServer[] {
-  const [servers, setServers] = useState<FoundServer[]>([]);
-  useEffect(() => {
-    if (!cwd) return setServers([]);
-    let live = true;
-    let t: ReturnType<typeof setTimeout> | undefined;
-    const round = async () => {
-      if (!document.hidden) {
-        try {
-          const r = await hostApi<{ servers?: FoundServer[] }>(identity, `/api/runner/servers.list?cwd=${encodeURIComponent(cwd)}`);
-          if (live) setServers(same(r.servers ?? []));
-        } catch {
-          // Too old to know, or away: what Friday started still lists.
-        }
-      }
-      if (live) t = setTimeout(() => void round(), every);
-    };
-    void round();
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [identity, cwd, every]);
-  return servers;
-}
-
-/** A poll's answer is usually the last one again: keep the old object then, so nothing that depends on it draws again for nothing. */
-const same =
-  <T,>(next: T) =>
-  (prev: T): T =>
-    JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+export { localServers, useLocalServers, usePreviewInfo, useBackgroundTasks, same, type LocalServer, type FoundServer, type BackgroundTask } from "./preview-hooks.js";
+import { localServers, useLocalServers, useBackgroundTasks, same, type LocalServer, type FoundServer } from "./preview-hooks.js";
 
 /**
  * The project, running.
@@ -112,7 +39,7 @@ const same =
  * over the link instead.
  */
 
-type Options = { scripts: string[]; static: boolean };
+type Options = { scripts: string[]; static: boolean; framework?: string };
 
 interface Tab {
   id: string;
@@ -273,6 +200,48 @@ export function loadsDirectly(o: { mode: string; protocol: string; desktop: bool
   return o.mode === "linked" && o.desktop && o.ownMachine;
 }
 
+const NO_VERSIONS: readonly PageVersion[] = [];
+
+/** A picture of a page where the desktop app's capture isn't there: a test's stand-in (`fridayPreviewCapture`), as fridayPointCapture is. */
+const standInCapture = (): ((id: string) => Promise<string | null>) | undefined => (window as { fridayPreviewCapture?: (id: string) => Promise<string | null> }).fridayPreviewCapture;
+
+/** A version's picture, kept small: at most SHOT_MAX_W wide, as a JPEG. */
+async function shrink(png: string): Promise<{ url: string; w: number; h: number }> {
+  const img = new Image();
+  img.src = png;
+  await img.decode();
+  const k = Math.min(1, SHOT_MAX_W / Math.max(1, img.naturalWidth));
+  const w = Math.max(1, Math.round(img.naturalWidth * k));
+  const h = Math.max(1, Math.round(img.naturalHeight * k));
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  c.getContext("2d")?.drawImage(img, 0, 0, w, h);
+  return { url: c.toDataURL("image/jpeg", 0.72), w, h };
+}
+
+/** A question for the preview bridge in a page on a site of its own (point.ts pointBridge), answered by message or not at all. */
+function askBridge<T>(fr: HTMLIFrameElement, msg: Record<string, unknown>, pick: (d: Record<string, unknown>) => T, ms: number): Promise<T | null> {
+  const win = fr.contentWindow;
+  const to = previewOriginOf(fr.src, location.href);
+  if (!win || !to) return Promise.resolve(null);
+  const id = Math.random().toString(36).slice(2);
+  return new Promise((resolve) => {
+    const done = (v: T | null) => {
+      removeEventListener("message", heard);
+      clearTimeout(t);
+      resolve(v);
+    };
+    const heard = (e: MessageEvent) => {
+      const d = fromPreview(e, win, fr.src, location.href);
+      if (d && d.type === msg.type && d.id === id) done(pick(d));
+    };
+    const t = setTimeout(() => done(null), ms);
+    addEventListener("message", heard);
+    win.postMessage({ ...msg, id }, to);
+  });
+}
+
 function PreviewPanelDrawn({
   identity,
   cwd,
@@ -290,7 +259,16 @@ function PreviewPanelDrawn({
   suggest = [],
   onPage,
   page,
+  agents = [],
+  proof,
 }: {
+  /**
+   * The session's agents, for who a Point at it note, a screenshot or an Ask to fix goes to (the browser panel rework, 2026-12-06):
+   * the one driving by default, a small "To ▾" when there are several.
+   */
+  agents?: AgentRef[];
+  /** The latest check of the driving agent's change (proof.verdict's run), and how many clips came, for Record a test. */
+  proof?: { lane: string; run?: number; clips: number };
   /**
    * One page, the browser tab's own (TabGroups.tsx; Arun, 2026-12-05: each page its own tab in the main tab bar): no row of pages
    * here, no pages kept here (the tab keeps its address), and no address taken from the conversation (the groups pick the tab for
@@ -335,6 +313,8 @@ function PreviewPanelDrawn({
 }) {
   const { state: machine } = useMachine(identity);
   const [info, setInfo] = useState<PreviewInfo | null>(null);
+  /** The project's dev server that stopped by itself (runner previewEnded): its exit and log, for the crash card. */
+  const [ended, setEnded] = useState<PreviewInfo | null>(null);
   // The end of the browser's row of pages, where Web / iOS sits (Arun, 2026-10-24: "move the web and iOS buttons to the right
   // side ... in line with the new tab / tabs section row"). The iOS side has no such row: there it has a line of its own.
   const [kindSlot, setKindSlot] = useState<HTMLElement | null>(null);
@@ -372,7 +352,10 @@ function PreviewPanelDrawn({
       live = false;
     };
   }, [machine.mode]);
-  const direct = loadsDirectly({ mode: machine.mode, protocol: location.protocol, desktop: !!window.fridayDesktop, ownMachine, remote: !!machine.remote || !!(window.fridayDesktop as { remoteHost?: boolean } | undefined)?.remoteHost });
+  const direct =
+    loadsDirectly({ mode: machine.mode, protocol: location.protocol, desktop: !!window.fridayDesktop, ownMachine, remote: !!machine.remote || !!(window.fridayDesktop as { remoteHost?: boolean } | undefined)?.remoteHost }) &&
+    // A test's way to see the page as a hosted Friday or a linked machine does, through Friday with its bridge (e2e local-browser-panel).
+    !(window as { fridayPreviewThrough?: boolean }).fridayPreviewThrough;
   // An iOS app too, on a Mac in the desktop app whose own machine has this folder: built with Xcode and run in a simulator
   // (IosPreview). Which side was showing is kept per session.
   const mac = (window.fridayDesktop?.platform ?? "") === "darwin" || (!!window.fridayDesktop && /mac/i.test(navigator.userAgent));
@@ -425,8 +408,9 @@ function PreviewPanelDrawn({
     // refused twice (Arun, 2026-10-28: "iron everything and ensure we are good").
     if (work) return;
     try {
-      const [s, o] = await Promise.all([ask<{ preview: PreviewInfo | null }>("status"), ask<Options>("options")]);
+      const [s, o] = await Promise.all([ask<{ preview: PreviewInfo | null; ended?: PreviewInfo | null }>("status"), ask<Options>("options")]);
       setInfo(same(s.preview));
+      setEnded(same(s.ended ?? null));
       setOptions(same<Options | null>(o));
       // Read: whatever stood in the browser's place is gone, so Try again brings the browser back (it stayed on the error before).
       setErr("");
@@ -584,12 +568,27 @@ function PreviewPanelDrawn({
     // -3 is a load given up for another one, which is not the page failing.
     el.addEventListener("did-fail-load", (e: ViewEvent) => e.isMainFrame && e.errorCode !== -3 && patch(id, { seen: e.validatedURL, down: true }));
     el.addEventListener("dom-ready", () => sid && window.fridayDesktop?.browser?.tab(sid, id, (el as WebviewEl & { getWebContentsId(): number }).getWebContentsId())); // which webview is this session's tab, for the agents' browser tool (local/desktop-browser.ts)
+    // The page's console, for the Console drawer and its count (the rework, 2026-12-06); started again with each new document.
+    el.addEventListener("console-message", (e: ViewEvent & { level?: number; message?: string; line?: number; sourceId?: string }) =>
+      hooks.current.consoleIn(id, { level: levelOf(e.level), text: e.message ?? "", ...(e.sourceId ? { source: e.sourceId } : {}), ...(e.line ? { line: e.line } : {}) }),
+    );
+    el.addEventListener("did-navigate", () => hooks.current.consoleReset(id));
+    el.addEventListener("did-finish-load", () => hooks.current.loaded(id));
   };
+  /** What a page's events call, current each render: the listeners above are added once per webview. */
+  const hooks = useRef({ consoleIn: (_id: string, _e: Omit<ConsoleEntry, "id" | "at" | "count">) => {}, consoleReset: (_id: string) => {}, loaded: (_id: string) => {} });
 
   // A preview on its own site can't be read from here, so its "Nothing answered" page says so (nothingAnswered above).
   useEffect(() => {
     const heard = (e: MessageEvent) => {
-      for (const [id, el] of frames.current) if (nothingAnswered(e, el.contentWindow, el.src, location.href)) patch(id, { down: true });
+      for (const [id, el] of frames.current) {
+        if (nothingAnswered(e, el.contentWindow, el.src, location.href)) patch(id, { down: true });
+        // The preview bridge telling its page's console (point.ts consoleShim): only from this tab's own frame and address.
+        const d = fromPreview(e, el.contentWindow, el.src, location.href);
+        if (d?.type !== "friday-console") continue;
+        if (d.reset) hooks.current.consoleReset(id);
+        else hooks.current.consoleIn(id, { level: levelOf(String(d.level)), text: String(d.text ?? ""), ...(typeof d.stack === "string" ? { stack: d.stack } : {}), ...(typeof d.source === "string" && d.source ? { source: d.source } : {}), ...(Number(d.line) ? { line: Number(d.line) } : {}), ...(Number(d.col) ? { col: Number(d.col) } : {}) });
+      }
     };
     addEventListener("message", heard);
     return () => removeEventListener("message", heard);
@@ -757,6 +756,8 @@ function PreviewPanelDrawn({
       // Somebody who isn't the one telling the agent what to do (a designer, a PM, a teammate watching) leaves a note on it
       // instead, which goes to whoever is driving as a suggestion pinned to that element.
       if (got && asNote && send) setPicked(got);
+      // The rework's note, on the part itself (frame 2): its picture, where it lives, the words, who gets it.
+      else if (got && !work && send && sid && invite) await pinNote(got as Pick & { x?: number; y?: number });
       else if (got && isLocal()) {
         // Point at it's card (point-it.tsx; Arun, 2026-12-02): a picture of it from the tab's own page, a note, and who gets it.
         const v = view() as { getWebContentsId?: () => number } | undefined;
@@ -816,14 +817,15 @@ function PreviewPanelDrawn({
    */
   const [shooting, setShooting] = useState(false);
   const shoot = async () => {
-    const view = views.current.get(tabs[at]?.id ?? "");
-    if (!view?.capturePage || !sid || !invite || !send) return;
+    const id = tabs[at]?.id ?? "";
+    if (!sid || !invite || !send) return;
     setShooting(true);
     setFlash("");
     try {
-      const image = await view.capturePage();
-      const att = await uploadFile(sid, invite, identity.id, { url: image.toDataURL(), mediaType: "image/png", filename: "preview.png" });
-      const r = await send({ type: "instruct", text: "Here is what the preview shows right now.", attachments: [att] });
+      const png = await capturePng(id);
+      if (!png) throw new Error("This page couldn't be pictured here: the desktop app can.");
+      const att = await uploadFile(sid, invite, identity.id, { url: png, mediaType: "image/png", filename: "preview.png" });
+      const r = await send({ type: "instruct", text: "Here is what the preview shows right now.", attachments: [att], ...laneArg(to) });
       if (!r.ok) setFlash(r.error ?? "Couldn't send the screenshot. Try again.");
     } catch (e) {
       setFlash((e as Error).message);
@@ -831,7 +833,7 @@ function PreviewPanelDrawn({
       setShooting(false);
     }
   };
-  const canShoot = desktopView && !!sid && !!invite && !!send;
+  const canShoot = (desktopView || !!standInCapture()) && !!sid && !!invite && !!send;
 
   // What runs on this machine, for the Local servers menu: the preview's server and what the agent left running.
   const { tasks, stop: stopTask } = useBackgroundTasks(identity, here || !onScreen ? null : cwd, 5000);
@@ -902,6 +904,465 @@ function PreviewPanelDrawn({
     );
   };
 
+  // ── The browser side panel, reworked (Arun, 2026-12-06: "rework the browser side panel too to be more useful with simplistic
+  // controls and features too"; designs/browser-panel frames 1–11). A Work session's browser keeps its own bar. ──
+  const rework = !work;
+  const root = useRef<HTMLDivElement | null>(null);
+  const vp = useRef<HTMLDivElement | null>(null);
+  const [room, setRoom] = useState({ w: 680, h: 700 });
+  const [panelW, setPanelW] = useState(680);
+  useEffect(() => {
+    if (!rework) return;
+    const ro = new ResizeObserver(() => {
+      const r = vp.current?.getBoundingClientRect();
+      if (r && r.width) setRoom((o) => (Math.abs(o.w - r.width) < 1 && Math.abs(o.h - r.height) < 1 ? o : { w: r.width, h: r.height }));
+      const w = root.current?.getBoundingClientRect().width;
+      if (w) setPanelW(w);
+    });
+    if (vp.current) ro.observe(vp.current);
+    if (root.current) ro.observe(root.current);
+    return () => ro.disconnect();
+  }, [rework, err, kind, !!page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const narrow = panelW < 520;
+
+  // Who gets a note, a screenshot or an Ask to fix: the agent driving, unless somebody picks another (frame 2's "To ▾").
+  const [toPicked, setTo] = useState<string | null>(null);
+  const to = toPicked && agents.some((a) => a.lane === toPicked) ? toPicked : defaultRecipient(agents, MAIN_LANE);
+  const toName = agents.find((a) => a.lane === to)?.name ?? "the agent";
+  const laneArg = (lane: string) => (lane !== MAIN_LANE ? { lane } : {});
+  const tell = async (text: string, attachments?: Awaited<ReturnType<typeof uploadFile>>[]) => {
+    if (!send) return false;
+    const r = await send({ type: "instruct", text, ...laneArg(to), ...(attachments?.length ? { attachments } : {}) });
+    if (!r.ok) setFlash(r.error ?? "That didn't send. Try again.");
+    else setPointNote(`Sent to ${toName}.`);
+    return r.ok;
+  };
+
+  // Devices and zoom (frame 4): the page at a phone's or tablet's size, drawn to fit; a zoom for the desktop page.
+  const [device, setDevice] = useState<DeviceKind>("desktop");
+  const [deviceIds, setDeviceIds] = useState<Record<"phone" | "tablet", string>>({ ...DEFAULT_DEVICE });
+  const [rotated, setRotated] = useState(false);
+  const [devZoom, setDevZoom] = useState(0);
+  const [pageZoom, setPageZoom] = useState(1);
+  const dev = device === "desktop" ? null : deviceById(deviceIds[device]);
+  const devSize = dev ? deviceSize(dev, rotated) : null;
+  const devScale = devSize ? fitScale(devSize, { w: room.w, h: room.h }, devZoom, 28) : 1;
+  /** A frame's size and scale: the device's, or the panel's at the page zoom; none when the page simply fills the panel. */
+  const frameStyle: CSSProperties | undefined = devSize
+    ? { position: "absolute", left: 0, top: 0, width: devSize.w, height: devSize.h, transform: `scale(${devScale})`, transformOrigin: "0 0", flex: "none" }
+    : pageZoom !== 1
+      ? { position: "absolute", left: 0, top: 0, width: room.w / pageZoom, height: room.h / pageZoom, transform: `scale(${pageZoom})`, transformOrigin: "0 0", flex: "none" }
+      : undefined;
+
+  // The desktop app's page tools (desktop-devtools.ts): look, slow network, cache, site data, the network list.
+  type PageToolApi = { pageTool?: (wc: number, t: unknown) => Promise<{ ok: boolean; error?: string }>; onPageNet?: (fn: (wc: number, row: unknown) => void) => () => void };
+  const tools = (window.fridayDesktop ?? {}) as PageToolApi;
+  const wcOf = (id: string) => (views.current.get(id) as (WebviewEl & { getWebContentsId?: () => number }) | undefined)?.getWebContentsId?.();
+  const [pageLook, setPageLook] = useState<"auto" | "light" | "dark">("auto");
+  const [slow, setSlow] = useState(false);
+  const [noCache, setNoCache] = useState(false);
+  const pageTool = async (t: Record<string, unknown>) => {
+    const wc = active ? wcOf(active.id) : undefined;
+    if (!tools.pageTool || !wc) return void setFlash("That works in the Friday desktop app.");
+    const r = await tools.pageTool(wc, t).catch((e: Error) => ({ ok: false, error: e.message }));
+    if (!r.ok) setFlash(r.error ?? "That didn't work on this page.");
+    return r.ok;
+  };
+
+  // The console, per tab: from the desktop's webview, or the preview bridge's messages; bounded and masked (page-console.ts).
+  const consoles = useRef(new Map<string, ConsoleBuffer>());
+  const bufFor = (id: string) => {
+    let b = consoles.current.get(id);
+    if (!b) consoles.current.set(id, (b = new ConsoleBuffer()));
+    return b;
+  };
+  const [, setConTick] = useState(0);
+  const bumpRaf = useRef(0);
+  const bump = () => {
+    if (bumpRaf.current) return;
+    bumpRaf.current = requestAnimationFrame(() => {
+      bumpRaf.current = 0;
+      setConTick((n) => n + 1);
+    });
+  };
+  const net = useRef(new Map<string, NetRow[]>());
+  useEffect(() => {
+    if (!tools.onPageNet) return;
+    return tools.onPageNet((wc, row) => {
+      const r = row as NetRow;
+      for (const [id] of views.current) {
+        if (wcOf(id) !== wc) continue;
+        const list = net.current.get(id) ?? [];
+        const i = list.findIndex((x) => x.id === r.id);
+        if (i >= 0) list[i] = r;
+        else list.push(r);
+        if (list.length > 300) list.splice(0, list.length - 300);
+        net.current.set(id, list);
+        bump();
+      }
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // "Reloaded 2s ago" for a moment after a save lands; a version's picture taken once the page settles after it.
+  const [reloadedAt, setReloadedAt] = useState(0);
+  const [, setClock] = useState(0);
+  useEffect(() => {
+    if (!reloadedAt) return;
+    const t = setInterval(() => setClock((n) => n + 1), 1000);
+    const off = setTimeout(() => clearInterval(t), 7000);
+    return () => (clearInterval(t), clearTimeout(off));
+  }, [reloadedAt]);
+  const capturePng = async (id: string): Promise<string | null> => {
+    const v = views.current.get(id);
+    if (v?.capturePage) {
+      const u = (await v.capturePage()).toDataURL();
+      return u && u.length > 64 ? u : null;
+    }
+    const f = standInCapture();
+    return f ? f(id) : null;
+  };
+  const verKey = (id: string) => `${sid ?? cwd ?? ""}|${page?.id ?? id}`;
+  const shotTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const shotName = useRef(new Map<string, string>());
+  const lastLoad = useRef(new Map<string, string>());
+  /** A version's picture once the page settles; a save's own name (its file) isn't replaced by the reload that follows it. */
+  const scheduleShot = (id: string, name: string, weak = false) => {
+    if (!rework) return;
+    if (!(weak && shotTimers.current.has(id))) shotName.current.set(id, name);
+    clearTimeout(shotTimers.current.get(id));
+    shotTimers.current.set(
+      id,
+      setTimeout(() => {
+        shotTimers.current.delete(id);
+        void takeVersion(id);
+      }, 1200),
+    );
+  };
+  const takeVersion = async (id: string) => {
+    const png = await capturePng(id).catch(() => null);
+    if (!png) return;
+    const small = await shrink(png).catch(() => null);
+    if (!small) return;
+    const t = tabs.find((x) => x.id === id);
+    keepVersion(verKey(id), { at: Date.now(), name: shotName.current.get(id) ?? "Loaded", shot: small.url, url: addressOf(t?.seen ?? (t?.url || src)), w: small.w, h: small.h });
+  };
+  const versions = useSyncExternalStore(onVersions, () => (active ? versionsOf(verKey(active.id)) : NO_VERSIONS));
+  const [verAt, setVerAt] = useState<number | null>(null);
+  useEffect(() => setVerAt(null), [active?.id]);
+  const shownVer: PageVersion | undefined = verAt !== null ? versions.find((v) => v.n === verAt) : undefined;
+
+  hooks.current = {
+    consoleIn: (id, e) => {
+      const b = bufFor(id);
+      b.push(e);
+      const r = e.level !== "error" ? reloadOf(e.text) : null;
+      if (r) {
+        b.markSave();
+        setReloadedAt(Date.now());
+        scheduleShot(id, versionName(r.file));
+      }
+      bump();
+    },
+    consoleReset: (id) => {
+      bufFor(id).clear();
+      net.current.set(id, []);
+      bump();
+    },
+    // A version is the code's, not the address's: the first look at a tab, and each reload of the page it is on (a save's full
+    // reload, Reload pressed); following a link to another page is not one.
+    loaded: (id) => {
+      const t = tabs.find((x) => x.id === id);
+      const at = addressOf(t?.seen ?? (t?.url || src)).replace(/#.*$/, "");
+      const was = lastLoad.current.get(id);
+      lastLoad.current.set(id, at);
+      if (was === undefined) scheduleShot(id, "First look");
+      else if (was === at) scheduleShot(id, "Reloaded", true);
+    },
+  };
+  const activeBuf = active ? bufFor(active.id) : null;
+  const counts = activeBuf?.counts() ?? { errors: 0, warns: 0 };
+
+  // Source maps, read through the page itself (it can fetch its own scripts): a console error's file and line in the project.
+  const mappers = useRef(new Map<string, SourceMapper>());
+  const mapperFor = (id: string): SourceMapper | null => {
+    let m = mappers.current.get(id);
+    if (m) return m;
+    const v = views.current.get(id);
+    const fr = frames.current.get(id);
+    const fetchText = v?.executeJavaScript
+      ? (url: string) => v.executeJavaScript!(`(async () => { try { const u = new URL(${JSON.stringify(url)}, location.href); if (u.origin !== location.origin) return null; const r = await fetch(u); return r.ok ? (await r.text()).slice(0, 8e6) : null; } catch (e) { return null; } })()`) as Promise<string | null>
+      : fr && previewOriginOf(fr.src, location.href)
+        ? (url: string) => askBridge<string | null>(fr, { type: "friday-fetch", url }, (d) => (typeof d.text === "string" ? d.text : null), 5000)
+        : null;
+    if (!fetchText) return null;
+    mappers.current.set(id, (m = new SourceMapper(fetchText)));
+    return m;
+  };
+  /** A file and line opened in Friday, as a file named in the chat opens. */
+  const openPlace = (p: Place) => {
+    if (sid && openSideTab({ sid, spec: { kind: "file", key: p.file, ...(p.line ? { line: p.line } : {}) }, where: "focus" })) return;
+    setPointNote(`${p.file}:${p.line}`);
+  };
+
+  // The drawer and the modes, loaded the first time one opens.
+  const [modes, setModes] = useState<typeof import("./browser/browser-modes.js") | null>(null);
+  const loadModes = async () => modes ?? (await import("./browser/browser-modes.js").then((m) => (setModes(m), m)));
+  const [drawer, setDrawer] = useState<DrawerTab | null>(null);
+  const openDrawer = (t: DrawerTab | null) => {
+    if (t) void loadModes();
+    setDrawer(t);
+  };
+  useEffect(() => {
+    // The network list starts with the drawer's first look at it (desktop app only).
+    if (drawer === "network" && active && tools.pageTool) void pageTool({ op: "network", on: true });
+  }, [drawer, active?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [mode, setMode] = useState<null | "compare" | "responsive">(null);
+  const [cmpView, setCmpView] = useState<"slider" | "side">("slider");
+  const [cmpOlder, setCmpOlder] = useState<number | null>(null);
+  const [nowShot, setNowShot] = useState<PageVersion | null>(null);
+  const startCompare = async () => {
+    if (versions.length < 2) return setFlash("Compare needs two versions: they're taken each time a save reloads the page.");
+    await loadModes();
+    setCmpOlder((shownVer && shownVer.n !== versions.at(-1)?.n ? shownVer.n : versions.at(-2)!.n));
+    setVerAt(null);
+    setNowShot(versions.at(-1) ?? null);
+    setMode("compare");
+  };
+  const [overflow, setOverflow] = useState<Record<number, Overflow | undefined>>({});
+  const startResponsive = async () => {
+    await loadModes();
+    setOverflow({});
+    setMode("responsive");
+  };
+  const respViews = useRef(new Map<number, WebviewEl | HTMLIFrameElement>());
+  const checkWidth = async (w: number, el: WebviewEl | HTMLIFrameElement) => {
+    let got: Overflow = null;
+    try {
+      if ("executeJavaScript" in el && (el as WebviewEl).executeJavaScript) got = ((await (el as WebviewEl).executeJavaScript!(OVERFLOW_SCRIPT)) as Overflow) ?? null;
+      else {
+        const fr = el as HTMLIFrameElement;
+        const win = fr.contentWindow as (Window & { eval?: (c: string) => unknown }) | null;
+        try {
+          got = (win?.eval?.(OVERFLOW_SCRIPT) as Overflow) ?? null;
+        } catch {
+          got = previewOriginOf(fr.src, location.href) ? await askBridge<Overflow>(fr, { type: "friday-overflow" }, (d) => (d.over as Overflow) ?? null, 4000) : null;
+        }
+      }
+    } catch {
+      got = null;
+    }
+    setOverflow((o) => ({ ...o, [w]: got }));
+  };
+  const respPictures = async () => {
+    if (!sid || !invite) return;
+    const shots: Awaited<ReturnType<typeof uploadFile>>[] = [];
+    for (const w of RESPONSIVE_WIDTHS) {
+      const el = respViews.current.get(w) as WebviewEl | undefined;
+      const png = el?.capturePage ? (await el.capturePage().catch(() => null))?.toDataURL() : await standInCapture()?.(`responsive-${w}`);
+      if (png) shots.push(await uploadFile(sid, invite, identity.id, { url: png, mediaType: "image/png", filename: `page-${w}.png` }));
+    }
+    if (shots.length) await tell(`The page at ${RESPONSIVE_WIDTHS.join(", ")} px wide (pictures attached, narrowest first).`, shots);
+  };
+
+  // Record a test (frame 11): Friday walks the flow the change's check planned again, on video (check-audit's POST …/proof/record);
+  // the clip lands in the chat and on the check, as a check's recording does.
+  const [rec, setRec] = useState<RecordState | null>(null);
+  const clipsAtStart = useRef(0);
+  useEffect(() => {
+    if (rec?.phase === "recording" && (proof?.clips ?? 0) > clipsAtStart.current) setRec((r) => (r ? { ...r, phase: "done", note: undefined } : r));
+  }, [proof?.clips, rec?.phase]);
+  const recordTest = async () => {
+    if (!sid || !invite) return;
+    if (!proof?.run) return setFlash("Record a test walks the flow the change's check planned: it can be recorded once a change's checks have run.");
+    await loadModes();
+    clipsAtStart.current = proof.clips;
+    setRec({ phase: "asking", startedAt: Date.now(), errors: 0 });
+    try {
+      const r = await fetch(`/api/sessions/${encodeURIComponent(sid)}/proof/record?${new URLSearchParams({ invite })}`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lane: proof.lane, run: proof.run }) });
+      if (r.status === 404) return setRec((x) => (x ? { ...x, phase: "failed", note: "Record a test isn't in this build of Friday yet." } : x));
+      const j = (await r.json().catch(() => ({}))) as { error?: string };
+      if (!r.ok) return setRec((x) => (x ? { ...x, phase: "failed", note: j.error ?? "That couldn't be recorded." } : x));
+      setRec((x) => (x ? { ...x, phase: "recording" } : x));
+    } catch (e) {
+      setRec((x) => (x ? { ...x, phase: "failed", note: (e as Error).message } : x));
+    }
+  };
+
+  // Point at it's note (frame 2), on the part: where it is in the frame, its picture, where it lives.
+  const [pin, setPin] = useState<{ pick: Pick & { x?: number; y?: number }; shot: string | null; pos: { left: number; top: number }; ring: { left: number; top: number; width: number; height: number } | null; place: string | null } | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinErr, setPinErr] = useState("");
+  const pinNote = async (got: Pick & { x?: number; y?: number }) => {
+    const id = active?.id ?? "";
+    const pad = 8;
+    const rect = { x: Math.max(0, (got.x ?? 0) - pad), y: Math.max(0, (got.y ?? 0) - pad), width: got.width + pad * 2, height: got.height + pad * 2 };
+    const wc = wcOf(id);
+    const cap = (window as { fridayDesktop?: { pointCapture?: (r: typeof rect, wc?: number) => Promise<string | null> }; fridayPointCapture?: (r: typeof rect) => Promise<string | null> });
+    const shot = (wc && cap.fridayDesktop?.pointCapture ? await cap.fridayDesktop.pointCapture(rect, wc).catch(() => null) : await cap.fridayPointCapture?.(rect).catch(() => null)) ?? null;
+    // Anchored under the part, in the frame as drawn (a device's scale, a zoom), kept inside the panel.
+    const el = (views.current.get(id) ?? frames.current.get(id)) as HTMLElement | undefined;
+    const fr = el?.getBoundingClientRect();
+    const box = vp.current?.getBoundingClientRect();
+    const k = devSize ? devScale : pageZoom;
+    let left = 12;
+    let top = 12;
+    let ring: { left: number; top: number; width: number; height: number } | null = null;
+    if (fr && box) {
+      ring = { left: fr.left - box.left + (got.x ?? 0) * k - 3, top: fr.top - box.top + (got.y ?? 0) * k - 3, width: got.width * k + 6, height: got.height * k + 6 };
+      left = Math.min(Math.max(8, fr.left - box.left + (got.x ?? 0) * k), box.width - 292);
+      top = fr.top - box.top + ((got.y ?? 0) + got.height) * k + 10;
+      if (top > box.height - 230) top = Math.max(8, fr.top - box.top + (got.y ?? 0) * k - 236);
+    }
+    // The project's own file for it: React's development data, or a dev plugin's mark (point.ts), as a path in the project.
+    const place = got.source ? (projectFile(got.source.replace(/:\d+(:\d+)?$/, "")) ?? got.source.replace(/:\d+(:\d+)?$/, "")) + (/:(\d+)/.exec(got.source)?.[0] ?? "") : null;
+    setPinErr("");
+    setPin({ pick: got, shot, pos: { left, top }, ring, place });
+  };
+  const sendPin = async (text: string) => {
+    if (!pin || !sid || !invite) return;
+    setPinBusy(true);
+    setPinErr("");
+    try {
+      const att = pin.shot ? [await uploadFile(sid, invite, identity.id, { url: pin.shot, mediaType: "image/png", filename: "pointed-at.png" })] : [];
+      if (await tell(noteMessage(text, { ...pin.pick, url: addressOf(pin.pick.url) }, pin.place), att)) setPin(null);
+    } catch (e) {
+      setPinErr((e as Error).message || "That didn't send.");
+    } finally {
+      setPinBusy(false);
+    }
+  };
+
+  // The dev server: its state for the chip and the foot, a crash kept with its log (runner previewEnded), Restart.
+  useEffect(() => {
+    // While it runs, now and then, so a server that stops by itself is seen without anyone reloading.
+    if (!rework || !onScreen || !info?.ready) return;
+    const t = setInterval(() => !document.hidden && void look(), 5000);
+    return () => clearInterval(t);
+  }, [rework, onScreen, info?.ready, look]);
+  const pageNow = addressOf(active?.seen ?? (active?.url || src));
+  const crashed = !info && !!ended && ended.exitCode !== 0 && ended.exitCode !== undefined;
+  const sState = serverState({ info, ended: crashed ? ended : null, down: !!active?.down, page: !!pageNow && isLocalUrl(pageNow) });
+  const chipSrv = chipServer(servers, pageNow);
+  const restart = async () => {
+    const script = scriptOf(info?.command ?? ended?.command ?? "") ?? options?.scripts[0];
+    if (info) await stop();
+    const ok = await start(script);
+    if (ok) {
+      setEnded(null);
+      setUrl("");
+    }
+  };
+  const askFixCrash = () => {
+    const was = ended ?? info;
+    if (!was) return;
+    void tell(`The dev server (\`${was.command}\`) stopped${ended?.exitCode !== undefined && ended?.exitCode !== null ? ` with exit code ${ended.exitCode}` : ""}. Its last lines:\n\n\`\`\`\n${was.log.slice(-20).join("\n")}\n\`\`\`\n\nFind why, fix it, and start it again.`);
+  };
+  const askFixError = (e: ConsoleEntry, at: Place | null) => {
+    const where = pathShown(pageNow, true) || pageNow;
+    void tell(`The page at ${where} shows this error in its console${e.count > 1 ? ` (${e.count} times)` : ""}:\n\n\`\`\`\n${e.text}${e.stack && !e.text.includes(e.stack.split("\n")[1] ?? "\u0000") ? `\n${e.stack.split("\n").slice(1, 8).join("\n")}` : ""}\n\`\`\`\n${at ? `\nIt comes from ${at.file}:${at.line}.` : ""}${e.afterSave ? " It started after the last save." : ""}\n\nFind why and fix it.`);
+  };
+  const askFixOverflow = () => {
+    const bad = RESPONSIVE_WIDTHS.flatMap((w) => (overflow[w] ? [`- ${w}px: the ${overflow[w]!.label || overflow[w]!.selector || "page"} runs ${overflow[w]!.px}px past the edge (\`${overflow[w]!.selector}\`)`] : []));
+    void tell(`On ${pathShown(pageNow, true) || pageNow} the page runs past its edge at these widths:\n${bad.join("\n")}\n\nFix the layout so it fits at 375, 768 and 1280 px.`);
+  };
+
+  // The card's Open side by side (side-panel.ts): this panel says it shows the page, and takes the version the card was on.
+  useEffect(() => {
+    if (!sid || !rework || !onScreen || !pageNow) return;
+    return showingInPanel(sid, pageNow);
+  }, [sid, rework, onScreen, pageNow]);
+  const wantVersion = useRef(() => {});
+  wantVersion.current = () => {
+    if (!sid || !pageNow || !onScreen) return;
+    const n = takeWantedVersion(sid, pageNow);
+    if (n && versions.some((v) => v.n === n) && n !== versions.at(-1)?.n) setVerAt(n);
+  };
+  useEffect(() => wantVersion.current(), [sid, pageNow, page?.ask, versions.length, onScreen]);
+  useEffect(() => {
+    // Asked again for a page this tab already shows: the tab comes forward with no new address, so look here too.
+    const again = () => setTimeout(() => wantVersion.current(), 0);
+    addEventListener("friday:preview-open", again);
+    return () => removeEventListener("friday:preview-open", again);
+  }, []);
+
+  /** Everything else, under ··· (frame 10). */
+  const desktopTools = !!tools.pageTool && desktopView;
+  const sep = (): MenuItem => ({ node: <div className="bp-msep" />, height: 9 });
+  const moreItems = (): MenuItem[] => [
+    {
+      node: (
+        <div className="bp-mrow">
+          <span>Zoom</span>
+          <span className="bp-sp" />
+          <span className="bp-zm">
+            <button type="button" aria-label="Zoom out" onClick={() => setPageZoom((z) => Math.max(0.25, Math.round((z - 0.1) * 100) / 100))}>
+              −
+            </button>
+            <b>{Math.round(pageZoom * 100)}%</b>
+            <button type="button" aria-label="Zoom in" onClick={() => setPageZoom((z) => Math.min(2, Math.round((z + 0.1) * 100) / 100))}>
+              +
+            </button>
+          </span>
+        </div>
+      ),
+      height: 34,
+    },
+    {
+      node: (
+        <div className="bp-mrow" title={desktopTools ? "" : "In the Friday desktop app"}>
+          <span>Page look</span>
+          <span className="bp-sp" />
+          <span className="bp-seg2" role="radiogroup" aria-label="Page look">
+            {(["auto", "light", "dark"] as const).map((v) => (
+              <button key={v} type="button" role="radio" aria-checked={pageLook === v} className={pageLook === v ? "on" : ""} disabled={!desktopTools} onClick={() => void pageTool({ op: "look", value: v }).then((ok) => ok && setPageLook(v))}>
+                {v === "auto" ? "Auto" : v === "light" ? "Light" : "Dark"}
+              </button>
+            ))}
+          </span>
+        </div>
+      ),
+      height: 34,
+    },
+    { label: "Responsive check", icon: "cols3", hint: "375 · 768 · 1280", disabled: !pageNow, onSelect: () => void startResponsive() },
+    { label: "Compare versions", icon: "splitView", disabled: versions.length < 2, onSelect: () => void startCompare() },
+    sep(),
+    canShoot && { label: `Screenshot to ${toName}`, icon: "camera", disabled: !pageNow || shooting, onSelect: () => void shoot() },
+    !!sid && !!invite && { label: "Record a test", icon: "record", title: proof?.run ? "Walk the flow the change's check planned again, on video" : "Once a change's checks have run", hint: "On video", onSelect: () => void recordTest() },
+    sep(),
+    (!!info || !!ended || !!options?.scripts.length) && { label: info ? "Restart the dev server" : "Start the dev server", icon: "refresh", disabled: !!busy, onSelect: () => void restart() },
+    (!!info || !!ended) && { label: "Server log", icon: "terminal", onSelect: () => openDrawer("server") },
+    { label: "Other dev servers", icon: "server", hint: servers.length ? `${servers.length} running` : "None", disabled: !servers.length, onSelect: () => document.querySelector<HTMLButtonElement>(".bp-addr .bp-srv")?.click() },
+    sep(),
+    { label: "Open in your browser", icon: "external", disabled: !shown && !info?.url, onSelect: openShown },
+    { label: "Copy address", icon: "copy", disabled: !pageNow, onSelect: () => void navigator.clipboard?.writeText(pageNow).then(() => setPointNote("Address copied.")) },
+    iosHere && { label: kind === "ios" ? "Show the web page" : "Show the iOS app", icon: kind === "ios" ? "globe" : "phone", onSelect: () => showKind(kind === "ios" ? "web" : "ios") },
+    !!src && shown !== src && { label: "Back to the project", icon: "play", onSelect: () => setUrl(src) },
+    sep(),
+    { label: "Slow network", icon: "clock", checked: slow, multi: true, disabled: !desktopTools, ...(desktopTools ? {} : { hint: "Desktop app" }), onSelect: () => void pageTool({ op: "slow", on: !slow }).then((ok) => ok && setSlow(!slow)) },
+    { label: "Turn off cache", icon: "box", checked: noCache, multi: true, disabled: !desktopTools, ...(desktopTools ? {} : { hint: "Desktop app" }), onSelect: () => void pageTool({ op: "cache", off: !noCache }).then((ok) => ok && setNoCache(!noCache)) },
+    { label: "Clear site data", icon: "trash", disabled: !desktopTools || !pageNow, ...(desktopTools ? {} : { hint: "Desktop app" }), onSelect: () => void pageTool({ op: "clear" }).then((ok) => ok && (reload(), setPointNote("Cleared this site's cookies, storage and cache."))) },
+    narrow && { label: "Forward", icon: "navForward", onSelect: forward },
+  ];
+  const chipItems = (): MenuItem[] => [
+    ...serverMenu(),
+    ...(info || ended
+      ? [
+          sep(),
+          { label: "Restart", icon: "refresh" as const, disabled: !!busy, onSelect: () => void restart() },
+          { label: "Server log", icon: "terminal" as const, onSelect: () => openDrawer("server") },
+        ]
+      : []),
+  ];
+  const consoleNote = !desktopView && active && !frames.current.get(active.id)?.src.includes("/api/preview/") ? "The page's console shows here in the Friday desktop app: this page is on a site of its own, which a browser can't listen to." : null;
+  const netNote = desktopTools ? null : "The network list is in the Friday desktop app.";
+  const reloadedWords = reloadedAt && Date.now() - reloadedAt < 6500 ? `Reloaded ${Math.max(1, Math.round((Date.now() - reloadedAt) / 1000))}s ago` : null;
+  const guess = startGuess(options);
+  useEffect(() => {
+    if (!rework || !pointNote) return;
+    const t = setTimeout(() => setPointNote(""), 6000);
+    return () => clearTimeout(t);
+  }, [rework, pointNote]);
+
   /**
    * The ways to run the project. The first script is the one the project means for this (dev before start before preview):
    * it is the one primary, at the end of the row; the others are there as plain buttons.
@@ -922,23 +1383,8 @@ function PreviewPanelDrawn({
   );
 
 
-  const webBody = (
-    <>
-      <div className="preview-body">
-        {err ? (
-          <div className="preview-note">
-            <p className="error small">{err}</p>
-            <button className="btn ghost small" onClick={() => void look()}>
-              Try again
-            </button>
-          </div>
-        ) : (
-          <>
-            {/* The browser is always here — tabs, the plus, the address bar —
-                whether or not the project's server is up: somebody who wants
-                another page, or a different address, shouldn't have to wait
-                for it. The server's own state is shown inside the empty tab. */}
-            {!page && <div className="bw-tabs" role="tablist" aria-label="Pages" onKeyDown={tabListKeys}>
+  // Pieces both bars draw: the row of pages (no tab group), the viewer's note form, every tab's page, and the note for one that didn't come.
+  const tabsRow = !page && <div className="bw-tabs" role="tablist" aria-label="Pages" onKeyDown={tabListKeys}>
               {iosHere && !onPage && <span className="bw-kinds" ref={setKindSlot} />}
               {tabs.map((t, i) => (
                 <span key={t.id} className={`bw-tab ${i === at ? "on" : ""}`}>
@@ -957,7 +1403,370 @@ function PreviewPanelDrawn({
               <button type="button" className="icon-btn tiny" title="Open a new tab" aria-label="Open a new tab" onClick={() => openTab()}>
                 <Icon name="plus" size={13} />
               </button>
-            </div>}
+            </div>;
+  const pinForm = picked && (
+              <form
+                className="bw-pin"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void sendNote();
+                }}
+              >
+                <label className="bw-pin-label" htmlFor="bw-pin-note">
+                  Note on <code>{picked.selector}</code>
+                  {picked.text ? <span className="muted"> “{picked.text.slice(0, 60)}”</span> : null}
+                </label>
+                <textarea
+                  id="bw-pin-note"
+                  autoFocus
+                  rows={2}
+                  maxLength={2000}
+                  placeholder="What should change here?"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setPicked(null);
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void sendNote();
+                  }}
+                />
+                <div className="bw-pin-actions">
+                  <button type="button" className="btn ghost small" onClick={() => setPicked(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn primary small" disabled={noting || !note.trim()}>
+                    {noting ? "Sending…" : "Send to the driver"}
+                  </button>
+                </div>
+              </form>
+            );
+  const frameEls = tabs.map((t, i) => {
+              // A tab with nothing to show yet has no page; its place is held by
+              // the note below until there is one.
+              if (!(t.url || src)) return null;
+              // A page that didn't come keeps its frame (folded away, still loading what it is told to) under the note below.
+              const place = `preview-frame ${i === at ? (t.down ? "down" : "") : "away"}`;
+              return desktopView ? (
+                <webview
+                  key={t.id}
+                  ref={(el: WebviewEl | null) => {
+                    if (!el) return;
+                    views.current.set(t.id, el);
+                    wire(t.id, el);
+                  }}
+                  className={place}
+                  {...(rework && frameStyle && i === at ? { style: frameStyle } : {})}
+                  src={t.url || src}
+                  // Its own cookie jar, never Friday's, even when the preview is on Friday's address (desktop/main.ts holds every webview to it).
+                  partition="persist:preview"
+                />
+              ) : (
+                <iframe
+                  key={t.id}
+                  ref={(el) => {
+                    if (el) frames.current.set(t.id, el);
+                    else frames.current.delete(t.id);
+                    if (i === at) frame.current = el;
+                  }}
+                  className={place}
+                  {...(rework && frameStyle && i === at ? { style: frameStyle } : {})}
+                  src={t.url || src}
+                  title="Preview"
+                  sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
+                  onLoad={(e) => {
+                    // Friday's own "Nothing answered" page on this origin can be read; on a preview site of its own it says so once
+                    // loaded (the listener above), after this has cleared it.
+                    try {
+                      const title = e.currentTarget.contentDocument?.title ?? "";
+                      patch(t.id, { down: title === NOTHING_ANSWERED, title: title === NOTHING_ANSWERED ? "" : title });
+                    } catch {
+                      patch(t.id, { down: false });
+                    }
+                    hooks.current.loaded(t.id);
+                  }}
+                />
+              );
+            });
+  const downNote = active?.down && (
+              <div className="preview-note preview-down" role="status">
+                <p className="preview-down-title">Nothing is running at {hostOf(addressOf(active.seen ?? (active.url || src)))}</p>
+                <p className="muted small">
+                  A dev server a coding tool starts can stop when the tool's command ends.{" "}
+                  {options?.scripts.length || options?.static ? "Start it here and Friday keeps it running." : "Start it again, then reload."}
+                </p>
+                <div className="preview-starts">
+                  <button type="button" className="btn ghost small" onClick={reload}>
+                    <Icon name="refresh" size={13} /> Reload
+                  </button>
+                  {starts((ok) => ok && setUrl(""))}
+                </div>
+              </div>
+            );
+
+  // The rework's body (frames 1–11): toolbar, a bar for a mode, the page with what lies over it, the foot.
+  const older = mode === "compare" ? versions.find((v) => v.n === cmpOlder) : undefined;
+  const openServer = (url: string) => {
+    const x = servers.find((v) => v.url === url);
+    return x?.preview && src ? setUrl(src) : go(url);
+  };
+  const reworkBody = (
+    <div className={`preview-body bp2 ${narrow ? "narrow" : ""}`} ref={root} data-sid={sid ?? undefined}>
+      {err ? (
+        <div className="preview-note">
+          <p className="error small">{err}</p>
+          <button className="btn ghost small" onClick={() => void look()}>
+            Try again
+          </button>
+        </div>
+      ) : (
+        <>
+          {tabsRow}
+          <Toolbar
+            narrow={narrow}
+            canBack={desktopView || !!active?.past?.length}
+            canForward={desktopView || !!active?.ahead?.length}
+            onBack={back}
+            onForward={forward}
+            onReload={reload}
+            chip={chipSrv || info || crashed ? { port: portOf(chipSrv?.url ?? info?.url ?? ended?.url ?? "") || "—", state: chipSrv && !chipSrv.preview ? (chipSrv.ready ? "run" : "start") : sState, items: chipItems } : null}
+            address={chipSrv || info || crashed ? pathShown(pageNow, isLocalUrl(pageNow)) : pageNow}
+            placeholder="localhost:3000, or a URL"
+            typed={typed}
+            onType={setTyped}
+            onGo={() => {
+              const t = typed.trim();
+              // A path typed after the chip is a path on the page's own server.
+              if (t.startsWith("/") && pageNow && /^https?:/i.test(pageNow)) return go(new URL(t, pageNow).toString());
+              go(t);
+            }}
+            onOpenOutside={shown || info?.url ? openShown : null}
+            pointing={pointing}
+            canPoint={!!(active?.url || src)}
+            pointLabel={asNote ? "Leave a note on something in the page" : "Point at it"}
+            onPoint={() => void point()}
+            device={device}
+            onDevice={(d) => {
+              setDevice(d);
+              setRotated(false);
+              setDevZoom(0);
+            }}
+            canShoot={canShoot && !!pageNow && !shooting}
+            shootLabel={`Screenshot to ${toName}`}
+            onShoot={() => void shoot()}
+            more={moreItems}
+          />
+          {pointing && <PointHint onStop={() => void point()} />}
+          {!pointing && dev && devSize && (
+            <DeviceBar kind={device} device={dev} rotated={rotated} zoom={devZoom} scale={devScale} onDevice={(id) => setDeviceIds((x) => ({ ...x, [device]: id }))} onRotate={() => setRotated((r) => !r)} onZoom={setDevZoom} />
+          )}
+          {mode === "compare" && modes && older && <modes.CompareBar versions={versions} older={older} onOlder={setCmpOlder} view={cmpView} onView={setCmpView} onDone={() => setMode(null)} />}
+          {pinForm}
+          <div className={`bp-vp ${devSize ? "stage" : ""} ${crashed ? "crashed" : ""}`} ref={vp}>
+            {devSize ? (
+              <div className={`bp-stage ${device}`}>
+                <div className="bp-stage-in" style={{ width: devSize.w * devScale, height: devSize.h * devScale }}>
+                  {frameEls}
+                </div>
+              </div>
+            ) : (
+              frameEls
+            )}
+            {!crashed && downNote}
+            {!(active?.url || src) &&
+              (info ? (
+                <div className="preview-note">
+                  <p className="muted small">
+                    <span className="spinner tiny" /> Starting {info.command}…
+                  </p>
+                  <button type="button" className="link-btn" onClick={() => openDrawer("server")}>
+                    See what it's printing
+                  </button>
+                </div>
+              ) : crashed ? null : (
+                <EmptyStart guess={guess} others={(options?.scripts ?? []).filter((x) => x !== guess?.script)} running={ours} elsewhere={others} onStart={(sc) => void start(sc).then((ok) => ok && setUrl(""))} onOpen={openServer} busy={busy} staticOk={!!options?.static} onStatic={() => void start().then((ok) => ok && setUrl(""))} />
+              ))}
+            {crashed && ended && (
+              <div className="bp-crashwrap">
+                <CrashCard
+                  command={ended.command}
+                  exitCode={ended.exitCode}
+                  log={ended.log}
+                  onRestart={() => void restart()}
+                  onAsk={send && !asNote ? askFixCrash : null}
+                  askName={toName}
+                  onFullLog={() => openDrawer("server")}
+                  busy={!!busy}
+                  linkify={(line) => {
+                    const m = /((?:src|app|pages|components|lib|server)\/[\w./-]+\.\w+):(\d+)/.exec(line);
+                    if (!m) return line;
+                    const at = line.indexOf(m[0]);
+                    return (
+                      <>
+                        {line.slice(0, at)}
+                        <button type="button" className="bp-src err" onClick={() => openPlace({ file: m[1]!, line: Number(m[2]) })}>
+                          {m[0]}
+                        </button>
+                        {line.slice(at + m[0].length)}
+                      </>
+                    );
+                  }}
+                />
+              </div>
+            )}
+            {shownVer && shownVer.n !== versions.at(-1)?.n && mode !== "compare" && (
+              <div className="bp-picture" aria-label={`Version ${shownVer.n}, a picture`}>
+                <img src={shownVer.shot} alt={`v${shownVer.n} · ${shownVer.name}`} />
+                <span className="bp-picture-tag">
+                  v{shownVer.n} · {shownVer.name} · a picture
+                  <button type="button" onClick={() => setVerAt(null)}>
+                    Back to live
+                  </button>
+                </span>
+              </div>
+            )}
+            {mode === "compare" && modes && older && <modes.CompareView older={older} now={nowShot} view={cmpView} width={room.w} />}
+            {mode === "responsive" && modes && (
+              <modes.ResponsiveView
+                widths={RESPONSIVE_WIDTHS}
+                room={room}
+                results={overflow}
+                askName={toName}
+                onAsk={askFixOverflow}
+                canPictures={!!sid && !!invite}
+                onPictures={desktopView || standInCapture() ? () => void respPictures() : null}
+                onDone={() => setMode(null)}
+                render={(w, scale, h) => {
+                  const url = active?.seen ?? (active?.url || src);
+                  const style: CSSProperties = { width: w, height: h, transform: `scale(${scale})` };
+                  return desktopView ? (
+                    <webview
+                      key={`${w}:${url}`}
+                      src={url}
+                      partition="persist:preview"
+                      style={style}
+                      ref={(el: WebviewEl | null) => {
+                        if (!el) return;
+                        respViews.current.set(w, el);
+                        if (wired.current.has(el)) return;
+                        wired.current.add(el);
+                        el.addEventListener("did-finish-load", () => void checkWidth(w, el));
+                      }}
+                    />
+                  ) : (
+                    <iframe
+                      key={`${w}:${url}`}
+                      src={url}
+                      title={`The page at ${w} px`}
+                      style={style}
+                      sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
+                      ref={(el) => void (el && respViews.current.set(w, el))}
+                      onLoad={(e) => {
+                        const el = e.currentTarget;
+                        // The bridge in a page through Friday answers once its own scripts ran.
+                        setTimeout(() => void checkWidth(w, el), 400);
+                      }}
+                    />
+                  );
+                }}
+              />
+            )}
+            {pin?.ring && <div className="bp-ring" style={pin.ring} aria-hidden="true" />}
+            {pin && (
+              <PointNote
+                pos={pin.pos}
+                selector={pin.pick.selector}
+                place={pin.place}
+                shot={pin.shot}
+                agents={agents.length ? agents : [{ lane: MAIN_LANE, name: toName }]}
+                to={to}
+                onTo={setTo}
+                onSend={(text) => void sendPin(text)}
+                onCancel={() => setPin(null)}
+                sending={pinBusy}
+                error={pinErr}
+                onOpenPlace={pin.place ? () => openPlace({ file: pin.place!.replace(/:\d+$/, ""), line: Number(/:(\d+)$/.exec(pin.place!)?.[1] ?? 1) }) : null}
+              />
+            )}
+            {rec && modes && <modes.RecordBar rec={rec} onStop={() => setRec(null)} onConsole={() => openDrawer("console")} />}
+            {drawer && modes && active && (
+              <modes.ConsoleDrawer
+                tab={drawer}
+                onTab={openDrawer}
+                entries={activeBuf?.entries() ?? []}
+                errors={counts.errors}
+                warns={counts.warns}
+                mapper={mapperFor(active.id)}
+                onOpen={openPlace}
+                onAsk={send && !asNote ? askFixError : null}
+                askName={toName}
+                net={net.current.get(active.id) ?? []}
+                netNote={netNote}
+                consoleNote={consoleNote}
+                serverLog={info?.log ?? ended?.log ?? null}
+                onClear={() => (activeBuf?.clear(), bump())}
+                onClose={() => setDrawer(null)}
+              />
+            )}
+            {(pointNote || flash || refused) && !drawer && !mode && (
+              <p className={`bp-note ${flash ? "err" : ""}`} role="status">
+                {flash || (refused ? `${refused} is Friday itself, so it doesn't open in this browser: Friday's own pages are in its sidebar.` : pointNote)}
+              </p>
+            )}
+          </div>
+          <Foot
+            narrow={narrow}
+            compact={panelW < 640}
+            state={sState}
+            exitCode={ended?.exitCode ?? null}
+            command={(info ?? (crashed ? ended : null) ?? chipSrv)?.command ?? ""}
+            reloaded={reloadedWords}
+            version={
+              versions.length
+                ? {
+                    label: versionLabel(shownVer ?? versions.at(-1)!, versions),
+                    name: (shownVer ?? versions.at(-1)!).name,
+                    older: versions.indexOf(shownVer ?? versions.at(-1)!) > 0,
+                    newer: !!shownVer && shownVer.n !== versions.at(-1)!.n,
+                  }
+                : null
+            }
+            onOlder={() => {
+              const i = versions.indexOf(shownVer ?? versions.at(-1)!);
+              if (i > 0) setVerAt(versions[i - 1]!.n);
+            }}
+            onNewer={() => {
+              const i = versions.indexOf(shownVer ?? versions.at(-1)!);
+              const next = versions[i + 1];
+              setVerAt(next && next.n !== versions.at(-1)!.n ? next.n : null);
+            }}
+            comparing={mode === "compare"}
+            onCompare={() => (mode === "compare" ? setMode(null) : void startCompare())}
+            errors={counts.errors}
+            warns={counts.warns}
+            drawer={!!drawer}
+            onConsole={() => openDrawer(drawer ? null : "console")}
+          />
+        </>
+      )}
+    </div>
+  );
+
+  const webBody = rework ? reworkBody : (
+    <>
+      <div className="preview-body">
+        {err ? (
+          <div className="preview-note">
+            <p className="error small">{err}</p>
+            <button className="btn ghost small" onClick={() => void look()}>
+              Try again
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* The browser is always here — tabs, the plus, the address bar —
+                whether or not the project's server is up: somebody who wants
+                another page, or a different address, shouldn't have to wait
+                for it. The server's own state is shown inside the empty tab. */}
+            {tabsRow}
 
             <form
               className="browser-bar"
@@ -1038,41 +1847,7 @@ function PreviewPanelDrawn({
               )}
             </form>
 
-            {picked && (
-              <form
-                className="bw-pin"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void sendNote();
-                }}
-              >
-                <label className="bw-pin-label" htmlFor="bw-pin-note">
-                  Note on <code>{picked.selector}</code>
-                  {picked.text ? <span className="muted"> “{picked.text.slice(0, 60)}”</span> : null}
-                </label>
-                <textarea
-                  id="bw-pin-note"
-                  autoFocus
-                  rows={2}
-                  maxLength={2000}
-                  placeholder="What should change here?"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") setPicked(null);
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void sendNote();
-                  }}
-                />
-                <div className="bw-pin-actions">
-                  <button type="button" className="btn ghost small" onClick={() => setPicked(null)}>
-                    Cancel
-                  </button>
-                  <button type="submit" className="btn primary small" disabled={noting || !note.trim()}>
-                    {noting ? "Sending…" : "Send to the driver"}
-                  </button>
-                </div>
-              </form>
-            )}
+            {pinForm}
             {pointNote && <p className="bw-note muted small">{pointNote}</p>}
             {flash && (
               <p className="bw-note error small" role="status">
@@ -1102,66 +1877,9 @@ function PreviewPanelDrawn({
 
             {/* Every tab stays mounted: a page reloaded each time you glance at
                 another one is not a tab, it is a bookmark. */}
-            {tabs.map((t, i) => {
-              // A tab with nothing to show yet has no page; its place is held by
-              // the note below until there is one.
-              if (!(t.url || src)) return null;
-              // A page that didn't come keeps its frame (folded away, still loading what it is told to) under the note below.
-              const place = `preview-frame ${i === at ? (t.down ? "down" : "") : "away"}`;
-              return desktopView ? (
-                <webview
-                  key={t.id}
-                  ref={(el: WebviewEl | null) => {
-                    if (!el) return;
-                    views.current.set(t.id, el);
-                    wire(t.id, el);
-                  }}
-                  className={place}
-                  src={t.url || src}
-                  // Its own cookie jar, never Friday's, even when the preview is on Friday's address (desktop/main.ts holds every webview to it).
-                  partition="persist:preview"
-                />
-              ) : (
-                <iframe
-                  key={t.id}
-                  ref={(el) => {
-                    if (el) frames.current.set(t.id, el);
-                    else frames.current.delete(t.id);
-                    if (i === at) frame.current = el;
-                  }}
-                  className={place}
-                  src={t.url || src}
-                  title="Preview"
-                  sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
-                  onLoad={(e) => {
-                    // Friday's own "Nothing answered" page on this origin can be read; on a preview site of its own it says so once
-                    // loaded (the listener above), after this has cleared it.
-                    try {
-                      const title = e.currentTarget.contentDocument?.title ?? "";
-                      patch(t.id, { down: title === NOTHING_ANSWERED, title: title === NOTHING_ANSWERED ? "" : title });
-                    } catch {
-                      patch(t.id, { down: false });
-                    }
-                  }}
-                />
-              );
-            })}
+            {frameEls}
 
-            {active?.down && (
-              <div className="preview-note preview-down" role="status">
-                <p className="preview-down-title">Nothing is running at {hostOf(addressOf(active.seen ?? (active.url || src)))}</p>
-                <p className="muted small">
-                  A dev server a coding tool starts can stop when the tool's command ends.{" "}
-                  {options?.scripts.length || options?.static ? "Start it here and Friday keeps it running." : "Start it again, then reload."}
-                </p>
-                <div className="preview-starts">
-                  <button type="button" className="btn ghost small" onClick={reload}>
-                    <Icon name="refresh" size={13} /> Reload
-                  </button>
-                  {starts((ok) => ok && setUrl(""))}
-                </div>
-              </div>
-            )}
+            {downNote}
 
             {!(active?.url || src) &&
               (
@@ -1250,7 +1968,8 @@ function PreviewPanelDrawn({
   );
   const body = iosHere ? (
     <>
-      {kind === "web" && (kindSlot ? createPortal(kinds, kindSlot) : <div className="preview-kind-row">{kinds}</div>)}
+      {/* The rework keeps Web / iOS under ··· on the web side ("Show the iOS app", frame 10); the iOS side leads with it still. */}
+      {kind === "web" && !rework && (kindSlot ? createPortal(kinds, kindSlot) : <div className="preview-kind-row">{kinds}</div>)}
       {kind === "ios" ? <IosPreview lead={kinds} identity={identity} cwd={cwd!} {...(iosElsewhere ? { elsewhere: iosElsewhere } : {})} runAsk={iosAsk} shown={onScreen} sid={sid} {...(invite ? { invite } : {})} {...(send ? { send } : {})} /> : webBody}
     </>
   ) : (
@@ -1293,111 +2012,6 @@ function PreviewPanelDrawn({
       {body}
     </aside>
   );
-}
-
-/**
- * The dev server for this session's folder, kept up to date.
- *
- * For the Tasks list, which shows it beside everything else that is running.
- * Quiet when there is no folder to ask about, and when nothing has been
- * started: the answer is then null and nothing is drawn.
- */
-/** How often a quiet machine is asked about its dev server and background tasks: nothing starting, nothing running. */
-const IDLE_POLL_MS = 15_000;
-
-export function usePreviewInfo(identity: Identity, cwd: string | null, sid: string | null | undefined, every = 2000): PreviewInfo | null {
-  const [info, setInfo] = useState<PreviewInfo | null>(null);
-  useEffect(() => {
-    const here = !cwd && !!sid;
-    if (!cwd && !here) return;
-    let live = true;
-    let t: ReturnType<typeof setTimeout> | undefined;
-    const look = async () => {
-      clearTimeout(t);
-      let busy = true;
-      try {
-        const r = here
-          ? await api<{ preview: PreviewInfo | null }>(identity, `/api/sessions/${sid}/preview.status`)
-          : await hostApi<{ preview: PreviewInfo | null }>(identity, `/api/runner/preview.status?cwd=${encodeURIComponent(cwd ?? "")}`);
-        if (live) setInfo(same(r.preview));
-        busy = !!r.preview && !r.preview.ready;
-      } catch {
-        // Asking again in a moment is the whole plan.
-      }
-      // Often while a server is coming up; once it is up, or there is none, now and then: each look is a round trip through
-      // the hosted server to this computer, and an open session asked every few seconds all day. Not while the window is
-      // hidden; it asks again when it is shown (below).
-      if (live) t = setTimeout(() => !document.hidden && void look(), busy ? every : IDLE_POLL_MS);
-    };
-    void look();
-    // Asked at once when the window is shown again, or when something here started or stopped a server.
-    const now = () => !document.hidden && void look();
-    document.addEventListener("visibilitychange", now);
-    window.addEventListener("friday:preview", now);
-    window.addEventListener("friday:preview-started", now);
-    return () => {
-      live = false;
-      clearTimeout(t);
-      document.removeEventListener("visibilitychange", now);
-      window.removeEventListener("friday:preview", now);
-      window.removeEventListener("friday:preview-started", now);
-    };
-  }, [identity, cwd, sid, every]);
-  return info;
-}
-
-/** What the agent has left running on the machine, polled the way the dev server is. Empty where there is no machine to ask. */
-export interface BackgroundTask {
-  id: string;
-  command: string;
-  startedAt: number;
-  endedAt?: number;
-  exitCode?: number | null;
-  running: boolean;
-  stopped?: boolean;
-  log: string[];
-}
-
-export function useBackgroundTasks(identity: Identity, cwd: string | null, every = 3000): { tasks: BackgroundTask[]; stop: (id: string) => Promise<void> } {
-  const [tasks, setTasks] = useState<BackgroundTask[]>([]);
-  const look = useCallback(async () => {
-    if (!cwd) return;
-    try {
-      const r = await hostApi<{ tasks: BackgroundTask[] }>(identity, `/api/runner/background.list?cwd=${encodeURIComponent(cwd)}`);
-      setTasks(same(r.tasks ?? []));
-      return (r.tasks ?? []).some((x) => x.running);
-    } catch {
-      // A machine that is too old to know, or away: nothing to show, and the next look tries again.
-      return false;
-    }
-  }, [identity, cwd]);
-  useEffect(() => {
-    if (!cwd) return setTasks([]);
-    let live = true;
-    let t: ReturnType<typeof setTimeout> | undefined;
-    // Often while one is running, now and then when none is (see usePreviewInfo); a hidden window only waits.
-    const round = async () => {
-      const running = document.hidden ? false : await look();
-      if (live) t = setTimeout(() => void round(), running ? every : IDLE_POLL_MS);
-    };
-    void round();
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [cwd, every, look]);
-  const stop = useCallback(
-    async (id: string) => {
-      if (!cwd) return;
-      try {
-        await hostApi(identity, "/api/runner/background.stop", { method: "POST", body: JSON.stringify({ cwd, id }) });
-      } finally {
-        await look();
-      }
-    },
-    [identity, cwd, look],
-  );
-  return { tasks, stop };
 }
 
 /** The preview that can't be drawn says so in its own place; the session goes on (guard.tsx). */

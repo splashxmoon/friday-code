@@ -4,13 +4,13 @@
    that step across to the total. Grey bars in two weights; blue only for a running turn, red only for a failed one. The card
    lays itself out by its own width (a reply's column, the thread card's popover), not the window's. */
 .cwf {
-  --cwf-ring: 0 0 0 .5px var(--border-strong), 0 1px 2px rgb(0 0 0 / .05);
-  --cwf-ring-up: 0 0 0 .5px var(--border-strong), 0 2px 6px -2px rgb(0 0 0 / .12);
+  --cwf-ring: 0 0 0 var(--hair) var(--border-strong), 0 1px 2px rgb(0 0 0 / .05);
+  --cwf-ring-up: 0 0 0 var(--hair) var(--border-strong), 0 2px 6px -2px rgb(0 0 0 / .12);
   container: cwf / inline-size;
-  min-width: 0; border-radius: 12px; background: var(--card); box-shadow: var(--cwf-ring-up); color: var(--ink); overflow: hidden;
+  min-width: 0; border-radius: var(--r-lg); background: var(--card); box-shadow: var(--cwf-ring-up); color: var(--ink); overflow: hidden;
   font: 400 13px/20px var(--font, inherit); outline: none; animation: cwf-in .22s cubic-bezier(.32, .72, .24, 1) both;
 }
-.dark .cwf { --cwf-ring: 0 0 0 .5px rgb(255 255 255 / .1), 0 1px 2px rgb(0 0 0 / .4); --cwf-ring-up: 0 0 0 .5px rgb(255 255 255 / .16), 0 2px 8px -2px rgb(0 0 0 / .6); }
+.dark .cwf { --cwf-ring: 0 0 0 var(--hair) rgb(255 255 255 / .1), 0 1px 2px rgb(0 0 0 / .4); --cwf-ring-up: 0 0 0 var(--hair) rgb(255 255 255 / .16), 0 2px 8px -2px rgb(0 0 0 / .6); }
 html.glass .cwf { background: var(--glass-float, var(--card)); -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); }
 /* Focused when it opens, for Esc and the arrows: no ring on the card itself, its rows show where the keys are. */
 .cwf:focus, .cwf:focus-visible { outline: none; }
@@ -20,26 +20,26 @@ html.glass .cwf { background: var(--glass-float, var(--card)); -webkit-backdrop-
 .cwf-head b { font-weight: 500; white-space: nowrap; }
 .cwf-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
 .cwf-grow { flex: 1; }
-.cwf-sw { display: inline-flex; flex: none; padding: 2px; border-radius: 7px; background: var(--hover); }
-.cwf-sw button { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border: 0; border-radius: 5px; background: none; color: var(--text-muted); font: 400 12px var(--font, inherit); white-space: nowrap; cursor: pointer; transition: background-color .15s ease, color .15s ease; }
+.cwf-sw { display: inline-flex; flex: none; padding: 2px; border-radius: var(--r-md); background: var(--hover); }
+.cwf-sw button { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); font: 400 12px var(--font, inherit); white-space: nowrap; cursor: pointer; transition: background-color .15s ease, color .15s ease; }
 .cwf-sw button:hover { color: var(--ink); }
 .cwf-sw button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: var(--cwf-ring); }
 .cwf-sw button:focus-visible { outline: 2px solid var(--border-focus, var(--ink-2)); outline-offset: -2px; }
-.cwf-live { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: 5px; background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--live); font-size: 12px; font-weight: 500; }
+.cwf-live { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--live); font-size: 12px; font-weight: 500; }
 .cwf-live i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: cwf-pulse 1.4s ease-in-out infinite; }
 @keyframes cwf-pulse { 50% { opacity: .35; } }
 
 .cwf-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 12px 0; border-bottom: 1px solid var(--border); }
 .cwf-stat { display: grid; padding: 0 16px; min-width: 0; }
 .cwf-stat + .cwf-stat { border-left: 1px solid var(--border); }
-.cwf-k { font-size: 10px; font-weight: 500; line-height: 16px; letter-spacing: .5px; text-transform: uppercase; color: var(--faint); }
-.cwf-v { font-size: 15px; font-weight: 500; line-height: 24px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cwf-k { font-size: 12px; font-weight: 500; line-height: 16px; color: var(--faint); }
+.cwf-v { font-size: 14px; font-weight: 500; line-height: 24px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cwf-v .shine { --shine-base: var(--ink); }
 .cwf-s { font-size: 12px; line-height: 16px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .cwf-cols, .cwf-row { display: grid; grid-template-columns: minmax(150px, 1.05fr) minmax(120px, 1fr) 54px 54px 62px 50px; align-items: center; column-gap: 10px; padding: 0 16px 0 10px; }
 .cwf-cols.k5, .cwf-row.k5 { grid-template-columns: minmax(140px, 1fr) minmax(140px, 1.3fr) 60px 48px 64px; }
-.cwf-cols { height: 30px; font-size: 10px; font-weight: 500; letter-spacing: .5px; text-transform: uppercase; color: var(--faint); border-bottom: 1px solid var(--border); }
+.cwf-cols { height: 30px; font-size: 12px; font-weight: 500; color: var(--faint); border-bottom: 1px solid var(--border); }
 .cwf-cols > span:nth-child(n+3), .cwf-row > span:nth-child(n+3) { text-align: right; }
 .cwf-axis { display: flex; justify-content: space-between; text-transform: none; letter-spacing: 0; font-weight: 400; font-variant-numeric: tabular-nums; }
 .cwf-rows { position: relative; max-height: min(60vh, 520px); overflow-y: auto; overscroll-behavior: contain; }
@@ -56,7 +56,7 @@ html.glass .cwf { background: var(--glass-float, var(--card)); -webkit-backdrop-
 .cwf-chev svg { width: 10px; height: 10px; }
 .cwf-chev.cwf-shut { transform: rotate(-90deg); }
 .cwf-ind { flex: none; width: 16px; }
-.cwf-ic { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: var(--card); box-shadow: var(--cwf-ring); color: var(--text-muted); }
+.cwf-ic { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: var(--r-sm); background: var(--card); box-shadow: var(--cwf-ring); color: var(--text-muted); }
 .cwf-ic svg { width: 12px; height: 12px; }
 .cwf-dot { width: 6px; height: 6px; border-radius: 2px; background: var(--faint); }
 .cwf-n { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -74,13 +74,13 @@ html.glass .cwf { background: var(--glass-float, var(--card)); -webkit-backdrop-
 .cwf-bar.cwf-fail { background: color-mix(in srgb, var(--red) 28%, transparent); }
 @keyframes cwf-sheen { from { background-position: -60% 0; } to { background-position: 160% 0; } }
 
-.cwf-detail { display: grid; gap: 8px; margin: 0 16px 8px 42px; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 3%, transparent); box-shadow: inset 0 0 0 1px var(--border); font-size: 12px; line-height: 17px; color: var(--text-muted); animation: cwf-in .18s ease both; }
+.cwf-detail { display: grid; gap: 8px; margin: 0 16px 8px 42px; padding: 10px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--ink) 3%, transparent); box-shadow: inset 0 0 0 1px var(--border); font-size: 12px; line-height: 17px; color: var(--text-muted); animation: cwf-in .18s ease both; }
 /* Its dts are written first, then its dds: one row of names over one row of figures. */
 .cwf-detail dl { display: grid; grid-template-columns: repeat(var(--cwf-kinds, 4), auto); justify-content: start; gap: 2px 20px; margin: 0; }
 .cwf-detail dl:has(dt:nth-of-type(5)) { --cwf-kinds: 5; }
-.cwf-detail dt { font-size: 10px; font-weight: 500; letter-spacing: .5px; text-transform: uppercase; color: var(--faint); }
+.cwf-detail dt { font-size: 12px; font-weight: 500; color: var(--faint); }
 .cwf-detail dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
-.cwf-go { display: inline-flex; align-items: center; height: 22px; padding: 0 7px; border: 0; border-radius: 6px; background: var(--hover-strong); color: var(--ink); font: 400 12px var(--font, inherit); cursor: pointer; }
+.cwf-go { display: inline-flex; align-items: center; height: 22px; padding: 0 7px; border: 0; border-radius: var(--r-sm); background: var(--hover-strong); color: var(--ink); font: 400 12px var(--font, inherit); cursor: pointer; }
 .cwf-go:hover, .cwf-go:focus-visible { background: var(--border-strong); outline: none; }
 
 .cwf-foot { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 16px; border-top: 1px solid var(--border); font-size: 12px; color: var(--faint); }
@@ -128,7 +128,7 @@ html.glass .cwf { background: var(--glass-float, var(--card)); -webkit-backdrop-
 .cwf-scrim { position: fixed; inset: 0; z-index: 85; display: grid; place-items: center; padding: 32px max(24px, env(safe-area-inset-right, 0px)) 32px max(24px, env(safe-area-inset-left, 0px)); background: color-mix(in srgb, #000 42%, transparent); animation: cwf-dim .2s ease both; -webkit-app-region: no-drag; }
 html:not(.dark) .cwf-scrim { background: color-mix(in srgb, #000 26%, transparent); }
 /* Centred over the dimmed window: as wide as the table wants up to 760, never taller than the window, its turns scrolling inside. */
-.cwf-modal { display: flex; flex-direction: column; width: min(760px, 100%); max-height: min(640px, 100%); border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--border-strong), 0 24px 64px -16px rgb(0 0 0 / .55); overflow: hidden; animation: cwf-up .24s cubic-bezier(.32, .72, .24, 1) both; }
+.cwf-modal { display: flex; flex-direction: column; width: min(760px, 100%); max-height: min(640px, 100%); border-radius: var(--r-lg); background: var(--card); box-shadow: 0 0 0 1px var(--border-strong), 0 24px 64px -16px rgb(0 0 0 / .55); overflow: hidden; animation: cwf-up .24s cubic-bezier(.32, .72, .24, 1) both; }
 .cwf-modal > .cwf { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .cwf-modal .cwf-rows { max-height: none; flex: 1; min-height: 120px; }
 @keyframes cwf-up { from { opacity: 0; transform: translateY(8px) scale(.985); } }

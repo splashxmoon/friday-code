@@ -1007,7 +1007,7 @@ export function RoomIntro({ sid }: { sid: string }) {
       <RoomFaces seeds={who.slice(0, 3).map((m) => m.look ?? m.name)} size={30} off={who.length > 0 && who.every((m) => m.status === "offline")} />
       <div className="tm-text">
         <span className="tm-room-intro-who">{who.length ? `${listNames(who.map((m) => m.name))} ${who.length === 1 ? "works" : "work"} here` : "Nobody works here yet"}</span>
-        {r.purpose ? <p className="tm-room-intro-for">{r.purpose}</p> : <p className="tm-room-intro-for muted">No purpose set. Add one from the room's settings, and its teammates hear it with every message.</p>}
+        {r.purpose ? <p className="tm-room-intro-for">{r.purpose}</p> : <p className="tm-room-intro-for muted">No purpose set</p>}
       </div>
     </section>
     </>
@@ -1818,7 +1818,6 @@ export function TeamHome({ identity, onOpen, needs }: { identity: Identity; onOp
           <UserPlusIcon className="size-4" /> Add your first teammate
         </Button>
       </div>
-      <p className="tm-home-note">A starter crew is a lead, an engineer and a writer.</p>
     </div>
   );
 }
@@ -3248,7 +3247,7 @@ export function TeammateForm({ identity, editing, onClose = () => {}, inline, on
               </button>
             </span>
           )}
-          <small>Optional. Folders and repos they work in beside their own. Enter, a comma or leaving the field adds one.</small>
+          <small>Optional</small>
         </span>
       </label>
     </>
@@ -3329,7 +3328,6 @@ export function TeammateForm({ identity, editing, onClose = () => {}, inline, on
         )}
         {!first && <ChevronRightIcon className="nag-crumb-sep" aria-hidden="true" />}
         <h1>{first ? "Your first agent" : "New agent"}</h1>
-        <span className="nag-head-sub">A face, a name, a job, and what it runs on</span>
         {!first && (
           <button type="button" className="nag-cancel" onClick={onClose}>
             <XIcon aria-hidden="true" />
@@ -3361,7 +3359,7 @@ export function TeammateForm({ identity, editing, onClose = () => {}, inline, on
             <label htmlFor={`${uid}-name`}>Name</label>
             <i aria-hidden="true">*</i>
           </span>
-          <Input ref={nameField} id={`${uid}-name`} autoFocus required value={name} maxLength={40} placeholder="Rio" aria-invalid={!!nameErr} aria-describedby={nameErr ? `${uid}-name-err` : undefined} onChange={(e) => (setName(e.target.value), setNameErr(""))} />
+          <Input ref={nameField} id={`${uid}-name`} autoFocus required value={name} maxLength={40} placeholder="A name, like Rio" aria-invalid={!!nameErr} aria-describedby={nameErr ? `${uid}-name-err` : undefined} onChange={(e) => (setName(e.target.value), setNameErr(""))} />
         </div>
         {nameErr ? (
           <p id={`${uid}-name-err`} role="alert" className="tm-err">

@@ -142,6 +142,51 @@ const paths = {
       <path d="M10.5 18.5h3" />
     </>
   ),
+  // The browser side panel (2026-12-06, designs/browser-panel): its device toggle, camera, rotate, Compare, Console and responsive check.
+  monitor: (
+    <>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M9 20h6M12 16v4" />
+    </>
+  ),
+  tablet: <rect x="5" y="3" width="14" height="18" rx="2.5" />,
+  camera: (
+    <>
+      <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+      <circle cx="12" cy="13" r="3.5" />
+    </>
+  ),
+  rotate: (
+    <>
+      <rect x="3" y="9" width="13" height="11" rx="2" />
+      <path d="M13 4h3a4 4 0 0 1 4 4v1M18 7l2 2 2-2" />
+    </>
+  ),
+  splitView: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M12 4v16" />
+    </>
+  ),
+  consoleBox: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M7 9l3 3-3 3M12.5 15H17" />
+    </>
+  ),
+  record: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <circle cx="12" cy="12" r="3.5" fill="currentColor" />
+    </>
+  ),
+  cols3: (
+    <>
+      <rect x="3" y="5" width="4.5" height="14" rx="1.2" />
+      <rect x="9.5" y="5" width="5" height="14" rx="1.2" />
+      <rect x="16.5" y="5" width="4.5" height="14" rx="1.2" />
+    </>
+  ),
   globe: (
     <>
       <circle cx="12" cy="12" r="9" />

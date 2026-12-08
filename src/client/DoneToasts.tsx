@@ -152,7 +152,8 @@ export function DoneToasts({ activeSid }: { activeSid: string | null }) {
     const lift = () => {
       const c = corner.current;
       if (!c) return;
-      const left = innerWidth - 16 - c.offsetWidth;
+      // As wide as a toast even while none shows (the corner is no wider than what it holds), so a box under where one will land counts.
+      const left = innerWidth - 16 - Math.max(c.offsetWidth, 360);
       let bottom = 16;
       for (const el of boxes()) {
         const r = el.getBoundingClientRect();
@@ -161,14 +162,41 @@ export function DoneToasts({ activeSid }: { activeSid: string | null }) {
       }
       c.style.bottom = `${bottom}px`;
     };
-    const ro = new ResizeObserver(lift);
-    for (const el of boxes()) ro.observe(el);
-    lift();
-    addEventListener("resize", lift);
-    return () => (ro.disconnect(), removeEventListener("resize", lift));
+    const ro = new ResizeObserver(() => lift());
+    // A box that came after this ran (Code's column opening beside the IDE) is found again as a toast is about to show or a box takes
+    // the keyboard, and watched from then on: only the boxes there at first were, so a toast sat on Code's box (the e2e sweep, 2026-12-07).
+    const again = () => {
+      for (const el of boxes()) ro.observe(el);
+      lift();
+    };
+    again();
+    const events = ["resize", "friday:done", "friday:held", "focusin"] as const;
+    for (const e of events) addEventListener(e, again);
+    return () => (ro.disconnect(), events.forEach((e) => removeEventListener(e, again)));
   }, [up, activeSid]);
   // One array for as long as it is asked: a new one each render had the stack take it as new notices, reset and measure itself again
   // (a layout of the page) on every live event of a busy session (soak profile, 2026-11-30).
+  // Only while nothing is at work and nothing sits under its corner (the ADE audit, 2026-12-06: the star covered the side panel
+  // mid-session): it waits, looking again every few seconds, and is drawn once the agents are idle and no panel is beside the chat.
+  const [clear, setClear] = useState(false);
+  useEffect(() => {
+    if (!star) return;
+    const look = () => {
+      const busy = !!document.querySelector(".rl.live, .rsp-needs");
+      const c = corner.current?.getBoundingClientRect();
+      // A chat of any kind counts too, its column, its side panel or Code's column beside the IDE (the e2e sweep, 2026-12-07: it sat on
+      // a commit line in Code's column and on the foot of a session's Thread panel).
+      const under = [...document.querySelectorAll<HTMLElement>(".bench-body, .bench-stack, .tg-group:not(:first-child), [role='dialog'], .session-view, .ide-agent, [data-slot='session.feed']")].some((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && !!c && r.right > innerWidth - 380 && r.bottom > innerHeight - 260;
+      });
+      setClear(!busy && !under);
+    };
+    look();
+    // Often enough that a chat opened under it sends it away within moments, not twenty seconds later; the look is a few rects.
+    const t = setInterval(look, 3_000);
+    return () => clearInterval(t);
+  }, [star]);
   const starNotice = useMemo(() => [{ id: "star", badge: "Friday", title: "Like Friday?", text: "A star helps others find it.", pattern: "rays" as const, action: { label: "Star", onClick: () => (openOutside(REPO_URL), setStar(false)) } }], []);
   return (
     <div className="done-corner" ref={corner}>
@@ -180,7 +208,7 @@ export function DoneToasts({ activeSid }: { activeSid: string | null }) {
         </Suspense>
       </div>
       {/* The star, asked once: the kit's notice card (its line art, the ask, Star), loaded only when it is asked. */}
-      {star && (
+      {star && clear && (
         <Suspense fallback={null}>
           <Notices
             className="star-ask"

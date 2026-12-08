@@ -331,7 +331,7 @@ const opened = new Set<string>();
 /** How many of a file's changed lines a mini diff shows before "Open in Changes". */
 const MINI_LINES = 8;
 /** How many files a card lists before "N more". */
-const PEEK = 5;
+const PEEK = 3;
 
 /** The first lines of a file's patch that changed, numbered as the new file has them, for a card's mini diff. */
 export function miniDiff(patch: string, max = MINI_LINES): { lines: { kind: "add" | "del" | "ctx" | "hunk"; n: number | null; text: string }[]; changed: number } {
@@ -567,13 +567,16 @@ export function ReviewCard({
                     ))}
                     <div className="cc-mini-foot">
                       <span>{!mini ? (fetching && f.later !== undefined ? "Fetching its lines…" : "Its lines are in the Changes panel.") : mini.changed > MINI_LINES ? `${Math.min(MINI_LINES, mini.changed)} of ${mini.changed} changed lines` : `${mini.changed} changed line${mini.changed === 1 ? "" : "s"}`}</span>
-                      {onReview && (
-                        <button type="button" className="link-btn" onClick={() => onReview(f.path)}>
-                          Open in Changes <Icon name="arrowRight" size={12} />
-                        </button>
-                      )}
-                      {/* The file itself, in the IDE at its first changed line (Arun, 2026-11-20: "Every file mention opens in the IDE"). */}
-                      {f.status !== "deleted" && isLocal() && <IdeLink className="link-btn" arrow file={{ path: f.path, lane, line: mini?.lines.find((l) => l.kind === "add")?.n }} />}
+                      {/* The links as one group: where they don't fit beside the count they go under it together, at the end. */}
+                      <span className="cc-mini-links">
+                        {onReview && (
+                          <button type="button" className="link-btn" onClick={() => onReview(f.path)}>
+                            Open in Changes <Icon name="arrowRight" size={12} />
+                          </button>
+                        )}
+                        {/* The file itself, in the IDE at its first changed line (Arun, 2026-11-20: "Every file mention opens in the IDE"). */}
+                        {f.status !== "deleted" && isLocal() && <IdeLink className="link-btn" arrow file={{ path: f.path, lane, line: mini?.lines.find((l) => l.kind === "add")?.n }} />}
+                      </span>
                     </div>
                   </div>
                 )}
@@ -677,18 +680,14 @@ export function ReviewCard({
           </>
         ) : (
           <>
-            {/* The reply's one card (2026-12-05 mock): Review and Ask, then Commit with the other ways to commit and Undo under
+            {/* The reply's one card (2026-12-05 mock): Review, then Commit with the other ways to commit and Undo under
                 its arrow; when its check needs you, Fix it leads and Commit steps back. Outside the one card, Review B as before
-                (Arun, 2026-11-05: "commit menu B"): Ask for changes, then Commit. */}
+                (Arun, 2026-11-05: "commit menu B"): Commit. Ask is gone (Arun, 2026-12-08: "get rid of the ask button"): the box below is where you ask. */}
             {listed && onReview && (
               <button type="button" className="cc-btn line" title="Read them in the Changes panel" onClick={() => onReview()}>
                 Review
               </button>
             )}
-            {/* Ask stays a button of its own (Arun, 2026-11-05: "commit menu B"), beside Review in the one card. */}
-            <button type="button" className="cc-btn line" title="Tell the agent what to change" aria-label="Ask for changes" onClick={() => prefillComposer("")}>
-              {listed ? "Ask" : <><span className="cc-long">Ask for changes</span><span className="cc-short" aria-hidden="true">Ask</span></>}
-            </button>
             {onFix && may && (
               <button type="button" className="cc-btn pri cc-fix" onClick={onFix}>
                 <Icon name="wrench" size={13} /> Fix it
@@ -739,7 +738,9 @@ export function ReviewCard({
           <PreviewCheck files={files} cwd={eng.cwd} sid={sid} invite={invite} lane={lane} endSeq={endSeq} send={send} via={via ?? null} offer={latest} />
         </Suspense>
       )}
-      {!inColumn && listed && fileRows}
+      {/* Folded to its one line until pressed, the files then opening under it (Arun, 2026-12-07: "bring back the old one where it is
+          like the one card thing with the files changed appear below when you click on it"). */}
+      {!inColumn && listed && !folded && fileRows}
       {!folded && (
         <>
       {said.length > 0 && <p className="cc-explain">{said.join(" ")}</p>}

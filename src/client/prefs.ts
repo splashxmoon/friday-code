@@ -18,8 +18,10 @@ export type SessionLayout = "focus" | "classic";
 /** The colour of the one primary button and of what is chosen in a picker (Settings › Appearance, after Synara's token set;
     Arun, 2026-10-29: "so clean and beautiful really with a clear direction in design language"). "ink" is Friday's own: the
     white pill in dark, the black one in light. None of them is a state colour: blue is working, green done, amber waiting. */
-export type Accent = "ink" | "violet" | "indigo" | "teal" | "rose";
-export const ACCENTS: readonly Accent[] = ["ink", "violet", "indigo", "teal", "rose"];
+// Cobalt is the default since the colour pass (Arun, 2026-12-06: "A Cobalt"); Ink is the monochrome look from before it. Ink was
+// the default and saved as nothing, so whoever never picked one moves to Cobalt; a picked swatch stays, Ink now included.
+export type Accent = "cobalt" | "ink" | "violet" | "indigo" | "teal" | "rose";
+export const ACCENTS: readonly Accent[] = ["cobalt", "ink", "violet", "indigo", "teal", "rose"];
 /** Standard, or more: firmer hairlines and a step more ink in the greys, for a bright room or tired eyes. */
 export type Contrast = "standard" | "more";
 
@@ -111,10 +113,10 @@ export function chooseSessionLayout(l: SessionLayout): void {
 
 export const accent = (): Accent => {
   const v = read(KEYS.accent);
-  return (ACCENTS as readonly string[]).includes(v ?? "") ? (v as Accent) : "ink";
+  return (ACCENTS as readonly string[]).includes(v ?? "") ? (v as Accent) : "cobalt";
 };
 export function chooseAccent(a: Accent): void {
-  write(KEYS.accent, a === "ink" ? null : a);
+  write(KEYS.accent, a === "cobalt" ? null : a);
   applyPrefs();
 }
 /**
@@ -169,7 +171,7 @@ export function applyPrefs(): void {
   root.style.setProperty("--ui-zoom", textSize() === "100" ? "" : `${Number(textSize()) / 100}`);
   root.classList.toggle("reduce-motion", reduceMotion());
   // The accent and contrast are style.css's (:root[data-accent], html.contrast-more); a colour theme's own accent still wins.
-  if (accent() === "ink") delete root.dataset.accent;
+  if (accent() === "cobalt") delete root.dataset.accent;
   else root.dataset.accent = accent();
   root.classList.toggle("contrast-more", contrast() === "more");
   applyGlass();

@@ -6,7 +6,7 @@
 /* Its room above and below as every rail page has it (Arun, 2026-11-19, page heights: the Agent Board's). */
 .page.ny-page { padding-top: 28px; padding-bottom: 64px; }
 .ny-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; padding: 0 12px 14px; }
-.ny-count { margin: 0; font-size: 15px; line-height: 22px; font-weight: 500; color: var(--ink); }
+.ny-count { margin: 0; font-size: 14px; line-height: 22px; font-weight: 500; color: var(--ink); }
 .ny-keys { margin: 0; font-size: 12px; line-height: 18px; color: var(--faint); }
 .ny-keys kbd { margin-right: 2px; }
 .ny-empty { margin: 8px 12px; max-width: 60ch; font-size: 13px; line-height: 20px; color: var(--text-muted); }
@@ -47,7 +47,7 @@
 .ny-opt:hover { background: var(--hover); }
 .ny-opt:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--border-focus); }
 .ny-opt[aria-disabled="true"] { opacity: .55; cursor: default; }
-.ny-opt-key { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 5px; background: var(--card-2); color: var(--text-muted); font-size: 12px; }
+.ny-opt-key { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: var(--r-sm); background: var(--card-2); color: var(--text-muted); font-size: 12px; }
 .ny-opt-text { display: flex; flex-direction: column; min-width: 0; }
 .ny-opt-text b { color: var(--ink); font-size: 14px; font-weight: 500; line-height: 20px; }
 .ny-opt-text span { color: var(--text-muted); font-size: 12px; line-height: 18px; }
@@ -88,21 +88,21 @@
 .ny-head + .ny-empty { margin: 4px 12px 14px; }
 .ny-crew { padding-top: 4px; }
 .ny-crew-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 12px 6px; }
-.ny-crew-head b { color: var(--ink-2); font-size: 12.5px; font-weight: 600; }
+.ny-crew-head b { color: var(--ink-2); font-size: 13px; font-weight: 600; }
 .ny-crew-head span { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 .ny-crew-list { margin: 0; padding: 0; list-style: none; }
 .ny-crew-list li + li { box-shadow: 0 -1px 0 color-mix(in srgb, var(--border) 60%, transparent); }
 .ny-crew-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 0 12px; border: 0; border-radius: var(--r-md, 8px); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color var(--t-hover) var(--ease-out); }
 .ny-crew-row:hover { background: color-mix(in srgb, var(--hover) 50%, transparent); }
 .ny-crew-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--border-focus); }
-.ny-crew-list li:has(> .ny-crew-row:hover) + li, .ny-crew-list li:has(+ li > .ny-crew-row:hover) { box-shadow: none; }
-.ny-crew-text { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; font-size: 13.5px; line-height: 20px; }
+.ny-crew-list li:has(> .ny-crew-row:hover) + li.ny-crew-li, .ny-crew-list li:has(+ li > .ny-crew-row:hover) { box-shadow: none; }
+.ny-crew-text { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; font-size: 14px; line-height: 20px; }
 .ny-crew-text b { color: var(--ink); font-weight: 500; white-space: nowrap; }
 .ny-crew-text span { overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; }
 .ny-crew-row.s-working .ny-crew-text span { color: var(--ink-2); }
 .ny-crew-row.s-offline { opacity: .72; }
 .ny-crew-ago { flex: none; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
-.ny-crew-foot { margin: 12px 12px 0; color: var(--faint); font-size: 12.5px; line-height: 18px; }
+.ny-crew-foot { margin: 12px 12px 0; color: var(--faint); font-size: 13px; line-height: 18px; }
 @media (max-width: 640px) { .ny-crew-text { flex-direction: column; gap: 0; } }
 
 

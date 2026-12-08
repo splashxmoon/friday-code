@@ -1,7 +1,117 @@
 import type { DiffFile } from "./types.js";
 
-/** A command as one, however its output was piped or trimmed: `npm test 2>&1 | tail -40` is `npm test`. */
-export const keyOf = (c: string) => c.replace(/\s*2>&1/g, "").replace(/\s*\|\s*(tail|head|grep|less|cat)\b.*$/, "").replace(/\s+/g, " ").trim();
+/**
+ * A command line cut where one command ends and the next starts (`&&`, `||`, `;`, `|`, `&`, a new line), quotes respected: each
+ * piece as written, and what joined it to the one before ("" for the first). A `;` or `|` inside quotes is part of its word
+ * (`git commit -m "fix; npm test"` is one command), and `2>&1`, `&>` and `>&2` are redirections, not a background `&`.
+ */
+export function splitCommand(command: string): { text: string; sep: string }[] {
+  // A line a shell was handed whole (`/bin/zsh -lc "cd app && npm test"`, how Codex runs every command): its pieces are the inner
+  // line's (the check audit, 2026-12-06: Codex's test runs were never counted, being one `/bin/zsh` piece).
+  const inner = unwrapShell(command);
+  if (inner !== null) return splitCommand(inner);
+  const out: { text: string; sep: string }[] = [];
+  let cur = "";
+  let sep = "";
+  let quote: string | null = null;
+  const cut = (next: string) => {
+    out.push({ text: cur.trim(), sep });
+    sep = next;
+    cur = "";
+  };
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (quote) {
+      cur += ch;
+      if (ch === "\\" && quote === '"' && i + 1 < command.length) cur += command[++i];
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "\\") {
+      cur += ch + (command[i + 1] ?? "");
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    // A heredoc's body is the command's input, not more commands (the check audit, 2026-12-06: a `python3 - <<'EOF'` edit whose
+    // script had a line starting "make" or "test" counted as a build or a test that passed): kept with its command to the end word.
+    const doc = /^<<-?\s*(['"]?)([\w.-]+)\1/.exec(command.slice(i));
+    if (doc) {
+      const nl = command.indexOf("\n", i);
+      if (nl < 0) {
+        cur += command.slice(i);
+        break;
+      }
+      const lines = command.slice(nl + 1).split("\n");
+      const endAt = lines.findIndex((l) => (doc[0].startsWith("<<-") ? l.trim() : l.trimEnd()) === doc[2]);
+      const body = endAt < 0 ? lines.length : endAt + 1;
+      const taken = lines.slice(0, body).join("\n");
+      // The rest of the line the heredoc began on still splits (`cat <<EOF > f && npm test`).
+      const head = command.slice(i, nl);
+      const restAt = nl + 1 + taken.length;
+      const tail = splitCommand(head.slice(doc[0].length));
+      cur += doc[0];
+      // What follows the marker on its line: more of this command (`> f`), then, after an operator, commands of their own.
+      const rest = tail[0] && tail[0].sep === "" ? tail.slice(1) : tail;
+      if (tail[0] && tail[0].sep === "") cur += ` ${tail[0].text}`;
+      cut(rest[0]?.sep ?? "\n");
+      for (let k = 0; k < rest.length; k++) {
+        cur = rest[k]!.text;
+        cut(rest[k + 1]?.sep ?? "\n");
+      }
+      // The heredoc's own pieces end at its body; the line goes on after it.
+      i = restAt;
+      continue;
+    }
+    const two = command.slice(i, i + 2);
+    if (two === "&&" || two === "||" || two === "|&") {
+      cut(two === "|&" ? "|" : two);
+      i++;
+    } else if (ch === ";" || ch === "\n" || ch === "|") cut(ch);
+    else if (ch === "&" && command[i - 1] !== ">" && command[i - 1] !== "<" && command[i + 1] !== ">") cut("&");
+    else cur += ch;
+  }
+  cut("");
+  return out.filter((p) => p.text);
+}
+
+/**
+ * The line inside `sh -c '…'`, `bash -lc "…"`, `/bin/zsh -lc "…"` when that is the whole command, quotes taken off; null otherwise.
+ */
+export function unwrapShell(command: string): string | null {
+  const m = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+(?:-[a-z]*c[a-z]*|-[a-z]+\s+-c)\s+(['"])([\s\S]*)\1\s*$/.exec(command);
+  if (!m) return null;
+  const body = m[2]!;
+  if (m[1] === "'") {
+    // '…'"'"'…' is how a single quote is written inside one: put back; any other lone ' means it wasn't one quoted string.
+    const joined = body.replace(/'"'"'/g, "'").replace(/'\\''/g, "'");
+    return /'/.test(body.replace(/'"'"'/g, "").replace(/'\\''/g, "")) ? null : joined;
+  }
+  if (/(^|[^\\])"/.test(body)) return null;
+  return body.replace(/\\(["\\$`])/g, "$1");
+}
+
+/** What only shows a command's output, trimmed or searched: piped into it, it changes nothing the command did. */
+const FILTER = /^(?:tail|head|grep|egrep|fgrep|rg|less|more|cat|tee|sed|awk|cut|sort|uniq|wc|tr|jq)\b/;
+
+/**
+ * A command as one, however its output was piped or trimmed: `npm test 2>&1 | tail -40` is `npm test`. Only the filters go, where
+ * they are: `a 2>&1 | tail -1 && npm test` keeps `npm test` (Arun's check, 2026-12-06: the old cut dropped everything after the
+ * first `| tail`, so a deploy line counted as the run's tests, its `npm test` cut off behind it).
+ */
+export function keyOf(c: string): string {
+  const pieces = splitCommand(c.replace(/\s*2>&1/g, ""));
+  const kept = pieces.filter((p) => !(p.sep === "|" && FILTER.test(p.text)));
+  return kept
+    .map((p, i) => (i === 0 ? p.text : `${p.sep === "\n" ? ";" : ` ${p.sep}`} ${p.text}`))
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 /**
  * What a run can show for itself.
@@ -31,15 +141,35 @@ const RUNS_TESTS = new RegExp(
     String.raw`^(?:node|tsx|bun)\s+(?:--[\w-]+\s+)*--test\b`,
     String.raw`^(?:rake|rails)\s+(?:test|spec)\b`,
     String.raw`^(?:\./)?(?:bin|scripts?)/[\w.-]*test[\w.-]*(?:\s|$)`,
+    // A test file run as it is: `node server/scripts/test-bounds.js`, `python3 ml/tests/test_export.py` (the check audit, 2026-12-06).
+    String.raw`^(?:node|tsx|bun|python3?)\s+(?:-[\w-]+\s+)*(?:[\w.@~-]+\/)*(?:test[-_][\w.-]+|[\w.-]+[._-](?:test|spec))\.(?:[cm]?[jt]s|py)(?:\s|$)`,
+    String.raw`^(?:node|tsx|bun|python3?)\s+(?:-[\w-]+\s+)*(?:[\w.@~-]+\/)*tests?\/(?:[\w.@-]+\/)*[\w.-]+\.(?:[cm]?[jt]s|py)(?:\s|$)`,
+    String.raw`^xcodebuild\b(?:\s+\S+)*?\s+test(?:-without-building)?(?:\s|$)`,
   ].join("|"),
   "i",
 );
 /** The pieces of a command line, each as the shell runs it: split where one command ends and the next starts. */
 export const piecesOf = (command: string) =>
-  command
-    .split(/&&|\|\||[;|\n]|(?<![&>])&(?![&>])/)
-    .map((p) => p.replace(/[`]/g, "").trim().replace(/^\(+|\)+$/g, "").trim().replace(LEAD, ""))
+  splitCommand(command)
+    .map((p) => bare(p.text))
     .filter(Boolean);
+/** A piece as its program starts it: no backticks, no subshell's parentheses, no env assignment or runner of runners before it. */
+const bare = (p: string) => p.replace(/[`]/g, "").trim().replace(/^\(+|\)+$/g, "").trim().replace(LEAD, "").replace(PROGRAM_PATH, "").replace(LEAD, "");
+/**
+ * A program named by its path (`./node_modules/.bin/tsc`, `~/.cargo/bin/cargo test`, `.venv/bin/python -m pytest`): read as its name
+ * (the check audit, 2026-12-06: each ran a real check that was never counted). Only for programs a check is run with.
+ */
+const PROGRAM_PATH = /^(?:~|\$HOME|\.{1,2})?\/?(?:[\w.@+-]+\/)+(?=(?:tsc|jest|vitest|mocha|pytest|py\.test|cargo|python3?(?:\.\d+)?|go|deno|node|tsx|bun|npm|npx|pnpm|yarn|eslint|ruff|mypy|pyright|swift|xcodebuild|playwright|rspec|phpunit|golangci-lint|vue-tsc|biome)(?:\s|$))/;
+
+/**
+ * The piece whose exit status the whole command line reports: its last (`npm test | tail -5` exits with tail's status, `npm test;
+ * grep fail log` with grep's). Null for an empty command.
+ */
+export function lastPiece(command: string): string | null {
+  const pieces = splitCommand(command);
+  const p = pieces.at(-1);
+  return p ? bare(p.text) || null : null;
+}
 
 /**
  * Whether a command is a test run: one of its pieces runs a test runner, not just names the word (Arun, 2026-11-13: "they need

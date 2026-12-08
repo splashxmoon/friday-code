@@ -94,6 +94,11 @@ export function attentionIn(state: SessionState, meId: string): Attention[] {
     // (agent-state.ts approvers), the one its tab, its sidebar row and the status bar go by: "Needs you" for Ada, "Waiting on
     // Ada" for everyone else (audit B-14).
     const ask = state.approvals[lane];
+    // The tool's own question while it waits (live-question.ts): a question to answer in words, as one asked at a turn's end is.
+    if (ask?.questions?.length && approvers(state, lane)?.ids.includes(meId)) {
+      out.push(of("ask", `${ask.questions[0]!.question}${ask.questions.length > 1 ? ` (and ${ask.questions.length - 1} more)` : ""}`, ask.seq, lane));
+      continue;
+    }
     if (ask && approvers(state, lane)?.ids.includes(meId)) {
       const first = ask.items[0] ? `\`${ask.items[0].length > 80 ? `${ask.items[0].slice(0, 79)}…` : ask.items[0]}\`` : "";
       const more = ask.items.length > 1 ? ` and ${ask.items.length - 1} more` : "";

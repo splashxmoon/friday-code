@@ -225,7 +225,7 @@ function LocalModelsCard({ identity }: { identity: Identity }) {
           <SetRow
             icon={<Icon name="terminal" size={16} />}
             label="llama.cpp isn't installed"
-            sub={eng.installing ? (eng.installing.phase === "running" ? "Installing with Homebrew…" : eng.installing.phase === "done" ? "Installed." : "Homebrew didn't finish: its output is below.") : eng.install.how === "brew" ? "It runs the model files here. Friday can install it with Homebrew." : eng.install.command ? <>Run <code>{eng.install.command}</code>, or get it from llama.cpp's releases.</> : "Get it from llama.cpp's releases page, then look again."}
+            sub={eng.installing ? (eng.installing.phase === "running" ? "Installing with Homebrew…" : eng.installing.phase === "done" ? "Installed." : "Homebrew didn't finish: its output is below.") : eng.install.how === "brew" ? "It runs the model files here. Friday can install it with Homebrew." : eng.install.command ? <>Run <code>{eng.install.command}</code>, or get it from llama.cpp's releases.</> : undefined}
           >
             {eng.install.how === "brew" ? (
               <Button size="sm" disabled={eng.installing?.phase === "running" || !!busy.engine} onClick={install}>
@@ -242,8 +242,9 @@ function LocalModelsCard({ identity }: { identity: Identity }) {
         {list?.downloads.map((d) => <DownloadRow key={d.id} identity={identity} d={d} onChange={() => void load(true)} />)}
         {list && !rows.length && (
           <div className="lm-empty">
-            <div className="small">No model files here yet.</div>
-            <div className="muted small">Friday looks in ~/models, the Hugging Face cache, LM Studio's folder and llama.cpp's cache{eng?.ollama ? ", and at Ollama" : ""}.</div>
+            <div className="small" title={`Friday looks in ~/models, the Hugging Face cache, LM Studio's folder and llama.cpp's cache${eng?.ollama ? ", and at Ollama" : ""}.`}>
+              No model files yet
+            </div>
           </div>
         )}
         {shown.map(row)}

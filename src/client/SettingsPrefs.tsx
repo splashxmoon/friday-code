@@ -114,7 +114,7 @@ export function themeSub(): ReactNode {
   return undefined;
 }
 
-const ACCENT_NAMES: Record<Accent, string> = { ink: "Ink (Friday's own)", violet: "Violet", indigo: "Indigo", teal: "Teal", rose: "Rose" };
+const ACCENT_NAMES: Record<Accent, string> = { cobalt: "Cobalt (Friday's own)", ink: "Ink", violet: "Violet", indigo: "Indigo", teal: "Teal", rose: "Rose" };
 
 export function AccentControl() {
   const [tint, setTint] = useState<Accent>(accent);

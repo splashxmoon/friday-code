@@ -54,6 +54,43 @@ export async function prFiles(p: { url: string }): Promise<{ files: PrFile[] }> 
   return { files };
 }
 
+/** One commit of a pull request, for Code Review's Commits tab: its first line, the rest, who wrote it and when. */
+export interface PrCommit {
+  sha: string;
+  title: string;
+  body: string;
+  author: string;
+  avatar: string;
+  at: string;
+}
+
+/**
+ * A pull request's description and its commits, for Code Review's Summary and Commits tabs (Arun, 2026-12-08: "we need tabs
+ * within here for changes, summary, commits"). Two hundred and fifty commits at most, GitHub's own limit on this list.
+ */
+export async function prDetail(p: { url: string }): Promise<{ body: string; commits: PrCommit[] }> {
+  const r = ref(p.url);
+  const pr = await githubRest<{ body?: string | null }>("GET", r.route);
+  const commits: PrCommit[] = [];
+  for (let page = 1; page <= 3; page++) {
+    const got = await githubRest<{ sha: string; commit: { message: string; author?: { name?: string; date?: string } | null }; author?: { login?: string; avatar_url?: string } | null }[]>("GET", `${r.route}/commits?per_page=100&page=${page}`);
+    for (const c of got) {
+      const msg = c.commit.message ?? "";
+      const nl = msg.indexOf("\n");
+      commits.push({
+        sha: c.sha,
+        title: (nl < 0 ? msg : msg.slice(0, nl)).slice(0, 300),
+        body: (nl < 0 ? "" : msg.slice(nl + 1).trim()).slice(0, 4000),
+        author: c.author?.login || c.commit.author?.name || "",
+        avatar: c.author?.avatar_url ?? "",
+        at: c.commit.author?.date ?? "",
+      });
+    }
+    if (got.length < 100) break;
+  }
+  return { body: (pr.body ?? "").slice(0, 40_000), commits };
+}
+
 export async function prAct(p: { url: string; action: PrAction; method?: string; body?: string; head?: string; id?: string; comments?: DraftComment[] }): Promise<{ ok: true; note?: string; url?: string }> {
   const r = ref(p.url);
   switch (p.action) {

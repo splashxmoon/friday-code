@@ -35,7 +35,7 @@ import "./needs-you.css";
 const EVERY_MS = 10_000;
 
 /** Whose face a row wears, and the words before what is asked. */
-const LEAD: Record<Need["kind"], string> = { question: "asks", ask: "asks", decision: "asks you to decide", approval: "wants your OK", plan: "wants your OK on a plan", held: "sent a message", control: "wants control", handover: "handed you a session", stopped: "stopped", mention: "mentioned you", limit: "is out of usage", crew: "asked your teammate", review: "asked for your review", goal: "says a goal is slipping", check: "suggests a check" };
+const LEAD: Record<Need["kind"], string> = { question: "asks", ask: "asks", decision: "asks you to decide", approval: "wants your OK", plan: "wants your OK on a plan", held: "sent a message", control: "wants control", handover: "handed you a session", stopped: "stopped", mention: "mentioned you", limit: "is out of usage", crew: "asked your teammate", review: "asked for your review", goal: "says a goal is slipping", check: "suggests a check", permission: "wants your permission" };
 
 /** The coding tool a need is from, by the name it asks under ("Claude Code"). */
 const toolOf = (who: string): EngineTool | undefined => (Object.keys(ENGINE_NAMES) as EngineTool[]).find((t) => ENGINE_NAMES[t] === who);
@@ -482,7 +482,7 @@ function CrewNow({ team }: { team: Team }) {
       </div>
       <ul className="ny-crew-list">
         {mates.map((m) => (
-          <li key={m.id}>
+          <li key={m.id} className="ny-crew-li">
             <button type="button" className={`ny-crew-row s-${m.status}`} onClick={() => go(m.lane)} title={`Open ${m.name}'s chat`}>
               <Face seed={m.look ?? m.name} size={28} status={m.status} lead={m.lane === team.lead} />
               <span className="ny-crew-text">

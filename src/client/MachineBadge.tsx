@@ -599,7 +599,7 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
                 {/* Folded, with how many (the Settings redesign, Arun 2026-12-04): seventeen tiles to install led the page. Open
                     while one is being installed or signed in to, so that one is never hidden. */}
                 {shown.away.length > 0 && (
-                  <details className="cdt-sec cdt-addtool" aria-label="More coding tools" open={shown.away.some((t) => installing === t || signInTool === t) || undefined}>
+                  <details className="cdt-sec cdt-addtool" data-setting="add-tool" aria-label="More coding tools" open={shown.away.some((t) => installing === t || signInTool === t) || undefined}>
                     <summary className="cdt-addtool-sum">
                       <Icon name="chevronRight" size={14} className="cdt-addtool-chev" />
                       <span>Add a coding tool</span>

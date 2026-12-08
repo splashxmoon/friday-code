@@ -86,8 +86,28 @@ contextBridge.exposeInMainWorld("fridayDesktop", {
       return () => void ipcRenderer.off("friday:tray-shown", h);
     },
   },
+  /** The quick start (desktop-quick.ts, QuickStart.tsx): its height, putting it away, a thread opened or started, a chip's menu. */
+  quickStart: {
+    size: (height: number): void => ipcRenderer.send("friday:quickstart-size", height),
+    hide: (): void => ipcRenderer.send("friday:quickstart-hide"),
+    open: (sid: string, invite?: string): void => ipcRenderer.send("friday:quickstart-open", sid, invite),
+    started: (what: { sid: string; invite?: string; title: string; where: string }): void => ipcRenderer.send("friday:quickstart-started", what),
+    menu: (items: { id: string; label: string; sub?: string; checked?: boolean }[], at: { x: number; y: number }): Promise<string | null> => ipcRenderer.invoke("friday:quickstart-menu", items, at),
+    onShown: (fn: () => void): (() => void) => {
+      const h = () => fn();
+      ipcRenderer.on("friday:quickstart-shown", h);
+      return () => void ipcRenderer.off("friday:quickstart-shown", h);
+    },
+  },
   /** Point at it (point-it.tsx): the part of the window a rectangle covers, as a PNG data URL; a Preview tab's page by its webview's id. */
   pointCapture: (rect: { x: number; y: number; width: number; height: number }, wcId?: number): Promise<string | null> => ipcRenderer.invoke("friday:point-capture", rect, wcId ?? 0),
+  /** The browser side panel's page tools (desktop-devtools.ts): look, slow network, cache, clear site data, the network list. */
+  pageTool: (wcId: number, tool: unknown): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("friday:page-tool", wcId, tool),
+  onPageNet: (fn: (wcId: number, row: unknown) => void): (() => void) => {
+    const h = (_e: unknown, wcId: number, row: unknown) => fn(wcId, row);
+    ipcRenderer.on("friday:page-net", h);
+    return () => void ipcRenderer.off("friday:page-net", h);
+  },
   /** Hosts (desktop-hosts.ts, spec 15): the switcher's list, a host's window opened, and Settings › Hosts. */
   hosts: {
     list: (): Promise<unknown> => ipcRenderer.invoke("friday:hosts-list"),

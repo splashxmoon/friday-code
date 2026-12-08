@@ -287,7 +287,13 @@ export function useAttention(identity: Identity, recents: RecentSession[], withS
   const shown = useMemo(() => items.filter((i) => here.has(i.sid) && (!marks || needSids.has(i.sid))).map((i) => { const c = codeChatOf(i.sid); return c ? { ...i, title: codeWhere(c) } : i; }), [items, here, marks, needSids, codeChats]);
   // No count on the dock icon: Needs you says it once (audit CODE-1 B). Cleared, in case an earlier build left one.
   useEffect(() => void (!QUIET && window.fridayDesktop?.setBadge?.(0)), []);
-  return { items: shown, working, previews, crews, prs, facts, overlaps, summaries, since, loaded, gone, needs, needSids, off };
+  // The same object until a part of it changes: a new one on every draw of the app made each thing given it draw again too, the
+  // threads' context and every pane under it each time the sidebar folded or opened (Arun, 2026-12-06: "the whole app is laggy
+  // when i close and open the side bar").
+  return useMemo(
+    () => ({ items: shown, working, previews, crews, prs, facts, overlaps, summaries, since, loaded, gone, needs, needSids, off }),
+    [shown, working, previews, crews, prs, facts, overlaps, summaries, since, loaded, gone, needs, needSids, off],
+  );
 }
 
 /**

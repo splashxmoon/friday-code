@@ -11,8 +11,9 @@
 .sto-total > span { overflow: hidden; color: var(--text-muted); font-size: 12px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .sto-total code { font: 12px var(--mono); color: var(--ink-2); }
 .sto-bar { display: flex; gap: 2px; height: 8px; overflow: hidden; border-radius: 4px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.sto-bar > i { min-width: 3px; height: 100%; transition: flex-grow .6s cubic-bezier(.22, 1, .36, 1), opacity .2s ease; }
-.sto-bar:hover > i:not(:hover) { opacity: .45; }
+.sto-bar > i { min-width: 3px; height: 100%; opacity: var(--sto-dim, 1); transition: flex-grow .6s cubic-bezier(.22, 1, .36, 1), opacity .2s ease; }
+.sto-bar:hover { --sto-dim: .45; }
+.sto-bar > i:hover { opacity: 1; }
 .sto-sum-note { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 16px; text-wrap: pretty; }
 .sto-label { display: inline-flex; align-items: center; gap: 8px; }
 .sto-label > i { flex: none; width: 8px; height: 8px; border-radius: 2px; }

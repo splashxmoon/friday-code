@@ -2,7 +2,7 @@
 .rs-step .rsp-step-row { gap: 8px; }
 .rs-sum { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: none; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .rs-sum.muted { color: var(--text-muted); }
-.rs-pill { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: var(--r-sm, 6px); font-size: 12px; font-weight: 500; }
+.rs-pill { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: var(--r-sm, 6px); font-size: 12px; font-weight: 500; }
 .rs-pill:has(> svg:only-child) { width: 18px; padding: 0; justify-content: center; }
 .rs-pill.good { color: var(--st-done); background: color-mix(in srgb, var(--st-done) 14%, transparent); }
 .rs-pill.bad { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
@@ -42,11 +42,11 @@
 .rs-diff pre span { display: block; padding: 0 10px; white-space: pre; }
 .rs-diff .del { color: var(--red); background: color-mix(in srgb, var(--red) 8%, transparent); }
 .rs-diff .add { color: var(--st-done); background: color-mix(in srgb, var(--st-done) 8%, transparent); }
-.rs-err { margin: 0; padding: 6px 10px; border-top: 1px solid var(--border); color: var(--red); font-size: 12.5px; }
+.rs-err { margin: 0; padding: 6px 10px; border-top: 1px solid var(--border); color: var(--red); font-size: 13px; }
 
 /* a search: the files it found */
 .rs-files { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--r-md); }
-.rs-files li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 10px; font-size: 12.5px; }
+.rs-files li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 10px; font-size: 13px; }
 .rs-files li + li { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .rs-files code { min-width: 0; color: var(--ink); font: 12px/1.45 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rs-files span { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; }

@@ -1,4 +1,4 @@
-import { roleOf, type SessionState } from "./session/projection.js";
+import { openedPr, roleOf, type SessionState } from "./session/projection.js";
 import type { PrStatus } from "./github-status.js";
 import { doingNow, stoppedDetail } from "./activity-line.js";
 import type { Streaming } from "./step-words.js";
@@ -206,7 +206,8 @@ export function boardCards(state: SessionState, events: SessionEvent[], meId: st
     const commit = mine.findLast((e) => e.body.type === "folder.committed" && !e.body.error);
     const commitBody = commit && commit.body.type === "folder.committed" ? commit.body : null;
     const switched = mine.findLast((e) => e.body.type === "folder.switched");
-    const branch = commitBody?.branch || (switched && switched.body.type === "folder.switched" ? switched.body.branch : "");
+    // Failing those, the branch its coding tool is on (engine.attached), as the sidebar's row says it (attention.ts rowFactsOf).
+    const branch = commitBody?.branch || (switched && switched.body.type === "folder.switched" ? switched.body.branch : "") || engine?.branch || "";
 
     // Uncommitted work: a CLI lane's reported change set, or the files Friday's agent has written since the last commit.
     const sinceCommit = commit ? mine.filter((e) => e.seq > commit.seq) : mine;
@@ -214,9 +215,14 @@ export function boardCards(state: SessionState, events: SessionEvent[], meId: st
     for (const e of sinceCommit) if (e.body.type === "folder.edited") edited.add(e.body.path);
     const files = state.diffs[lane]?.files.length ?? edited.size;
 
-    const prUrl = commitBody?.prUrl ?? "";
+    // Its pull request: the one Friday's commit opened, or one its coding tool opened itself (`gh pr create`, a GitHub tool's
+    // create_pull_request), the newer of the two. The same pull requests the sidebar's badge counts (projection.ts openedPr, state.prs):
+    // the board said "Idle" over a lane whose Codex had opened one that was ready to merge.
+    const toolPrAt = mine.findLast((e) => e.body.type === "tool.result" && !!openedPr(e.body.name, e.body.output, e.body.isError));
+    const toolPr = toolPrAt && toolPrAt.body.type === "tool.result" ? openedPr(toolPrAt.body.name, toolPrAt.body.output, toolPrAt.body.isError) : null;
+    const prUrl = toolPr && (!commitBody?.prUrl || toolPrAt!.seq > commit!.seq) ? toolPr : (commitBody?.prUrl ?? "");
     const pr = prUrl ? { url: prUrl, number: Number(/\/pull\/(\d+)/.exec(prUrl)?.[1]) || null } : null;
-    const feedback = commit ? sinceCommit.findLast((e) => e.body.type === "pr.feedback") : undefined;
+    const feedback = commit ? sinceCommit.findLast((e) => e.body.type === "pr.feedback") : toolPrAt ? mine.findLast((e) => e.seq > toolPrAt.seq && e.body.type === "pr.feedback") : undefined;
 
     const run = lane === MAIN_LANE ? state.run : (state.laneRuns[lane] ?? { status: "idle" as const, sinceSeq: 0 });
     const approval = state.approvals[lane];
@@ -238,7 +244,9 @@ export function boardCards(state: SessionState, events: SessionEvent[], meId: st
     // status bar already say. Home's "Right now" read "Needs you" over work Codex had finished (Arun, 2026-10-28: "iron everything
     // and ensure we are good").
     if (run.status === "error" && carriedOn(state, lane)) {
-      status = "Carried on by another agent";
+      // Its pull request still stands when another agent took its task on: it is in review, not idle.
+      if (pr) (column = "review"), (status = "Review pending");
+      else status = "Carried on by another agent";
     } else if (run.status === "error") {
       column = "needs";
       status = "Stopped";

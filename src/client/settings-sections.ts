@@ -24,7 +24,7 @@ export interface SectionDef {
 export const SECTIONS: SectionDef[] = [
   { id: "general", label: "General", group: "Settings", icon: "sliders", keywords: "appearance theme dark light accent size font contrast motion layout backdrop notifications alerts chime sound voice microphone shortcuts keyboard" },
   { id: "tools", label: "Coding tools", group: "Settings", icon: "code", keywords: "coding tools claude code codex cursor accounts install update models own api key ollama editor ide" },
-  { id: "agents", label: "Agents", group: "Settings", icon: "agent", keywords: "memory lessons learned permissions screen computer use usage limits tokens" },
+  { id: "agents", label: "Agents", group: "Settings", icon: "agent", keywords: "memory lessons learned permissions screen computer use usage limits tokens git commit co-author coauthor contributor" },
   { id: "checks", label: "Checks & review", group: "Settings", icon: "check", keywords: "checks verify review second proof clips record pull request" },
   { id: "connections", label: "Connections", group: "Settings", icon: "plug", keywords: "github chrome browser extension slack linear integration" },
   { id: "devices", label: "Devices", group: "Settings", icon: "server", keywords: "this computer keep awake sleep phone iphone pair other computers remote ssh host" },

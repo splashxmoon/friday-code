@@ -31,6 +31,9 @@ export interface PreviewInfo {
   ready: boolean;
   /** What it is doing before it answers: fetching dependencies, then starting. */
   stage?: "installing" | "starting";
+  /** It stopped by itself (previewEnded): its exit code and when, the log kept as it was. */
+  exitCode?: number | null;
+  endedAt?: number;
 }
 
 interface Running {
@@ -40,6 +43,11 @@ interface Running {
 }
 
 const running = new Map<string, Running>();
+/**
+ * A dev server that stopped by itself, kept until it is started again or stopped (the browser side panel's crash card, frame 7:
+ * "Stopped · exit 1", its log's tail, Restart). Stopping it from Friday is not a crash and keeps nothing.
+ */
+const ended = new Map<string, PreviewInfo>();
 const LOG_LINES = 60;
 /** Scripts that mean "serve this project", best first. */
 const SCRIPTS = ["dev", "start", "preview", "serve"];
@@ -77,18 +85,38 @@ function freePort(): Promise<number> {
 const exists = (p: string) => stat(p).then(() => true, () => false);
 
 /** What this project offers: its serve-ish scripts, and whether it's just files. */
-export async function previewOptions(cwd: string): Promise<{ scripts: string[]; static: boolean }> {
+export async function previewOptions(cwd: string): Promise<{ scripts: string[]; static: boolean; framework?: string }> {
   const pkg = await readFile(path.join(cwd, "package.json"), "utf8").catch(() => "");
   let scripts: string[] = [];
+  let framework: string | undefined;
   if (pkg) {
     try {
-      const declared = (JSON.parse(pkg) as { scripts?: Record<string, string> }).scripts ?? {};
+      const j = JSON.parse(pkg) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+      const declared = j.scripts ?? {};
       scripts = SCRIPTS.filter((s) => declared[s]);
+      framework = frameworkOf({ ...j.dependencies, ...j.devDependencies });
     } catch {
       scripts = [];
     }
   }
-  return { scripts, static: await exists(path.join(cwd, "index.html")) };
+  return { scripts, static: await exists(path.join(cwd, "index.html")), ...(framework ? { framework } : {}) };
+}
+
+/** What a project is built with, by its packages, for the browser panel's "Vite · usually :5173". The framework before its bundler. */
+export function frameworkOf(deps: Record<string, string>): string | undefined {
+  const has = (n: string) => Object.prototype.hasOwnProperty.call(deps, n);
+  if (has("next")) return "Next.js";
+  if (has("@remix-run/dev") || has("@react-router/dev")) return "Remix";
+  if (has("@sveltejs/kit")) return "SvelteKit";
+  if (has("nuxt")) return "Nuxt";
+  if (has("astro")) return "Astro";
+  if (has("@angular/core")) return "Angular";
+  if (has("gatsby")) return "Gatsby";
+  if (has("expo")) return "Expo";
+  if (has("react-scripts")) return "Create React App";
+  if (has("vite")) return "Vite";
+  if (has("parcel")) return "Parcel";
+  return undefined;
 }
 
 /**
@@ -151,6 +179,7 @@ const portFree = (port: number) =>
 export async function startPreview(cwd: string, script?: string, envBase?: NodeJS.ProcessEnv, staticOnly = false, opts: { install?: boolean } = {}): Promise<PreviewInfo> {
   const current = running.get(cwd);
   if (current) return current.info;
+  ended.delete(cwd);
 
   const options = await previewOptions(cwd);
   // An agent's copy runs on its own block of ports (stack.ts): its first, while nothing of the agent's own is on it already.
@@ -230,7 +259,11 @@ export async function startPreview(cwd: string, script?: string, envBase?: NodeJ
   child.on("exit", (code) => {
     log.push(`— exited with code ${code}`);
     info.ready = false;
-    if (running.get(cwd)?.child === child) running.delete(cwd);
+    // Stopped by itself, not by stopPreview (which takes it out of `running` first): kept, for the panel's crash card.
+    if (running.get(cwd)?.child === child) {
+      running.delete(cwd);
+      ended.set(cwd, { ...info, log: [...log], exitCode: code, endedAt: Date.now() });
+    }
   });
 
   // Wait for it to actually answer, so the panel doesn't show a blank frame.
@@ -356,11 +389,17 @@ export async function previewStatusLive(cwd: string): Promise<PreviewInfo | null
   return info;
 }
 
+/** The dev server that stopped by itself here, until it is started again or stopped (see `ended`). */
+export function previewEnded(cwd: string): PreviewInfo | null {
+  return running.has(cwd) ? null : (ended.get(cwd) ?? null);
+}
+
 export function previewStatus(cwd: string): PreviewInfo | null {
   return running.get(cwd)?.info ?? null;
 }
 
 export function stopPreview(cwd: string): boolean {
+  ended.delete(cwd);
   const r = running.get(cwd);
   if (!r) return false;
   running.delete(cwd);

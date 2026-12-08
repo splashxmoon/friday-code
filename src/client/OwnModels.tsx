@@ -190,7 +190,7 @@ export function OwnModelsSection({ identity, workspace }: { identity: Identity; 
           <div className="set-text">
             <div className="set-label">Use your own key, or a model on this computer</div>
             <div className="muted small">
-              For Friday Code, picked in the message box, or added to a session as an agent of its own. Keys stay on this computer.
+              Keys stay on this computer.
             </div>
           </div>
           {!draft && (

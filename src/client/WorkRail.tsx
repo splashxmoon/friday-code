@@ -761,7 +761,7 @@ function Progress({ state, events, agents, plan, send }: { state: SessionState; 
           )}
         </div>
       ) : (
-        <p className="wr-quiet">The steps show here once an agent lays out a plan.</p>
+        <p className="wr-quiet">No plan yet</p>
       )}
     </div>
   );
@@ -813,7 +813,7 @@ function Outputs({ work, outputs, shown, url, onOpen, onAll }: { work: WorkList;
   const [rows, hold] = useHeld(cards.slice(0, 6), (f) => `${f.root}:${f.path}`);
   // A folder that can't be read says so, rather than looking as if the agents made nothing.
   const failed = work.error ? <p className="wr-quiet wr-failed" role="status">The folder couldn't be read: {work.error}</p> : null;
-  if (!outputs.length && !shown.length) return failed ?? (work.loaded ? <p className="wr-quiet">What the agents make lands here: posts, briefs, pages and sheets, the pictures they show you and the finished videos.</p> : <p className="wr-quiet">Looking in the folder…</p>);
+  if (!outputs.length && !shown.length) return failed ?? (work.loaded ? <p className="wr-quiet">Nothing made yet</p> : <p className="wr-quiet">Looking in the folder…</p>);
   return (
     <div className="wr-outputs">
       {failed}
@@ -986,7 +986,7 @@ const pageWords = (s: Source) => {
  */
 function SourceList({ sources, sid, invite, agents, onBrowse }: { sources: Source[]; sid: string; invite: string; agents: HubAgent[]; onBrowse: (url: string) => void }) {
   const [all, setAll] = useState(false);
-  if (!sources.length) return <p className="wr-quiet">Searches and pages the agents read show here as they go.</p>;
+  if (!sources.length) return <p className="wr-quiet">No sources yet</p>;
   const shown = all ? sources : sources.slice(0, 8);
   return (
     <>
@@ -1644,7 +1644,7 @@ export function BrowserStart({ onGo, suggest, sid, invite }: { onGo: (to: string
           </div>
         </section>
       )}
-      <p className="bs-note">Search or type an address above. Pages the agents open show here, where you can watch. This browser isn't signed in to your accounts; for those the agents use your own Chrome.</p>
+      <p className="bs-note">Pages the agents open show here.</p>
     </div>
   );
 }

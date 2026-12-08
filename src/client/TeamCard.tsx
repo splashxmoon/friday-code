@@ -308,10 +308,12 @@ export function OpenedThread({ ev, state }: { ev: SessionEvent; state: SessionSt
   // thread's own folder was), it would be a sidebar row but not a tab here.
   const here = threads?.recents.find((r) => r.sid === state.id);
   const repo = here?.repos?.find((r) => r.path);
-  const filedIn = !!b && !!threads?.recents.find((r) => r.sid === b.sid)?.repos?.some((x) => x.path === repo?.path);
+  const child = b ? threads?.recents.find((r) => r.sid === b.sid) : undefined;
+  // Filed once: after that App.tsx remember keeps this project first whatever folder the thread itself works in.
+  const filedIn = !!child && (child.openedFrom === state.id || !!child.repos?.some((x) => x.path === repo?.path));
   useEffect(() => {
     if (!b || !threads || filedIn || !repo) return;
-    threads.remember({ sid: b.sid, title: b.title, invite: b.invite, role: "owner", openedAt: ev.ts, ...(here?.projectId ? { projectId: here.projectId } : {}), repos: [{ ...repo, live: true, worktree: true }] });
+    threads.remember({ sid: b.sid, title: b.title, invite: b.invite, role: "owner", openedAt: ev.ts, openedFrom: state.id, ...(here?.projectId ? { projectId: here.projectId } : {}), repos: [{ ...repo, live: true, worktree: true }] });
   }, [b?.sid, filedIn, repo?.path]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!b) return null;
   return (

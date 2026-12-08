@@ -37,7 +37,7 @@ export interface HubAgent {
   mode: EngineMode | null;
   branch: string | null;
   /** A request to run something, waiting on an answer. */
-  ask: { id: string; items: string[]; scope: string } | null;
+  ask: { id: string; items: string[]; scope: string; /** The tool's own question (live-question.ts), not a go-ahead. */ question?: boolean } | null;
   /**
    * Held up on the person looking: a question put to them, or a permission or a decision on an agent they steer. "waiting"
    * alone can be on somebody else; this is what the agent rail, the needs-you count and ⌘J go by.
@@ -191,7 +191,7 @@ export function hubOf(state: SessionState, events: SessionEvent[], meId = "", /*
       model: engine?.model ?? null,
       mode: engine?.mode ?? null,
       branch: engine?.branch ?? null,
-      ask: ask ? { id: ask.id, items: ask.items, scope: ask.scope } : null,
+      ask: ask ? { id: ask.id, items: ask.items, scope: ask.scope, ...(ask.questions?.length ? { question: true } : {}) } : null,
       tokens: spent.get(lane) ?? 0,
     };
     // Where it stands, from the one selector every view uses (agent-state.ts): who it waits on, and in what words.

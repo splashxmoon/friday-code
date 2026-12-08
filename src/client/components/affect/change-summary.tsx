@@ -117,7 +117,7 @@ const css = /* css */ `
   --ui-csc-bad-fill: color-mix(in srgb, var(--aui-red, #f04438) 8%, transparent);
   --ui-csc-neutral-fill: var(--aui-subtle, rgba(0, 0, 0, 0.04));
   /* Strokes are shadows: a 0.5px hairline plus a soft lift */
-  --ui-csc-shadow: var(--aui-shadow-card, 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
+  --ui-csc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
   --ui-csc-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
   box-sizing: border-box;
   width: 100%;
@@ -243,6 +243,6 @@ const css = /* css */ `
   --ui-csc-bad: var(--aui-red, #ff6b5f);
   --ui-csc-bad-fill: color-mix(in srgb, var(--aui-red, #ff6b5f) 14%, transparent);
   --ui-csc-neutral-fill: var(--aui-subtle, rgba(255, 255, 255, 0.08));
-  --ui-csc-shadow: var(--aui-shadow-card, 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4));
+  --ui-csc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4));
 }
 `;

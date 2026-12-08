@@ -28,6 +28,12 @@ export interface RecentSession {
   pinnedAt?: number;
   /** One of its agents runs in a Docker sandbox, as last seen: the sidebar marks it (Arun, 2026-12-01: "what coding sessions are running on a docker sandbox"). */
   sandbox?: boolean;
+  /**
+   * The thread whose agent opened this one (app-tools start_session): it stays filed with that thread's project, its own folders
+   * after it, so opening it does not move it to another card and back (Arun, 2026-12-06: Forest sidecar, opened from edai300 CVE in
+   * edge, moved to a "sidecar" card when clicked and back when edai300 CVE was).
+   */
+  openedFrom?: string;
 }
 
 /** One repo a chat is working in: its name, the branch an agent is on, and whether one is connected now. */

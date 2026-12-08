@@ -306,6 +306,8 @@ export interface MenuAction {
   label: string;
   onSelect: () => void;
   disabled?: boolean;
+  /** A word on the button instead of a bare mark ("Merge"), for an action that moves something on rather than stopping it. */
+  text?: string;
 }
 
 /** A menu row, with its own button at the end when it has one: two buttons side by side, since one can't hold the other. */
@@ -316,7 +318,7 @@ function MenuRow({ action, onClose, children }: { action?: MenuAction; onClose: 
       {children}
       <button
         type="button"
-        className="menu-row-action"
+        className={action.text ? "menu-row-action text" : "menu-row-action"}
         title={action.label}
         aria-label={action.label}
         disabled={action.disabled}
@@ -327,6 +329,7 @@ function MenuRow({ action, onClose, children }: { action?: MenuAction; onClose: 
         }}
       >
         <Icon name={action.icon} size={12} />
+        {action.text}
       </button>
     </div>
   );
@@ -338,7 +341,7 @@ export type MenuItem =
   | { who: { name: string; id?: string; sub: string; /** A second line under the name, in smaller type. */ line?: string } }
   /** Anything that is not a choice: a chart, a note. Never highlighted and never closes the menu. */
   | { node: ReactNode; /** About how tall it is, so the menu is sized to hold it. */ height?: number }
-  | { label: string; /** A tooltip for the row, for what does not fit beside the name. */ title?: string; icon?: IconName; /** A mark of its own, for what no named icon can be: a company's logo. */ mark?: ReactNode; onSelect: () => void; danger?: boolean; checked?: boolean; /** Ticks that go together (several may be on): read as checkboxes, not a choice of one. */ multi?: boolean; disabled?: boolean; /** Greyed but still pressable: something offered that isn't part of what you have (Friday Code on Solo opens "Start a team"). */ dim?: boolean; hint?: string; /** A second line under the label, for what a choice means. */ sub?: string; /** A green dot after the label: something is happening here. */ live?: boolean; /** Just after the label's words, on its line: an agent's state as its small ring. */ after?: ReactNode; /** A button of its own at the row's end, for what can be done to the thing without choosing it: stopping a server. */ action?: MenuAction }
+  | { label: string; /** A tooltip for the row, for what does not fit beside the name. */ title?: string; icon?: IconName; /** A mark of its own, for what no named icon can be: a company's logo. */ mark?: ReactNode; onSelect: () => void; danger?: boolean; checked?: boolean; /** Ticks that go together (several may be on): read as checkboxes, not a choice of one. */ multi?: boolean; disabled?: boolean; /** Greyed but still pressable: something offered that isn't part of what you have (Friday Code on Solo opens "Start a team"). */ dim?: boolean; hint?: string; /** A second line under the label, for what a choice means. */ sub?: string; /** A green dot after the label: something is happening here. */ live?: boolean; /** Just after the label's words, on its line: an agent's state as its small ring. */ after?: ReactNode; /** A button of its own at the row's end, for what can be done to the thing without choosing it: stopping a server. */ action?: MenuAction; /** Its choices one level in, opened beside it (its onSelect is not called): pointed at, pressed, Enter or →; ← or Escape comes back. */ submenu?: () => MenuItem[] }
   | false
   | null
   | undefined;
@@ -444,9 +447,12 @@ export function ContextMenu({ at, items, onClose, compact, end, width }: { at: {
   return <MenuPopup anchor={new DOMRect(at.x, at.y, 0, 0)} items={items().filter(Boolean) as Exclude<MenuItem, false | null | undefined>[]} onClose={onClose} compact={compact} {...(end ? { end } : {})} {...(width ? { width } : {})} />;
 }
 
-function MenuPopup({ anchor, items, onClose, above, beside, compact, end, trigger, width: fixed, maxHeight: cap }: { /** The tallest the menu may be: a long list scrolls inside it. */ maxHeight?: number; anchor: DOMRect; items: Exclude<MenuItem, false | null | undefined>[]; onClose: () => void; above?: boolean; beside?: boolean; compact?: boolean; end?: boolean; trigger?: HTMLElement | null; width?: number }) {
+function MenuPopup({ anchor, items, onClose, onPicked, above, beside, compact, end, trigger, width: fixed, maxHeight: cap }: { /** The tallest the menu may be: a long list scrolls inside it. */ maxHeight?: number; anchor: DOMRect; items: Exclude<MenuItem, false | null | undefined>[]; onClose: () => void; /** A submenu's: a choice made in it closes the menu it opened from too. */ onPicked?: () => void; above?: boolean; beside?: boolean; compact?: boolean; end?: boolean; trigger?: HTMLElement | null; width?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, onClose, trigger, { trap: false });
+  /** The submenu open now: which row's, beside it. */
+  const [sub, setSub] = useState<{ i: number; el: HTMLElement } | null>(null);
+  const openSub = (i: number, el: HTMLElement) => sub?.i !== i && setSub({ i, el });
 
 
   useEffect(() => {
@@ -524,6 +530,10 @@ function MenuPopup({ anchor, items, onClose, above, beside, compact, end, trigge
       // tick are menuitemradio, and only menuitem was walked: in the mode menu and every filter, arrows did nothing and Tab
       // walked out of a menu left open (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
       onKeyDown={(e) => {
+        // A submenu's keys are its own: it is drawn apart but sits in this menu's tree, where they would walk this one's rows too.
+        // (Not stopped: Escape is heard on the document, by useDismiss.)
+        if (!e.currentTarget.contains(e.target as Node)) return;
+        if (e.key === "ArrowLeft" && (onPicked || sub)) return e.preventDefault(), onPicked ? onClose() : setSub(null);
         if (e.key === "Tab") return e.preventDefault(), onClose();
         const rows = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not([disabled])')];
         if (!rows.length) return;
@@ -554,6 +564,24 @@ function MenuPopup({ anchor, items, onClose, above, beside, compact, end, trigge
             </span>
           </div>
         ) : (
+          it.submenu ? (
+            <button
+              key={i}
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={sub?.i === i}
+              className="menu-item menu-item-sub"
+              data-open={sub?.i === i || undefined}
+              disabled={it.disabled}
+              onMouseEnter={(e) => openSub(i, e.currentTarget)}
+              onClick={(e) => (e.stopPropagation(), openSub(i, e.currentTarget))}
+              onKeyDown={(e) => (e.key === "ArrowRight" || e.key === "Enter" || e.key === " ") && (e.preventDefault(), e.stopPropagation(), setSub({ i, el: e.currentTarget }))}
+            >
+              {it.icon ? <Icon name={it.icon} size={16} /> : anyIcon ? <span className="menu-spacer" /> : null}
+              <span className="menu-label">{it.label}</span>
+              <Icon name="chevronRight" size={14} className="menu-sub-chev" />
+            </button>
+          ) : (
           <MenuRow key={i} onClose={onClose} {...(it.action ? { action: it.action } : {})}>
           {/* A choice of several says which is chosen to a screen reader as it does by its tick (2026-10-27 audit: "Everything /
               Agent work" read with no state). */}
@@ -563,9 +591,11 @@ function MenuPopup({ anchor, items, onClose, above, beside, compact, end, trigge
             className={`menu-item ${it.danger ? "danger" : ""} ${it.dim ? "dim" : ""}`}
             disabled={it.disabled}
             {...(it.title ? { title: it.title } : {})}
+            onMouseEnter={sub ? () => setSub(null) : undefined}
             onClick={(e) => {
               e.stopPropagation();
               onClose();
+              onPicked?.();
               it.onSelect();
             }}
           >
@@ -587,8 +617,15 @@ function MenuPopup({ anchor, items, onClose, above, beside, compact, end, trigge
             {it.checked ? <Icon name="check" size={14} className="menu-check" /> : it.live ? <span className="menu-live slot" title="Working" /> : anyCheck || anyLive ? <span className="menu-tick" /> : null}
           </button>
           </MenuRow>
+          )
         ),
       )}
+      {sub &&
+        (() => {
+          const it = items[sub.i];
+          if (!it || !("submenu" in it) || !it.submenu) return null;
+          return <MenuPopup anchor={sub.el.getBoundingClientRect()} beside compact={compact} trigger={sub.el} items={it.submenu().filter(Boolean) as Exclude<MenuItem, false | null | undefined>[]} onClose={() => setSub(null)} onPicked={() => (onPicked?.(), onClose())} />;
+        })()}
     </div>,
   );
 }

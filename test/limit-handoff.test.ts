@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AgentMesh } from "../src/agent-mesh.js";
-import { backNote, humanCause, limitedLanes, limitedTask, limitTargets, RESUME_NUDGE, stillLimited } from "../src/limit-handoff.js";
+import { backNote, humanCause, isResumeNudge, limitedLanes, limitedTask, limitTargets, RESUME_NUDGE, stillLimited } from "../src/limit-handoff.js";
 import { noteRunEnd } from "../src/limited.js";
 import { nearLimit } from "../src/routing.js";
 import { project, type LaneEngine, type SessionState } from "../src/session/projection.js";
@@ -103,6 +103,32 @@ test("with nobody to take it, it carries on by itself when the limit lifts, as t
   events.push({ seq: 11, ts: NOW, actor: ada, body: { type: "resume.scheduled", at: NOW + 1, auto: true }, lane: "lc" } as SessionEvent);
   await mesh.onLimit("s", "lc", NOW);
   assert.equal(appended.length, 1);
+});
+
+test("a limit that doesn't say when it lifts is tried again in an hour, in the same conversation, and not forever", async () => {
+  const unsaid: EventBody = { type: "run.ended", outcome: "error", error: "Claude AI usage limit reached." };
+  const [state, events] = session({ lc: engine({}) });
+  events[9] = { ...events[9]!, body: unsaid } as SessionEvent;
+  const lone = { ...state, lanes: state.lanes.filter((l) => l.id === "lc"), driver: null };
+  const appended: EventBody[] = [];
+  const store = { state: async () => lone, events: async () => events, append: async (_s: string, _a: ActorRef, body: EventBody) => (appended.push(body), { ok: true, seq: 99 }) };
+  const mesh = new AgentMesh(store as never, null as never, async () => ({ ok: false as const, error: "nobody" }));
+  await mesh.onLimit("s", "lc", NOW);
+  assert.equal(appended[0]?.type, "resume.scheduled");
+  if (appended[0]?.type === "resume.scheduled") assert.equal(appended[0].at, NOW + 3_600_000);
+  // Seven tries in a day that each found it still out: left for the person.
+  const many = log(Array.from({ length: 7 }, () => [tool, unsaid, "lc", NOW - 60_000] as [ActorRef, EventBody, string, number]));
+  const all = [...events, ...many.map((e, i) => ({ ...e, seq: 100 + i }))];
+  const tired: EventBody[] = [];
+  const store2 = { state: async () => lone, events: async () => all, append: async (_s: string, _a: ActorRef, body: EventBody) => (tired.push(body), { ok: true, seq: 199 }) };
+  await new AgentMesh(store2 as never, null as never, async () => ({ ok: false as const, error: "nobody" })).onLimit("s", "lc", NOW);
+  assert.equal(tired.length, 0);
+});
+
+test("the carry-on after a limit is Orca's, and the old wording is still read as one", () => {
+  assert.equal(RESUME_NUDGE, "[session] The usage limit has reset. Continue where you left off. Retry with the same models you were using, including for subagents.");
+  assert.ok(isResumeNudge("[session] The usage limit has reset. Carry on with the task where you left off; don't start over."));
+  assert.ok(!isResumeNudge("Continue."));
 });
 
 /** Arun, 2026-10-25: "maximum performance smart routing of tasks to other agents when usage limit hits". */

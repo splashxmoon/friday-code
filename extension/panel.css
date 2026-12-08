@@ -4,6 +4,8 @@
   --bg: #fafaf9; --side: #f3f3f1; --card: #ffffff; --chip: #f1f0ec; --hover: #ebeae6;
   --line: rgb(0 0 0 / .07); --line-2: rgb(0 0 0 / .12);
   --ink: #1a1a1a; --ink-2: #3d3d3b; --muted: #6b6a66; --faint: #a3a19c; --inkbtn: #1a1a1a; --onink: #fff;
+  /* The accent, Cobalt, as in Friday (style.css): primary buttons and the send button. */
+  --acc: #2563eb; --acc-hover: #1d4ed8; --on-acc: #fff;
   --live: #2563eb; --amber: #9a5507; --amber-t: #fbf1e1; --red: #c53030; --green: #137337; --green-t: #e7f3ec;
   --font: "Geist", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -16,6 +18,7 @@
     --bg: #191919; --side: #141414; --card: #1f1f1f; --chip: #262626; --hover: #2c2c2c;
     --line: rgb(255 255 255 / .07); --line-2: rgb(255 255 255 / .13);
     --ink: #ededed; --ink-2: #cfcdc8; --muted: #92908b; --faint: #6f6e6a; --inkbtn: #ededed; --onink: #141414;
+    --acc: #2f6bdf; --acc-hover: #285dc8; --on-acc: #fff;
     --live: #6b9bff; --amber: #f0b45a; --amber-t: rgb(240 180 90 / .13); --red: #f07070; --green: #4cc287; --green-t: rgb(76 194 135 / .13);
     --pop: 0 0 0 1px var(--line-2), 0 12px 32px rgb(0 0 0 / .5);
     color-scheme: dark;
@@ -179,8 +182,8 @@ button { font: inherit; color: inherit; }
 .btn { all: unset; box-sizing: border-box; height: 30px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; border-radius: 8px; font-size: 12.5px; font-weight: 500; color: var(--ink); background: var(--card); box-shadow: inset 0 0 0 1px var(--line-2); white-space: nowrap; cursor: pointer; }
 .btn:hover { background: var(--hover); }
 .btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--live) 55%, transparent); outline-offset: 1px; }
-.btn.pri { background: var(--inkbtn); color: var(--onink); box-shadow: none; }
-.btn.pri:hover { opacity: .88; }
+.btn.pri { background: var(--acc); color: var(--on-acc); box-shadow: none; }
+.btn.pri:hover { background: var(--acc-hover); }
 .btn.gh { background: none; box-shadow: none; color: var(--ink-2); }
 .btn.gh:hover { background: var(--hover); color: var(--ink); }
 .btn[disabled] { opacity: .5; cursor: default; }
@@ -191,7 +194,7 @@ button { font: inherit; color: inherit; }
 .box textarea { all: unset; min-height: 20px; max-height: 160px; overflow-y: auto; font-size: 13px; line-height: 1.5; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .box textarea::placeholder { color: var(--faint); }
 .box .bar { display: flex; align-items: center; gap: 6px; min-height: 28px; margin-left: -4px; }
-.send { all: unset; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--inkbtn); color: var(--onink); cursor: pointer; flex: none; }
+.send { all: unset; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--acc); color: var(--on-acc); cursor: pointer; flex: none; }
 .send[disabled] { background: var(--chip); color: var(--faint); cursor: default; }
 .send:focus-visible { outline: 2px solid color-mix(in srgb, var(--live) 55%, transparent); outline-offset: 1px; }
 

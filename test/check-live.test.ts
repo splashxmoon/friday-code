@@ -9,8 +9,10 @@ import type { SessionEvent } from "../src/types.js";
 // reviewed or send back"): a review under way is "Reviewing" in every place, the Check panel follows a run sent back to the try that
 // came of it, and Fix it sends something for every Needs you and is said on the card it came from.
 
+// Kept a few minutes ago: a check older than STALE_MS with no word reads as stopped (verdict-read.ts settled).
+const T0 = Date.now() - 5 * 60_000;
 const ev = (seq: number, body: unknown, o: { lane?: string; human?: string } = {}): SessionEvent =>
-  ({ seq, ts: seq * 1000, actor: o.human ? { id: "u1", name: o.human, kind: "human" } : { id: "friday", name: "Friday", kind: "system" }, body, ...(o.lane ? { lane: o.lane } : {}) }) as unknown as SessionEvent;
+  ({ seq, ts: T0 + seq * 1000, actor: o.human ? { id: "u1", name: o.human, kind: "human" } : { id: "friday", name: "Friday", kind: "system" }, body, ...(o.lane ? { lane: o.lane } : {}) }) as unknown as SessionEvent;
 const check = (o: Partial<VerifyCheck>): VerifyCheck => ({ kind: "tests", command: "npm test", by: "friday", ok: true, ran: true, tail: "", ...o });
 const verdict = (o: Partial<VerdictBody>): VerdictBody => ({ type: "proof.verdict", run: 10, root: 10, try: 1, phase: "verified", claims: 0, stages: [], checks: [], files: [{ path: "src/cart.ts", add: 6, del: 2 }], notChecked: [], where: "This computer", started: 0, ...o });
 const issues = { tool: "amp", name: "Amp", verdict: "issues", summary: "", issues: [{ file: "src/note.js", line: 2, severity: "high", text: "Leaves a marker" }, { severity: "nit", text: "Say why" }], extra: [], looked: [], notJudged: [] } as unknown as VerdictBody["review"];

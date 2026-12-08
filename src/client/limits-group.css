@@ -25,12 +25,12 @@ section.lh-card .lh-hero-unit { min-width: 0; color: var(--text-muted); font-siz
 section.lh-card .lh-wrows { padding-top: 0; border-top: 0; row-gap: 8px; }
 section.lh-card ul.lh-wrows { grid-template-columns: minmax(64px, max-content) minmax(48px, 1fr) 42px max-content; }
 section.lh-card .lh-wrow-n { font-weight: 400; }
-section.lh-card .lh-wrow-in { color: var(--faint); font-size: 11.5px; }
+section.lh-card .lh-wrow-in { color: var(--faint); font-size: 12px; }
 /* The meter as the kit draws it: 5px, square-ish ends, the fill in ink, amber and red only for state. */
 section.lh-card .lh-meter { height: 5px; border-radius: 3px; background: var(--chart-track); }
-section.lh-card .lh-meter-fill { border-radius: 3px; background: var(--ink); }
-section.lh-card .lh-meter-fill.warm { background: var(--amber); }
-section.lh-card .lh-meter-fill.hot { background: var(--red); }
+section.lh-card .lh-meter-fill { border-radius: 3px; background: var(--lvl-ok); }
+section.lh-card .lh-meter-fill.warm { background: var(--lvl-warn); }
+section.lh-card .lh-meter-fill.hot { background: var(--lvl-hot); }
 /* A narrow card (three across): the head wraps with the plan under the name (Arun, 2026-11-20), the headline drops the reset the
    rows already say, and each row puts its meter under its name and figures, so a long name ("Claude and GPT 5-hour") never runs
    into its bar. */
@@ -48,7 +48,6 @@ section.lh-card .lh-meter-fill.hot { background: var(--red); }
 /* The five-hour window day by day: today in ink, the rest quiet, a day it ran out in red. */
 .lh-days { display: grid; gap: 6px; }
 .lh-days-head { display: flex; justify-content: space-between; gap: 8px; color: var(--faint); font-size: var(--t-11); }
-.lh-days-lbl { letter-spacing: .06em; text-transform: uppercase; }
 .lh-days-bars { display: flex; align-items: flex-end; gap: 3px; height: 34px; }
 .lh-days-bars i { flex: 1; min-width: 0; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--border-strong); transition: background-color var(--t-hover) var(--ease-out); }
 .lh-days-bars i:hover { background: var(--text-muted); }

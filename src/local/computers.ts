@@ -66,6 +66,8 @@ export class LocalLinks {
   onLinked: ((id: string) => void) | null = null;
   /** What it said of itself as it linked (app.ts keeps it with the pairing). */
   onHello: ((id: string, hello: ComputerHello) => void) | null = null;
+  /** One went offline (its link dropped; not linked again, not removed): its runs wait for it, or are handed on (app.ts, machine-pool.ts). */
+  onGone: ((id: string) => void) | null = null;
   /** One linked or gone: this computer's page is told, rather than asking every few seconds (app.ts, spec 13). */
   onChange: (() => void) | null = null;
   /** Pages with a terminal open on one of these computers, by the page's own key: which computer, and how to tell it. */
@@ -146,6 +148,7 @@ export class LocalLinks {
       if (conn && this.conns.get(id) === conn) {
         this.drop(id, `${label} went offline.`);
         console.log(`[computers] ${label} went offline`);
+        this.onGone?.(id);
       }
     });
     ws.on("error", () => {});
@@ -269,12 +272,29 @@ export class LocalLinks {
     const c = this.conns.get(now);
     return c ? { token: now, label: c.name } : null;
   }
-  call<T = unknown>(id: string, method: string, params: Record<string, unknown>, ms = 60_000, onProgress?: (v: unknown) => void): Promise<T> {
+  /**
+   * `signal`: the asker stopped waiting (a run's Stop). The call there is told to stop too (`cancel`, runner/host.ts), so a request an
+   * own model is writing on that computer ends there rather than running on unseen (the local-model builder, 2026-12-05: Stop couldn't
+   * cancel a remote request).
+   */
+  call<T = unknown>(id: string, method: string, params: Record<string, unknown>, ms = 60_000, onProgress?: (v: unknown) => void, signal?: AbortSignal): Promise<T> {
     id = this.current(id);
     const c = this.conns.get(id);
     if (!c || c.ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("That computer isn't connected to Friday right now."));
+    if (signal?.aborted) return Promise.reject(new Error("Stopped."));
     const callId = randomUUID();
     return new Promise<T>((resolve, reject) => {
+      const stop = () => {
+        if (!c.waits.has(callId)) return;
+        clearTimeout(c.waits.get(callId)!.timer);
+        c.waits.delete(callId);
+        if (c.ws.readyState === WebSocket.OPEN) c.ws.send(JSON.stringify({ kind: "cancel", id: callId }));
+        reject(new Error("Stopped."));
+      };
+      signal?.addEventListener("abort", stop, { once: true });
+      const done = <V>(f: (v: V) => void) => (v: V) => (signal?.removeEventListener("abort", stop), f(v));
+      resolve = done(resolve) as typeof resolve;
+      reject = done(reject);
       const timer = setTimeout(() => (c.waits.delete(callId), reject(new Error(`${c.name} didn't answer in time.`))), ms);
       // A call its Friday doesn't have (an older version there): said plainly, with both versions, rather than "Unknown request".
       const refused = (e: Error) =>

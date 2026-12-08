@@ -593,7 +593,8 @@ export function CrewPanel({ identity, m, open, setOpen, sel, setSel, view, setVi
   // The pane's height, measured again as the window or the pane resizes, so the panel never stands taller than it.
   const [pageH, setPageH] = useState(800);
   useLayoutEffect(() => {
-    const el = box.current?.parentElement;
+    // The page it rises over (the Captains page's centre), not the drawer holding it, which is as tall as the panel itself.
+    const el = box.current?.closest<HTMLElement>(".cps-ctr") ?? box.current?.parentElement;
     if (!el) return;
     const fit = () => setPageH(el.clientHeight || 800);
     fit();
@@ -667,10 +668,8 @@ export function CrewPanel({ identity, m, open, setOpen, sel, setSel, view, setVi
         </div>
         {/* "Open its lane" waits for App to open the Captain's hidden session at a lane (it isn't in recents and has no invite):
             a button that did nothing is worse than none (2026-11-28, before the release). */}
-        <button type="button" className="crew-fold" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={open ? "Fold the panel" : "Open the panel"}>
-          <svg className="fi" width="12" height="12" viewBox="0 0 12 12" aria-hidden>
-            <path d="M3 7.5 6 4.5l3 3" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+        <button type="button" className="crew-fold crew-close" onClick={() => setOpen(false)} aria-label="Close the panel" title="Close (Esc)">
+          <Icon name="x" size={13} />
         </button>
       </div>
       {open && (

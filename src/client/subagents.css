@@ -12,7 +12,7 @@ button.subs-head:hover { background: var(--hover); }
 @media (prefers-reduced-motion: reduce) { .subs-chev { transition: none; } }
 
 /* The tray as a crew (agent-viz Agent Crew), and the small button that picks it. */
-.subs-view { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin: -4px -6px -4px 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; transition: background-color .14s ease, color .14s ease; }
+.subs-view { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin: -4px -6px -4px 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-muted); cursor: pointer; transition: background-color .14s ease, color .14s ease; }
 .subs-view:hover, .subs-view[aria-pressed="true"] { background: var(--hover); color: var(--ink); }
 .subs-pop-body.subs-crew { padding: 10px 14px 14px; }
 /* In the reply's card: on its head, left of the chevron, and the crew under it. */
@@ -37,14 +37,14 @@ button.subs-head:hover { background: var(--hover); }
 .subs-modal-scrim { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / .5); animation: subs-scrim-in .16s ease-out both; }
 html:not(.dark) .subs-modal-scrim { background: rgb(0 0 0 / .24); }
 @keyframes subs-scrim-in { from { opacity: 0; } }
-.subs-pop.subs-modal { position: relative; inset: auto; width: min(760px, calc(100vw - 48px)); height: min(640px, calc(100vh - 96px)); max-height: none; border-radius: 14px; animation: subs-modal-in .22s cubic-bezier(.2, .8, .2, 1) both; }
+.subs-pop.subs-modal { position: relative; inset: auto; width: min(760px, calc(100vw - 48px)); height: min(640px, calc(100vh - 96px)); max-height: none; border-radius: var(--r-lg); animation: subs-modal-in .22s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes subs-modal-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
 .subs-modal .subs-pop-head { gap: 8px; padding: 10px 10px 10px 14px; }
 .subs-modal .subs-pop-head .subs-view { position: static; }
 .subs-modal-body { display: grid; grid-template-columns: 196px minmax(0, 1fr); flex: 1; min-height: 0; }
 .subs-modal-body[data-one] { grid-template-columns: minmax(0, 1fr); }
 .subs-modal-rail { display: flex; flex-direction: column; gap: 2px; padding: 8px; overflow-y: auto; border-right: 1px solid var(--border); }
-.subs-modal-agent { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--text-muted); font: 500 13px/1 var(--font); text-align: left; cursor: pointer; }
+.subs-modal-agent { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--text-muted); font: 500 13px/1 var(--font); text-align: left; cursor: pointer; }
 .subs-modal-agent:hover { background: var(--hover); color: var(--ink); }
 .subs-modal-agent[aria-current] { background: var(--hover); color: var(--ink); }
 .subs-modal-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -71,4 +71,4 @@ html:not(.dark) .subs-modal-scrim { background: rgb(0 0 0 / .24); }
 .subs-dock { margin: 4px 0 12px; }
 .subs-dock > .subs { margin: 0; box-shadow: var(--shadow-sm, var(--shadow-xs)), var(--edge); }
 
-.subs-live { min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-muted); font-size: 12.5px; }
+.subs-live { min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-muted); font-size: 13px; }

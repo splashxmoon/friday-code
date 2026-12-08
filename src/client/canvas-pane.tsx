@@ -29,9 +29,18 @@ const ArtifactCanvas = lazy(() =>
   })),
 );
 
+// An ADE card's own view (ade/AdePane.tsx), loaded with the first one opened.
+const AdePane = lazy(() => import("./ade/AdePane.js").then((m) => ({ default: m.AdePane })));
+
 export function CanvasPane({ sid, invite, state, events, send }: { sid: string; invite: string; state: SessionState; events: SessionEvent[]; send: Send }) {
   const entry = useCanvas(sid);
   if (!entry) return <div className="cv-empty">Nothing open</div>;
+  if (entry.kind === "ade")
+    return (
+      <Suspense fallback={null}>
+        <AdePane sid={sid} invite={invite} view={entry.view} state={state} events={events} send={send} />
+      </Suspense>
+    );
   if (entry.kind === "artifact")
     return (
       <Suspense fallback={null}>

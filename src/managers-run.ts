@@ -2638,6 +2638,8 @@ export function managersRun(d: Deps) {
       await splitEnded(m, sid, ev.body, st).catch((e: Error) => say(`[managers] split end: ${e.message}`));
       return null;
     }
+    // A Captain that doesn't mind your threads (Manager.mind) only works through its plans, handled above.
+    if (m.mind === false) return null;
     // A task's part (a hub's lane): the hub runs, grades, retries and brings it together. Only what it asks is the Captain's.
     const part = isPart(st, lane);
     // On Run, a thread that stopped on an error (not a usage limit) is asked once to try again, with no Captain turn spent.

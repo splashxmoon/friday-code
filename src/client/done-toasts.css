@@ -15,13 +15,13 @@
 .done-toasts:is(:hover, :focus-within) { height: calc(var(--n) * var(--h) + (var(--n) - 1) * var(--gap)); }
 .done-toast {
   position: absolute; right: 0; bottom: 0; left: 0; z-index: calc(10 - var(--i)); box-sizing: border-box; height: var(--h);
-  border-radius: 10px; background: var(--ch-pop, var(--card)); color: var(--ink);
-  box-shadow: 0 0 0 .5px var(--border-strong), 0 1px 2px rgb(0 0 0 / .4), 0 12px 28px -10px rgb(0 0 0 / .6);
+  border-radius: var(--r-md); background: var(--ch-pop, var(--card)); color: var(--ink);
+  box-shadow: 0 0 0 var(--hair) var(--border-strong), 0 1px 2px rgb(0 0 0 / .4), 0 12px 28px -10px rgb(0 0 0 / .6);
   transform-origin: 50% 0; transform: translateY(calc(var(--i) * var(--peek) * -1)) scale(calc(1 - min(var(--i), 3) * .05));
   opacity: calc(1 - max(var(--i) - 2, 0)); animation: done-toast-in .42s var(--ch-sheet, cubic-bezier(.32, .72, .24, 1));
   transition: transform .4s var(--ch-sheet, cubic-bezier(.32, .72, .24, 1)), opacity .26s ease;
 }
-:root:not(.dark) .done-toast { box-shadow: 0 0 0 .5px rgb(0 0 0 / .08), 0 1px 1px -1px rgb(0 0 0 / .1), 0 1px 2px rgb(0 0 0 / .05), 0 10px 24px -10px rgb(0 0 0 / .14); }
+:root:not(.dark) .done-toast { box-shadow: 0 0 0 var(--hair) rgb(0 0 0 / .08), 0 1px 1px -1px rgb(0 0 0 / .1), 0 1px 2px rgb(0 0 0 / .05), 0 10px 24px -10px rgb(0 0 0 / .14); }
 html.glass .done-toast { -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-filter: blur(28px) saturate(1.6); box-shadow: var(--ch-sh-pop); }
 .done-toasts:is(:hover, :focus-within) .done-toast { transform: translateY(calc(var(--i) * (var(--h) + var(--gap)) * -1)); opacity: 1; }
 @keyframes done-toast-in { from { opacity: 0; transform: translateY(calc(100% + 16px)); } }
@@ -49,7 +49,7 @@ html.glass .done-toast { -webkit-backdrop-filter: blur(28px) saturate(1.6); back
 .done-toast-x {
   position: absolute; top: -5px; left: -5px; display: grid; place-items: center; width: 16px; height: 16px; padding: 0;
   border: 0; border-radius: 50%; background: var(--ch-pop, var(--card)); color: var(--text-muted); cursor: pointer;
-  box-shadow: 0 0 0 .5px var(--border-strong), 0 1px 2px rgb(0 0 0 / .12);
+  box-shadow: 0 0 0 var(--hair) var(--border-strong), 0 1px 2px rgb(0 0 0 / .12);
   opacity: 0; transform: scale(.8); transition: opacity .16s ease, transform .2s var(--ch-expo, ease-out), color .14s ease;
 }
 .done-toast:is(:hover, :focus-within) .done-toast-x, .done-toast-x:focus-visible { opacity: 1; transform: scale(1); }

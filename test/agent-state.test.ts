@@ -143,3 +143,13 @@ test("each Friday agent wears a face of its own, the same everywhere and kept wh
   assert.equal(faceIndex(many, "juno"), faceIndex(two, "juno"), "a later agent doesn't change Juno's");
   assert.ok(faces.every((f) => FACES[f]), "every face is one of the set");
 });
+
+test("a decision it ended its turn on in prose waits on its person, never Done beside the dock's Needs you (2026-12-06 audit)", () => {
+  const decisions = { main: { seq: 20, title: "Ship it behind the flag now, or wait?", options: [] } };
+  const s = session({ run: { status: "idle", sinceSeq: 18 } as never, decisions } as never);
+  assert.equal(heldOn(s, "main")?.kind, "ask");
+  assert.equal(agentState(s, "main", ADA).needsYou, true);
+  // Said while a run that started before it is still going, as the decision dock leaves it out too: not held yet.
+  const on = session({ run: { status: "running", sinceSeq: 15 } as never, decisions } as never);
+  assert.equal(heldOn(on, "main"), null);
+});

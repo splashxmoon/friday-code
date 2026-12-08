@@ -107,7 +107,7 @@ export interface EffortChoice {
 
 /** Which of a tool's accounts it runs as, for a tool with more than one here (Accounts.tsx useAccountChoice): the Account row. */
 export interface AccountChoice {
-  rows: { id: string; label: string; email?: string; note?: string; used?: number; out?: boolean; off?: boolean; main?: boolean }[];
+  rows: { id: string; label: string; email?: string; note?: string; used?: number; out?: boolean; off?: boolean; main?: boolean; /** Its plan's name ("Max"), and when its fullest window resets, for the model menu's Account row. */ plan?: string; resets?: number; window?: string }[];
   now: string;
   set: (id: string) => void;
   /** Why it can't be changed now (a run going), said on the row. */

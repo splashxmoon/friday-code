@@ -89,7 +89,15 @@ export interface Ask {
   n?: number;
   question: string;
   options: AskOption[];
+  /** More than one option may be picked: the tool said so (Claude Code's multiSelect), or the question asks for "all that apply". */
+  multi?: boolean;
 }
+
+/**
+ * A question that asks for several picks in its words: "which of these should I add? (pick any)", "select all that apply"
+ * (Arun, 2026-12-07: "also allow for multiple choise descisions if possible").
+ */
+export const ASKS_SEVERAL = /\b(all that apply|any that apply|pick (?:any|all|several|more than one|as many)|select (?:any|all|several|multiple|more than one)|choose (?:any|all|several|multiple|more than one)|one or more|any number of|multiple choices?)\b/i;
 
 /** Bold, code ticks and links, gone: the card shows plain text. */
 const plain = (s: string) =>
@@ -240,7 +248,7 @@ function readAsks(text: string): { asks: Ask[]; from: number } {
     if (numbered && g.n !== i + 1) return { asks: [], from: -1 };
     // An unnumbered question with nothing to choose between is conversation, answered in the box under the chat.
     if (!options.length && !numbered) continue;
-    asks.push({ ...(numbered ? { n: g.n } : {}), question: prompt, options });
+    asks.push({ ...(numbered ? { n: g.n } : {}), question: prompt, options, ...(options.length > 1 && ASKS_SEVERAL.test(prompt) ? { multi: true } : {}) });
   }
   // Only a choice is a decision (Arun, 2026-10-24: "only multiple choice answers should prompt this"): questions with nothing
   // to pick ("Want me to go deeper on any of these?", "Should I go on?") got a card with no choices on it. A tool's numbered

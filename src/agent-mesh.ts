@@ -16,7 +16,7 @@ export interface Peers {
   nearby?(sid: string, lane: string): Promise<{ s: SessionState; at: number }[]>;
   send(sid: string, lane: string, req: { to: string; agent?: string; text: string; /** A question its agent waits on (ask_session): the id its answer comes back with. */ ask?: string }): Promise<{ ok: true; sid: string; title: string; lane: string; name: string; held: boolean; text: string; /** That agent is on hold as a person said: the message waits for it. */ onHold?: boolean } | { ok: false; error: string }>;
 }
-import { limitedLanes, limitedTask, limitTargets, offProvider, personBehind, type Limited } from "./limit-handoff.js";
+import { type Limited, limitedLanes, limitedTask, limitTargets, offProvider, personBehind, sameFolder } from "./limit-handoff.js";
 import { commandFailed, TEST_CMD } from "./receipt.js";
 import { compare, failingTests, onlyPre, type Baseline } from "./baseline.js";
 import { heldByPerson } from "./held.js";
@@ -233,12 +233,12 @@ export const MESH_TOOLS: MeshToolDef[] = [
   },
   {
     name: "wake_me_when",
-    description: "Have Friday wake you when what you are waiting on happens, instead of ending your turn on \"waiting\" for a person to check back: another agent finishing its turn (its last words come with the wake), a board task landing, or after some minutes (a build, an evaluation or a test run you left going). Whichever comes first wakes you, with what you said you would do then. Set it, then end your turn.",
+    description: "Have Friday wake you when what you are waiting on happens, instead of ending your turn on \"waiting\" for a person to check back: another agent finishing its turn (its last words come with the wake), a board task landing, or after some minutes. Waiting on an agent or a board task, give only that: it wakes you the moment it ends, and a timer alongside spends a turn while it is still working. Use minutes only for what nothing will report (a command you left running, a deploy settling, tomorrow morning). With your task done, set nothing. Set it, then end your turn.",
     inputSchema: obj(
       {
         agent: { type: "string", description: "The agent you're waiting on: wakes you when its current turn ends." },
         task: { type: "string", description: "A board task's id: wakes you when it is done or stuck." },
-        minutes: { type: "number", description: "Wake you after this many minutes (1 to 1440, a day) whatever else: to check on something running, or to come back to it tomorrow (a deploy settling, a review you asked for)." },
+        minutes: { type: "number", description: "Wake you after this many minutes (1 to 1440, a day): only for something nothing will report, like a command left running or coming back tomorrow. Not with agent or task: while that agent is still working, the time is pushed back." },
         then: { type: "string", description: "What you'll do when woken, in a sentence: it comes back to you with the wake." },
       },
       ["then"],
@@ -1130,6 +1130,9 @@ export class AgentMesh {
     public repo: ((sid: string, lane: string, req: RepoCall) => Promise<string | null>) | null = null,
   ) {}
 
+  /** Whether a session runs Freehand (freehand.ts), its switch over its owner's default: set by the app. */
+  freehandAt: ((sid: string) => Promise<boolean>) | null = null;
+
   /** The usage windows of the tool on a lane, as its runner last read them (EngineHub.usage): set by the app. */
   usage: ((sid: string, lane: string) => ToolWindow[]) | null = null;
 
@@ -1400,7 +1403,7 @@ export class AgentMesh {
     if (this.store.redis && !(await this.store.redis.set(`${this.store.prefix}{${sid}}:wake-fired:${id}`, "1", "PX", 86_400_000, "NX").catch(() => "OK"))) return;
     const done = await this.store.append(sid, FRIDAY, { type: "wake.fired", id, why: clip(why.split("\n")[0]!, 300) }, { lane: w.lane });
     if (!done.ok || held) return;
-    const text = `[Friday] ${why}\n\n${w.auto ? `Your last turn ended waiting: "${w.then}"` : `You asked to be woken for this. What you said you'd do then: ${w.then}`}\n\nCarry on now: see where things stand and do the next step yourself. If you still have to wait, call wake_me_when and end your turn, rather than ending on "waiting" for a person to check back.`;
+    const text = `[Friday] ${why}\n\n${w.auto ? `Your last turn ended waiting: "${w.then}"` : `You asked to be woken for this. What you said you'd do then: ${w.then}`}\n\nCarry on now: see where things stand and do the next step yourself. If you still have to wait, call wake_me_when on what you wait on and end your turn. If the task is done, say so and set nothing.`;
     // A wake starts a chain rather than lengthening one, as the board's hand-outs do (Arun, 2026-10-28: the hop limit stopped a
     // night's work at its fourth wake); agents keeping each other going in circles are caught where they message.
     const sent = await this.store.append(sid, FRIDAY, { type: "instruction", text, interrupt: false, hop: 1 }, { lane: w.lane });
@@ -1454,6 +1457,23 @@ export class AgentMesh {
     }
   }
 
+  /** Its plan finished (every step completed): true. A turn ending there has nothing left to wake for. */
+  private planFinished(state: SessionState, lane: string): boolean {
+    const p = state.planDone?.[lane];
+    return !!p && p.of > 0 && p.done >= p.of;
+  }
+
+  /**
+   * A turn that ended with its plan finished: every wake this agent set for itself is called off (Arun, 2026-12-07: "rework what it
+   * was told in the coding sessions bc that is just wasting my usage when tasks are done"). A lead checking back every ten
+   * minutes on work that was done spent a turn each time.
+   */
+  private async doneWakes(sid: string, lane: string): Promise<void> {
+    const state = await this.store.state(sid);
+    if (!this.planFinished(state, lane)) return;
+    for (const w of Object.values(state.wakes ?? {}).filter((x) => x.lane === lane)) await this.store.append(sid, FRIDAY, { type: "wake.cancelled", id: w.id }, { lane });
+  }
+
   /**
    * A turn that ended waiting ("waiting on Codex", "I'll act when it finishes", "once their hashes arrive") without asking to be
    * woken: Friday sets the wake itself, on the agent it names, or a board task, or a time, so nobody has to come back and ask.
@@ -1462,7 +1482,7 @@ export class AgentMesh {
    */
   private async autoWake(sid: string, lane: string, now = Date.now()): Promise<void> {
     const [state, events] = await Promise.all([this.store.state(sid), this.store.events(sid)]);
-    if (laneOf(state, lane)?.control.kind === "standing" || Object.values(state.wakes ?? {}).some((w) => w.lane === lane)) return;
+    if (laneOf(state, lane)?.control.kind === "standing" || Object.values(state.wakes ?? {}).some((w) => w.lane === lane) || this.planFinished(state, lane)) return;
     const end = events.findLast((e) => e.body.type === "run.ended" && (e.lane ?? MAIN_LANE) === lane);
     if (end?.body.type !== "run.ended" || end.body.outcome !== "done") return;
     const start = events.findLast((e) => e.seq < end.seq && e.body.type === "run.started" && (e.lane ?? MAIN_LANE) === lane);
@@ -3171,6 +3191,8 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
     await this.answerPeerAsks(sid, lane).catch(said("[peers] answer:"));
     // Whoever waited on this agent's turn is woken; and a turn that itself ended waiting gets its wake (wake_me_when).
     await this.wakeOnTurn(sid, lane).catch(said("[wake]"));
+    // Its task done: the wakes it set for itself are called off, so nothing spends a turn on finished work.
+    await this.doneWakes(sid, lane).catch(said("[wake]"));
     await this.autoWake(sid, lane).catch(said("[wake]"));
     // The wakes it asked for that came while it was on hold, now that it isn't.
     await this.dueWakes(sid, lane).catch(said("[wake]"));
@@ -3239,7 +3261,9 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
     const back = hit?.resetsAt ? ` (its limit lifts ${untilText(hit.resetsAt - now)})` : "";
     const why = flagged ? "was stopped by its provider's safeguards" : hit ? `ran out of usage partway through${back}` : "isn't signed in on the computer it runs on";
     if (this.handOff) {
-      const all = limitTargets(state, events, lane, now, undefined, !!state.options.team);
+      const every = limitTargets(state, events, lane, now, undefined, !!state.options.team);
+      // Freehand: only a tool in the same folder, which finds the work done so far there rather than in a brief (sameFolder).
+      const all = this.freehandAt && (await this.freehandAt(sid).catch(() => false)) ? every.filter((t) => sameFolder(state, lane, t.id)) : every;
       const targets = flagged ? offProvider(state, all) : all;
       for (const t of this.roomFirst(sid, targets.map((x) => x.id)).map((id) => targets.find((x) => x.id === id)!)) {
         const toName = laneName(state, t.id);
@@ -3258,10 +3282,19 @@ ${task}`,
         if (r.ok) return;
       }
     }
-    // Nobody to take it: carry on here when the limit lifts, as the person who asked for it.
+    // Nobody to take it: carry on here, in the same conversation, when the limit lifts, as the person who asked for it. A limit that
+    // didn't say when it lifts is tried again in an hour (each try that finds it still out schedules the next), up to six times in
+    // a day, rather than left waiting on the person (Arun, 2026-12-07, after Orca: "continue when the limit resets").
     const person = personBehind(state, events, lane, start.seq);
-    if (!person || !hit?.resetsAt || hit.resetsAt <= now || hit.resetsAt > now + 8 * 86_400_000) return;
-    await this.store.append(sid, { id: person.id, name: person.name, kind: "human" }, { type: "resume.scheduled", at: hit.resetsAt, auto: true }, { lane });
+    if (!person || !hit) return;
+    let at = hit.resetsAt;
+    if (!at || at <= now) {
+      const tries = events.filter((e) => e.body.type === "run.ended" && e.body.outcome === "error" && (e.lane ?? MAIN_LANE) === lane && e.ts > now - 86_400_000 && !!limitHit(e.body.error, e.ts));
+      if (tries.length > 6) return;
+      at = now + 60 * 60_000;
+    }
+    if (at > now + 8 * 86_400_000) return;
+    await this.store.append(sid, { id: person.id, name: person.name, kind: "human" }, { type: "resume.scheduled", at, auto: true }, { lane });
   }
 
   /**

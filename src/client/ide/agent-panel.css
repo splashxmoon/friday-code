@@ -2,7 +2,7 @@
    variables, so both themes follow. */
 
 /* The mode button in the window bar, after Search: "<icon> Agents ⌄". Wins over `.win-nav button`'s 26px square. */
-.win-nav .win-nav-mode { display: inline-flex; align-items: center; gap: 6px; width: auto; height: 24px; margin-left: 4px; padding: 0 7px 0 8px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--ink); font: 500 12.5px/1 var(--font); white-space: nowrap; cursor: pointer; }
+.win-nav .win-nav-mode { display: inline-flex; align-items: center; gap: 6px; width: auto; height: 24px; margin-left: 4px; padding: 0 7px 0 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: transparent; color: var(--ink); font: 500 12.5px/1 var(--font); white-space: nowrap; cursor: pointer; }
 .win-nav .win-nav-mode:hover:not(:disabled), .win-nav .win-nav-mode.on { background: var(--hover); border-color: var(--border-strong); color: var(--ink); }
 .win-nav .win-nav-mode .win-nav-caret { color: var(--text-muted); }
 /* VS Code's File menu beside it: a word, no border until pointed at, like a menu bar's title. */
@@ -36,7 +36,7 @@ html.desktop-mac .win-code-find, html.desktop-mac .win-code-views { top: 5px; }
 html.desktop-mac.lights-low .win-code-find, html.desktop-mac.lights-low .win-code-views { top: calc(var(--lights-cy, 23px) - 12px); }
 html.desktop:not(.desktop-mac) .win-code-find, html.desktop:not(.desktop-mac) .win-code-views { top: 8px; }
 /* The folder's search, in the middle: a field to click, like the command centre it stands for. */
-.win-code-find { left: var(--code-pill-x, 50%); transform: translateX(-50%); box-sizing: border-box; width: 340px; max-width: calc(100vw - 600px); min-width: 180px; height: 24px; gap: 8px; padding: 0 4px 0 9px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--card); color: var(--text-muted); font: 400 12.5px/1 var(--font); cursor: pointer; transition: background-color var(--t-hover, 120ms) ease, border-color var(--t-hover, 120ms) ease, color var(--t-hover, 120ms) ease; }
+.win-code-find { left: var(--code-pill-x, 50%); transform: translateX(-50%); box-sizing: border-box; width: 340px; max-width: calc(100vw - 600px); min-width: 180px; height: 24px; gap: 8px; padding: 0 4px 0 9px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--card); color: var(--text-muted); font: 400 12.5px/1 var(--font); cursor: pointer; transition: background-color var(--t-hover, 120ms) ease, border-color var(--t-hover, 120ms) ease, color var(--t-hover, 120ms) ease; }
 .win-code-find:hover { background: var(--hover); border-color: var(--border-hover); color: var(--ink-2); }
 .win-code-find:active { background: var(--hover-strong); }
 .win-code-find > svg { flex: none; }
@@ -48,21 +48,21 @@ html.desktop:not(.desktop-mac) .win-code-find, html.desktop:not(.desktop-mac) .w
 html.desktop-mac .win-code-views { right: 12px; }
 html.desktop:not(.desktop-mac) .win-code-views { right: var(--band-right, 146px); }
 .win-code-views { gap: 2px; height: 24px; }
-.win-code-views button { display: grid; place-items: center; width: 28px; height: 24px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--text-muted); cursor: pointer; transition: background-color var(--t-hover, 120ms) ease, color var(--t-hover, 120ms) ease; }
+.win-code-views button { display: grid; place-items: center; width: 28px; height: 24px; padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-muted); cursor: pointer; transition: background-color var(--t-hover, 120ms) ease, color var(--t-hover, 120ms) ease; }
 .win-code-views button:hover { background: var(--hover); color: var(--ink); }
 .win-code-views button:active { background: var(--hover-strong); }
 .win-code-views button.on { color: var(--ink); }
 
 .ide-agent { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; background: var(--bg); }
 .ia-head { display: flex; align-items: center; flex: none; gap: 8px; height: 40px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--border); min-width: 0; }
-.ia-mark { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 6px; color: var(--ink-2); }
+.ia-mark { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: var(--r-sm); color: var(--ink-2); }
 .ia-name { flex: none; font: 600 13px/1 var(--font); color: var(--ink); white-space: nowrap; }
-.ia-chip { flex: none; padding: 3px 7px; border-radius: var(--r-sm, 6px); background: var(--hover); color: var(--ink-2); font: 500 11px/1 var(--font); white-space: nowrap; }
-.ia-live { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--live); font: 500 11.5px/1 var(--font); white-space: nowrap; }
+.ia-chip { flex: none; padding: 3px 7px; border-radius: var(--r-sm, 6px); background: var(--hover); color: var(--ink-2); font: 500 12px/1 var(--font); white-space: nowrap; }
+.ia-live { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--live); font: 500 12px/1 var(--font); white-space: nowrap; }
 .ia-live::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
 .ia-sp { flex: 1 1 0; }
 .ia-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font: 400 12px/1 var(--font); }
-.ia-icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--text-muted); cursor: pointer; }
+.ia-icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-muted); cursor: pointer; }
 .ide-agent .ia-icon { width: 26px; height: 26px; }
 .ia-icon:hover, .ia-icon.on { background: var(--hover); color: var(--ink); }
 .ia-icon:focus-visible, .ia-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
@@ -82,7 +82,7 @@ html.desktop:not(.desktop-mac) .win-code-views { right: var(--band-right, 146px)
 .ia-empty.ia-start { align-items: center; }
 .ia-empty p { margin: 0; max-width: 300px; }
 .ia-empty .ia-btn { margin-top: 6px; }
-.ia-empty-mark { display: grid; place-items: center; width: 36px; height: 36px; margin-bottom: 4px; border-radius: 10px; background: var(--hover); color: var(--ink-2); }
+.ia-empty-mark { display: grid; place-items: center; width: 36px; height: 36px; margin-bottom: 4px; border-radius: var(--r-md); background: var(--hover); color: var(--ink-2); }
 .ia-empty-title { color: var(--ink); font: 600 14px/1.3 var(--font); }
 
 /* A new chat (AgentPanel, ide/code-chats.ts): a few words at the top, and the same box Agents starts sessions from at the foot of
@@ -93,13 +93,13 @@ html.desktop:not(.desktop-mac) .win-code-views { right: var(--band-right, 146px)
 .ia-new-lede p { margin: 0; }
 /* The empty states (AgentPanel): centred in the column, a mark, a line, and the few things to do. */
 .ia-start { align-items: center; text-align: center; gap: 10px; }
-.ia-hero { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--ink-2); box-shadow: var(--shadow-xs, 0 1px 2px rgb(0 0 0 / .06)); }
-.ia-start .ia-empty-title { font: 600 15px/1.3 var(--font); letter-spacing: -.01em; }
+.ia-hero { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 4px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); color: var(--ink-2); box-shadow: var(--shadow-xs, 0 1px 2px rgb(0 0 0 / .06)); }
+.ia-start .ia-empty-title { font: 600 16px/1.3 var(--font); letter-spacing: -.01em; }
 .ia-start > p { max-width: 260px; text-wrap: pretty; }
 .ia-folder { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 9px; border-radius: var(--r-sm, 6px); background: var(--hover); color: var(--ink-2); font: 500 12px/1.4 var(--font); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ia-folder svg { flex: none; color: var(--text-muted); }
 .ia-suggest { display: flex; flex-direction: column; gap: 4px; width: 100%; max-width: 300px; margin-top: 10px; }
-.ia-suggest-row { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); color: var(--ink-2); font: 500 12.5px/1 var(--font); text-align: left; cursor: pointer; transition: background-color var(--t-hover, 120ms) ease, border-color var(--t-hover, 120ms) ease, color var(--t-hover, 120ms) ease; }
+.ia-suggest-row { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card); color: var(--ink-2); font: 500 13px/1 var(--font); text-align: left; cursor: pointer; transition: background-color var(--t-hover, 120ms) ease, border-color var(--t-hover, 120ms) ease, color var(--t-hover, 120ms) ease; }
 .ia-suggest-row svg { flex: none; color: var(--text-muted); }
 .ia-suggest-row:hover { background: var(--hover); border-color: var(--border-strong); color: var(--ink); }
 .ia-suggest-row:active { background: var(--hover-strong); }
@@ -114,7 +114,7 @@ html.desktop:not(.desktop-mac) .win-code-views { right: var(--band-right, 146px)
 .ia-new .home > .attach-note, .ia-new .home > .error { margin: 8px 2px 0; }
 .ia-new .home .composer-card { width: 100%; max-width: none; margin: 0; }
 .ia-new .home-setup { margin: 0 0 10px; }
-.ia-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--card); color: var(--ink); font: 500 12.5px/1 var(--font); white-space: nowrap; cursor: pointer; }
+.ia-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--card); color: var(--ink); font: 500 13px/1 var(--font); white-space: nowrap; cursor: pointer; }
 .ia-btn:hover { background: var(--hover); }
 
 /* "Open in Code" on a reply's files-changed card (RunReview.tsx). */
@@ -131,21 +131,22 @@ html.desktop:not(.desktop-mac) .win-code-views { right: var(--band-right, 146px)
 
 /* Open Folder over Code (App.tsx): the picker on a scrim. */
 .ide-pick { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 55%, transparent); backdrop-filter: blur(2px); }
-.ide-pick .ix-rootpick { position: relative; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 64px); height: auto; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--card); overflow: auto; }
+.ide-pick .ix-rootpick { position: relative; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 64px); height: auto; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--card); overflow: auto; }
 /* The folder's name as a plain label (Code with VS Code): no button look, nothing to press. */
 .win-code-find.static { cursor: default; background: transparent; border-color: transparent; justify-content: center; }
 .win-code-find.static:hover { background: transparent; border-color: transparent; }
 
 /* The box's controls stay on one row at the column's narrowest (240px, Arun 2026-11-19: "fix this when side panel is minimum
    width too"): the tool and mode pickers give up room first, their names cut short, and the send button never drops to a line of
-   its own. Both boxes: a new chat's (.composer-bar) and a chat's own (the row holding .composer-send). */
+   its own. Both boxes: a new chat's (.composer-bar) and a chat's own (the row holding .composer-send, the box's block-end addon: named
+   so rather than as `:has(> .composer-send)`, whose `> *` after it made Chrome restyle the whole page on every streamed word). */
 .ide-agent .composer-bar { flex-wrap: nowrap; min-width: 0; }
-.ide-agent .composer-bar > *, .ide-agent :has(> .composer-send) > * { min-width: 0; }
-.ide-agent :has(> .composer-send) { flex-wrap: nowrap; min-width: 0; }
+.ide-agent .composer-bar > *, .ide-agent [data-align="block-end"]:where([data-slot="input-group-addon"]) > * { min-width: 0; }
+.ide-agent [data-align="block-end"]:where([data-slot="input-group-addon"]) { flex-wrap: nowrap; min-width: 0; }
 .ide-agent .composer-send, .ide-agent .composer-bar .send { flex: none; }
-.ide-agent .composer-bar button, .ide-agent :has(> .composer-send) > :first-child button { min-width: 0; max-width: 100%; }
-.ide-agent .composer-bar button span, .ide-agent :has(> .composer-send) > :first-child button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ide-agent :has(> .composer-send) > :first-child { flex-wrap: nowrap; overflow: hidden; }
+.ide-agent .composer-bar button, .ide-agent [data-align="block-end"]:where([data-slot="input-group-addon"]) > :first-child button { min-width: 0; max-width: 100%; }
+.ide-agent .composer-bar button span, .ide-agent [data-align="block-end"]:where([data-slot="input-group-addon"]) > :first-child button span { min-width: 0; overflow: var(--mp-span-overflow, hidden); text-overflow: ellipsis; white-space: nowrap; }
+.ide-agent [data-align="block-end"]:where([data-slot="input-group-addon"]) > :first-child { flex-wrap: nowrap; overflow: hidden; }
 /* Only the pickers give up room; the mic and send keep theirs, pushed to the right edge as everywhere else (Arun, 2026-11-19: "why is
    the send and voice buttons moving too? needs to be on the right"). */
 .ide-agent .composer-bar > .agent-pill, .ide-agent .composer-bar > .menu-pill, .ide-agent .composer-bar > [class*="pill"] { flex: 0 1 auto !important; }
@@ -162,7 +163,7 @@ html.desktop:not(.desktop-mac) .win-code-views { right: var(--band-right, 146px)
 .ide-agent .ia-head { gap: 0; height: 35px; padding: 0 6px 0 0; }
 .ia-tabs { display: flex; flex: 1 1 auto; align-items: stretch; min-width: 0; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .ia-tabs::-webkit-scrollbar { display: none; }
-.ia-tab { position: relative; display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 108px; max-width: 200px; padding: 0 6px 0 12px; border-right: 1px solid var(--border); color: var(--text-muted); font: 500 12.5px/1 var(--font); white-space: nowrap; cursor: pointer; user-select: none; transition: background-color var(--t-hover, 120ms) ease, color var(--t-hover, 120ms) ease; }
+.ia-tab { position: relative; display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 108px; max-width: 200px; padding: 0 6px 0 12px; border-right: 1px solid var(--border); color: var(--text-muted); font: 500 13px/1 var(--font); white-space: nowrap; cursor: pointer; user-select: none; transition: background-color var(--t-hover, 120ms) ease, color var(--t-hover, 120ms) ease; }
 .ia-tab:hover { background: var(--hover); color: var(--ink-2); }
 .ia-tab.on { background: var(--bg); color: var(--ink); }
 /* The open tab sits on the chat: its own rule under it is lifted, as an editor's tab is. */
@@ -170,7 +171,7 @@ html.desktop:not(.desktop-mac) .win-code-views { right: var(--band-right, 146px)
 .ia-tab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 .ia-tab-mark { display: grid; place-items: center; flex: none; width: 14px; color: var(--text-muted); }
 .ia-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ia-tab-x { display: grid; place-items: center; flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--text-muted); cursor: pointer; opacity: 0; transition: opacity var(--t-hover, 120ms) ease, background-color var(--t-hover, 120ms) ease; }
+.ia-tab-x { display: grid; place-items: center; flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-muted); cursor: pointer; opacity: 0; transition: opacity var(--t-hover, 120ms) ease, background-color var(--t-hover, 120ms) ease; }
 .ia-tab:hover .ia-tab-x, .ia-tab.on .ia-tab-x, .ia-tab-x:focus-visible { opacity: 1; }
 .ia-tab-x:hover { background: var(--hover-strong); color: var(--ink); }
 .ia-tab:only-child:not(:has(.ia-tab-x)) { padding-right: 12px; }
@@ -209,14 +210,13 @@ html.dark .vsc .ix-split.x:has(+ .ix-right) { --ia-sb: #181818; --ia-sb-line: rg
 
 /* Friday's task line on the right of the footer strip (AgentPanel TaskLine), in the status bar's own size and colours. */
 .ia-foot { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; overflow: hidden; padding: 0 8px; }
-.ia-foot-line { display: inline-flex; align-items: center; gap: 10px; height: 18px; padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: #67676c; font: 400 11.5px/1 var(--font); cursor: pointer; }
-html.dark .ia-foot-line { color: #929292; }
+.ia-foot-line { display: inline-flex; align-items: center; gap: 10px; height: 18px; padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); font: 400 12px/1 var(--font); cursor: pointer; }
 .ia-foot-line:hover { background: var(--hover); color: var(--ink); }
 .ia-foot-line > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .ia-foot-line i { width: 6px; height: 6px; border-radius: 50%; }
-.ia-foot-line .w { background: var(--amber, #f2b453); }
-.ia-foot-line .r { background: var(--live, #5b8def); }
-.ia-foot-line .p { background: var(--green, #3fb67b); }
+.ia-foot-line .w { background: var(--amber); }
+.ia-foot-line .r { background: var(--live); }
+.ia-foot-line .p { background: var(--green); }
 
 /* ===== Replies laid out for code (Arun, 2026-11-19: "we may need to redesign the layout of the agent responses and stuff in the agent
    chat too to make it more streamlined for code"). The column is 280 to 640px wide, so what Agents gives room (an avatar beside the
@@ -230,8 +230,10 @@ html.dark .ia-foot-line { color: #929292; }
 .ia-chat .rsp > .rsp-avatar > svg, .ia-chat .rsp > .rsp-avatar > .menu-pill-mark, .ia-chat .rsp > .rsp-avatar > .menu-pill-mark svg { width: 16px; height: 16px; }
 .ia-chat .rsp-main > .rsp-head { grid-column: 2; grid-row: 1; min-height: 16px; gap: 8px; }
 .ia-chat .rsp-main > :not(.rsp-head) { grid-column: 1 / -1; min-width: 0; }
-.ia-chat .rsp-who { font: 500 12px/1 var(--font); color: var(--ink-2); letter-spacing: 0; }
-.ia-chat .rsp-time { font-size: 11px; }
+.ia-chat .rsp-who { min-width: 0; overflow: hidden; color: var(--ink-2); font: 500 12px/16px var(--font); letter-spacing: 0; text-overflow: ellipsis; white-space: nowrap; }
+/* A chip beside the name ("Waiting on you") keeps its words whole; the name gives way first, to "…", never to a second line. */
+.ia-chat .rsp-main > .rsp-head > :not(.rsp-who) { flex: none; }
+.ia-chat .rsp-time { font-size: 12px; }
 
 /* The words: 13px on a comfortable line, headings that stay in proportion, lists tight. */
 .ia-chat .rsp-answer, .ia-chat .rsp-say { font-size: 13px; line-height: 1.6; letter-spacing: 0; }
@@ -253,7 +255,7 @@ html.dark .ia-foot-line { color: #929292; }
 
 /* Your own words: a right-aligned bubble, narrower. */
 .ia-chat .is-user { max-width: 86% !important; }
-.ia-chat .msg-bubble { font-size: 13px; line-height: 1.5; padding: 7px 11px !important; border-radius: 12px !important; }
+.ia-chat .msg-bubble { font-size: 13px; line-height: 1.5; padding: 7px 11px !important; border-radius: var(--r-lg) !important; }
 
 /* Steps: the line that sums the work up, and its rows, one line each in small type. */
 .ia-chat .rl-head { padding: 3px 8px; font: 500 12px/18px var(--font); }
@@ -266,34 +268,34 @@ html.dark .ia-foot-line { color: #929292; }
 /* The kind's mark says it where the mark is its own and the row has words (data-own); its word stays for a screen reader. Kinds that share
    the dot, and rows with nothing after them, keep the word. */
 .ia-chat .rl-lt[data-own] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.ia-chat .rl-what { font: 11.5px/18px var(--mono); color: var(--ink-2); }
-.ia-chat .rl-side { font-size: 11px; }
+.ia-chat .rl-what { font: 12px/18px var(--mono); color: var(--ink-2); }
+.ia-chat .rl-side { font-size: 12px; }
 .ia-chat .rsp-steps { margin: 0 0 2px !important; padding: 0 !important; gap: 0 !important; border: 0 !important; background: none !important; }
 .ia-chat .rsp-step-line { gap: 4px; padding-left: 2px; }
-.ia-chat .rsp-step-row { gap: 6px; width: auto; min-height: 22px; padding: 0 4px !important; border-radius: 6px !important; font: 12px/18px var(--font); }
+.ia-chat .rsp-step-row { gap: 6px; width: auto; min-height: 22px; padding: 0 4px !important; border-radius: var(--r-sm) !important; font: 12px/18px var(--font); }
 .ia-chat .rsp-step-line .rsp-step-row { flex: 1 1 auto; }
-.ia-chat .rsp-mark { width: 14px; font-size: 11px; }
-.ia-chat .rsp-chip { padding: 0 5px; font-size: 11.5px; line-height: 18px; }
+.ia-chat .rsp-mark { width: 14px; font-size: 12px; }
+.ia-chat .rsp-chip { padding: 0 5px; font-size: 12px; line-height: 18px; }
 .ia-chat .rsp-step-detail { margin: 2px 0 6px 22px; }
-.ia-chat .rsp-output { padding: 6px 8px; font: 11.5px/1.5 var(--mono); max-height: 180px; }
+.ia-chat .rsp-output { padding: 6px 8px; font: 12px/1.5 var(--mono); max-height: 180px; }
 /* A step's file is a chip that opens it in the editor. */
 .ia-chat .rsp-step.file .rsp-step-row { flex: 0 0 auto; }
-.ia-chat .rsp-step .rsp-file { flex: 0 1 auto; min-width: 0; min-height: 20px; padding: 0 6px 0 5px; gap: 5px; border: 1px solid var(--border); background: transparent; font: 11.5px/18px var(--mono); }
+.ia-chat .rsp-step .rsp-file { flex: 0 1 auto; min-width: 0; min-height: 20px; padding: 0 6px 0 5px; gap: 5px; border: 1px solid var(--border); background: transparent; font: 12px/18px var(--mono); }
 .ia-chat .rsp-step .rsp-file span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ia-chat .rsp-step .rsp-file:hover { background: var(--hover); border-color: var(--border-strong); }
 .ia-chat .rsp-step .rsp-file:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 
 /* Blocks of code (ide/column-code.tsx): mono and tight, a header with the file or language and plain actions, long ones cut short. */
-.ia-chat .rsp .ans-col { margin: 2px 0; border-radius: 8px !important; container-type: inline-size; }
+.ia-chat .rsp .ans-col { margin: 2px 0; border-radius: var(--r-md) !important; container-type: inline-size; }
 /* In the narrowest column the file's name needs the room more than the language beside it. */
 @container (max-width: 270px) { .ans-code-file + .ans-code-lang { display: none; } }
 .ia-chat .ans-col .ans-code-head { height: 28px; gap: 8px; padding: 0 4px 0 10px; }
-.ia-chat .ans-col .ans-code-file { display: inline-flex; align-items: center; flex: 0 1 auto; gap: 5px; min-width: 0; color: var(--ink-2); font: 500 11.5px/1 var(--mono); }
+.ia-chat .ans-col .ans-code-file { display: inline-flex; align-items: center; flex: 0 1 auto; gap: 5px; min-width: 0; color: var(--ink-2); font: 500 12px/1 var(--mono); }
 .ia-chat .ans-col .ans-code-file > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ia-chat .ans-col .ans-code-file .file-icon { flex: none; }
 .ia-chat .ans-col .ans-code-lang { flex: none; font: 400 11px/1 var(--mono); color: var(--text-muted); }
 .ia-chat .ans-col .ans-code-acts { display: flex; flex: none; align-items: center; gap: 1px; margin-left: auto; }
-.ia-chat .ans-col .ans-code-act { height: 22px; padding: 0 7px; border: 0; border-radius: 5px; background: none; color: var(--text-muted); font: 500 11.5px/1 var(--font); white-space: nowrap; cursor: pointer; transition: background-color var(--t-hover, 120ms) ease, color var(--t-hover, 120ms) ease; }
+.ia-chat .ans-col .ans-code-act { height: 24px; padding: 0 7px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); font: 500 12px/1 var(--font); white-space: nowrap; cursor: pointer; transition: background-color var(--t-hover, 120ms) ease, color var(--t-hover, 120ms) ease; }
 .ia-chat .ans-col .ans-code-act:hover { background: var(--hover); color: var(--ink); }
 .ia-chat .ans-col .ans-code-act:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 .ia-chat .ans-col .ans-code-body { padding: 6px 10px 8px !important; font: 12px/1.55 var(--mono); max-height: 360px; }
@@ -301,14 +303,15 @@ html.dark .ia-foot-line { color: #929292; }
 .ia-chat .ans-col.cut .ans-code-body { overflow-y: hidden; overflow-x: auto; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), rgba(0, 0, 0, .25) calc(100% - 14px), rgba(0, 0, 0, .25)); mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), rgba(0, 0, 0, .25) calc(100% - 14px), rgba(0, 0, 0, .25)); }
 /* "Show all" means all, up to most of a screen. */
 .ia-chat .ans-col:not(.cut) .ans-code-body { max-height: 70vh; }
-.ia-chat .ans-col .ans-code-more { display: block; width: 100%; height: 26px; padding: 0 10px; border: 0; border-top: 1px solid var(--border); background: none; color: var(--text-muted); font: 500 11.5px/1 var(--font); text-align: left; cursor: pointer; }
+.ia-chat .ans-col .ans-code-more { display: block; width: 100%; height: 26px; padding: 0 10px; border: 0; border-top: 1px solid var(--border); background: none; color: var(--text-muted); font: 500 12px/1 var(--font); text-align: left; cursor: pointer; }
 .ia-chat .ans-col .ans-code-more:hover { background: var(--hover); color: var(--ink); }
 .ia-chat .ans-col .ans-code-more:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 
 /* The changes card: its count opens Review changes in the IDE, so no chevron promising a list here. */
 .ia-chat .cc-toggle .cc-fold { display: none; }
-.ia-chat .cc-toggle:hover > b { text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--border-strong); }
-.ia-chat .cc-head { min-height: 38px; padding: 5px 6px 5px 10px; font-size: 12.5px; }
+.ia-chat .cc-toggle > b { text-decoration: var(--cc-u, none); text-underline-offset: var(--cc-u-off, auto); }
+.ia-chat .cc-toggle:hover { --cc-u: underline var(--border-strong); --cc-u-off: 2px; }
+.ia-chat .cc-head { min-height: 38px; padding: 5px 6px 5px 10px; font-size: 13px; }
 .ia-chat .rsp .callout { margin: .6em 0; padding: .45em .7em .45em 2.1em; }
 .ia-chat .rsp .callout::before { left: .7em; top: calc(.45em + .8em - 8px); width: 14px; height: 14px; }
 /* Turns sit closer: the column is for the conversation, not the room Agents gives it. */
@@ -317,7 +320,7 @@ html.dark .ia-foot-line { color: #929292; }
 .ia-chat .cc-detail { flex: none; border: 0; font: inherit; font-size: 12px; cursor: pointer; }
 .ia-chat .cc-detail.quiet { padding: 1px 7px; border-radius: var(--r-sm, 6px); background: none; color: var(--text-muted); }
 .ia-chat .cc-detail.quiet:hover { background: var(--hover); color: var(--ink); }
-.ia-chat .cc-warn.cc-detail:hover { background: color-mix(in srgb, var(--amber) 20%, transparent); }
+.ia-chat .cc-warn.cc-detail:hover { background: color-mix(in srgb, var(--ink) 14%, transparent); }
 .ia-chat .cc-detail:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 .ia-review-note { padding: 6px 12px; border-bottom: 1px solid var(--border); color: var(--text-muted); font-size: 12px; }
 
@@ -332,14 +335,14 @@ html.dark .ia-foot-line { color: #929292; }
 .ia-tab-from { flex: none; padding: 2px 5px; border-radius: var(--r-sm, 6px); background: var(--hover); color: var(--text-muted); font: 500 10px/1 var(--font); letter-spacing: .01em; }
 .ia-tab.on .ia-tab-from { background: var(--hover-strong); color: var(--ink-2); }
 .ia-from { display: flex; flex: none; align-items: center; gap: 4px; min-width: 0; height: 30px; padding: 0 8px 0 8px; border-bottom: 1px solid var(--border); background: var(--bg); }
-.ia-from-text { flex: 1 1 auto; min-width: 0; padding-left: 6px; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font: 500 11.5px/1 var(--font); white-space: nowrap; }
-.ia-from-btn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; height: 22px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-2); font: 500 11.5px/1 var(--font); white-space: nowrap; cursor: pointer; transition: background-color var(--t-hover, 120ms) ease; }
+.ia-from-text { flex: 1 1 auto; min-width: 0; padding-left: 6px; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font: 500 12px/1 var(--font); white-space: nowrap; }
+.ia-from-btn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-2); font: 500 12px/1 var(--font); white-space: nowrap; cursor: pointer; transition: background-color var(--t-hover, 120ms) ease; }
 .ia-from-btn:hover { background: var(--hover); color: var(--ink); }
 .ia-from-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 
 /* "Moved to Agents": the small tab Send to Agents leaves, with its "open" link (Arun, 2026-11-19). */
 .ia-tab-moved { min-width: 176px; max-width: 240px; }
-.ia-tab-open { flex: none; padding: 2px 4px; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); font: 500 11.5px/1 var(--font); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.ia-tab-open { flex: none; padding: 2px 4px; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); font: 500 12px/1 var(--font); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .ia-tab-open:hover { color: var(--ink); background: var(--hover); }
 .ia-moved .ia-link { margin-top: 2px; padding: 4px 6px; border: 0; background: transparent; color: var(--text-muted); font: 500 12px/1 var(--font); cursor: pointer; }
 .ia-moved .ia-link:hover { color: var(--ink); }
@@ -352,11 +355,11 @@ html.dark .ia-foot-line { color: #929292; }
 /* After a rewind: a slim bar under the tabs, like the "From Agents" one, until the next message (rewind-column.tsx). */
 .ia-rewound { display: flex; flex: none; align-items: center; gap: 6px; min-width: 0; height: 30px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--border); background: var(--bg); color: var(--ink-2); }
 .ia-rewound > svg { flex: none; color: var(--text-muted); }
-.ia-rewound-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 500 11.5px/1 var(--font); white-space: nowrap; }
+.ia-rewound-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 500 12px/1 var(--font); white-space: nowrap; }
 .ia-rewound-redo:disabled { opacity: 0.5; cursor: default; }
-.ia-rewound-done { padding-left: 14px; color: var(--text-muted); font: 500 11.5px/1 var(--font); }
+.ia-rewound-done { padding-left: 14px; color: var(--text-muted); font: 500 12px/1 var(--font); }
 /* A message's "Rewind to here", in words, on hover: quiet beside Copy (ide column only). */
-.msg-actions .icon-btn.msg-rewind { display: inline-flex; flex: none; flex-direction: row; align-items: center; width: auto; gap: 4px; padding: 0 6px 0 4px; font: 500 11.5px/1 var(--font); white-space: nowrap; }
+.msg-actions .icon-btn.msg-rewind { display: inline-flex; flex: none; flex-direction: row; align-items: center; width: auto; gap: 4px; padding: 0 6px 0 4px; font: 500 12px/1 var(--font); white-space: nowrap; }
 .ia-hand { display: contents; }
 
 /* Code's box at its narrowest (Arun, 2026-11-20): Add, voice, Race, Run later and Send keep their size, and the tool's name gives way
@@ -374,30 +377,30 @@ html.dark .ia-foot-line { color: #929292; }
    column as the kit's EmptyState (a 42px tile at radius 11, its title 13/500/20, a 13/400/20 line); starting points as 36px rows at
    radius 8 drawn by a ring; chips 20 tall at radius 5; small bars 32 tall with 24px ghost actions at 12/500; buttons 28 at radius 6;
    kbd 16 at radius 4, 10.5/500; hovers .14s, entrances on the EXPO curve. Friday's colours and Geist stay. */
-:root { --ia-ring: 0 0 0 .5px var(--border-strong), 0 1px 1px -1px rgb(0 0 0 / .1), 0 1px 2px rgb(0 0 0 / .05); --ia-expo: cubic-bezier(.22, 1, .36, 1); }
-html.dark { --ia-ring: 0 0 0 .5px rgb(255 255 255 / .1), 0 1px 2px rgb(0 0 0 / .4); }
+:root { --ia-ring: 0 0 0 var(--hair) var(--border-strong), 0 1px 1px -1px rgb(0 0 0 / .1), 0 1px 2px rgb(0 0 0 / .05); --ia-expo: cubic-bezier(.22, 1, .36, 1); }
+html.dark { --ia-ring: 0 0 0 var(--hair) rgb(255 255 255 / .1), 0 1px 2px rgb(0 0 0 / .4); }
 .ide-agent { font-variant-numeric: tabular-nums; }
-.ia-icon, .ide-agent .ia-icon { width: 28px; height: 28px; border-radius: 6px; transition: background-color .14s ease, color .14s ease; }
+.ia-icon, .ide-agent .ia-icon { width: 28px; height: 28px; border-radius: var(--r-sm); transition: background-color .14s ease, color .14s ease; }
 .ia-icon svg { width: 16px; height: 16px; }
 .ia-icon:hover, .ia-icon.on { background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.ia-tab { font: 500 12.5px/20px var(--font); transition: background-color .14s ease, color .14s ease; }
-.ia-tab-x { width: 20px; height: 20px; border-radius: 5px; }
+.ia-tab { font: 500 13px/20px var(--font); transition: background-color .14s ease, color .14s ease; }
+.ia-tab-x { width: 20px; height: 20px; border-radius: var(--r-sm); }
 .ia-tab-from { height: 16px; padding: 0 5px; border-radius: 4px; font: 500 10.5px/16px var(--font); letter-spacing: 0; }
 /* The empty column: the kit's EmptyState. */
 .ia-start { gap: 0; }
-.ia-hero, .ia-empty-mark { width: 42px; height: 42px; margin: 0; border: 0; border-radius: 11px; background: color-mix(in srgb, var(--ink) 5%, transparent); box-shadow: none; color: var(--text-muted); }
+.ia-hero, .ia-empty-mark { width: 42px; height: 42px; margin: 0; border: 0; border-radius: var(--r-lg); background: color-mix(in srgb, var(--ink) 5%, transparent); box-shadow: none; color: var(--text-muted); }
 .ia-hero svg, .ia-empty-mark svg { width: 18px; height: 18px; }
 .ia-empty-title, .ia-start .ia-empty-title { margin-top: 16px; font: 500 13px/20px var(--font); letter-spacing: 0; }
 .ia-empty p, .ia-start > p { margin-top: 4px; font: 400 13px/20px var(--font); text-wrap: balance; }
 .ia-folder { height: 20px; margin-top: 8px; gap: 4px; padding: 0 6px 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 6%, transparent); font: 500 12px/20px var(--font); }
 .ia-folder svg { width: 12px; height: 12px; }
 .ia-suggest { gap: 6px; margin-top: 18px; }
-.ia-suggest-row { height: 36px; gap: 8px; padding: 0 10px 0 12px; border: 0; border-radius: 8px; background: var(--card); box-shadow: var(--ia-ring); color: var(--ink); font: 500 13px/20px var(--font); transition: background-color .14s ease, box-shadow .2s ease, transform .14s var(--ia-expo); }
+.ia-suggest-row { height: 36px; gap: 8px; padding: 0 10px 0 12px; border: 0; border-radius: var(--r-md); background: var(--card); box-shadow: var(--ia-ring); color: var(--ink); font: 500 13px/20px var(--font); transition: background-color .14s ease, box-shadow .2s ease, transform .14s var(--ia-expo); }
 .ia-suggest-row svg { width: 16px; height: 16px; }
 .ia-suggest-row:hover { border: 0; background: var(--hover); }
 .ia-suggest-row:active { transform: scale(.99); }
 .ia-tip { margin-top: 18px !important; font-size: 12px; line-height: 16px; }
-.ia-tip kbd, .cc-btn.cc-code kbd { display: inline-grid; place-items: center; min-width: 16px; height: 16px; box-sizing: border-box; padding: 0 4px; border-radius: 4px; background: transparent; box-shadow: inset 0 0 0 .5px var(--border-strong); color: var(--text-muted); font: 500 10.5px/16px var(--font); }
+.ia-tip kbd, .cc-btn.cc-code kbd { display: inline-grid; place-items: center; min-width: 16px; height: 16px; box-sizing: border-box; padding: 0 4px; border-radius: 4px; background: transparent; box-shadow: inset 0 0 0 var(--hair) var(--border-strong); color: var(--text-muted); font: 500 10.5px/16px var(--font); }
 @keyframes ia-rise { from { opacity: 0; transform: translateY(4px); filter: blur(1.5px); } to { opacity: 1; transform: none; filter: none; } }
 @media (prefers-reduced-motion: no-preference) {
   .ia-start > * { animation: ia-rise .4s var(--ia-expo) both; }
@@ -407,17 +410,17 @@ html.dark { --ia-ring: 0 0 0 .5px rgb(255 255 255 / .1), 0 1px 2px rgb(0 0 0 / .
   .ia-suggest > :nth-child(n+5) { animation: ia-rise .4s var(--ia-expo) 160ms both; }
 }
 /* Buttons: 28 at radius 6, 13/500, the secondary white on a ring. */
-.ia-btn { height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--card); box-shadow: var(--ia-ring); font: 500 13px/20px var(--font); transition: background-color .14s ease; }
+.ia-btn { height: 28px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: var(--card); box-shadow: var(--ia-ring); font: 500 13px/20px var(--font); transition: background-color .14s ease; }
 /* The bars under the tabs (from Agents, after a rewind): 32 tall, their words 12/500/16, their actions 24px ghost buttons at 12/500. */
 .ia-from, .ia-rewound { height: 32px; }
 .ia-from-text, .ia-rewound-text, .ia-rewound-done { font: 500 12px/16px var(--font); }
-.ia-from-btn { height: 24px; padding: 0 8px; border-radius: 6px; font: 500 12px/20px var(--font); }
+.ia-from-btn { height: 24px; padding: 0 8px; border-radius: var(--r-sm); font: 500 12px/20px var(--font); }
 .ia-review-note { padding: 8px 12px; font-size: 12px; line-height: 16px; }
-.ia-tab-open { height: 20px; padding: 0 4px; border-radius: 5px; font: 500 12px/20px var(--font); }
+.ia-tab-open { height: 20px; padding: 0 4px; border-radius: var(--r-sm); font: 500 12px/20px var(--font); }
 /* A block of code in the column: the kit's CodeBlock, radius 10 on a ring, a 36px head with its file in 12/500, 24px actions, 12/20 mono. */
-.ia-chat .rsp .ans-col { border: 0 !important; border-radius: 10px !important; box-shadow: var(--ia-ring); }
+.ia-chat .rsp .ans-col { border: 0 !important; border-radius: var(--r-md) !important; box-shadow: var(--ia-ring); }
 .ia-chat .ans-col .ans-code-head { height: 36px; padding: 0 6px 0 14px; }
 .ia-chat .ans-col .ans-code-file { font: 500 12px/16px var(--mono); }
-.ia-chat .ans-col .ans-code-act { height: 24px; padding: 0 8px; border-radius: 6px; font: 500 12px/20px var(--font); transition: background-color .14s ease, color .14s ease; }
+.ia-chat .ans-col .ans-code-act { height: 24px; padding: 0 8px; border-radius: var(--r-sm); font: 500 12px/20px var(--font); transition: background-color .14s ease, color .14s ease; }
 .ia-chat .ans-col .ans-code-body { padding: 10px 14px !important; font: 12px/20px var(--mono); }
 .ia-chat .ans-col .ans-code-more { height: 32px; padding: 0 14px; font: 500 12px/20px var(--font); }

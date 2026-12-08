@@ -693,7 +693,7 @@ const CSS_TEXT = `
   --tsc-faint: color-mix(in srgb, var(--aui-muted, rgba(0, 0, 0, .61)) 75%, transparent);
   --tsc-chip: light-dark(var(--aui-overlay, #fff), color-mix(in srgb, var(--aui-ink, #fff) 6.5%, var(--aui-overlay, #1c1c1e)));
   --tsc-chip-hover: light-dark(var(--aui-overlay, #fff), color-mix(in srgb, var(--aui-ink, #fff) 10%, var(--aui-overlay, #1c1c1e)));
-  --tsc-chip-shadow: 0 0 0 .5px var(--aui-border-strong, rgba(0, 0, 0, .08)), 0 1px 2px rgb(0 0 0 / .08);
+  --tsc-chip-shadow: 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, .08)), 0 1px 2px rgb(0 0 0 / .08);
   position: fixed; z-index: 999; box-sizing: border-box;
   width: min(356px, calc(100vw - 2 * var(--tsc-offset, 24px)));
   font-family: var(--aui-font, Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
@@ -725,7 +725,7 @@ const CSS_TEXT = `
 .ui-tsc__card {
   position: relative; height: 100%; overflow: hidden; box-sizing: border-box;
   border-radius: var(--aui-radius-lg, 10px); background: var(--tsc-card);
-  box-shadow: var(--aui-shadow-popover, 0 0 0 .5px rgba(0, 0, 0, .08), 0 1px 1px -1px rgba(0, 0, 0, .1), 0 1px 2px rgba(0, 0, 0, .05), 0 10px 24px -10px rgba(0, 0, 0, .14));
+  box-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) rgba(0, 0, 0, .08), 0 1px 1px -1px rgba(0, 0, 0, .1), 0 1px 2px rgba(0, 0, 0, .05), 0 10px 24px -10px rgba(0, 0, 0, .14));
 }
 .ui-tsc__toast:focus-visible .ui-tsc__card { outline: 2px solid var(--aui-focus, rgba(0, 96, 226, .7)); outline-offset: 2px; }
 .ui-tsc__content { display: flex; align-items: flex-start; gap: 8px; padding: 12px 14px 12px 12px; transition: opacity .26s; }
@@ -757,7 +757,7 @@ const CSS_TEXT = `
   color: var(--tsc-ink); font: inherit; font-weight: 500; white-space: nowrap; cursor: pointer;
   transition: background-color .14s, box-shadow .14s, transform .16s var(--tsc-ease);
 }
-.ui-tsc__action:hover { background: var(--tsc-chip-hover); box-shadow: 0 0 0 .5px var(--aui-border-strong, rgba(0, 0, 0, .1)), 0 1px 3px rgb(0 0 0 / .1); }
+.ui-tsc__action:hover { background: var(--tsc-chip-hover); box-shadow: 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, .1)), 0 1px 3px rgb(0 0 0 / .1); }
 .ui-tsc__action:active { transform: scale(.975); }
 .ui-tsc__action:focus-visible, .ui-tsc__close:focus-visible { outline: 2px solid var(--aui-focus, rgba(0, 96, 226, .7)); outline-offset: 2px; }
 .ui-tsc__timer {
@@ -775,7 +775,7 @@ const CSS_TEXT = `
 .ui-tsc__close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .ui-tsc__toast:not([data-behind]):hover .ui-tsc__close,
 .ui-tsc__toast:not([data-behind]):focus-within .ui-tsc__close { opacity: 1; transform: none; pointer-events: auto; }
-.ui-tsc__close:hover { color: var(--tsc-ink); box-shadow: 0 0 0 .5px var(--aui-border-strong, rgba(0, 0, 0, .1)), 0 1px 3px rgb(0 0 0 / .1); }
+.ui-tsc__close:hover { color: var(--tsc-ink); box-shadow: 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, .1)), 0 1px 3px rgb(0 0 0 / .1); }
 @media (hover: none) {
   .ui-tsc__toast:not([data-behind]) .ui-tsc__close { opacity: 1; transform: none; pointer-events: auto; }
 }

@@ -189,13 +189,27 @@ test("through the computer: add and sign in, a failed sign-in kept on its accoun
   await callHost("login.cancel", { tool: "claude", account: "personal" }, ctx);
   assert.equal((await progress("personal")).state, "cancelled");
 
-  // The pick for new sessions removed: the tool's own is signed in, so new sessions go there.
+  // An agent in a turn on it holds it up; one on standby doesn't (Arun, 2026-12-07: a duplicate couldn't be removed for an agent
+  // that wasn't doing anything).
+  const moved: string[] = [];
+  const agent = (inTurn: boolean) => ({ opts: { tool: "claude" }, accountId: "work", inTurn, leaveAccount: async (id: string, to: string) => (moved.push(`${id}>${to}`), !inTurn) });
+  (ctx.runners as Map<string, unknown>).set("busy", agent(true));
+  await assert.rejects(callHost("accounts.remove", { tool: "claude", id: "work" }, ctx), /in the middle of a turn on this account/);
+  assert.deepEqual(moved, [], "nothing moved while one is in a turn");
+  (ctx.runners as Map<string, unknown>).set("busy", agent(false));
+  // The pick for new sessions removed: Personal is the same login (one account, one limit), so its agents and new sessions go there.
   await callHost("accounts.prefer", { tool: "claude", id: "work" }, ctx);
   const gone = (await callHost("accounts.remove", { tool: "claude", id: "work" }, ctx)) as { preferred?: string };
-  assert.equal(gone.preferred, "default");
-  assert.equal(await preferredAccount("claude"), "default");
+  assert.deepEqual(moved, ["work>personal"], "its agent on standby moved to the same login, conversation and all");
+  assert.equal(gone.preferred, "personal");
+  assert.equal(await preferredAccount("claude"), "personal");
+  ctx.runners.clear();
   await assert.rejects(callHost("accounts.remove", { tool: "claude", id: "default" }, ctx), /tool's own sign-in/);
   // Kept on the computer: read afresh, as after a restart.
   assert.deepEqual((await listAccounts("claude")).map((a) => a.id), ["default", "personal"]);
   await assert.rejects(import("node:fs/promises").then((f) => f.stat(accountDir("claude", "work"))));
+  // With no same login left: the tool's own is signed in, so new sessions go there.
+  const last = (await callHost("accounts.remove", { tool: "claude", id: "personal" }, ctx)) as { preferred?: string };
+  assert.equal(last.preferred, "default");
+  assert.equal(await preferredAccount("claude"), "default");
 });

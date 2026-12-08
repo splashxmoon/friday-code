@@ -29,15 +29,20 @@ import {
 } from "../SettingsPrefs.js";
 import { LanguageControl, SendWhenStopControl, SpeechModelRow, SpeechRow, StartTalkingControl } from "../VoiceSettings.js";
 import { CodingToolsSection, GitHubRow, PermissionsRows, ThisComputerSection } from "../SettingsComputer.js";
+import { FreehandRow } from "./freehand-row.js";
+import { CoauthorRow } from "./coauthor-row.js";
 import { OwnModelsSection } from "../OwnModels.js";
 import { LocalModelsSection } from "../LocalModels.js";
 import { EditorSettings } from "../ide/VsCodeSettings.js";
 import { ChromeSettings } from "../ChromeSettings.js";
 import { ComputersSettings } from "../ComputersSettings.js";
+import { PoolSection, TailnetSection } from "../MachinePool.js";
 import { StorageSection } from "../SettingsStorage.js";
 import { BackdropMoreRows, BackdropRow } from "../SettingsBackdrop.js";
 import { ProjectMemory } from "../ProjectMemory.js";
 import { ChecksSettings } from "./ChecksSettings.js";
+import { PrCommandsSettings } from "../PrCommandsSettings.js";
+import { ShipSettings } from "../Tickets.js";
 import { UsageSharingRow } from "./rows.js";
 import { SetDialog, SetMore, SetRow, SetSection, Status } from "./kit.js";
 
@@ -145,11 +150,18 @@ export function ToolsPage({ identity, workspace, models }: { identity: Identity;
       <SetHeading id="models" title="Models">
         {/* Models on this computer that Friday starts itself (Arun, 2026-12-04: "spin up local models within Friday"). */}
         <LocalModelsSection identity={identity} />
-        <SettingsGroup className="set-own-models">
-          <OwnModelsSection identity={identity} workspace={workspace} />
-        </SettingsGroup>
+        <div data-setting="own-models">
+          <SettingsGroup className="set-own-models">
+            <OwnModelsSection identity={identity} workspace={workspace} />
+          </SettingsGroup>
+        </div>
+        {/* No Claude Mythos card here (Arun, 2026-12-06: "get rid of this"): Mythos still shows in the model menu when it's there. */}
       </SetHeading>
-      {isLocal() && <EditorSettings identity={identity} />}
+      {isLocal() && (
+        <div data-setting="editor">
+          <EditorSettings identity={identity} />
+        </div>
+      )}
     </>
   );
 }
@@ -168,6 +180,15 @@ export function AgentsPage({ identity, solo, onUsage }: { identity: Identity; so
             Open Usage <Icon name="chevronRight" size={14} />
           </Button>
         </SetRow>
+      </SetSection>
+      {isLocal() && (
+        <SetSection id="git" title="Git">
+          <CoauthorRow />
+        </SetSection>
+      )}
+      {/* Experiments, off until turned on: Freehand (freehand.tsx; Arun, 2026-12-06). */}
+      <SetSection id="experimental" title="Experimental">
+        <FreehandRow identity={identity} />
       </SetSection>
       <SetHeading id="memory" title="Memory">
         <ProjectMemory identity={identity} />
@@ -227,6 +248,9 @@ export function ConnectionsPage({ identity }: { identity: Identity }) {
         <GitHubRow identity={identity} />
         {isLocal() && <ChromeRow />}
       </SetSection>
+      {/* /friday in pull request comments, under GitHub (pr-commands.ts): on your own computer, where its gh looks. */}
+      {isLocal() && <PrCommandsSettings identity={identity} />}
+      {isLocal() && <ShipSettings identity={identity} />}
     </>
   );
 }
@@ -240,6 +264,9 @@ export function DevicesPage({ identity }: { identity: Identity }) {
           <ComputersSettings />
         </SetHeading>
       )}
+      {/* Your machines on Tailscale, and your computers as one pool of agent slots (MachinePool.tsx). */}
+      {isLocal() && <TailnetSection />}
+      {isLocal() && <PoolSection />}
     </>
   );
 }

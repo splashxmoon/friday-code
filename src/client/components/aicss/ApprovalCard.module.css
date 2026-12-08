@@ -6,12 +6,9 @@
   flex-direction: column;
   gap: 12px;
   padding: 12px;
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   background: #ffffff;
-  box-shadow:
-    0 0 0 0.5px rgba(0, 0, 0, 0.08),
-    0 1px 2px rgba(0, 0, 0, 0.05),
-    0 2px 4px rgba(0, 0, 0, 0.02);
+  box-shadow: 0 0 0 var(--hair) rgba(0, 0, 0, 0.08);
   color: #1a1a1a;
   /* "backwards", not "both": the card ends exactly as it is without the animation, so holding the last frame forever only keeps
      the card on its own compositor layer, and a layer is where its text got left on the old theme after a light/dark switch. */
@@ -35,7 +32,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: #f7f8fa;
   color: #1a1a1a;
 }
@@ -77,7 +74,7 @@
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--faint);
   cursor: pointer;
@@ -102,7 +99,7 @@
   padding-left: 2px;
 }
 .planHeadline {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 500;
   letter-spacing: -0.01em;
   line-height: 1.35;
@@ -163,7 +160,7 @@
   margin: 0;
   padding: 5px;
   border: 0.5px solid rgba(0, 0, 0, 0.08);
-  border-radius: 7px;
+  border-radius: var(--r-md);
   background: transparent;
   color: #1a1a1a;
   font: inherit;
@@ -178,7 +175,7 @@
   border-color: transparent;
   background: #ffffff;
   box-shadow:
-    0 0 0 0.5px rgba(0, 0, 0, 0.08),
+    0 0 0 var(--hair) rgba(0, 0, 0, 0.08),
     0 1px 2px rgba(0, 0, 0, 0.05),
     0 2px 4px rgba(0, 0, 0, 0.02);
 }
@@ -258,7 +255,7 @@
   flex-direction: column;
   gap: 2px;
   padding: 8px 12px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: #fafafa;
 }
 .cwd {
@@ -277,7 +274,7 @@
 }
 .todoWell {
   padding: 8px 12px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: #fafafa;
 }
 .todoHead {
@@ -419,7 +416,7 @@
   margin: 0;
   padding: 5px 11px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: transparent;
   font: inherit;
   font-size: 13px;
@@ -433,7 +430,7 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   transition: background 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .btnGhost { color: #1a1a1a; }
@@ -535,7 +532,7 @@
   bottom: calc(100% + 2px);
   transform: translateX(-50%) translateY(1px);
   padding: 4px 5px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: rgba(29, 29, 29, 0.6);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
@@ -639,10 +636,7 @@
 :global([data-theme="dark"]) .card,
 :global(.dark) .card {
   background: #1a1a1a;
-  box-shadow:
-    0 0 0 0.5px rgba(255, 255, 255, 0.12),
-    0 1px 2px rgba(0, 0, 0, 0.4),
-    0 2px 4px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 0 0 var(--hair) rgba(255, 255, 255, 0.12);
   color: #f5f5f5;
 }
 :global([data-theme="dark"]) .icon,
@@ -687,7 +681,7 @@
   border-color: transparent;
   background: #1a1a1a;
   box-shadow:
-    0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 0 0 var(--hair) rgba(255, 255, 255, 0.12),
     0 1px 2px rgba(0, 0, 0, 0.16),
     0 2px 4px rgba(0, 0, 0, 0.12);
 }
@@ -801,7 +795,7 @@
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: color-mix(in srgb, #1a1a1a 6%, transparent);
   color: #a3a3a3;
   cursor: default;
@@ -831,10 +825,10 @@
    light up when picked; the asker's pick is a pill, not words added to its label; writing your own is a pen, not a fourth
    letter; and the foot says how to answer from the keyboard. */
 .asker { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; }
-.card[data-variant="questions"] .title { font-size: 12.5px; font-weight: 500; color: var(--text-muted); letter-spacing: 0; }
-.card[data-variant="questions"] .qPrompt { font-size: 15px; font-weight: 500; line-height: 1.45; letter-spacing: -0.01em; color: var(--ink); padding: 0 2px 4px; white-space: pre-line; }
-.qCode { padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb, currentColor 8%, transparent); font: 12.5px/1.4 var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); letter-spacing: 0; word-break: break-all; }
-.recommended { flex: none; margin-left: 8px; padding: 2px 7px; border-radius: 6px; background: color-mix(in srgb, var(--accent, #3b82f6) 14%, transparent); color: var(--accent, #3b82f6); font-size: 12px; font-weight: 600; line-height: 1.4; letter-spacing: 0.01em; }
+.card[data-variant="questions"] .title { font-size: 13px; font-weight: 500; color: var(--text-muted); letter-spacing: 0; }
+.card[data-variant="questions"] .qPrompt { font-size: 14px; font-weight: 500; line-height: 1.45; letter-spacing: -0.01em; color: var(--ink); padding: 0 2px 4px; white-space: pre-line; }
+.qCode { padding: 1px 5px; border-radius: var(--r-sm); background: color-mix(in srgb, currentColor 8%, transparent); font: 12.5px/1.4 var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); letter-spacing: 0; word-break: break-all; }
+.recommended { flex: none; margin-left: 8px; padding: 2px 7px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-size: 12px; font-weight: 600; line-height: 1.4; letter-spacing: 0.01em; }
 .key[data-pen="true"] { color: var(--faint); }
 .hint { display: inline-flex; align-items: center; gap: 3px; min-width: 0; color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; }
 .hint kbd { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, currentColor 12%, transparent); font: 600 12px/1 inherit; }

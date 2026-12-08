@@ -1,4 +1,5 @@
 import { refusal } from "../own-plan.js";
+import { steerWaiting } from "../steer-wait.js";
 import { randomBytes } from "node:crypto";
 import { engineName, ENGINE_TOOLS, SESSION_LANES, hostOnlyYes, isEngineEffort, effortLevelsOf, liveMachine, MAIN_LANE, type EngineEffort, type EngineTool, type ActorRef, type AgentSnapshot, type Attachment, type CardPress, type ControlMode, type EventBody, type Lane, type LaneControl, type LaneTrigger, type LinkRole, type PolicyPatch, type Role, type Handoff, type RepoCall, type SessionOptionsPatch, type Thinking, EFFORT_LEVELS } from "../types.js";
 import { canDriveLane, driverOf, freshLaneName, laneHeld, laneOf, meshOf, mergeOptions, pendingFor, roleOf, runOf, signoffStatus, uniqueLaneName, type SessionState, effortResets } from "./projection.js";
@@ -60,7 +61,7 @@ export type Command =
   | { type: "hub.plan"; text: string }
   | { type: "hub.approve"; id: string; tasks?: { id: string; tool?: EngineTool }[] }
   | { type: "hub.cancel"; id: string }
-  | { type: "approval.answer"; id: string; approve: boolean; lane?: string; /** Yes to commands like these for the rest of this run too ("Allow for this task"). */ task?: boolean }
+  | { type: "approval.answer"; id: string; approve: boolean; lane?: string; /** Yes to commands like these for the rest of this run too ("Allow for this task"). */ task?: boolean; /** The answer, in words, to the tool's own question (live-question.ts). */ answer?: string }
   | { type: "suggestion.dismiss"; seq: number }
   /** An open decision put aside as not one (decisions.ts). */
   | { type: "decision.dismiss"; lane: string; seq: number }
@@ -81,6 +82,8 @@ export type Command =
       allow?: string[];
       webSearch?: boolean;
       planFirst?: boolean;
+      /** Freehand for this session (SessionOptions.freehand). */
+      freehand?: boolean;
       signoff?: number;
       autoTest?: boolean;
       review?: boolean;
@@ -103,6 +106,8 @@ export type Command =
   | { type: "lane.remove"; laneId: string }
   /** Pin how hard this lane's coding tool thinks from its next message; null is Auto (no flag, the tool's or the router's own). */
   | { type: "lane.effort"; lane?: string; effort: EngineEffort | "auto" | null }
+  /** The model this lane's coding tool runs from its next turn, picked mid-run; "" its own default, null takes the pick back. Its host only. */
+  | { type: "lane.model"; lane?: string; model: string | null }
   /** The host lets others' messages run this lane in Full on their computer, or takes that back (Security R2). */
   | { type: "lane.othersFull"; lane?: string; on: boolean }
   | { type: "lane.rename"; laneId: string; name: string }
@@ -1011,6 +1016,12 @@ export class SessionCore {
 
       // Stop: the task under way ends and the agent stays free for the next one (projection.ts), its queue kept.
       case "run.pause": {
+        // Out of usage and set to carry on by itself when the limit lifts: Stop calls that off, as Don't carry on does.
+        if (laneRun.status !== "running" && state.resumes[lane]) {
+          if (laneDriver?.id !== m.id && !canDriveLane(state, m.id, lane)) return fail("You can't steer this agent.");
+          const r = await append({ type: "resume.cancelled" });
+          return r.ok ? ok(r.seq) : fail("Could not record that.");
+        }
         if (laneRun.status !== "running") return fail("The agent isn't running.");
         return asDriver(await append({ type: "run.pause" }, { expectDriver: owner ? undefined : m.id, bumpEpoch: true }));
       }
@@ -1207,7 +1218,9 @@ export class SessionCore {
         if (!(await claimOnce(answered))) return fail("That request was already answered.");
         // And only where the hub will honour it, a machine whose host owns the session: else the receipt would say what isn't so.
         const task = approve && cmd.task === true && ask.scope === "commands" && mayTask && roleOf(state, (liveMachine(state, lane) ?? state.engines[lane])?.hostId ?? "") === "owner";
-        const r = await append({ type: "instruction", text: approve ? (task ? "Yes, run it, and commands like it for the rest of this task." : "Yes, run it.") : "No, don't.", interrupt: false, approval: { id: ask.id, approve, ...(task ? { task: true as const } : {}) } });
+        // The tool's own question (live-question.ts): the words are the answer, said as the person's message; none leaves it to the tool.
+        const said = ask.questions?.length ? (approve ? clean(String(cmd.answer ?? "")).slice(0, 8000) || "Decide for yourself." : "Not answering that one.") : "";
+        const r = await append({ type: "instruction", text: said || (approve ? (task ? "Yes, run it, and commands like it for the rest of this task." : "Yes, run it.") : "No, don't."), interrupt: false, approval: { id: ask.id, approve, ...(task ? { task: true as const } : {}) } });
         if (!r.ok) await release(answered);
         if (r.ok) this.wake(sid, lane);
         return r.ok ? ok(r.seq) : fail("Could not record that.");
@@ -1295,7 +1308,9 @@ export class SessionCore {
       case "run.interrupt": {
         if (laneRun.status !== "running") return fail("The agent isn't running.");
         // This lane's queue: the main one's said "Nothing is queued" to every other agent with messages waiting.
-        if (!pendingFor(state, lane).length) return fail("Nothing is queued.");
+        // Or a message handed to the turn mid-step that the agent hasn't come to yet (steer-wait.ts): cutting the step short is
+        // how it reads it now (Arun, 2026-12-06: "add a send now button under the text").
+        if (!pendingFor(state, lane).length && !steerWaiting(await this.store.events(sid), lane).some((w) => !w.cut)) return fail("Nothing is queued.");
         return asDriver(await append({ type: "run.interrupt" }, { expectDriver: m.id, bumpEpoch: true }));
       }
 
@@ -1304,6 +1319,11 @@ export class SessionCore {
         if (cmd.controlMode === "ask" || cmd.controlMode === "takeover") options.controlMode = cmd.controlMode;
         if (typeof cmd.webSearch === "boolean") options.webSearch = cmd.webSearch;
         if (typeof cmd.planFirst === "boolean") options.planFirst = cmd.planFirst;
+        // How its coding tools are driven is the driver's or an owner's to say, as what runs without asking is.
+        if (typeof cmd.freehand === "boolean") {
+          if (!owner && state.driver?.id !== m.id) return deny("switch Freehand");
+          options.freehand = cmd.freehand;
+        }
         if (typeof cmd.signoff === "number" && Number.isFinite(cmd.signoff)) options.signoff = Math.min(3, Math.max(0, Math.round(cmd.signoff)));
         if (typeof cmd.autoTest === "boolean") options.autoTest = cmd.autoTest;
         if (typeof cmd.review === "boolean") options.review = cmd.review;
@@ -1438,6 +1458,18 @@ export class SessionCore {
         const running = laneRun.status === "running";
         const r = await append({ type: "lane.effort", effort, ...(tool ? { tool } : {}), ...(running ? { running } : {}) });
         return r.ok ? ok(r.seq) : fail("Could not change the effort.");
+      }
+
+      // A model picked while a run is under way (the model menu): the host's own tool, so only its host, as LaneModelPill had it.
+      case "lane.model": {
+        const engine = state.engines[lane];
+        if (!engine?.tool) return fail("This agent's model is picked where it runs.");
+        if (engine.hostId !== m.id) return fail(`Only ${engine.hostName} can change the model: it runs on their machine.`);
+        const model = cmd.model === null ? null : String(cmd.model ?? "");
+        if (model !== null && !/^[\w.\-/:[\]]{0,80}$/.test(model)) return fail("That isn't a model's name.");
+        if ((state.nextModels?.[lane] ?? null) === model) return ok(state.lastSeq);
+        const r = await append({ type: "lane.model", model, tool: engine.tool });
+        return r.ok ? ok(r.seq) : fail("Could not change the model.");
       }
 
       case "lead.set": {

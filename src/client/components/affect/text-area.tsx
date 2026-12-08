@@ -101,9 +101,12 @@ export function TextArea({
     el.style.height = "auto";
     const needed = el.scrollHeight;
     const next = Math.min(Math.max(needed, min), max);
-    // Back to the old height and a read, so a glide starts from there and not from "auto"
-    el.style.height = before;
-    void el.offsetHeight;
+    // Back to the old height and a read, so a glide starts from there and not from "auto". Only while it glides: the read lays
+    // the whole page out a second time, 12 ms of each sidebar fold in Arun's long session (2026-12-07), when the box's width moves.
+    if (el.hasAttribute("data-gliding")) {
+      el.style.height = before;
+      void el.offsetHeight;
+    }
     el.style.height = `${next}px`;
     el.style.overflowY = needed > max + 1 ? "auto" : "hidden";
   };
@@ -270,8 +273,8 @@ const css = /* css */ `
   --ui-tac-surface: var(--aui-surface, #ffffff);
   --ui-tac-wash: rgba(0, 0, 0, 0.04);
   --ui-tac-readonly: rgba(0, 0, 0, 0.02);
-  --ui-tac-shadow: 0 0 0 0.5px var(--aui-border, rgba(0, 0, 0, 0.08)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --ui-tac-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.13)), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
+  --ui-tac-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(0, 0, 0, 0.08)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-tac-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.13)), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
   --ui-tac-shadow-focus: 0 0 0 1px var(--aui-border-strong, rgba(0, 0, 0, 0.28)), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
   --ui-tac-danger: var(--aui-danger, #c4320a);
   --ui-tac-danger-edge: color-mix(in srgb, var(--aui-red, #f04438) 55%, transparent);
@@ -316,8 +319,8 @@ const css = /* css */ `
 .ui-tac__box:focus-within { box-shadow: var(--ui-tac-shadow-focus); }
 .ui-tac[data-invalid] .ui-tac__box { box-shadow: 0 0 0 1px var(--ui-tac-danger-edge), 0 1px 2px 0 rgba(0, 0, 0, 0.05); animation: ui-tac-nudge 320ms var(--ui-tac-ease); }
 .ui-tac[data-invalid] .ui-tac__box:focus-within { box-shadow: 0 0 0 1px var(--ui-tac-danger-edge-focus), 0 1px 2px 0 rgba(0, 0, 0, 0.05); }
-.ui-tac[data-readonly] .ui-tac__box { background: var(--ui-tac-readonly); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08); cursor: default; }
-.ui-tac[data-disabled] .ui-tac__box { background: var(--ui-tac-readonly); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06); cursor: not-allowed; }
+.ui-tac[data-readonly] .ui-tac__box { background: var(--ui-tac-readonly); box-shadow: 0 0 0 var(--hair) rgba(0, 0, 0, 0.08); cursor: default; }
+.ui-tac[data-disabled] .ui-tac__box { background: var(--ui-tac-readonly); box-shadow: 0 0 0 var(--hair) rgba(0, 0, 0, 0.06); cursor: not-allowed; }
 .ui-tac[data-disabled] { opacity: 0.55; }
 
 .ui-tac__input {
@@ -422,8 +425,8 @@ const css = /* css */ `
   --ui-tac-surface: var(--aui-surface, #1c1c1e);
   --ui-tac-wash: rgba(255, 255, 255, 0.07);
   --ui-tac-readonly: rgba(255, 255, 255, 0.03);
-  --ui-tac-shadow: 0 0 0 0.5px var(--aui-border, rgba(255, 255, 255, 0.14)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --ui-tac-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.2)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-tac-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(255, 255, 255, 0.14)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-tac-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.2)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
   --ui-tac-shadow-focus: 0 0 0 1px var(--aui-border-strong, rgba(255, 255, 255, 0.3)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
   --ui-tac-danger: var(--aui-danger, #ff8a7a);
   --ui-tac-danger-edge: color-mix(in srgb, var(--aui-red, #ff6b5f) 50%, transparent);
@@ -431,5 +434,5 @@ const css = /* css */ `
   --ui-tac-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
 }
 :where(.dark, [data-theme="dark"]) .ui-tac[data-readonly] .ui-tac__box,
-:where(.dark, [data-theme="dark"]) .ui-tac[data-disabled] .ui-tac__box { box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12); }
+:where(.dark, [data-theme="dark"]) .ui-tac[data-disabled] .ui-tac__box { box-shadow: 0 0 0 var(--hair) rgba(255, 255, 255, 0.12); }
 `;

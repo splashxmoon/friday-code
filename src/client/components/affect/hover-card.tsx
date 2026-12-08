@@ -359,7 +359,7 @@ const css = /* css */ `
 .ui-hvcc {
   --ui-hvcc-surface: var(--aui-overlay, var(--aui-surface, #ffffff));
   --ui-hvcc-ink: var(--aui-ink, rgba(0, 0, 0, 0.88));
-  --ui-hvcc-shadow: var(--aui-shadow-popover, 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 12px 32px -8px rgba(0, 0, 0, 0.16));
+  --ui-hvcc-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 12px 32px -8px rgba(0, 0, 0, 0.16));
   --ui-hvcc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   --ui-hvcc-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
 
@@ -427,7 +427,7 @@ const css = /* css */ `
 :where(.dark, [data-theme="dark"]) .ui-hvcc {
   --ui-hvcc-surface: var(--aui-overlay, var(--aui-surface, #1b1b1e));
   --ui-hvcc-ink: var(--aui-ink, rgba(255, 255, 255, 0.9));
-  --ui-hvcc-shadow: var(--aui-shadow-popover, 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.14)), 0 12px 32px -8px rgba(0, 0, 0, 0.6));
+  --ui-hvcc-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.14)), 0 12px 32px -8px rgba(0, 0, 0, 0.6));
   --ui-hvcc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
   color-scheme: dark;
 }

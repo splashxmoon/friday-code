@@ -57,6 +57,9 @@ export const forYouOf = (m: ManagerView, now = Date.now()) => m.log.filter((a) =
 export { managerFor } from "./project-captain.js";
 
 /** Every Captain, read now and every few seconds while the window is showing, with what changes them. */
+/** Said when one list of Captains changes one, so every other list on the page reads again. */
+const MANAGERS_CHANGED = "friday-managers-changed";
+
 export function useManagers(identity: Identity, enabled = true) {
   const [managers, setManagers] = useState<ManagerView[]>([]);
   /** Read once at least: an empty list after that is none, not still loading (the Captain page after its only Captain is removed). */
@@ -83,7 +86,10 @@ export function useManagers(identity: Identity, enabled = true) {
     if (!enabled) return;
     void read();
     const t = setInterval(() => document.visibilityState === "visible" && void read(), 5_000);
-    return () => clearInterval(t);
+    // Another list's change (the Captains page removing one while the sidebar's band shows it): read at once, not at the next poll.
+    const again = () => void read();
+    addEventListener(MANAGERS_CHANGED, again);
+    return () => (clearInterval(t), removeEventListener(MANAGERS_CHANGED, again));
   }, [read, enabled]);
   const send = useCallback(
     async (path: string, method: string, body?: unknown) => {
@@ -94,6 +100,7 @@ export function useManagers(identity: Identity, enabled = true) {
         if (got.error) return ((lastError.current = got.error), setError(got.error), false);
         wrote.current++;
         if (got.managers) (await v2Ready(got.managers)?.catch(() => {}), told(got.managers), setManagers(got.managers));
+        dispatchEvent(new Event(MANAGERS_CHANGED));
         return true;
       } catch (e) {
         lastError.current = (e as Error).message;
@@ -214,7 +221,7 @@ let v2Mode: Record<string, string> | undefined;
 const v2Ready = (list: readonly ManagerView[]) => (v2StateOf || !list.some((m) => m.autonomy) ? null : import("./captain-state.js").then((x) => void ((v2StateOf = x.v2StateOf), (v2Mode = x.MODE))));
 /** How a Captain stands for its row, from its live record and its project's threads now. */
 function barStateOf(x: ManagerView, p: ManagedProject | undefined, now: number): BarState {
-  if (!x.on) return { tone: "off", line: "Open it to turn it on" };
+  if (!x.on) return { tone: "off", line: "Off" };
   const asks = forYouOf(x, now);
   const ts = x.threads ?? [];
   const waiting = ts.filter((t) => t.state === "needs");
@@ -442,7 +449,7 @@ export function CaptainStrip({ m, p, ...rest }: { m: ManagerView; p: ManagedProj
       {/* How it stands at the line's end (Arun, 2026-11-27, the approved mock): a chip when something is at work, asks or is ready,
           else in a word. */}
       {v2 ? (
-        v2.pill ? <span className={`mgr-band-pill ${v2.cls}`}>{v2.pill}</span> : <span className="mgr-band-s" title={v2.line}>{v2.tone === "off" ? "Paused" : v2.line}</span>
+        v2.pill ? <span className={`mgr-band-pill ${v2.cls}`}>{v2.pill}</span> : <span className="mgr-band-s" title={v2.line}>{v2.line}</span>
       ) : asks > 0 ? (
         <span className="mgr-band-pill">{asks} needs you</span>
       ) : ready > 0 ? (
@@ -450,7 +457,7 @@ export function CaptainStrip({ m, p, ...rest }: { m: ManagerView; p: ManagedProj
       ) : m.on && ring === "working" ? (
         <span className="mgr-band-pill work">{p?.running || 1} working</span>
       ) : (
-        <span className="mgr-band-s">{!m.on ? "Paused" : "All quiet"}</span>
+        <span className="mgr-band-s">{!m.on ? "Off" : "All quiet"}</span>
       )}
     </button>
   );

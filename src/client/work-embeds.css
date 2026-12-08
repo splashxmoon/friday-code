@@ -1,10 +1,10 @@
 /* Artifacts in the chat (work-embeds.tsx), after the v3 mocks: a white card on a hairline, its head with title, kind and what's
    new, its body as the kind shows it, its foot with the person's next step. */
 .art-embeds { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; max-width: 640px; }
-.art-embed { overflow: hidden; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / .04); font-size: 14px; }
+.art-embed { overflow: hidden; border-radius: var(--r-lg); background: var(--card); box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / .04); font-size: 14px; }
 .art-embed.is-live { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--who) 55%, var(--border)), 0 1px 2px rgb(0 0 0 / .04); }
-.art-embed .art-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--r-md); background: var(--hover); color: var(--ink-2); font-size: 12px; font-weight: 500; white-space: nowrap; }
-.art-embed .art-badge { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: var(--r-md); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.art-embed .art-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--r-md); background: var(--hover); color: var(--ink-2); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.art-embed .art-badge { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: var(--r-md); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .art-embed .art-badge.green, .art-embed .art-tint.green { color: var(--t-green); background: color-mix(in srgb, var(--t-green) 12%, transparent); }
 .art-embed .art-badge.amber, .art-embed .art-tint.amber { color: var(--t-amber); background: color-mix(in srgb, var(--t-amber) 13%, transparent); }
 .art-embed .art-badge.blue, .art-embed .art-tint.blue { color: var(--t-blue); background: color-mix(in srgb, var(--t-blue) 11%, transparent); }

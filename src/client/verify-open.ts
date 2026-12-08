@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
  * Which run's check the side panel shows, per session (VerifyPane.tsx; Arun, 2026-12-02: "Press “Checking” anywhere and the check
  * opens live"). Opened from the reply's evidence card, a "Checking" word in the sidebar or the thread card; SessionView opens the panel.
  */
-export type VerifyEntry = { lane: string; run: number; /** The stage to show first ("+2 more" under the card's issues opens the review). */ stage?: import("../verdict.js").StageKey; /** When it was asked for: the same stage asked again picks it again. */ at?: number };
+export type VerifyEntry = { lane: string; run: number; /** The session's Checks list, not one run's check (check-panel v2: the list opened from the panel menu, or All checks). */ view?: "list"; /** The stage to show first ("+2 more" under the card's issues opens the review). */ stage?: import("../verdict.js").StageKey; /** When it was asked for: the same stage asked again picks it again. */ at?: number };
 
 const opened = new Map<string, VerifyEntry>();
 const subs = new Set<() => void>();

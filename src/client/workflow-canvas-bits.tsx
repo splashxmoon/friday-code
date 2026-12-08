@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type DragEvent, type ReactNode } from "react";
 import { BellRingIcon, CheckIcon, ClockIcon, FileTextIcon, GitPullRequestIcon, HandIcon, LayoutGridIcon, MinusIcon, PlayIcon, PlusIcon, ScanIcon, ShieldCheckIcon, UsersIcon, WebhookIcon, WorkflowIcon, XIcon, ZapIcon, type LucideIcon } from "lucide-react";
 import type { BoardStatus } from "../session/projection.js";
 import type { StepKind, TriggerKind, WorkflowOutcomes, WorkflowRunStep } from "../team-workflow-model.js";
@@ -14,6 +14,27 @@ import { MenuButton, type MenuItem } from "./ui.js";
  * caps tag and status pill, a run's bar and time under it, the palette of what can be added (dragged onto the canvas or clicked),
  * the "+" menu on every line, and the floating toolbar. Our own code from their pictures and words, never theirs.
  */
+
+/**
+ * Who can do a step, and what can start one or follow it, when the canvas isn't the crew's: a coding-tool automation's (Automations.tsx
+ * codeKit), whose steps are done by coding tools. Unset, the crew's own.
+ */
+export interface Doer {
+  id: string;
+  name: string;
+  mark: ReactNode;
+  sub?: string;
+}
+export interface CanvasKinds {
+  doers: Doer[];
+  /** The palette's heading over them. */
+  doersTitle: string;
+  /** "A step"'s line in the "+" menu. */
+  stepSub: string;
+  triggers: { k: string; icon: LucideIcon; name: string }[];
+  outcomes: { k: keyof WorkflowOutcomes; icon: LucideIcon; name: string }[];
+}
+export const CanvasKindsCtx = createContext<CanvasKinds | null>(null);
 
 /** What a card is, said in its caps tag: a crew mate's step is an AGENT, the outcomes an ACTION's green. */
 export type NodeKind = "trigger" | "agent" | "check" | "ok" | "fix" | "outcomes";
@@ -151,7 +172,11 @@ function PalRow({ item, icon, children, sub, on, disabled, onPick }: { item: Pal
  * your OK, and what happens after. Dragged onto a "+" it goes there, onto a step's card it runs alongside it, anywhere else at the end;
  * clicked, at the end (a trigger replaces the one there, an outcome turns on).
  */
-export function Palette({ mates, trigger, outcomes, full, onPick, onClose }: { mates: TeammateView[]; trigger: TriggerKind; outcomes: WorkflowOutcomes; /** No more steps fit. */ full: boolean; onPick: (i: PalItem) => void; onClose: () => void }) {
+export function Palette({ mates, trigger, outcomes, full, onPick, onClose }: { mates: TeammateView[]; trigger: string; outcomes: WorkflowOutcomes; /** No more steps fit. */ full: boolean; onPick: (i: PalItem) => void; onClose: () => void }) {
+  const kinds = useContext(CanvasKindsCtx);
+  const triggers = kinds?.triggers ?? TRIGGERS;
+  const ends = kinds?.outcomes ?? OUTCOMES;
+  const doers: Doer[] = kinds?.doers ?? mates.map((m) => ({ id: m.id, name: m.name, mark: <Face seed={m.look ?? m.name} size={18} />, sub: m.role.split("\n")[0]?.slice(0, 40) }));
   return (
     <aside className="wf-pal" aria-label="Add to the workflow">
       <div className="wf-pal-head">
@@ -163,21 +188,21 @@ export function Palette({ mates, trigger, outcomes, full, onPick, onClose }: { m
       <p className="wf-pal-hint">Drag onto the canvas, or click.</p>
       <div className="wf-pal-scroll">
         <h3 className="wf-pal-group" data-k="trigger">
-          Triggers <span>{TRIGGERS.length}</span>
+          Triggers <span>{triggers.length}</span>
         </h3>
         <ul>
-          {TRIGGERS.map((t) => (
-            <PalRow key={t.k} item={{ kind: "trigger", trigger: t.k }} icon={<t.icon className="size-3.5" />} on={trigger === t.k} onPick={onPick}>
+          {triggers.map((t) => (
+            <PalRow key={t.k} item={{ kind: "trigger", trigger: t.k as TriggerKind }} icon={<t.icon className="size-3.5" />} on={trigger === t.k} onPick={onPick}>
               {t.name}
             </PalRow>
           ))}
         </ul>
         <h3 className="wf-pal-group" data-k="agent">
-          Crew mates <span>{mates.length}</span>
+          {kinds?.doersTitle ?? "Crew mates"} <span>{doers.length}</span>
         </h3>
         <ul>
-          {mates.map((m) => (
-            <PalRow key={m.id} item={{ kind: "step", step: "do", mate: m.id }} icon={<Face seed={m.look ?? m.name} size={18} />} sub={m.role.split("\n")[0]?.slice(0, 40)} disabled={full} onPick={onPick}>
+          {doers.map((m) => (
+            <PalRow key={m.id} item={{ kind: "step", step: "do", mate: m.id }} icon={m.mark} sub={m.sub} disabled={full} onPick={onPick}>
               {m.name}
             </PalRow>
           ))}
@@ -197,10 +222,10 @@ export function Palette({ mates, trigger, outcomes, full, onPick, onClose }: { m
           </PalRow>
         </ul>
         <h3 className="wf-pal-group" data-k="outcomes">
-          Outcomes <span>{OUTCOMES.length}</span>
+          Outcomes <span>{ends.length}</span>
         </h3>
         <ul>
-          {OUTCOMES.map((o) => (
+          {ends.map((o) => (
             <PalRow key={o.k} item={{ kind: "outcome", key: o.k }} icon={<o.icon className="size-3.5" />} on={o.k === "then" ? !!outcomes.then : !!outcomes[o.k]} onPick={onPick}>
               {o.name}
             </PalRow>
@@ -214,20 +239,22 @@ export function Palette({ mates, trigger, outcomes, full, onPick, onClose }: { m
 // ── the "+" on a line ────────────────────────────────────────────────
 
 /** The "+" menu: a step, a check or your OK, or a step done by one crew mate (the app's own menu, MenuButton). */
-export function addItems(mates: TeammateView[], onAdd: (kind: StepKind, mate?: string) => void, full: boolean): () => MenuItem[] {
+export function addItems(mates: TeammateView[], onAdd: (kind: StepKind, mate?: string) => void, full: boolean, kinds?: CanvasKinds | null): () => MenuItem[] {
+  const doers: Doer[] = kinds?.doers ?? mates.map((m) => ({ id: m.id, name: m.name, mark: <Face seed={m.look ?? m.name} size={16} />, sub: m.role.split("\n")[0]?.slice(0, 48) || undefined }));
   return () => [
     { heading: "Add here" },
-    { label: "A step", icon: "users", sub: "A crew mate does part of the work", onSelect: () => onAdd("do"), disabled: full },
+    { label: "A step", icon: "users", sub: kinds?.stepSub ?? "A crew mate does part of the work", onSelect: () => onAdd("do"), disabled: full },
     { label: "A check", icon: "shield", sub: "Passes, or sends the work back", onSelect: () => onAdd("check"), disabled: full },
     { label: "Your OK", icon: "hand", sub: "The run waits for you", onSelect: () => onAdd("approve"), disabled: full },
-    ...(mates.length ? [{ heading: "Done by" } as MenuItem] : []),
-    ...mates.slice(0, 8).map((m): MenuItem => ({ label: m.name, mark: <Face seed={m.look ?? m.name} size={16} />, sub: m.role.split("\n")[0]?.slice(0, 48) || undefined, onSelect: () => onAdd("do", m.id), disabled: full })),
+    ...(doers.length ? [{ heading: "Done by" } as MenuItem] : []),
+    ...doers.slice(0, 8).map((m): MenuItem => ({ label: m.name, mark: m.mark, sub: m.sub, onSelect: () => onAdd("do", m.id), disabled: full })),
   ];
 }
 
 export function PlusMenu({ label, mates, onAdd, full, end }: { label: string; mates: TeammateView[]; onAdd: (kind: StepKind, mate?: string) => void; full: boolean; /** The "+" at the end of the line: filled, as affectUI's is. */ end?: boolean }) {
+  const kinds = useContext(CanvasKindsCtx);
   return (
-    <MenuButton items={addItems(mates, onAdd, full)} label={label} className={cn("wf-plus", end && "end")} width={260}>
+    <MenuButton items={addItems(mates, onAdd, full, kinds)} label={label} className={cn("wf-plus", end && "end")} width={260}>
       <PlusIcon className="size-3.5" aria-hidden="true" />
     </MenuButton>
   );

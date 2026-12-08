@@ -32,7 +32,7 @@ function opened(spec: Partial<TurnSpec> = {}, cwd?: string) {
 
 test("a new conversation: initialize, initialized, a thread in the folder, then the turn with the standing note in front", () => {
   const s = server({ model: "gpt-6.1-sol", effort: "xhigh" });
-  assert.deepEqual(s.sent[0], { id: 0, method: "initialize", params: { clientInfo: { name: "friday", title: "Friday", version: "1" } } }, "no jsonrpc field, as its docs have it");
+  assert.deepEqual(s.sent[0], { id: 0, method: "initialize", params: { clientInfo: { name: "friday", title: "Friday", version: "1" }, capabilities: { experimentalApi: true } } }, "no jsonrpc field, as its docs have it; its experimental API asked for (codex-context.test.ts)");
   assert.deepEqual(s.say({ id: 0, result: { userAgent: "codex" } }), []);
   assert.deepEqual(s.sent[1], { method: "initialized", params: {} });
   assert.equal(s.last().method, "thread/start");
@@ -179,8 +179,9 @@ test("a thread it had is resumed; one it can't find ends the turn saying so, for
   assert.match(codex.explain((lost.at(-1) as { error: string }).error), /couldn't find its earlier conversation/);
 
   const f = opened();
-  const failed = f.notify("turn/completed", { threadId: "thr_1", turn: { id: "t", status: "failed", error: { message: "The model is overloaded" } } });
-  assert.deepEqual(failed.at(-1), { kind: "done", error: "The model is overloaded" });
+  const failed = f.notify("turn/completed", { threadId: "thr_1", turn: { id: "t", status: "failed", error: { message: "The request was invalid" } } });
+  // (An overloaded one is tried again first: codex-context.test.ts.)
+  assert.deepEqual(failed.at(-1), { kind: "done", error: "The request was invalid" });
   assert.deepEqual(f.notify("error", { threadId: "thr_1", turnId: "t", error: { message: "late" }, willRetry: false }), [], "nothing after it is over");
 });
 

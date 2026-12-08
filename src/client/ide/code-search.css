@@ -6,5 +6,5 @@
 .cs .cs-ide { flex: none; }
 .cs .cs-q { flex: 1 1 auto; max-width: none; }
 .cs .cs-go { margin-left: auto; flex: none; }
-.cs .srch-title mark, .cs .cs-dir mark { padding: 0; background: none; color: var(--ink); font-weight: 700; }
+.cs .srch-title mark, .cs .cs-dir mark { padding: 0; background: none; color: var(--ink); font-weight: 600; }
 .cs .cs-dir mark { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ink) 40%, transparent); text-underline-offset: 2px; }

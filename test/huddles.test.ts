@@ -1,7 +1,7 @@
 // Agents' huddles (Huddle.tsx): which messages fold into one card, and where that card sits.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { huddlesIn } from "../src/client/Huddle.js";
+import { HUDDLE_GAP, huddlesIn } from "../src/client/Huddle.js";
 import type { EventBody, SessionEvent } from "../src/types.js";
 
 let seq = 0;
@@ -44,4 +44,18 @@ test("only what is on screen folds: looking at one agent, the other's side doesn
   const h = huddlesIn([toCursor, toCodex], (e) => (e.lane ?? "main") === "cursor");
   assert.equal(h.get(toCursor.seq)!.anchor, toCursor.seq, "the card sits on the message that is shown");
   assert.equal(h.get(toCodex.seq), undefined);
+});
+
+test("two agents quiet for a while start a new card where they talk again, so a long run's talk shows where it happens", () => {
+  seq = 0;
+  const a = note("main", "codex");
+  const b = note("codex", "main", "reply");
+  const later = { ...note("main", "codex"), ts: b.ts + HUDDLE_GAP + 1 } as SessionEvent;
+  const soon = { ...note("codex", "main", "reply"), ts: later.ts + 60_000 } as SessionEvent;
+  const h = huddlesIn([a, b, later, soon], all);
+  assert.equal(h.get(a.seq), h.get(b.seq), "said close together: one card");
+  assert.notEqual(h.get(later.seq), h.get(b.seq), "after the quiet: a card of its own");
+  assert.equal(h.get(b.seq)!.anchor, b.seq, "the first card stays where its talk was");
+  assert.equal(h.get(later.seq), h.get(soon.seq));
+  assert.notEqual(h.get(a.seq)!.key, h.get(later.seq)!.key, "each card folds and opens on its own");
 });

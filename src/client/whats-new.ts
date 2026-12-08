@@ -23,21 +23,21 @@ export interface WhatsNewNotes {
 }
 
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
-export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain";
+export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain" | "ticket" | "layout" | "review" | "browser" | "move";
 
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.11",
-  title: "Everything side by side",
-  summary: "Chat, files, the browser and a terminal as tabs, every run checked, and a Captain for each project.",
+  version: "0.4.13",
+  title: "Tickets to pull requests",
+  summary: "Hand Friday an issue and get back a checked pull request, move work between your computers, and keep four threads in view.",
   bento: {
-    headline: "Everything side by side.",
-    also: ["A new Friday logo", "Settings in eight pages", "Run your own local model", "Decisions pinned over the box"],
+    headline: "From ticket to pull request.",
+    also: ["A branch picker of its own", "Checks, redrawn", "Autopilot settings in its card", "One accent colour, Cobalt"],
     tiles: [
-      { art: "tabs", title: "Tabs, side by side", line: "Chat, files, the browser and a terminal, split how you like." },
-      { art: "checks", title: "Every run checked", line: "Tests, a walk, a review if asked." },
-      { art: "threadtab", title: "The Thread tab", line: "Every agent here, one click to add." },
-      { art: "git", title: "Git in one button", line: "One button knows the next step." },
-      { art: "captain", title: "A Captain per project", line: "Set a goal, it keeps work going." },
+      { art: "ticket", title: "Ticket to pull request", line: "Paste an issue: planned, built, checked and reviewed, ready to merge." },
+      { art: "layout", title: "Four threads in view", line: "Choose a layout from its menu." },
+      { art: "review", title: "Code Review tabs", line: "Changes, Summary and Commits." },
+      { art: "browser", title: "A better browser panel", line: "Point at it, phone sizes, its console." },
+      { art: "move", title: "On another computer", line: "Move a thread, its branch and chat." },
     ],
   },
 };

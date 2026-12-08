@@ -13,7 +13,7 @@
 .viz-tree-meta .on { color: var(--live); }
 /* The run's cost keeps its place as it climbs; while it climbs a faint band runs over it. */
 .viz-tree-total { display: inline-block; min-width: 44px; text-align: right; font-weight: 500; color: var(--viz-t1); --shine-base: var(--viz-t1); --shine-ink: var(--viz-t4); }
-.viz-tree-flag { display: inline-flex; align-items: center; gap: 2px; height: 20px; padding: 0 4px 0 6px; border: 0; border-radius: 5px; font-size: 12px; font-weight: 500; line-height: 16px; cursor: pointer; transition: background-color .16s ease; }
+.viz-tree-flag { display: inline-flex; align-items: center; gap: 2px; height: 20px; padding: 0 4px 0 6px; border: 0; border-radius: var(--r-sm); font-size: 12px; font-weight: 500; line-height: 16px; cursor: pointer; transition: background-color .16s ease; }
 .viz-tree-flag[data-s="failed"] { background: var(--red-soft); color: var(--red); }
 .viz-tree-flag[data-s="needs"] { background: var(--amber-soft); color: var(--amber); }
 .viz-tree-flag:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
@@ -31,7 +31,7 @@
 .viz-tree-sub { display: flex; flex-direction: column; gap: 12px; padding-left: 32px; }
 
 /* A card: 8 round on the kit's ring, 10 10 8 10 inside, 6 between its rows; it rises in (.36s), glides when the tree changes. */
-.viz-tree-card { position: relative; display: flex; flex-direction: column; gap: 6px; width: var(--tree-card, 216px); box-sizing: border-box; padding: 10px 10px 8px; border-radius: 8px; background: var(--viz-card); box-shadow: var(--viz-sh); text-align: left; transition: box-shadow .2s ease, opacity .24s ease, transform .42s var(--viz-expo); animation: viz-tree-rise .36s var(--viz-sheet) backwards; }
+.viz-tree-card { position: relative; display: flex; flex-direction: column; gap: 6px; width: var(--tree-card, 216px); box-sizing: border-box; padding: 10px 10px 8px; border-radius: var(--r-md); background: var(--viz-card); box-shadow: var(--viz-sh); text-align: left; transition: box-shadow .2s ease, opacity .24s ease, transform .42s var(--viz-expo); animation: viz-tree-rise .36s var(--viz-sheet) backwards; }
 @keyframes viz-tree-rise { from { opacity: 0; transform: translateY(6px); } }
 .viz-tree-card[data-pick] { cursor: pointer; }
 .viz-tree-card[data-pick]:hover { box-shadow: var(--viz-sh-hover); }
@@ -53,7 +53,7 @@
 .viz-tree-cost { display: inline-flex; align-items: baseline; min-width: 0; font-size: 11px; line-height: 16px; white-space: nowrap; }
 .viz-tree-usd { font-weight: 500; color: var(--viz-t1); --shine-base: var(--viz-t1); --shine-ink: var(--viz-t4); }
 .viz-tree-time { color: var(--viz-t3); white-space: pre; }
-.viz-tree-fold { display: inline-flex; align-items: center; gap: 2px; height: 20px; margin-left: auto; padding: 0 4px 0 6px; border: 0; border-radius: 5px; background: transparent; font-size: 11px; font-weight: 500; line-height: 20px; color: var(--viz-t3); cursor: pointer; transition: background-color .16s ease, color .16s ease; }
+.viz-tree-fold { display: inline-flex; align-items: center; gap: 2px; height: 20px; margin-left: auto; padding: 0 4px 0 6px; border: 0; border-radius: var(--r-sm); background: transparent; font-size: 11px; font-weight: 500; line-height: 20px; color: var(--viz-t3); cursor: pointer; transition: background-color .16s ease, color .16s ease; }
 .viz-tree-fold:hover { background: var(--viz-f6); color: var(--viz-t2); }
 .viz-tree-chev { flex: none; transition: transform .22s var(--viz-sheet); }
 .viz-tree-fold[data-folded] .viz-tree-chev { transform: rotate(-90deg); }
@@ -80,6 +80,6 @@ html.dark .viz-tree-dot { stroke: color-mix(in srgb, var(--live) 85%, transparen
 .viz-tree-body[data-grid] .viz-tree-item.root { align-items: center; }
 .viz-tree-grid > .viz-tree-item > .viz-tree-card:only-child { flex: 1; }
 /* Picked: the card the bottom panel is showing (CaptainPage), raised on a ring. */
-.viz-tree-card[data-sel] { box-shadow: 0 0 0 1.5px var(--ink), 0 8px 22px -10px rgb(0 0 0 / .35); }
-html.dark .viz-tree-card[data-sel] { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ink) 80%, transparent), 0 8px 22px -10px rgb(0 0 0 / .7); }
+.viz-tree-card[data-sel] { box-shadow: 0 0 0 1.5px var(--ink); }
+html.dark .viz-tree-card[data-sel] { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ink) 80%, transparent); }
 .viz-tree-card[data-pick]:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }

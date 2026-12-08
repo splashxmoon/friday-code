@@ -108,6 +108,8 @@ export class JoinHub {
   private link: LinkHost | null = null;
   private connectedAt: number | null = null;
   private address: string | undefined;
+  /** The address it was last dialled at, as dialled (a loopback port when through Friday's own Tailscale): unpinned when it leaves. */
+  private server: string | undefined;
   private error = "";
   private stopped = true;
   private retry: ReturnType<typeof setTimeout> | undefined;
@@ -130,8 +132,19 @@ export class JoinHub {
       machineId?: string;
       /** This Friday's version, said to the other computer as it links. */
       version?: string;
+      /**
+       * Where a dial to one of its addresses really goes: a tailnet address reached through Friday's own Tailscale is a loopback
+       * port its helper carries (tailnet-builtin.ts builtinRoute). Null: dialled as it is.
+       */
+      route?: (address: string, port: number) => Promise<{ host: string; port: number } | null>;
     },
   ) {}
+
+  /** The address dialled as it really is reached: through Friday's own Tailscale for a tailnet one (route), else itself. */
+  private async reach(h: Pick<Hub, "scheme" | "port">, address: string): Promise<{ url: string; host: string; port: number }> {
+    const r = await this.o.route?.(address, h.port).catch(() => null);
+    return r ? { url: `${h.scheme}://${r.host}:${r.port}`, host: r.host, port: r.port } : { url: urlOf(h, address), host: address, port: h.port };
+  }
 
   private async saved(): Promise<Hub | null> {
     const raw = await this.o.kv.get(KEY);
@@ -202,12 +215,13 @@ export class JoinHub {
     for (const address of hub.addresses) {
       try {
         // Its certificate first, checked against the one in the link, before anything (the code) is sent to it.
-        const pem = hub.scheme === "https" ? await certAt(address, hub.port, hub.fingerprint!) : undefined;
+        const at = await this.reach(hub, address);
+        const pem = hub.scheme === "https" ? await certAt(at.host, at.port, hub.fingerprint!) : undefined;
         if (hub.scheme === "https" && !pem) {
           lastError = `The computer at ${address} isn't ${hub.name}: its certificate doesn't match the link.`;
           continue;
         }
-        const r = await postJson(`${urlOf(hub, address)}/phone/pair`, { code, name: this.o.name, kind: "computer", ...(this.o.machineId ? { machine: this.o.machineId } : {}) }, { ...(pem ? { pem, fingerprint: hub.fingerprint! } : {}) });
+        const r = await postJson(`${at.url}/phone/pair`, { code, name: this.o.name, kind: "computer", ...(this.o.machineId ? { machine: this.o.machineId } : {}) }, { ...(pem ? { pem, fingerprint: hub.fingerprint! } : {}) });
         if (r.status === 200 && typeof r.json.token === "string") {
           // A pairing it had (with this computer, removed there, or with another) is replaced: told there, then forgotten here.
           await this.leave();
@@ -238,8 +252,9 @@ export class JoinHub {
     clearTimeout(this.retry);
     const h = await this.saved();
     const at = this.address;
-    if (h && at) await postJson(`${urlOf(h, at)}/phone/leave`, {}, { token: h.token, ...(h.pem ? { pem: h.pem, fingerprint: h.fingerprint! } : {}) }, 3000).catch(() => null);
+    if (h && at) await postJson(`${(await this.reach(h, at)).url}/phone/leave`, {}, { token: h.token, ...(h.pem ? { pem: h.pem, fingerprint: h.fingerprint! } : {}) }, 3000).catch(() => null);
     if (h) for (const a of h.addresses) unpinServer(urlOf(h, a));
+    if (this.server) unpinServer(this.server);
     this.link?.disconnect();
     this.link = null;
     this.connectedAt = null;
@@ -273,7 +288,8 @@ export class JoinHub {
       const RANK = { unreachable: 0, refused: 1, certificate: 2, removed: 3 } as const;
       for (const address of order) {
         if (!live()) return;
-        const server = urlOf(h, address);
+        const server = (await this.reach(h, address)).url;
+        this.server = server;
         pinServer(server, { token: h.token, ...(h.pem ? { pem: h.pem, fingerprint: h.fingerprint! } : {}) });
         const link = new LinkHost({ server, token: "", runners: this.runners, ...(this.o.log ? { log: this.o.log } : {}) });
         try {
@@ -343,7 +359,7 @@ export class JoinHub {
    * stale (another network, a new address) finds it again by its new ones or its names. An older Friday there doesn't answer.
    */
   private async hello(h: Hub, address: string): Promise<void> {
-    const r = await postJson(`${urlOf(h, address)}/phone/hello`, { ...(this.o.version ? { version: this.o.version } : {}) }, { token: h.token, ...(h.pem ? { pem: h.pem, fingerprint: h.fingerprint! } : {}) }).catch(() => null);
+    const r = await postJson(`${(await this.reach(h, address)).url}/phone/hello`, { ...(this.o.version ? { version: this.o.version } : {}) }, { token: h.token, ...(h.pem ? { pem: h.pem, fingerprint: h.fingerprint! } : {}) }).catch(() => null);
     if (r?.status !== 200) return;
     const now = (Array.isArray(r.json.addresses) ? r.json.addresses : []).filter((a): a is string => typeof a === "string" && /^[\w.:-]{1,64}$/.test(a));
     const cur = await this.saved();

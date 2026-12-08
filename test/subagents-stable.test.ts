@@ -60,6 +60,15 @@ test("a turn's end ends what it sent off: its subagents are back when it is done
   assert.equal(back[0]?.status, "running");
 });
 
+test("background work its tool said nothing of for a whole later turn is stopped, at the last time it was heard of (Arun, 2026-12-07: a subagent counted 3h 48m)", () => {
+  const bg = ev(1, { type: "agent.task", id: "bg", status: "running", description: "Penetration Tester", background: true });
+  const quiet = subTasksOf([bg, ev(2, { type: "run.ended", outcome: "done" }), ev(10, { type: "run.started", causedBy: 9 }), ev(20, { type: "run.ended", outcome: "done" })]);
+  assert.equal(quiet[0]?.status, "stopped");
+  assert.equal(quiet[0]?.end, 1000, "its time stops when it was last heard of");
+  const heard = subTasksOf([bg, ev(2, { type: "run.ended", outcome: "done" }), ev(10, { type: "run.started", causedBy: 9 }), ev(15, { type: "agent.task", id: "bg", status: "running", doing: "Running a command" }), ev(20, { type: "run.ended", outcome: "done" })]);
+  assert.equal(heard[0]?.status, "running", "one heard of in that turn is still at work");
+});
+
 test("its thinking after its words is said as thinking, not as still writing them", () => {
   const evs = [ev(1, { type: "run.started" }), ev(2, { type: "agent.message", text: "The Sonnet agents are running.", toolCalls: [] })];
   assert.equal(doingNow(evs, "main", null)?.text, "Writing its answer");

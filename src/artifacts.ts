@@ -137,12 +137,16 @@ export function undoIn(body: string, change: Pick<ArtifactChange, "before" | "af
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** A short plain excerpt of a body, for a card. */
-export function excerptOf(a: Pick<Artifact, "kind" | "body">): string {
+export function excerptOf(a: Pick<Artifact, "kind" | "body"> & { title?: string }): string {
   let t = a.body;
-  if (a.kind === "app") t = t.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ");
+  // A page's words, not its <head>: its <title> and then its heading said the card's title twice over (2026-12-07).
+  if (a.kind === "app") t = t.replace(/<head[\s\S]*?<\/head>|<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ");
   if (a.kind === "table") t = t.split("\n").slice(0, 3).join(" · ");
   if (a.kind === "canvas") t = ((c) => (c ? canvasWords(c) : ""))(canvasOf(a.body));
-  t = t.replace(/[#*_>`|-]{1,}/g, " ").replace(/\s+/g, " ").trim();
+  // Markdown's marks, but not a page's hyphens (its dates read "2026 12 08").
+  t = (a.kind === "app" ? t : t.replace(/[#*_>`|-]{1,}/g, " ")).replace(/\s+/g, " ").trim();
+  const title = a.title?.trim();
+  if (title && t.toLowerCase().startsWith(title.toLowerCase())) t = t.slice(title.length).replace(/^[\s:·—-]+/, "");
   return clip(t, 160);
 }
 
@@ -273,7 +277,16 @@ export class ArtifactStore {
     if (byId) return byId;
     const all = await this.list(sid);
     const low = r.toLowerCase();
-    return all.find((a) => a.title.toLowerCase() === low) ?? all.find((a) => a.title.toLowerCase().includes(low)) ?? null;
+    // Named as an id without its ending ("peerpush-launch-post" for peerpush-launch-post-3f1a2b), or its title written as one.
+    const words = low.replace(/[-_]+/g, " ").trim();
+    return (
+      all.find((a) => a.title.toLowerCase() === low) ??
+      all.find((a) => a.id.toLowerCase().startsWith(`${low}-`)) ??
+      all.find((a) => a.title.toLowerCase() === words) ??
+      all.find((a) => a.title.toLowerCase().includes(low)) ??
+      all.find((a) => a.title.toLowerCase().replace(/[^a-z0-9 ]+/g, "").includes(words)) ??
+      null
+    );
   }
 
   private async save(sid: string, a: Artifact) {
@@ -624,9 +637,15 @@ export function artifactTools(store: ArtifactStore, place: (sid: string, lane: s
     const p = await place(sid, lane);
     if (!p) return { output: "There's no crew here, so no artifacts.", isError: true };
     const s = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "");
+    // Which artifact: by "artifact", or what an agent calling the tool before it had read its schema put instead (id, slug, name;
+    // title too, except on edit_artifact, where title is the new one). Named by none of them in a room with one: that one. Seven
+    // of a week's read_artifact calls came with "artifact" empty (2026-12-07 check).
+    const ref = () => s("artifact") || s("id") || s("slug") || s("name") || (name === "edit_artifact" ? "" : s("title"));
     const target = async () => {
-      const a = await store.find(p.sid, s("artifact"));
-      return a ?? null;
+      const r = ref();
+      if (r) return store.find(p.sid, r);
+      const all = await store.list(p.sid);
+      return all.length === 1 ? all[0]! : null;
     };
     switch (name) {
       case "list_artifacts":
@@ -640,11 +659,11 @@ export function artifactTools(store: ArtifactStore, place: (sid: string, lane: s
         if (bad) return { output: bad, isError: true };
         const meta = mergeMeta(k.meta, metaArgs(args));
         const a = await store.make(p.sid, p.who, k.kind, title, s("content"), meta);
-        return { output: `Made "${a.title}" (${shownAs(a)}, id ${a.id}). It's in the room's Work panel. Say in a sentence what it is; don't paste it.` };
+        return { output: `Made "${a.title}" (${shownAs(a)}, id ${a.id}). It shows as a card in the chat and in the Work panel; refer to it by its id from now on. Say in a sentence what it is; don't paste it.` };
       }
       case "read_artifact": {
         const a = await target();
-        if (!a) return { output: `There's no artifact "${s("artifact")}" here.\n${listed(await store.list(p.sid))}`, isError: true };
+        if (!a) return { output: `${ref() ? `There's no artifact "${ref()}" here.` : "Say which artifact, by its id, as artifact."}\n${listed(await store.list(p.sid))}`, isError: true };
         const changes = a.changes.length ? `\n\nWaiting for the person to keep: ${a.changes.map((c) => `${c.name} ${c.whole ? "wrote it anew" : c.after ? `wrote "${clip(c.after, 60)}"` : `took out "${clip(c.before, 60)}"`}`).join("; ")}.` : "";
         const notes = a.notes.length ? `\n\nNotes:\n${a.notes.map((n) => `- [${n.id}] ${n.name}${n.kind === "question" ? " asks" : n.kind === "edit" ? ` asks ${n.to?.name ?? "for an edit"}` : ""}${n.quote ? ` on "${clip(n.quote, 60)}"` : ""}: ${n.text}${(n.replies ?? []).map((r) => `\n  - ${r.by.name}: ${r.text}`).join("")}`).join("\n")}` : "";
         const shown = a.meta?.email ? `\nTo: ${a.meta.email.to ?? "(nobody yet)"} · Subject: ${a.meta.email.subject ?? ""} · Channel: ${a.meta.email.channel ?? "mail"}` : "";
@@ -652,7 +671,7 @@ export function artifactTools(store: ArtifactStore, place: (sid: string, lane: s
       }
       case "edit_artifact": {
         const a = await target();
-        if (!a) return { output: `There's no artifact "${s("artifact")}" here.\n${listed(await store.list(p.sid))}`, isError: true };
+        if (!a) return { output: `${ref() ? `There's no artifact "${ref()}" here.` : "Say which artifact, by its id, as artifact."}\n${listed(await store.list(p.sid))}`, isError: true };
         const edits = Array.isArray(args.edits) ? (args.edits as { find?: unknown; replace?: unknown }[]).map((e) => ({ find: String(e?.find ?? ""), replace: String(e?.replace ?? "") })) : undefined;
         const meta = metaArgs(args);
         const r = await store.edit(p.sid, a.id, p.who, { ...(edits?.length ? { edits } : {}), ...(typeof args.content === "string" && !edits?.length ? { body: args.content } : {}), ...(s("title").trim() ? { title: s("title") } : {}), ...(Object.keys(meta).length ? { meta } : {}) });
@@ -662,7 +681,7 @@ export function artifactTools(store: ArtifactStore, place: (sid: string, lane: s
       }
       case "update_table": {
         const a = await target();
-        if (!a) return { output: `There's no artifact "${s("artifact")}" here.\n${listed(await store.list(p.sid))}`, isError: true };
+        if (!a) return { output: `${ref() ? `There's no artifact "${ref()}" here.` : "Say which artifact, by its id, as artifact."}\n${listed(await store.list(p.sid))}`, isError: true };
         const ops: TableOps = {
           ...(Array.isArray(args.set) ? { set: args.set as TableOps["set"] } : {}),
           ...(Array.isArray(args.add) ? { add: (args.add as unknown[]).filter((x): x is Record<string, unknown> => !!x && typeof x === "object") } : {}),
@@ -678,7 +697,7 @@ export function artifactTools(store: ArtifactStore, place: (sid: string, lane: s
       }
       case "note_artifact": {
         const a = await target();
-        if (!a) return { output: `There's no artifact "${s("artifact")}" here.\n${listed(await store.list(p.sid))}`, isError: true };
+        if (!a) return { output: `${ref() ? `There's no artifact "${ref()}" here.` : "Say which artifact, by its id, as artifact."}\n${listed(await store.list(p.sid))}`, isError: true };
         if (!s("text").trim()) return { output: "Write the note.", isError: true };
         if (s("reply").trim()) {
           const r = await store.reply(p.sid, a.id, s("reply").trim(), p.who, s("text"));

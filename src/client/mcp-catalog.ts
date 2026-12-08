@@ -272,6 +272,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
     name: "Zendesk",
     domain: "zendesk.com",
     mark: "headset",
+    invertLogo: true,
     blurb: "Tickets, users and help centre content.",
     url: "https://mcp.zendesk.com/mcp",
     auth: "oauth",
@@ -500,6 +501,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
   },
   {
     id: "netlify",
+    invertLogo: true,
     name: "Netlify",
     domain: "netlify.com",
     mark: "zap",
@@ -787,6 +789,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
   },
   {
     id: "buildkite",
+    invertLogo: true,
     name: "Buildkite",
     domain: "buildkite.com",
     mark: "zap",
@@ -847,6 +850,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
   },
   {
     id: "thoughtspot",
+    invertLogo: true,
     name: "ThoughtSpot",
     domain: "thoughtspot.com",
     mark: "chart",
@@ -897,6 +901,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
   },
   {
     id: "mercury",
+    invertLogo: true,
     name: "Mercury",
     domain: "mercury.com",
     mark: "card",
@@ -948,6 +953,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
   },
   {
     id: "launchdarkly",
+    invertLogo: true,
     name: "LaunchDarkly",
     domain: "launchdarkly.com",
     mark: "zap",
@@ -1028,6 +1034,7 @@ export const MCP_CATALOG: CatalogEntry[] = [
   },
   {
     id: "heroku",
+    invertLogo: true,
     name: "Heroku",
     domain: "heroku.com",
     mark: "box",

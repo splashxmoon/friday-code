@@ -1,5 +1,5 @@
 import { FolderGit2Icon, FolderIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { FolderInfo } from "../runner/workspace.js";
 import type { FolderBranch } from "./Branches.js";
@@ -16,7 +16,7 @@ import { folderName, useExtraDirs } from "./Workspace.js";
  *  - Branch, for a repository: its branches to work on (the folder's own first, the rest found by typing when there are many,
  *    origin's only then), or a new branch from the one chosen, named in the field under it.
  *  - Change folder…, the picker it had before.
- * The pill says the folder, then the branch when it isn't the folder's own, then how many other folders: "hi-15 · new branch +1".
+ * Two pills: the folder (with how many other folders, "hi-15 +1") and, for a repository, the branch (2026-12-08).
  */
 
 export interface BranchChoice {
@@ -41,36 +41,57 @@ export interface BranchChoice {
 /** Past this many of its own branches, the list is found by typing instead of shown whole. */
 const SHOWN = 6;
 
-export function FolderPill({ identity, folder, dirs, onDirs, branch, onChangeFolder }: { identity: Identity; folder: FolderInfo; dirs: string[] | null; onDirs: (d: string[]) => void; branch: BranchChoice | null; onChangeFolder: (from: HTMLElement) => void }) {
-  const [open, setOpen] = useState(false);
+export function FolderPill({ identity, folder, dirs, onDirs, branch, onChangeFolder, clear }: { identity: Identity; folder: FolderInfo; dirs: string[] | null; onDirs: (d: string[]) => void; branch: BranchChoice | null; onChangeFolder: (from: HTMLElement) => void; /** Its ×, kept by the folder rather than after the branch. */ clear?: ReactNode }) {
+  const [open, setOpen] = useState<"folder" | "branch" | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
+  const bbtn = useRef<HTMLButtonElement>(null);
   const extra = useExtraDirs(identity, folder.path, dirs, onDirs);
-  const on = branch && !branch.fixed ? (branch.newBranch ? "new branch" : branch.pick && branch.pick !== branch.current ? branch.pick : "") : "";
   const more = extra.dirs.length;
+  // The branch on a pill of its own beside the folder's (Arun, 2026-12-08: "design this better like add a seperate selector for the
+  // branch"): the one the work goes on, or the new one's name.
+  const hasBranch = !!branch && folder.isRepo;
+  const branchWord = !branch ? "" : branch.fixed ? branch.fixed : branch.newBranch ? branch.name.trim() || "New branch" : branch.pick || branch.current || branch.lands || "Branch";
   return (
     <>
       <button
         ref={btn}
         type="button"
-        className={`menu-pill agent-pill cw-drop cw-folder${open ? " on" : ""}`}
+        className={`menu-pill agent-pill cw-drop cw-folder${open === "folder" ? " on" : ""}`}
         aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={`Folder: ${folderName(folder)}${on ? `, ${on}` : ""}${more ? `, and ${more} more` : ""}. Change where it works`}
+        aria-expanded={open === "folder"}
+        aria-label={`Folder: ${folderName(folder)}${more ? `, and ${more} more` : ""}. Change where it works`}
         title={folder.path}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setOpen((v) => (v === "folder" ? null : "folder"))}
       >
         {folder.isRepo ? <FolderGit2Icon className="size-3.5 shrink-0" /> : <FolderIcon className="size-3.5 shrink-0" />}
         <span className="cw-drop-text">{folderName(folder)}</span>
-        {on && <span className="cw-drop-sub">· {on}</span>}
         {more > 0 && <span className="cw-drop-sub">+{more}</span>}
         <Icon name="chevronDown" size={12} className="menu-pill-caret" />
       </button>
-      {open && <FolderMenuCard folder={folder} extra={extra} branch={branch} trigger={btn.current} onChangeFolder={() => (setOpen(false), btn.current && onChangeFolder(btn.current))} onClose={() => setOpen(false)} />}
+      {clear}
+      {hasBranch && (
+        <button
+          ref={bbtn}
+          type="button"
+          className={`menu-pill agent-pill cw-drop cw-branch${open === "branch" ? " on" : ""}${branch!.newBranch ? " new" : ""}`}
+          aria-haspopup="dialog"
+          aria-expanded={open === "branch"}
+          aria-label={`Branch: ${branch!.newBranch ? `new branch${branch!.name.trim() ? ` ${branch!.name.trim()}` : ""}` : branchWord}. Change the branch`}
+          title={branch!.fixed ? "The pull request's own branch" : branch!.newBranch ? `A new branch from ${branch!.pick || branch!.current || "the current branch"}` : `Works on ${branchWord}`}
+          onClick={() => setOpen((v) => (v === "branch" ? null : "branch"))}
+        >
+          <Icon name="gitBranch" size={14} />
+          <span className={`cw-drop-text cw-branch-name${branch!.newBranch && !branch!.name.trim() ? " word" : ""}`}>{branchWord}</span>
+          <Icon name="chevronDown" size={12} className="menu-pill-caret" />
+        </button>
+      )}
+      {open === "folder" && <FolderMenuCard part="folder" folder={folder} extra={extra} branch={branch} trigger={btn.current} onChangeFolder={() => (setOpen(null), btn.current && onChangeFolder(btn.current))} onClose={() => setOpen(null)} />}
+      {open === "branch" && <FolderMenuCard part="branch" folder={folder} extra={extra} branch={branch} trigger={bbtn.current} onChangeFolder={() => {}} onClose={() => setOpen(null)} />}
     </>
   );
 }
 
-function FolderMenuCard({ folder, extra, branch, trigger, onChangeFolder, onClose }: { folder: FolderInfo; extra: ReturnType<typeof useExtraDirs>; branch: BranchChoice | null; trigger: HTMLElement | null; onChangeFolder: () => void; onClose: () => void }) {
+function FolderMenuCard({ part, folder, extra, branch, trigger, onChangeFolder, onClose }: { part: "folder" | "branch"; folder: FolderInfo; extra: ReturnType<typeof useExtraDirs>; branch: BranchChoice | null; trigger: HTMLElement | null; onChangeFolder: () => void; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, onClose, trigger);
   const desktop = typeof window !== "undefined" ? window.fridayDesktop : undefined;
@@ -115,8 +136,10 @@ function FolderMenuCard({ folder, extra, branch, trigger, onChangeFolder, onClos
   // Under the box, on its own card, it drops down rather than over the box (Arun, 2026-11-08).
   const place = placeCard(trigger?.getBoundingClientRect(), 300, { want: 320, min: 200, prefer: trigger?.closest(".composer-below") ? "below" : "above" });
   return createPortal(
-    <div ref={ref} className="fmenu surface" role="dialog" aria-label="Where it works" style={{ ...place, position: "fixed", right: "auto" }} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onClose())}>
+    <div ref={ref} className="fmenu surface" role="dialog" aria-label={part === "branch" ? "Branch" : "Where it works"} style={{ ...place, position: "fixed", right: "auto" }} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onClose())}>
       <div className="fmenu-scroll">
+        {part === "folder" && (
+        <>
         <p className="fmenu-head">Works in</p>
         <div className="fmenu-row on" title={folder.path}>
           {folder.isRepo ? <FolderGit2Icon className="size-3.5 shrink-0" /> : <FolderIcon className="size-3.5 shrink-0" />}
@@ -165,10 +188,11 @@ function FolderMenuCard({ folder, extra, branch, trigger, onChangeFolder, onClos
           )
         )}
         {extra.err && <p role="alert" className="fmenu-err">{extra.err}</p>}
+        </>
+        )}
 
-        {branch && folder.isRepo && (
+        {part === "branch" && branch && folder.isRepo && (
           <>
-            <hr />
             <p className="fmenu-head">Branch</p>
             {branch.fixed ? (
               <div className="fmenu-row on" title="The pull request's own branch">
@@ -227,12 +251,14 @@ function FolderMenuCard({ folder, extra, branch, trigger, onChangeFolder, onClos
           </>
         )}
       </div>
-      <div className="fmenu-foot">
-        <button type="button" className="fmenu-row" onClick={onChangeFolder}>
-          <Icon name="folderOpen" size={13} />
-          <span className="fmenu-name">Change folder…</span>
-        </button>
-      </div>
+      {part === "folder" && (
+        <div className="fmenu-foot">
+          <button type="button" className="fmenu-row" onClick={onChangeFolder}>
+            <Icon name="folderOpen" size={13} />
+            <span className="fmenu-name">Change folder…</span>
+          </button>
+        </div>
+      )}
     </div>,
     document.body,
   );

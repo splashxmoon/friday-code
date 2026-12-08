@@ -78,7 +78,7 @@ const css = /* css */ `
   --ui-swc-on: var(--aui-primary, rgba(0, 0, 0, 0.88));
   --ui-swc-on-hover: rgba(0, 0, 0, 0.78);
   --ui-swc-thumb: #ffffff;
-  --ui-swc-thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  --ui-swc-thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 0 0 var(--hair) rgba(0, 0, 0, 0.04);
   --ui-swc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   --ui-swc-ease: cubic-bezier(0.22, 1, 0.36, 1);
 

@@ -151,6 +151,14 @@ export function AuditLog({ identity, sids, onClose }: { identity: Identity; sids
                     <dt>Review</dt>
                     <dd>{r.review?.verdict ? `${r.review.name}: ${r.review.verdict === "right" ? "looks right" : "has issues"}${r.review.summary ? `. ${r.review.summary}` : ""}${r.review.issues.length ? ` · ${r.review.issues.join("; ")}` : ""}` : (r.review?.skipped ?? "Not reviewed")}</dd>
                   </div>
+                  {r.accepted && (
+                    <div>
+                      <dt>Chosen</dt>
+                      <dd>
+                        {r.accepted.by} counted the tests as the proof · {when(r.accepted.at)}
+                      </dd>
+                    </div>
+                  )}
                   <div>
                     <dt>Sent back</dt>
                     <dd>{r.sentBack ? `${r.sentBack} ${r.sentBack === 1 ? "time" : "times"}${r.why ? `: ${r.why}` : ""}` : "No"}</dd>

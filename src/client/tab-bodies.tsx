@@ -11,6 +11,7 @@ import { SkeletonLines } from "./ui.js";
 import { isLocal } from "./edition.js";
 import { openInCode } from "./ide/mode.js";
 import { Icon } from "./icons.js";
+import { panelAgents, panelProof } from "./browser/panel-agents.js";
 
 const PrPanel = lazy(() => import("./PrPanel.js").then((m) => ({ default: m.PrPanel })));
 const VerifyPane = lazy(() => import("./VerifyPane.js").then((m) => ({ default: m.VerifyPane })));
@@ -153,6 +154,15 @@ function TasksTab({ kit, state, events, me, send, identity, sid, shown, top, onV
   );
 }
 
+/** The side panel's Browser in a tab, with who its notes go to and the latest check (browser/panel-agents.ts). */
+function BrowserBody({ tab, ctx, cwd, asNote }: { tab: Tab; ctx: BodyCtx; cwd: string | null; asNote: boolean }) {
+  const { sid, invite, identity, state, events, send } = ctx;
+  const { PreviewPanel } = ctx.kit;
+  const agents = useMemo(() => panelAgents(state), [state]);
+  const proof = useMemo(() => panelProof(agents, events), [agents, events]);
+  return <PreviewPanel shown={ctx.shown} identity={identity} cwd={cwd} sid={sid} invite={invite} send={send} onClose={ctx.close} bare asNote={asNote} onPage={ctx.onPage} page={{ id: tab.key, ...(tab.url ? { url: tab.url } : {}), ...(tab.ask ? { ask: tab.ask } : {}) }} agents={agents} proof={proof} />;
+}
+
 export default function TabBody({ tab, ctx }: { tab: Tab; ctx: BodyCtx }) {
   const { sid, invite, identity, state, events, me, send } = ctx;
   const { WithPatches, FileView, PreviewPanel, TerminalPanel, ChangesPanel, CommitBox, ConflictBar, FilesPanel, GitPanel, reviewVia, TreePanel } = ctx.kit;
@@ -178,7 +188,7 @@ export default function TabBody({ tab, ctx }: { tab: Tab; ctx: BodyCtx }) {
         </WithPatches>
       );
     case "browser":
-      return <PreviewPanel shown={ctx.shown} identity={identity} cwd={state.upload && !engine ? null : cwd} sid={sid} invite={invite} send={send} onClose={ctx.close} bare asNote={me.role === "viewer" || !canDrive} onPage={ctx.onPage} page={{ id: tab.key, ...(tab.url ? { url: tab.url } : {}), ...(tab.ask ? { ask: tab.ask } : {}) }} />;
+      return <BrowserBody tab={tab} ctx={ctx} cwd={state.upload && !engine ? null : cwd} asNote={me.role === "viewer" || !canDrive} />;
     case "terminal":
       return <TerminalPanel events={events} onClose={ctx.close} bare send={send} canRun={canDrive} {...(cwd ? { cwd } : {})} sid={sid} invite={invite} onOpenFile={ctx.openFile} />;
     case "changes":
@@ -212,6 +222,7 @@ export default function TabBody({ tab, ctx }: { tab: Tab; ctx: BodyCtx }) {
             events={events}
             steer={(l) => ((via) => (via ? (text: string) => void send({ type: via, text, ...(l !== MAIN_LANE ? { lane: l } : {}) }) : null))(reviewVia(state, me, l))}
             pick={isLocal() && me.role === "owner" && invite ? { invite, identity } : undefined}
+            onTab={(t) => t === "files" && ctx.openView("changes")}
           />
         </Suspense>
       );

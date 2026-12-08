@@ -2,6 +2,8 @@ import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { focusAgent, useAgents, useFocusedAgent } from "./agentFocus.js";
+import { placeLane, placeName } from "./placeLane.js";
+import { computerName } from "./continue-on.js";
 import { agentNameFor } from "./agent-name.js";
 import { AGENT_DRAG } from "./agentNav.js";
 import { agentLook } from "./handoff-ui.js";
@@ -24,8 +26,6 @@ import { installedOn } from "./local.js";
 import { splitTools } from "./engines.js";
 import { useStarting } from "./quickConnect.js";
 import { setIntake, useIntakes } from "./issue-intake.js";
-import { openedThreads } from "./team-thread.js";
-import { ThreadsCtx } from "./threads-data.js";
 import { ENGINE_NAMES, MAIN_LANE, type EngineTool, type Member, type SessionEvent } from "../types.js";
 import type { SessionState } from "../session/projection.js";
 import type { Identity } from "./storage.js";
@@ -200,9 +200,8 @@ export function ThreadCard({ state, events, me, sid, invite, send, identity, onO
   );
 }
 
-function mainLane(state: SessionState) {
-  return state.engines[MAIN_LANE] ? MAIN_LANE : (Object.keys(state.engines)[0] ?? MAIN_LANE);
-}
+/** The main lane, or the agent that took the work on when it went quiet (a move to another computer): placeLane.ts. */
+const mainLane = (state: SessionState) => placeLane(state);
 
 /** The computer and folder (its environment a press away), and the folder in your editor. */
 function Place({ state, me, sid, invite, identity, onOpen }: { state: SessionState; me: Member; sid: string; invite: string; identity: Identity; onOpen: (tab: "overview" | "preview") => void }) {
@@ -221,7 +220,7 @@ function Place({ state, me, sid, invite, identity, onOpen }: { state: SessionSta
   const cwd = engine?.cwd ?? "";
   const folder = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd).replace(/-[0-9a-f]{8}$/, "") : "";
   const online = !!engine?.online;
-  const computer = engine ? (engine.hostId === me.id ? "This computer" : `${engine.hostName.split(/\s+/)[0]}'s computer`) : state.upload ? "Uploaded folder" : "No computer";
+  const computer = placeName(engine, me.id, !!state.upload, computerName);
   const files = targets.find((t) => t.id === "files");
   const go = (t: OpenTarget) => void openIn(t, cwd).then((e) => (e ? setNote(e) : t.editor && setEditor(t)));
   return (
@@ -516,6 +515,9 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
                 <div
                   role="group"
                   className={cn("tc-agent-card", on && "on", `is-${tone}`)}
+                  // Done's pill in its proof's colour: green only for done or checked, red for a failing check, grey for the rest
+                  // ("Not proven", "Checking…"), so green never vouches for what wasn't shown (Arun, 2026-12-07: "these need to be green").
+                  data-proof={tone !== "done" ? undefined : w.tone === "bad" || /fail/i.test(w.text) ? "bad" : /^(Done|Checked|Verified|Passed|Tests pass|Shipped|Landed)\b/i.test(w.text) ? "good" : /^Checking/i.test(w.text) ? "checking" : "plain"}
                   onClick={focus}
                   onContextMenu={may ? (e) => (e.preventDefault(), agentMenu(e.clientX, e.clientY, a.lane)) : undefined}
                   {...dragAgent(a.lane)}
@@ -591,7 +593,7 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
           <Suspense fallback={null}>
             <HandedRows state={state} events={events} onPick={() => {}} />
           </Suspense>
-          <OpenedList events={events} />
+          {/* No "Threads they opened" list here (Arun, 2026-12-06: "get rid of this"): those threads are in the sidebar. */}
           {may && (
             <div className="tc-foot">
               <button type="button" className="tc-foot-btn" aria-label="Add an agent" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAdd(add ? null : { x: r.left, y: r.bottom + 4 }); }} aria-expanded={!!add}>
@@ -685,26 +687,6 @@ export function proofLine(p: Proof, check?: CheckState): { text: string; tone?: 
   const tested = ran.some((c) => TEST_CMD.test(c.command));
   const parts = [failed.length ? `${failed.length === 1 ? "a check" : `${failed.length} checks`} failing` : ran.length ? (tested ? "tests passed" : "checks passed") : files ? "unverified" : "", ...tail].filter(Boolean);
   return { text: parts.join(" · "), ...(failed.length ? { tone: "bad" as const } : !ran.length && files ? { tone: "warn" as const } : {}) };
-}
-
-/** The threads this one's agents opened (app-tools start_session), each with its ring: pressed, it opens. */
-function OpenedList({ events }: { events: readonly SessionEvent[] }) {
-  const threads = useContext(ThreadsCtx);
-  const list = openedThreads(events);
-  if (!list.length) return null;
-  const open = (sid: string, invite: string) => dispatchEvent(new CustomEvent("friday:open-session", { detail: { sid, invite } }));
-  return (
-    <div className="tc-opened">
-      <div className="tc-opened-head">Threads they opened</div>
-      {list.map((t) => (
-        <button key={t.sid} type="button" className="tc-row" onClick={() => open(t.sid, t.invite)} title={`Opened by ${t.fromName}`}>
-          <span className="tc-ic">{threads?.ring(t.sid, false) ?? <Icon name="message" size={14} />}</span>
-          <span className="tc-text">{t.title}</span>
-          <Icon name="arrowUpRight" size={14} className="tc-chev" />
-        </button>
-      ))}
-    </div>
-  );
 }
 
 /**

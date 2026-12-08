@@ -44,6 +44,13 @@ export function CodeMap({ graph, pages, onPage, readCode }: { graph: CodeGraph; 
   }, []);
   const layout = useMemo(() => repoLayout(model.parts, Math.max(320, size.w - 16), Math.max(320, size.h - 16)), [model, size]);
   const [sel, setSel] = useState<number | null>(null);
+  // The part's panel opening or closing narrows or widens the map: measured here, before the paint, so the map is never shown
+  // laid out for the old width (the observer's re-render lands a frame late, the tiles sliced at the edge or under the panel).
+  const sideOpen = sel !== null;
+  useLayoutEffect(() => {
+    const el = stage.current;
+    if (el) setSize((s) => (s.w === el.clientWidth && s.h === el.clientHeight ? s : { w: el.clientWidth, h: el.clientHeight }));
+  }, [sideOpen]);
   const [hover, setHover] = useState<number | null>(null);
   const [found, setFound] = useState<number | null>(null);
   const focus = hover ?? sel;
@@ -97,7 +104,7 @@ export function CodeMap({ graph, pages, onPage, readCode }: { graph: CodeGraph; 
   const foot =
     focus !== null
       ? `${model.parts[focus]!.name}: uses ${plural(uses.size, "part")}, used by ${plural(usedBy.size, "part")}`
-      : `${plural(model.parts.length, "part")} · ${plural(model.links.length, "link")} · pick one to see what it uses and what uses it`;
+      : `${plural(model.parts.length, "part")} · ${plural(model.links.length, "link")}`;
   return (
     <div className="cm" aria-label="Code map">
       <header className="cm-head">
@@ -138,7 +145,9 @@ export function CodeMap({ graph, pages, onPage, readCode }: { graph: CodeGraph; 
                     aria-pressed={sel === i}
                     aria-label={`${part.name}: ${plural(part.lines, "line")}, uses ${part.uses}, used by ${part.usedBy}${part.purpose ? `. ${part.purpose}` : ""}`}
                     onClick={() => pick(sel === i ? null : i)}
-                    onPointerEnter={() => setHover(i)}
+                    // On a real move, not on entering: the map reflowing under a still pointer (the part's panel opening) put
+                    // another part under it, and that one took the highlight from the part just picked.
+                    onPointerMove={() => hover !== i && setHover(i)}
                     onFocus={() => setHover(i)}
                     onBlur={() => setHover(null)}
                     onKeyDown={(e) => move(i, e)}

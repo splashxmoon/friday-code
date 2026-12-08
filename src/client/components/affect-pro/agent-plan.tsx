@@ -701,7 +701,7 @@ const css = `
   --plc-focus: var(--aui-focus, rgba(0, 96, 226, .7));
   --plc-ease: var(--aui-ease, cubic-bezier(.22, 1, .36, 1));
   --plc-r: var(--aui-radius-sm, 6px);
-  --plc-raise: var(--aui-shadow-card, 0 0 0 .5px rgba(0, 0, 0, .06), 0 1px 1px -1px rgba(0, 0, 0, .1), 0 1px 2px rgba(0, 0, 0, .05));
+  --plc-raise: var(--aui-shadow-card, 0 0 0 var(--hair) rgba(0, 0, 0, .06), 0 1px 1px -1px rgba(0, 0, 0, .1), 0 1px 2px rgba(0, 0, 0, .05));
   width: 100%;
   max-width: 440px;
   font-family: var(--aui-font, Inter, InterVariable, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
@@ -734,7 +734,7 @@ const css = `
 .ui-plc__step:focus-visible { outline: 2px solid var(--plc-focus); outline-offset: -2px; }
 .ui-plc__step[data-dragging] {
   z-index: 2; cursor: grabbing; background-color: var(--plc-surface);
-  box-shadow: var(--aui-shadow-popover, 0 0 0 .5px rgba(0, 0, 0, .08), 0 12px 28px -10px rgba(0, 0, 0, .16), 0 1px 2px rgba(0, 0, 0, .05));
+  box-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) rgba(0, 0, 0, .08), 0 12px 28px -10px rgba(0, 0, 0, .16), 0 1px 2px rgba(0, 0, 0, .05));
   transition: background-color .14s, box-shadow .2s;
 }
 .ui-plc[data-status="draft"] .ui-plc__step[data-dragging]:hover { background-color: var(--plc-surface); }
@@ -752,7 +752,7 @@ const css = `
 
 .ui-plc__marker {
   position: relative; z-index: 1; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%;
-  background-color: var(--plc-surface); color: var(--plc-muted); box-shadow: inset 0 0 0 .5px var(--plc-ring), 0 1px 1px -1px var(--plc-ring);
+  background-color: var(--plc-surface); color: var(--plc-muted); box-shadow: inset 0 0 0 var(--hair) var(--plc-ring), 0 1px 1px -1px var(--plc-ring);
   font-size: 11px; line-height: 11px; font-weight: 500; font-variant-numeric: tabular-nums;
   transition: background-color .32s, color .32s, box-shadow .32s;
 }
@@ -779,7 +779,7 @@ const css = `
 }
 .ui-plc__edit {
   display: block; width: calc(100% + 14px); height: 28px; margin: -4px -7px; padding: 0 6px; border: 0; outline: none;
-  border-radius: 6px; background: var(--plc-surface); box-shadow: 0 0 0 .5px var(--plc-faint);
+  border-radius: 6px; background: var(--plc-surface); box-shadow: 0 0 0 var(--hair) var(--plc-faint);
   font: inherit; font-weight: 500; color: var(--plc-ink);
 }
 

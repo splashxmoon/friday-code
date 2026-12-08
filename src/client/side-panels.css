@@ -15,14 +15,14 @@
   margin: 10px 16px 0;
   padding: 3px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 .chg .chg-views .chg-view {
   height: 24px;
   padding: 0 9px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   box-shadow: none;
   color: var(--text-muted);
@@ -48,7 +48,7 @@
 .chx-meta { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--mono, ui-monospace, monospace); }
 .chx-meta .diff-add { color: var(--green); }
 .chx-meta .diff-del { color: var(--red); min-width: 22px; }
-.chx-st { width: 12px; text-align: center; font: 500 11px var(--font); }
+.chx-st { width: 12px; text-align: center; font: 500 12px var(--font); }
 .chx-st.m { color: var(--amber); }
 .chx-st.a { color: var(--green); }
 .chx-st.d { color: var(--red); }

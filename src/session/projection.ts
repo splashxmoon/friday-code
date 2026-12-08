@@ -1,7 +1,7 @@
 import { ownPlan } from "../own-plan.js";
 import { callDoing } from "../step-words.js";
 import type { GoalState } from "../goal.js";
-import { engineName, liveMachine, MAIN_LANE, EFFORT_LEVELS, type BoardTaskDef, type EngineEffort, type EngineTool, type HubState } from "../types.js";
+import { engineName, liveMachine, MAIN_LANE, EFFORT_LEVELS, MODEL_DEFAULT_PICK, type BoardTaskDef, type EngineEffort, type EngineTool, type HubState } from "../types.js";
 import { parseAsks, type Ask } from "../ask-parse.js";
 import { openDecisionIn, type OpenDecision } from "../decisions.js";
 import type {
@@ -188,6 +188,8 @@ export interface SessionState {
   finished?: Record<string, number>;
   /** When each lane's work was last handed to another agent (an instruction with `handoff`), by seq: its stop is no one's to pick up. */
   handedOn?: Record<string, number>;
+  /** And which lane it was handed to, by the lane it left: the band follows the work there (client/placeLane.ts). */
+  handedTo?: Record<string, string>;
   /** Each lane whose last turn somebody stopped (run.pause), by seq, until its next turn starts: "stopped", not "done". */
   stopped?: Record<string, number>;
   /** A stop Friday made after the person said no three times in a row (run.pause refused), by lane: its seq and the last thing refused. */
@@ -204,7 +206,7 @@ export interface SessionState {
   /** What each lane has asked permission for and not yet been answered: an instruction in that lane, with or without an answer, ends the wait. */
   /** What each lane's agent is asking permission for. `live`: asked mid-turn, the tool waiting on the answer there and then. */
   /** `guard`: a teammate's go-ahead (guardrails.ts), asked whatever the allow list says, so Always allow isn't offered on it. */
-  approvals: Record<string, { id: string; seq: number; tool?: EngineTool; scope: "commands" | "turn"; items: string[]; live?: boolean; hostsOwn?: boolean; guard?: string }>;
+  approvals: Record<string, { id: string; seq: number; tool?: EngineTool; scope: "commands" | "turn"; items: string[]; live?: boolean; hostsOwn?: boolean; guard?: string; /** The tool's own question (live-question.ts), answered in words. */ questions?: Ask[] }>;
   /**
    * Commands let through for the rest of a lane's run ("Allow for this task" on a teammate's permission card), as they were asked:
    * each stands for what Always allow would add for it (command-allow.ts entryFor), so the hub answers a request matching one by
@@ -336,6 +338,11 @@ export interface SessionState {
    * engine, which every attach replaces whole: a reconnect would have wiped it. May be missing from a state cached before it.
    */
   efforts?: Record<string, EngineEffort>;
+  /**
+   * A model picked for a lane's coding tool mid-run (`lane.model`): its next turns run on it until its runner attaches again with
+   * it. "" is the tool's own default. May be missing from a state cached before it.
+   */
+  nextModels?: Record<string, string>;
   /**
    * Lanes whose coding tool is open in their host's terminal (`lane.terminal`): who opened it and when. Such a lane takes no
    * turns until it is back. May be missing from a state cached before it.
@@ -688,6 +695,15 @@ export function laneEffort(s: SessionState, lane: string, tool: EngineTool | und
 }
 
 /**
+ * The model a lane's next turn asks its tool for, picked mid-run (`lane.model`): undefined when nothing is picked, "auto" for Smart
+ * routing (the hub routes it), MODEL_DEFAULT_PICK for the tool's own default, else the model's id.
+ */
+export function laneNextModel(s: Pick<SessionState, "nextModels">, lane: string): string | undefined {
+  const m = s.nextModels?.[lane];
+  return m === undefined ? undefined : m || MODEL_DEFAULT_PICK;
+}
+
+/**
  * Whether a lane's pinned effort goes when `next` takes the lane: a level picked for one tool on one person's computer is not
  * a pick for another tool, or for somebody else's. The same host coming back with the same tool keeps it.
  */
@@ -962,7 +978,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       s.links[b.role] = { enabled: b.enabled, version: b.version };
       break;
     case "engine.approval":
-      s.approvals[lane] = { id: b.id, seq: ev.seq, ...(b.tool ? { tool: b.tool } : {}), scope: b.scope, items: b.items, ...(b.live ? { live: true } : {}), ...(b.hostsOwn ? { hostsOwn: true } : {}), ...(b.guard ? { guard: b.guard } : {}) };
+      s.approvals[lane] = { id: b.id, seq: ev.seq, ...(b.tool ? { tool: b.tool } : {}), scope: b.scope, items: b.items, ...(b.live ? { live: true } : {}), ...(b.hostsOwn ? { hostsOwn: true } : {}), ...(b.guard ? { guard: b.guard } : {}), ...(b.questions?.length ? { questions: b.questions } : {}) };
       break;
     case "instruction": {
       // A live ask (the tool waiting mid-turn) stays until it is answered or the turn is interrupted. A message written
@@ -976,7 +992,9 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
         const all = s.taskAllow ?? (s.taskAllow = {});
         all[lane] = [...new Set([...(all[lane] ?? []), ...asked.items])].slice(-20);
       }
-      if (!notTheirs && (!s.approvals[lane]?.live || b.approval || b.interrupt)) delete s.approvals[lane];
+      // The tool's own question (live-question.ts) is answered by its person's words, typed in the box or picked on its card: the
+      // engine hands them to the waiting tool as its answer.
+      if (!notTheirs && (!s.approvals[lane]?.live || b.approval || b.interrupt || (!!s.approvals[lane]?.questions && ev.actor.kind === "human"))) delete s.approvals[lane];
       delete s.resumes[lane];
       delete s.asks[lane];
       // An open decision is answered by anything its person writes to that agent (decisions.ts); another agent's message isn't.
@@ -990,7 +1008,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       // 2026-12-01).
       const q = s.openQuestions[lane];
       if (q && q.answer === undefined && ev.seq > q.seq && !b.approval && (ev.actor.kind === "human" || /\bnobody will answer that\b/i.test(b.text))) q.answer = ev.seq;
-      if (b.handoff?.fromLane) (s.handedOn ??= {})[b.handoff.fromLane] = ev.seq;
+      if (b.handoff?.fromLane) ((s.handedOn ??= {})[b.handoff.fromLane] = ev.seq), ((s.handedTo ??= {})[b.handoff.fromLane] = lane);
       // An edit takes the place of the message it replaces, which is taken back; anything else joins the end of the queue.
       const queue = lane === MAIN_LANE ? s.pendingInstructions : (s.lanePending[lane] ??= []);
       const at = b.replaces !== undefined ? queue.indexOf(b.replaces) : -1;
@@ -1181,6 +1199,10 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       if (b.effort) (s.efforts ??= {})[lane] = b.effort;
       else if (s.efforts) delete s.efforts[lane];
       break;
+    case "lane.model":
+      if (b.model !== null) (s.nextModels ??= {})[lane] = b.model;
+      else if (s.nextModels) delete s.nextModels[lane];
+      break;
     case "lane.terminal":
       if (b.open) (s.terminals ??= {})[lane] = { by: ev.actor.id, at: ev.ts };
       else if (s.terminals) delete s.terminals[lane];
@@ -1307,6 +1329,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       if (s.terminals) delete s.terminals[b.laneId];
       for (const w of Object.values(s.wakes ?? {})) if (w.lane === b.laneId || w.on.lane === b.laneId) delete s.wakes![w.id];
       if (s.efforts) delete s.efforts[b.laneId];
+      if (s.nextModels) delete s.nextModels[b.laneId];
       if (s.othersFull) delete s.othersFull[b.laneId];
       s.lanes = s.lanes.filter((l) => l.id !== b.laneId);
       delete s.laneRuns[b.laneId];
@@ -1332,6 +1355,8 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
     case "engine.attached": {
       // Decided here from the engine it replaces, so every client folding the log drops the same pin on the same attach.
       if (effortResets(s, lane, b.engine)) delete s.efforts![lane];
+      // Started again (with the picked model, once its run ended, or as anything else): the pick is the engine's own now, or moot.
+      if (s.nextModels) delete s.nextModels[lane];
       if (s.othersFull && s.engines[lane]?.hostId !== b.engine.hostId) delete s.othersFull[lane];
       // Another tool on the lane: the plan the one before stopped short of isn't this one's to carry on.
       if (s.engines[lane]?.tool && s.engines[lane]!.tool !== b.engine.tool && s.planDone?.[lane]) delete s.planDone[lane];
@@ -1348,6 +1373,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       if (b.reason === "released" || b.reason === "removed") {
         delete s.engines[lane];
         if (s.efforts) delete s.efforts[lane];
+        if (s.nextModels) delete s.nextModels[lane];
         // Handed back to Friday Code: nothing of the tool's is open anywhere for this lane any more.
         if (s.terminals) delete s.terminals[lane];
         if (s.othersFull) delete s.othersFull[lane];

@@ -119,6 +119,11 @@ const IDLE_MS = 10 * 60_000;
 function start(exe: string, udid: string): Helper {
   const child = spawn(exe, [udid], { env: childEnv(), stdio: ["pipe", "pipe", "ignore"] });
   const h: Helper = { child, ready: Promise.resolve(false), up: false, waiting: [] };
+  // Never what keeps Friday (or a test of it) running: the helper and its pipes are let go, as its idle timer is, and every helper
+  // ends with the process (release check, 2026-12-07: a spec's runner sat 29 minutes on a helper with nothing more to do).
+  child.unref();
+  for (const io of [child.stdin, child.stdout] as ({ unref?: () => void } | null)[]) io?.unref?.();
+  endAllOnExit();
   child.on("error", () => {});
   child.stdin?.on("error", () => {});
   let first: (ok: boolean) => void = () => {};
@@ -142,6 +147,15 @@ function start(exe: string, udid: string): Helper {
   });
   helpers.set(udid, h);
   return h;
+}
+
+let exitHooked = false;
+function endAllOnExit() {
+  if (exitHooked) return;
+  exitHooked = true;
+  process.once("exit", () => {
+    for (const h of helpers.values()) if (h.child.exitCode === null) h.child.kill();
+  });
 }
 
 function stop(udid: string, h: Helper) {

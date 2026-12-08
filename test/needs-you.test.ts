@@ -344,7 +344,7 @@ test("a crew workflow waiting at Your OK is on the queue, and answering it there
 test("a project Captain's question is on the queue (spec 14, P3): answered in your words through the Captain, or put away; its id names no session", async () => {
   const said: unknown[] = [];
   const asks = [{ id: "mgr_abc", at: 1_700, text: "Refund to the card or as credit?", project: "shop", sid: "s9" }];
-  const { q } = queue([], { captains: { asks: async () => asks, answer: async (...a: unknown[]) => void said.push(a) } });
+  const { q } = queue([], { captains: { asks: async () => asks, answer: async (...a: unknown[]) => void said.push(a), start: async () => undefined } });
   const items = await q.list(ME, "w1");
   assert.equal(items.length, 1);
   const n = items[0]!;
@@ -353,6 +353,19 @@ test("a project Captain's question is on the queue (spec 14, P3): answered in yo
   assert.ok((await q.answer(ME, "w1", n.id, "Card, always")).ok);
   assert.ok((await q.answer(ME, "w1", n.id, "away")).ok);
   assert.deepEqual(said, [["mgr_abc", 1_700, "Card, always"], ["mgr_abc", 1_700, null]]);
+});
+
+test("a Captain's plan waiting for Start is on the queue, as the sidebar counts it (Captains phase 0): Start runs it", async () => {
+  const started: unknown[] = [];
+  const asks = [{ id: "mgr_abc", at: 1_800, text: "Plan ready for your Start: CSV export", project: "shop", plan: "pl1" }];
+  const { q } = queue([], { captains: { asks: async () => asks, answer: async () => assert.fail("not a question"), start: async (...a: unknown[]) => void started.push(a) } });
+  const items = await q.list(ME, "w1");
+  assert.equal(items.length, 1);
+  const n = items[0]!;
+  assert.deepEqual([n.id, n.text, n.free], ["cap~mgr_abc~plan~pl1", "Plan ready for your Start: CSV export", false]);
+  assert.deepEqual(n.choices.map((c) => c.label), ["Start"]);
+  assert.ok((await q.answer(ME, "w1", n.id, "start")).ok);
+  assert.deepEqual(started, [["mgr_abc", "pl1"]]);
 });
 
 test("a mate stopped after three of your no's is in Needs you, with what it was refused and Carry on without it (crew review, 2026-12-01)", async () => {

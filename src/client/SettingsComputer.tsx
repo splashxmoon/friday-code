@@ -21,7 +21,7 @@ export function CodingToolsSection({ identity }: { identity: Identity }) {
   const { state: machine, refresh } = useMachine(identity);
   const here = machine.mode === "local" || machine.mode === "linked";
   return (
-    <section className="set-sec set-sec-loose" id="set-on-this-computer" aria-labelledby="set-on-this-computer-h">
+    <section className="set-sec set-sec-loose" id="set-on-this-computer" data-setting="tools" aria-labelledby="set-on-this-computer-h">
       <div className="set-sec-head">
         <h3 className="set-sec-title" id="set-on-this-computer-h">
           On this computer

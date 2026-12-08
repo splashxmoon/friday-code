@@ -250,7 +250,6 @@ function Repos({ identity, dives, error, onRetry, onOpen, onStarted }: { identit
         </ul>
       ) : dives.length > 0 ? (
         <>
-          <p className="dd-lede">Pages that explain each repo, every claim pointing at the lines it's about.</p>
           <ul className="dd-shelf" aria-label="Explained">
             {dives.map((d) => (
               <li key={d.key}>
@@ -270,13 +269,12 @@ function Repos({ identity, dives, error, onRetry, onOpen, onStarted }: { identit
         {folders === null || tools === null ? (
           <SkeletonLines n={4} className="dd-skel-picks" />
         ) : !usable.length ? (
-          <EmptyState icon={<Icon name="terminal" />} title="No coding tool to write it" text="Deep Dive is written by a coding tool on this computer, like Claude Code or Codex. Install one and sign in, then come back." />
+          <EmptyState icon={<Icon name="terminal" />} title="No coding tool yet" text="Install Claude Code or Codex." />
         ) : (
           <>
             <button ref={finder} type="button" className="dd-find" aria-haspopup="dialog" aria-expanded={finding} disabled={!!starting} onClick={() => setFinding((v) => !v)}>
               <Icon name="search" size={15} />
               <span>{starting ? "Starting…" : "Find a repo or folder"}</span>
-              <span className="dd-find-hint">Search, browse or clone</span>
             </button>
             {recent.length > 0 && (
               <div className="dd-recent" aria-label="Recent repos">
@@ -301,11 +299,6 @@ function Repos({ identity, dives, error, onRetry, onOpen, onStarted }: { identit
               />
             )}
           </>
-        )}
-        {chosen && dives && dives.length > 0 && (
-          <p className="dd-quiet">
-            <EngineMark tool={chosen} size={13} /> {writerOf(chosen, SMALL[chosen])} writes it in plan mode, a small model for a cheap read: it reads your code and changes nothing, on your own plan.
-          </p>
         )}
       </section>
     </div>
@@ -766,7 +759,6 @@ function Intro() {
       </div>
       <div className="dd-intro-text">
         <h2 className="dd-intro-title">Explain a repo</h2>
-        <p>Get a page for each part of a repo, every claim linked to the lines it's about, with diagrams where they help. Then ask anything about the code.</p>
         <ul className="dd-intro-facts">
           <li>
             <Icon name="check" size={13} /> Reads, never edits
@@ -816,7 +808,6 @@ function Building({ dive }: { dive: Dive }) {
           </li>
         ))}
       </ol>
-      <p className="dd-building-note">It keeps writing if you leave this page. Ask a question below meanwhile: it reads the code directly.</p>
       <div className="dd-skel-page" aria-hidden="true">
         <SkeletonLines n={1} className="dd-skel-title" />
         <SkeletonLines n={2} className="dd-skel-purpose" />
@@ -936,7 +927,7 @@ function PageView({ p, uncovered, stale = false, onRefresh }: { p: DivePage; unc
           {stale && (
             <p className="dd-warn dd-stale" role="note">
               <span className="dd-mark warn" aria-hidden="true" />
-              <span>Its files changed since it was written, so parts of it may be out of date.</span>
+              <span>Its files changed since it was written</span>
               {onRefresh && (
                 <button type="button" className="dd-refresh" onClick={onRefresh}>
                   <Icon name="refresh" size={13} />
@@ -970,7 +961,6 @@ function PageView({ p, uncovered, stale = false, onRefresh }: { p: DivePage; unc
           {uncovered.length > 0 && (
             <section className="dd-uncovered" aria-labelledby="dd-uncovered">
               <h2 id="dd-uncovered">Not covered yet</h2>
-              <p>No page explains these parts of the repo. Writing the Deep Dive again plans its pages afresh.</p>
               <ul>
                 {uncovered.map((u) => (
                   <li key={u.path}>

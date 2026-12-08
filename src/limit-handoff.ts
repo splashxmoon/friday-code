@@ -64,6 +64,18 @@ export function limitTargets(state: SessionState, events: SessionEvent[], lane: 
 }
 
 /**
+ * Freehand (freehand.ts): the one taking a task on is handed only the person's task, so it must find what was already done where the
+ * work is, in the folder and its git status. Only a coding tool working in that very folder can (not a separate copy, not another
+ * worktree of the repo, which hold none of it, nor Friday Code, whose turn is Friday's own).
+ */
+export function sameFolder(state: SessionState, from: string, to: string): boolean {
+  const a = state.engines[from];
+  const b = state.engines[to];
+  if (!a?.tool || !b?.tool) return false;
+  return b.cwd === a.cwd || (!!a.root && a.root === b.root && !a.copyOf && !b.copyOf);
+}
+
+/**
  * For a task Claude's safeguards stopped: only agents here that don't run on Claude, the person's own models first (Arun,
  * 2026-11-28: "you will give it out to qwen"). Another Claude Code, or Friday Code on a Claude model, would be the same provider.
  */
@@ -104,8 +116,16 @@ export function backNote(state: SessionState, events: SessionEvent[], lane: stri
   }`;
 }
 
-/** What a run is sent when its usage limit lifts (app.ts), to carry on with the task it stopped on. */
-export const RESUME_NUDGE = "[session] The usage limit has reset. Carry on with the task where you left off; don't start over.";
+/**
+ * What a run is sent when its usage limit lifts (app.ts), to carry on with the task it stopped on, in its own conversation: Orca's
+ * words for it, which also keep the models it chose, its subagents' included (Arun, 2026-12-07, after the T3 Code and Orca research).
+ */
+export const CONTINUE_AFTER_LIMIT = "Continue where you left off. Retry with the same models you were using, including for subagents.";
+export const RESUME_NUDGE = `[session] The usage limit has reset. ${CONTINUE_AFTER_LIMIT}`;
+/** The words it was sent before, still in older sessions' records: read as the same nudge. */
+const RESUME_NUDGES = new Set([RESUME_NUDGE, "[session] The usage limit has reset. Carry on with the task where you left off; don't start over."]);
+/** Whether a message is the carry-on sent when a usage limit lifted, now or as an older Friday said it. */
+export const isResumeNudge = (text: string): boolean => RESUME_NUDGES.has(text);
 
 /** What the limited run was asked to do: its instructions, in order, as the next agent's task. */
 export function limitedTask(events: SessionEvent[], lane: string, startSeq: number, endSeq: number): string {
@@ -119,7 +139,7 @@ export function limitedTask(events: SessionEvent[], lane: string, startSeq: numb
       // Friday's own nudges to keep going are not the task; the task is what they kept it going on.
       if (i?.body.type !== "instruction" || i.body.keepGoing || i.body.approval) continue;
       // Nor is "the limit has reset, carry on", which went on to the next agent as the task itself (2026-11-02 review).
-      if (i.body.text === RESUME_NUDGE) {
+      if (isResumeNudge(i.body.text)) {
         resumed = true;
         continue;
       }

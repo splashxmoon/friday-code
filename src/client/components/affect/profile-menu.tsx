@@ -251,7 +251,7 @@ const css = /* css */ `
   --ui-pmc-badge: #e12a1d;
   --ui-pmc-badge-wash: color-mix(in srgb, var(--aui-red, #f04438) 8%, transparent);
   /* Strokes are shadows: a 0.5px hairline plus a soft lift, like a popover */
-  --ui-pmc-shadow: var(--aui-shadow-popover, 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 12px 28px -10px rgba(0, 0, 0, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
+  --ui-pmc-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) rgba(0, 0, 0, 0.08), 0 12px 28px -10px rgba(0, 0, 0, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
   --ui-pmc-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
   box-sizing: border-box;
   container-type: inline-size;
@@ -457,7 +457,7 @@ const css = /* css */ `
   --ui-pmc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
   --ui-pmc-badge: var(--aui-danger, #ff8a7a);
   --ui-pmc-badge-wash: color-mix(in srgb, var(--aui-red, #ff6b5f) 14%, transparent);
-  --ui-pmc-shadow: var(--aui-shadow-popover, 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4));
+  --ui-pmc-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4));
 }
 :where(.dark, [data-theme="dark"]) .ui-pmc__item:active { background: rgba(255, 255, 255, 0.1); }
 `;

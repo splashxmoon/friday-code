@@ -596,7 +596,8 @@ const css = /* css */ `
   background: var(--ui-apc-gray-soft);
 }
 .ui-apc__risk[data-risk="medium"] { color: var(--ui-apc-amber); background: var(--ui-apc-amber-soft); }
-.ui-apc__risk[data-risk="high"] { color: var(--ui-apc-red); background: var(--ui-apc-red-soft); }
+/* Friday: high risk is still a heads-up, amber (Cobalt: red only for failed). */
+.ui-apc__risk[data-risk="high"] { color: var(--ui-apc-amber); background: var(--ui-apc-amber-soft); }
 
 /* Preview */
 .ui-apc__preview {

@@ -59,13 +59,45 @@ export function PresenceRing({ state, size, children, className = "", label, squ
 }
 
 /**
+ * Working, held a moment after it ends: an agent that keeps going runs turn after turn, and the gap between two was the ring
+ * vanishing and coming back from the top, the name beside it shifting each time (Arun, 2026-12-07: "this ring is bugging out and
+ * is not animated properly"). Anything else it turns to (needs you, an error) shows at once; only nothing waits.
+ */
+const WORKING_HOLD_MS = 1500;
+function useHeldWorking(now: Presence | null): Presence | null {
+  const resting = !now || now === "idle" || now === "done" || now === "asleep";
+  const [heldState, setHeld] = useState(false);
+  const [was, setWas] = useState(now);
+  // Decided in the render that sees the change, so the ring is never taken down for a frame before it is held.
+  let held = heldState;
+  if (was !== now) {
+    held = was === "working" && resting;
+    setWas(now);
+    setHeld(held);
+  }
+  useEffect(() => {
+    if (!held) return;
+    const t = setTimeout(() => setHeld(false), WORKING_HOLD_MS);
+    return () => clearTimeout(t);
+  }, [held]);
+  return held && resting ? "working" : now;
+}
+
+/**
  * A state as a small ring of its own, set just after a name (Arun, 2026-11-03: "use the small ring instead of this big ring around
  * the icon"): the sidebar's rows and the agents' tabs. Nothing at rest, so the ones at work stand out.
  */
-export function StateRing({ state, title }: { state: Presence | null; title?: string | undefined }) {
-  if (!state || state === "idle" || state === "done" || state === "asleep") return null;
+export function StateRing({ state: now, title }: { state: Presence | null; title?: string | undefined }) {
+  const state = useHeldWorking(now);
+  // Every turning ring on one clock (style.css, .state-ring's comet): one that comes back starts where the others are, not from the
+  // top, and two side by side turn together.
+  const shown = !!state && state !== "idle" && state !== "done" && state !== "asleep";
+  const phase = useRef("");
+  if (!shown) phase.current = "";
+  else if (!phase.current) phase.current = `${-Math.round(performance.now() % 1000)}ms`;
+  if (!shown) return null;
   return (
-    <span className="state-ring" title={title}>
+    <span className="state-ring" title={title} style={{ "--sr-phase": phase.current } as CSSProperties}>
       <PresenceRing state={state} size={8} label={title ?? { working: "Working", needs: "Needs you", error: "Hit an error", queued: "Waiting", limited: "Out of usage" }[state]}>
         <span />
       </PresenceRing>

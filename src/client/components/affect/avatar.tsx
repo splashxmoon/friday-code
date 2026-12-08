@@ -347,7 +347,7 @@ const css = /* css */ `
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 0.5px var(--ui-avtc-edge);
+  box-shadow: inset 0 0 0 var(--hair) var(--ui-avtc-edge);
   pointer-events: none;
 }
 

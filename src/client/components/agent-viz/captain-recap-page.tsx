@@ -84,7 +84,11 @@ export default function CaptainRecapPage({ identity, m, a, open, onBack }: { ide
   const inFolder = copies.filter((t) => t.applied).length;
   const v = plan?.verdict;
   const criteria = v?.criteria?.length ? v.criteria : (goal as { criteria?: string[] } | undefined)?.criteria?.map((text) => ({ text, ok: false, proof: "Not judged yet" })) ?? [];
-  const assumed = rounds.flatMap((p) => p.assumed ?? []);
+  // What it decided for you: a goal's rounds, and what it decided on a thread during your last Away (managers-run.ts logs each as
+  // "assumed"). The away card that showed the latter went with the Captains page's redesign (c55fd7a8), which left it nowhere.
+  const away = m.away;
+  const awayDecided = away ? m.log.filter((x) => x.kind === "assumed" && x.at >= away.since && x.at <= (away.back ?? Date.now())).map((x) => x.text) : [];
+  const assumed = [...new Set([...rounds.flatMap((p) => p.assumed ?? []), ...awayDecided])];
   // What the crew wrote down for each other (managers.ts withNotebook).
   const notebook = (goal as { notebook?: { at: number; by: string; text: string }[] } | undefined)?.notebook ?? [];
   const shipped = plan?.shipped;
@@ -111,6 +115,50 @@ export default function CaptainRecapPage({ identity, m, a, open, onBack }: { ide
     : ["", ""];
   const sid = clips?.sid ?? m.sid ?? "";
   const noticed = (m.notices ?? []).filter((n) => n.kind === "risky" || n.kind === "overlap");
+  // What it decided for you, with or without a plan: an Away's calls on threads come with no goal.
+  const decidedSec = assumed.length > 0 && (
+              <section className="crp-sec" aria-label="Assumptions">
+                <div className="crp-sec-head">
+                  <h2>Decided while you were away</h2>
+                </div>
+                <ul className="crp-assume">
+                  {assumed.map((x, i) => (
+                    <li key={i}>
+                      <p>{x}</p>
+                      {kept[x] === "keep" ? (
+                        <span className="crp-kept">Kept</span>
+                      ) : kept[x] === "sent" ? (
+                        <span className="crp-kept">Sent to the Captain</span>
+                      ) : kept[x] === "change" ? (
+                        <form
+                          className="crp-change"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const t = (change[x] ?? "").trim();
+                            if (!t) return;
+                            void a.say(m.id, `Change what you decided ("${x}"): ${t}`).then(() => setKept((k) => ({ ...k, [x]: "sent" })));
+                          }}
+                        >
+                          <input autoFocus value={change[x] ?? ""} onChange={(e) => setChange((c) => ({ ...c, [x]: e.currentTarget.value }))} placeholder="What should it be instead?" aria-label="What should it be instead?" />
+                          <button type="submit" className="cch-btn primary" disabled={!(change[x] ?? "").trim()}>
+                            Send
+                          </button>
+                        </form>
+                      ) : (
+                        <span className="crp-assume-acts">
+                          <button type="button" className="cch-btn" onClick={() => setKept((k) => ({ ...k, [x]: "keep" }))}>
+                            Keep
+                          </button>
+                          <button type="button" className="cch-btn" onClick={() => setKept((k) => ({ ...k, [x]: "change" }))}>
+                            Change
+                          </button>
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
   return (
     <div className="crp" data-testid="captain-recap-page">
       <header className="crp-head">
@@ -312,49 +360,7 @@ export default function CaptainRecapPage({ identity, m, a, open, onBack }: { ide
               </section>
             )}
 
-            {assumed.length > 0 && (
-              <section className="crp-sec" aria-label="Assumptions">
-                <div className="crp-sec-head">
-                  <h2>Decided while you were away</h2>
-                </div>
-                <ul className="crp-assume">
-                  {assumed.map((x, i) => (
-                    <li key={i}>
-                      <p>{x}</p>
-                      {kept[x] === "keep" ? (
-                        <span className="crp-kept">Kept</span>
-                      ) : kept[x] === "sent" ? (
-                        <span className="crp-kept">Sent to the Captain</span>
-                      ) : kept[x] === "change" ? (
-                        <form
-                          className="crp-change"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            const t = (change[x] ?? "").trim();
-                            if (!t) return;
-                            void a.say(m.id, `Change what you decided ("${x}"): ${t}`).then(() => setKept((k) => ({ ...k, [x]: "sent" })));
-                          }}
-                        >
-                          <input autoFocus value={change[x] ?? ""} onChange={(e) => setChange((c) => ({ ...c, [x]: e.currentTarget.value }))} placeholder="What should it be instead?" aria-label="What should it be instead?" />
-                          <button type="submit" className="cch-btn primary" disabled={!(change[x] ?? "").trim()}>
-                            Send
-                          </button>
-                        </form>
-                      ) : (
-                        <span className="crp-assume-acts">
-                          <button type="button" className="cch-btn" onClick={() => setKept((k) => ({ ...k, [x]: "keep" }))}>
-                            Keep
-                          </button>
-                          <button type="button" className="cch-btn" onClick={() => setKept((k) => ({ ...k, [x]: "change" }))}>
-                            Change
-                          </button>
-                        </span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
+            {decidedSec}
 
             {plan.report && (
               <section className="crp-sec" aria-label="Summary">
@@ -373,6 +379,7 @@ export default function CaptainRecapPage({ identity, m, a, open, onBack }: { ide
             <p className="crp-empty-s">Give the Captain a goal in the chat. Once its crew is on it, what they did and the proof show up here.</p>
           </div>
         )}
+        {!plan && decidedSec}
         {/* What it noticed as it looked over the project: risky work, or two threads about to change the same files (managers-run.ts,
             the old popover's list). Read fresh each look, so they go by themselves once dealt with. */}
         {noticed.length > 0 && (

@@ -508,7 +508,7 @@ function CaptainState({ m }: { m: ManagerView }) {
   if (ready || needs)
     return (
       <>
-        {ready > 0 && <StatusChip tone="ready">{ready} ready</StatusChip>}
+        {ready > 0 && <span className="mgr-st ready-n"><i aria-hidden />{ready} ready</span>}
         {needs > 0 && <StatusChip tone="needs">{needs} needs you</StatusChip>}
       </>
     );

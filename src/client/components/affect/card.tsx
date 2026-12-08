@@ -95,10 +95,10 @@ const css = /* css */ `
   --ui-crdc-strong: var(--aui-ink, #000000);
   --ui-crdc-ink: var(--aui-ink, rgba(0, 0, 0, 0.88));
   --ui-crdc-muted: var(--aui-muted, rgba(0, 0, 0, 0.61));
-  --ui-crdc-shadow: var(--aui-shadow-card, 0 0 0 0.5px var(--aui-border, rgba(0, 0, 0, 0.06)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
-  --ui-crdc-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 2px 6px -1px rgba(0, 0, 0, 0.08), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-crdc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) var(--aui-border, rgba(0, 0, 0, 0.06)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
+  --ui-crdc-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 2px 6px -1px rgba(0, 0, 0, 0.08), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   --ui-crdc-selected: color-mix(in srgb, var(--ui-crdc-ink) 3.5%, var(--ui-crdc-surface));
-  --ui-crdc-shadow-selected: 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.14)), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-crdc-shadow-selected: 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.14)), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   --ui-crdc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   --ui-crdc-radius: var(--aui-radius-lg, 10px);
   --ui-crdc-pad: 16px;
@@ -198,10 +198,10 @@ const css = /* css */ `
   --ui-crdc-strong: var(--aui-ink, #ffffff);
   --ui-crdc-ink: var(--aui-ink, rgba(255, 255, 255, 0.9));
   --ui-crdc-muted: var(--aui-muted, rgba(255, 255, 255, 0.62));
-  --ui-crdc-shadow: var(--aui-shadow-card, 0 0 0 0.5px var(--aui-border, rgba(255, 255, 255, 0.1)), 0 1px 2px rgba(0, 0, 0, 0.4));
-  --ui-crdc-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.16)), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --ui-crdc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) var(--aui-border, rgba(255, 255, 255, 0.1)), 0 1px 2px rgba(0, 0, 0, 0.4));
+  --ui-crdc-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.16)), 0 2px 6px rgba(0, 0, 0, 0.4);
   --ui-crdc-selected: color-mix(in srgb, var(--ui-crdc-ink) 6%, var(--ui-crdc-surface));
-  --ui-crdc-shadow-selected: 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.2)), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --ui-crdc-shadow-selected: 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.2)), 0 1px 2px rgba(0, 0, 0, 0.4);
   --ui-crdc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
 }
 `;

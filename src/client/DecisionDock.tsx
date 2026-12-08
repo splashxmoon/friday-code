@@ -1,3 +1,4 @@
+import { useRootFlag } from "./root-flags.js";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { approvers, steersLane } from "../agent-state.js";
 import { questionsTo, runOf, type OpenQuestion, type SessionState } from "../session/projection.js";
@@ -126,6 +127,8 @@ export function DecisionDock({
   }, []);
   const fresh = laterOn ? items.some((i) => !laterOn.includes(i.key)) : false;
   const folded = (typing && !opened) || (!!laterOn && !fresh);
+  // Its card open over the box: the corner's toasts wait (session-polish.css).
+  useRootFlag("decision", !!current && !folded);
 
   // From a thin line in the feed: that one in front, the dock open and focused.
   useEffect(() => {
@@ -201,7 +204,7 @@ export function DecisionDock({
 
   const mine = who(current.lane);
   const age = waited(now - tsOf(current.seq));
-  const asks = current.kind === "decision" ? "needs your decision" : current.kind === "approval" ? "asks to go ahead" : "asks";
+  const asks = current.kind === "decision" ? "needs your decision" : current.kind === "approval" && !state.approvals[current.lane]?.questions?.length ? "asks to go ahead" : "asks";
   let card: ReactNode = null;
   if (current.kind === "approval") card = render.approval(current.seq);
   else if (current.kind === "question") {

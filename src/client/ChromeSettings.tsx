@@ -122,7 +122,7 @@ export function ChromeSettings() {
           {state.browsers.map((b) => (
             <SettingsRow key={b.id} label={b.name} hint={b.connected ? "Connected now" : `Not connected · last here ${ago(b.seen)}`}>
               <span className="chr-dot" data-on={b.connected ? "true" : undefined} aria-hidden="true" />
-              <Button type="button" variant="ghost" size="sm" onClick={() => void forget(b.id)} aria-label={`Forget ${b.name}`}>
+              <Button type="button" variant="outline" size="sm" onClick={() => void forget(b.id)} aria-label={`Forget ${b.name}`}>
                 Forget
               </Button>
             </SettingsRow>
@@ -211,7 +211,7 @@ export function ChromeSettings() {
                   {state.code.code}
                 </output>
               ) : null}
-              <Button type="button" variant="ghost" size="sm" onClick={() => void newCode()}>
+              <Button type="button" variant="outline" size="sm" onClick={() => void newCode()}>
                 {state.code ? "New code" : "Show a code"}
               </Button>
             </div>

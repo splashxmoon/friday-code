@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { addRule, editRule, parseRules, removeRule, rulesNote, setRuleOn, type Rule } from "../repo-rules.js";
+import { addRule, editRule, parseRules, removeRule, rulesFor, rulesNote, setRuleOn, type Rule } from "../repo-rules.js";
 
 /**
  * The repository a folder belongs to: the nearest folder up with a .git. A separate copy an agent was given (a worktree, whose .git is
@@ -138,6 +138,12 @@ export function writeRules(cwd: string, op: RulesOp): Promise<{ file: string; ru
 
 /** What a coding tool in this folder is told about the repo's rules (empty when the folder has none on). */
 export async function rulesNoteFor(cwd: string | undefined, tool?: string): Promise<string> {
-  if (!cwd) return "";
-  return rulesNote(await readText(cwd), tool);
+  return (await repoRulesFor(cwd, tool)).note;
+}
+
+/** The note above, and the rules in it as the people wrote them (Freehand's note: freehand.ts freehandNote). */
+export async function repoRulesFor(cwd: string | undefined, tool?: string): Promise<{ note: string; rules: string[] }> {
+  if (!cwd) return { note: "", rules: [] };
+  const text = await readText(cwd);
+  return { note: rulesNote(text, tool), rules: rulesFor(text, tool) };
 }

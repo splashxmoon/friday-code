@@ -294,7 +294,7 @@ export function BackdropRow({ identity }: { identity: Identity }) {
   return (
     <>
       <SetRow label="Backdrop" setting="backdrop" help="What fills the window behind Friday: one of Friday's own, a picture or video of yours, or one an agent makes from a few words. Light or dark follows it while it shows.">
-        <Button variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
           {open ? "Done" : "Make one"}
         </Button>
         <Select

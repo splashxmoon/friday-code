@@ -12,7 +12,9 @@
 .rl .rl-think .ui-tlc__icon { display: none; }
 .rl .rl-think .ui-tlc[data-size="sm"] { padding: 0 8px; }
 /* Its tool calls, the kit's Tool Call Group (components/affect): its rows are the kinds, each the run line's own row. */
-.rl .rl-tools { max-width: 680px; }
+/* Its one column never wider than the reply: the kit's grid takes an auto column, which grew to the whole unbroken line ("Read
+   README.md, edited README.md, ran a command · 1.0s") and ran it off a narrow panel's edge, uncut. At 0 the line ends in "…". */
+.rl .rl-tools { max-width: 680px; grid-template-columns: minmax(0, 1fr); }
 .rl .rl-tools .rl-group { padding: 0 4px; }
 .rl .rl-tools .rl-row { min-height: 28px; margin-left: 0; border-radius: var(--r-sm); }
 .rl .rl-tools .rl-group > .rsp-steps { margin: 2px 0 6px 8px; }

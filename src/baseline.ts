@@ -1,4 +1,5 @@
 import type { SessionEvent } from "./types.js";
+import { isTestRun, keyOf, splitCommand } from "./receipt.js";
 
 /**
  * Already failing at the start (Arun, 2026-11-03, of the shortlist: "Was it already broken?"; docs/plans/dev-essentials.md §1).
@@ -74,6 +75,10 @@ export function failingTests(output: string): string[] | null {
     else if ((m = line.match(/^rspec\s+\S+\s+#\s+(.+)$/))) add(m[1]);
     // PHPUnit: "1) Tests\FooTest::testBar".
     else if ((m = line.match(/^\d+\)\s+([\w\\]+::\w+)/))) add(m[1]);
+    // Python's unittest: "FAIL: test_x (pkg.TestCase.test_x)", "ERROR: test_y (…)".
+    else if ((m = line.match(/^(?:FAIL|ERROR):\s+(\w+\s+\([\w.]+\))/))) add(m[1]);
+    // A project's own runner, after its summary: "failed: test-a.js, test-b.js" (the check audit, 2026-12-06).
+    else if ((m = line.match(/^failed:\s+(\S.*)$/))) for (const f of m[1]!.replace(/….*$/, "").split(/,\s*/)) if (/^[\w./@-]+\.\w+$/.test(f.trim())) add(f.trim());
   }
   return out.size ? [...out] : null;
 }
@@ -97,13 +102,25 @@ export function baselineOf(command: string, base: string, transcript: string, at
 
 /**
  * A command as it is kept and re-run: what it says, without what only trims its output. An agent's `npm test 2>&1 | tail -40`
- * is the suite; at the base it is run whole, so the failures past the tail are counted too.
+ * is the suite; at the base it is run whole, so the failures past the tail are counted too. Only the filters go, where they are
+ * (receipt.ts keyOf): the old cut, from a trailing filter back, took `a | tail -1 && … && (npm test > log; grep fail log)` down
+ * to `a`, and the base ran a deploy line as "the tests" (Arun's check, 2026-12-06).
  */
 export function commandKey(command: string): string {
-  let c = command.replace(/\s+/g, " ").trim();
-  // Trailing filters on the output, one after another.
-  for (let i = 0; i < 4; i++) c = c.replace(/\s*\|\s*(?:tail|head|grep|egrep|less|more|cat|tee|sed|awk|cut)\b[^|]*$/, "").trim();
-  return c.replace(/\s*2>&1\s*$/, "").replace(/\s*;?\s*(?:echo\s+["']?(?:EXIT|exit)[^;]*)$/, "").trim();
+  return keyOf(command).replace(/\s*;?\s*(?:echo\s+["']?(?:EXIT|exit)[^;]*)$/, "").trim();
+}
+
+/** What a piece may be in a command run again at the base: a test runner, moving about, setting a variable, or only reading. */
+const SAFE_PIECE = /^(?:cd|pushd|popd|export|set|echo|printf|true|false|sleep|ls|pwd|date|which|test|\[|tail|head|grep|egrep|rg|cat|wc|sort|uniq|tee\s+\/tmp\/|git\s+(?:status|log|diff|show|rev-parse|branch)\b|[A-Za-z_][A-Za-z0-9_]*=\S*$)/;
+
+/**
+ * Whether a command can be run again at the base for a baseline: every piece of it is a test runner or harmless (SAFE_PIECE). An
+ * agent's line that also syncs, deploys, installs or restarts something (`rsync --delete … && docker compose restart`) is never
+ * run again on its behalf.
+ */
+export function baselineSafe(command: string): boolean {
+  const pieces = splitCommand(command).map((p) => p.text.replace(/[`]/g, "").replace(/^\(+|\)+$/g, "").trim()).filter(Boolean);
+  return pieces.length > 0 && pieces.some((p) => isTestRun(p)) && pieces.every((p) => isTestRun(p) || SAFE_PIECE.test(p));
 }
 
 /** A run's failures against the base. Null when the base can't say: it couldn't be set up, or the run's failures can't be read and the base passed. */

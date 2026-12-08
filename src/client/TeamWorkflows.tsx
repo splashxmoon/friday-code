@@ -14,7 +14,7 @@
 import { holdLeave } from "./leave-guard.js";
 import { useCrewFolders } from "./crew-folders.js";
 import { colorOf, TeamMark } from "./crew-teams.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -112,18 +112,59 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Dot, PageTabs, Tip, type DotState } from "@/components/dass/page-bits";
+import { SegmentedControl } from "@/components/affect";
 import { StepSkill } from "./CrewSkills.js";
-import { WorkflowAsks } from "./WorkflowAsks.js";
+import { WorkflowAsks, type WorkflowAsk } from "./WorkflowAsks.js";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { pollWhileShown } from "./app-push.js";
 import { MateCursor } from "./work-kit.js";
-import { CanvasToolbar, isPalDrag, NodeTag, Palette, palOf, Pill, PlusMenu, RunFoot, runPill, type NodeKind, type PalItem, type PillSay } from "./workflow-canvas-bits.js";
+import { CanvasKindsCtx, CanvasToolbar, isPalDrag, NodeTag, Palette, palOf, Pill, PlusMenu, RunFoot, runPill, type CanvasKinds, type NodeKind, type PalItem, type PillSay } from "./workflow-canvas-bits.js";
 import "./work-artifacts.css";
 import "./workflows.css";
 import "./workflow-canvas.css";
+import { useRootFlag } from "./root-flags.js";
 
-type Draft = Omit<Workflow, "id" | "created" | "updated">;
+export type Draft = Omit<Workflow, "id" | "created" | "updated"> & {
+  /** A coding-tool automation's own settings, beside its steps (Automations.tsx codeKit): what starts it, its preflight, its limits. */
+  code?: Record<string, unknown>;
+};
 const JSON_BODY = { "Content-Type": "application/json" };
+
+/**
+ * The builder for something other than a crew workflow (Arun, 2026-12-07: "can we make the coding tool automation into a workflow
+ * thing like the crew mate automation workflow thing as well"): a coding-tool automation's, whose steps are done by coding tools,
+ * kept and run by /api/automations (Automations.tsx codeKit). The canvas, its cards, wires, checks, OKs and runs are the same; who
+ * does a step, what starts it, what follows and where it is saved are the kit's.
+ */
+export interface FlowKit {
+  canvas: CanvasKinds;
+  /** What it is called: "automation". */
+  noun: string;
+  /** Who does a step (or checks it): a name and a mark, or null for nobody picked. */
+  doer(s: WorkflowStep): { name: string; mark: (size: number) => ReactNode; line: string } | null;
+  /** Who a new check is given to. */
+  checker: string;
+  trigger(d: Draft): { kind: string; icon: ReactNode; title: string; sub: string; strip: string; chips: string[] };
+  pickTrigger(k: string, d: Draft): Partial<Draft>;
+  outcomes(d: Draft): [LucideIcon, string][];
+  triggerForm(d: Draft, set: (c: Partial<Draft>) => void): ReactNode;
+  outcomesForm(d: Draft, set: (c: Partial<Draft>) => void): ReactNode;
+  /** Who does a step, or who checks, and where, as fields of the step's settings; and what it does. */
+  stepWho(s: WorkflowStep, setStep: (id: string, c: Partial<WorkflowStep>) => void, check: boolean, d: Draft, set: (c: Partial<Draft>) => void): ReactNode;
+  stepDoes(s: WorkflowStep, setStep: (id: string, c: Partial<WorkflowStep>) => void): ReactNode;
+  checks(d: Draft): WorkflowCheck[];
+  templates: { id: string; name: string; blurb: string; steps: WorkflowStep[]; draft: () => Partial<Draft> }[];
+  save(d: Draft, id: string | null): Promise<WorkflowView>;
+  run(id: string, input?: string): Promise<WorkflowRun>;
+  remove(id: string): Promise<void>;
+  runs(id: string): Promise<WorkflowRun[]>;
+  retry(id: string, run: string): Promise<WorkflowRun>;
+  openRun(r: WorkflowRun): void;
+  asks(view: WorkflowView | null): WorkflowAsk[];
+  /** Its own list of runs, in place of the crew's, under Runs (a coding-tool automation's: what its preflight skipped, and why). */
+  runsPanel?(close: () => void): ReactNode;
+}
+const FlowKitCtx = createContext<FlowKit | null>(null);
 
 /**
  * A workflow someone else in the workspace made, as the hosted service sends it (hosted-workflows.ts: the same /api/workflows, each
@@ -143,7 +184,7 @@ const WEEKDAYS = [1, 2, 3, 4, 5];
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 const blank = (): Draft => ({ name: "", on: true, room: TEAM_ROOM, trigger: { kind: "manual" }, steps: [], outcomes: { ...BLANK_OUTCOMES }, limits: { ...BLANK_LIMITS }, ask: "" });
-const draftOf = (w: WorkflowView): Draft => ({ name: w.name, on: w.on, room: w.room, trigger: w.trigger, steps: w.steps, outcomes: w.outcomes, limits: w.limits, ask: w.ask ?? "", ...(w.layout ? { layout: w.layout } : {}) });
+export const draftOf = (w: WorkflowView & { code?: Record<string, unknown> }): Draft => ({ name: w.name, on: w.on, room: w.room, trigger: w.trigger, steps: w.steps, outcomes: w.outcomes, limits: w.limits, ask: w.ask ?? "", ...(w.layout ? { layout: w.layout } : {}), ...(w.code ? { code: w.code } : {}) });
 const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
 
 /** A piece of a crew mate's change, landing on the canvas in turn: the card it is on, what its pointer says, and whether it is new. */
@@ -213,7 +254,7 @@ function whenIn(ts: number, tz: string): string {
  * The team's names for what a workflow says: a teammate by id (or the lead), a room by id. `pick`: the teammates a step or a
  * trigger may name, where not all of them (the hosted service's: your own, and any on a key its keeper shares).
  */
-function useNames(team: Team | null, pick?: (id: string) => boolean) {
+export function useNames(team: Team | null, pick?: (id: string) => boolean) {
   return useMemo(() => {
     const mates = team?.teammates ?? [];
     const rooms = team?.rooms ?? [];
@@ -573,6 +614,7 @@ function stepsLine(steps: WorkflowStep[], n: Names): string {
 
 /** A workflow's steps as faces: one column after another, side by side stacked. */
 function StepFaces({ steps, room, names, size = 22, run }: { steps: WorkflowStep[]; room: string; names: Names; size?: number; /** A run under way: its steps being done wear the working ring (DIRECTION.md §9.9). */ run?: WorkflowRun | null }) {
+  const kit = useContext(FlowKitCtx);
   const cols = columnsOf(steps);
   if (!cols.length) return <span className="text-[12px] text-[var(--text-muted)]">No steps yet</span>;
   return (
@@ -587,6 +629,15 @@ function StepFaces({ steps, room, names, size = 22, run }: { steps: WorkflowStep
                   <span key={s.id} className="wf-face-gate" style={{ width: size, height: size }} title={s.kind === "approve" ? `Your OK: ${s.does.split("\n")[0]}` : `Check: ${s.does.split("\n")[0]}`}>
                     {s.kind === "approve" ? <HandIcon /> : <ShieldCheckIcon />}
                   </span>
+                );
+              const tool = kit?.doer(s);
+              if (kit)
+                return tool ? (
+                  <span key={s.id} className="wf-face-tool" title={`${tool.name}: ${s.does.split("\n")[0]}`}>
+                    {tool.mark(size - 4)}
+                  </span>
+                ) : (
+                  <span key={s.id} className="wf-face-none" style={{ width: size, height: size }} title="No coding tool picked" />
                 );
               const m = s.mate === LEAD ? names.lead(room) : names.mate(s.mate);
               return m ? (
@@ -608,7 +659,7 @@ function StepFaces({ steps, room, names, size = 22, run }: { steps: WorkflowStep
 
 type Sel = "trigger" | "outcomes" | string | null;
 
-function Builder({
+export function Builder({
   identity,
   team,
   names,
@@ -622,7 +673,10 @@ function Builder({
   onSaved,
   onRan,
   onDeleted,
+  kit = null,
 }: {
+  /** Not a crew workflow: a coding-tool automation's builder (FlowKit). */
+  kit?: FlowKit | null;
   identity: Identity;
   team: Team | null;
   names: Names;
@@ -648,7 +702,7 @@ function Builder({
   const [side, setSide] = useState(false);
   // Describe it, and Friday drafts it, here on the canvas it fills (Arun, 2026-11-02: "add this into the workflow page… instead of
   // in the automations page"): open on a new one, a button away on one with steps.
-  const [describing, setDescribing] = useState(fresh && !initial.steps.length);
+  const [describing, setDescribing] = useState(!kit && fresh && !initial.steps.length);
   // A new workflow says what is left in neutral words until it is first saved or run: red before anything was typed read as
   // mistakes (audit CREW-36, 2026-11-04).
   const [tried, setTried] = useState(!fresh);
@@ -659,7 +713,7 @@ function Builder({
   const dirty = !owner && (!id || !sameDraft(d, saved));
   const steps = useMemo(() => packSteps(d.steps), [d.steps]);
   const checks = useMemo(
-    () => [
+    () => kit ? kit.checks(d) : [
       ...workflowChecks({ ...d, id: id ?? "" }, { mates: names.mates, rooms: names.rooms.map((r) => ({ id: r.id, name: r.name, members: Object.keys(r.lanes) })), workflows: others.map((w) => ({ id: w.id, name: w.name })) }),
       // On the hosted service, someone else's teammate on its own plan takes its keeper's work only (own-plan.ts).
       ...(names.pick && !owner
@@ -670,7 +724,7 @@ function Builder({
           })
         : []),
     ].sort((a, b) => (a.level === b.level ? 0 : a.level === "fix" ? -1 : 1)),
-    [d, id, names, others, owner],
+    [d, id, names, others, owner, kit],
   );
   const fixes = checks.filter((c) => c.level === "fix");
   const live = underWay(view?.runs[0]) ? view.runs[0] : null;
@@ -758,7 +812,7 @@ function Builder({
     if (steps.length >= MAX_STEPS) return setError(`A workflow has up to ${MAX_STEPS} steps.`);
     const before = steps.filter((x) => x.col < col && !isGate(x)).at(-1);
     const gate = kind === "do" ? {} : { kind, ifNot: before ? ("back" as const) : ("stop" as const), ...(before ? { back: before.id } : {}), tries: DEFAULT_TRIES };
-    const s: WorkflowStep = { id: uid(), mate: kind === "approve" ? "" : (mate ?? (kind === "check" ? LEAD : "")), does: kind === "approve" ? "Is this ready to go on?" : "", owns: [], col: alongside && kind === "do" ? col : col - 0.5, ...gate };
+    const s: WorkflowStep = { id: uid(), mate: kind === "approve" ? "" : (mate ?? (kind === "check" ? (kit ? kit.checker : LEAD) : "")), does: kind === "approve" ? "Is this ready to go on?" : "", owns: [], col: alongside && kind === "do" ? col : col - 0.5, ...gate };
     setD((x) => ({ ...x, steps: packSteps([...x.steps, s]) }));
     setSel(s.id);
   };
@@ -796,7 +850,7 @@ function Builder({
    */
   const fromPalette = (it: PalItem, on = "") => {
     if (owner) return;
-    if (it.kind === "trigger") return (set({ trigger: triggerOf(it.trigger, names, d.room) }), setSel("trigger"));
+    if (it.kind === "trigger") return (set(kit ? kit.pickTrigger(it.trigger, d) : { trigger: triggerOf(it.trigger, names, d.room) }), setSel("trigger"));
     if (it.kind === "outcome") return (it.key !== "then" && set({ outcomes: { ...d.outcomes, [it.key]: true } }), setSel("outcomes"));
     const [where, n] = on.split(":");
     const end = columnsOf(steps).length;
@@ -811,9 +865,11 @@ function Builder({
     setError("");
     try {
       const body = JSON.stringify({ ...d, name: d.name.trim() || "Untitled workflow" });
-      const got = id
-        ? await api<{ workflow: WorkflowView }>(identity, `/api/workflows/${id}`, { method: "PATCH", body, headers: JSON_BODY })
-        : await api<{ workflow: WorkflowView }>(identity, "/api/workflows", { method: "POST", body, headers: JSON_BODY });
+      const got = kit
+        ? { workflow: await kit.save(d, id) }
+        : id
+          ? await api<{ workflow: WorkflowView }>(identity, `/api/workflows/${id}`, { method: "PATCH", body, headers: JSON_BODY })
+          : await api<{ workflow: WorkflowView }>(identity, "/api/workflows", { method: "POST", body, headers: JSON_BODY });
       setSaved(draftOf(got.workflow));
       setD(draftOf(got.workflow));
       onSaved(got.workflow);
@@ -835,7 +891,7 @@ function Builder({
     try {
       const w = dirty ? await save() : view;
       if (!w) return;
-      const { run } = await api<{ run: WorkflowRun }>(identity, `/api/workflows/${w.id}/run`, { method: "POST", body: JSON.stringify(input ? { input } : {}), headers: JSON_BODY });
+      const { run } = kit ? { run: await kit.run(w.id, input) } : await api<{ run: WorkflowRun }>(identity, `/api/workflows/${w.id}/run`, { method: "POST", body: JSON.stringify(input ? { input } : {}), headers: JSON_BODY });
       // Said with the way out: a run skipped for a busy board can be set to wait for it instead.
       if (run.status === "skipped") setError(`Skipped: ${run.note ?? "it couldn't start."}${/board|still going/.test(run.note ?? "") ? " To have runs wait for the board instead, turn off “Skip a run while one is still going” in its trigger." : ""}`);
       else if (run.status === "failed") setError(`It didn't start: ${run.note ?? "something went wrong."}`);
@@ -853,19 +909,20 @@ function Builder({
   const unsaved = owner ? false : id ? dirty : !!(d.steps.length || d.name.trim());
   const askLeave = (go: () => void) =>
     id
-      ? ask({ title: "Leave without saving?", body: "Your changes to this workflow are lost.", action: "Leave", onConfirm: go })
-      : ask({ title: "Leave this new workflow?", body: "It hasn't been saved, so it's lost.", action: "Leave", onConfirm: go });
+      ? ask({ title: "Leave without saving?", body: `Your changes to this ${kit?.noun ?? "workflow"} are lost.`, action: "Leave", onConfirm: go })
+      : ask({ title: `Leave this new ${kit?.noun ?? "workflow"}?`, body: "It hasn't been saved, so it's lost.", action: "Leave", onConfirm: go });
   const askRef = useRef(askLeave);
   askRef.current = askLeave;
   useEffect(() => (unsaved ? holdLeave((go) => askRef.current(go)) : undefined), [unsaved]);
   const back = () => (unsaved ? askLeave(onBack) : onBack());
   const remove = () =>
     ask({
-      title: `Delete ${d.name || "this workflow"}?`,
-      body: "It stops running and its run history goes. Boards it already posted stay in their rooms.",
-      action: "Delete workflow",
+      title: `Delete ${d.name || `this ${kit?.noun ?? "workflow"}`}?`,
+      body: kit ? "It stops running. The sessions its runs started stay where they are." : "It stops running and its run history goes. Boards it already posted stay in their rooms.",
+      action: `Delete ${kit?.noun ?? "workflow"}`,
       onConfirm: async () => {
-        await api(identity, `/api/workflows/${id}`, { method: "DELETE" });
+        if (kit) await kit.remove(id!);
+        else await api(identity, `/api/workflows/${id}`, { method: "DELETE" });
         onDeleted();
       },
     });
@@ -907,14 +964,18 @@ function Builder({
     else apply();
   };
 
-  const useTemplate = (t: WorkflowTemplate) => {
-    const apply = () => (setD((x) => ({ ...x, ...fromTemplate(t, names.pickable.map((m) => ({ id: m.id, name: m.name, role: m.role }))), name: x.name.trim() && id ? x.name : t.name })), setSel(null));
-    if (d.steps.length) ask({ title: `Replace the steps with “${t.name}”?`, body: "Its steps, trigger and outcomes take the place of these. Nothing is saved until you save.", action: "Replace", danger: false, onConfirm: apply });
+  const useTemplate = (t: WorkflowTemplate | FlowKit["templates"][number]) => {
+    const made = "draft" in t ? t.draft() : fromTemplate(t, names.pickable.map((m) => ({ id: m.id, name: m.name, role: m.role })));
+    const apply = () => (setD((x) => ({ ...x, ...made, name: x.name.trim() && id ? x.name : t.name })), setSel(null));
+    // Asked only when there is something to lose: an empty first step (a new automation starts with one) is just replaced.
+    if (d.steps.some((s) => s.does.trim())) ask({ title: `Replace the steps with “${t.name}”?`, body: "Its steps, trigger and outcomes take the place of these. Nothing is saved until you save.", action: "Replace", danger: false, onConfirm: apply });
     else apply();
   };
 
   return (
-    <div className={cn("ag-studio wf-studio", side && "with-side")}>
+    <FlowKitCtx.Provider value={kit}>
+    <CanvasKindsCtx.Provider value={kit?.canvas ?? null}>
+    <div className={cn("ag-studio wf-studio", side && "with-side")} data-kind={kit ? "code" : "crew"}>
       {asking && <RunAsk name={d.name || "it"} ask={d.ask ?? ""} onClose={() => setAsking(false)} onRun={(input) => (setAsking(false), void runNow(input))} />}
       <header className="wf-head">
         <Tip label="Back to Automations">
@@ -922,14 +983,14 @@ function Builder({
             <ArrowLeftIcon />
           </Button>
         </Tip>
-        <h1 className="sr-only">{id ? d.name : "New workflow"}</h1>
-        <Input value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder="Name it, like “Weekly changelog”" aria-label="Name" maxLength={80} className="wf-name" />
+        <h1 className="sr-only">{id ? d.name : `New ${kit?.noun ?? "workflow"}`}</h1>
+        <Input value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder={kit ? "Name it, like “Fix failing CI”" : "Name it, like “Weekly changelog”"} aria-label="Name" maxLength={80} className="wf-name" />
         <label className="wf-on">
           <Switch checked={d.on} disabled={!!owner} onCheckedChange={(on) => set({ on })} aria-label={d.on ? "On: its trigger starts it" : "Off: only Run now starts it"} />
           <span>{d.on ? "On" : "Off"}</span>
         </label>
         <div className="wf-head-tools">
-          {!owner && (
+          {!owner && !kit && (
             <Tip label={describing ? "Hide the description box" : "Describe it, and Friday drafts it"}>
               <Button variant="ghost" size="icon-sm" aria-label={describing ? "Hide the description box" : "Describe it, and Friday drafts it"} aria-pressed={describing} onClick={() => setDescribing((x) => !x)}>
                 <MessageSquareTextIcon />
@@ -942,7 +1003,7 @@ function Builder({
             </Button>
           </Tip>
           <ReadyChip checks={checks} quiet={!tried} onPick={(c) => goTo(c.on)} />
-          {id && <RunsButton identity={identity} id={id} runs={view?.runs ?? []} team={team} onRan={onRan} />}
+          {id && <RunsButton identity={identity} id={id} runs={view?.runs ?? []} team={team} onRan={onRan} kit={kit} />}
           {owner ? (
             // Someone else's: theirs to change and run, said where the buttons would be.
             <span className="wf-owner" title={`Only ${owner.name} changes or runs it`}>
@@ -950,8 +1011,8 @@ function Builder({
             </span>
           ) : null}
           {id && !owner && (
-            <Tip label="Delete this workflow">
-              <Button variant="ghost" size="icon-sm" aria-label="Delete this workflow" className="text-[var(--text-muted)]" onClick={remove}>
+            <Tip label={`Delete this ${kit?.noun ?? "workflow"}`}>
+              <Button variant="ghost" size="icon-sm" aria-label={`Delete this ${kit?.noun ?? "workflow"}`} className="text-[var(--text-muted)]" onClick={remove}>
                 <Trash2Icon />
               </Button>
             </Tip>
@@ -961,9 +1022,16 @@ function Builder({
               <Button variant="outline" size="sm" className="h-8 border-[var(--border)] bg-[var(--bg)] px-3 text-[13px] shadow-none" disabled={running || saving} onClick={() => void runNow()} title={fixes.length ? fixes[0]!.text : dirty ? "Saves it, then runs it" : "Run it now"}>
                 <PlayIcon /> {running ? "Starting…" : "Run now"}
               </Button>
-              <Button size="sm" className="h-8 px-3 text-[13px]" disabled={saving || (!dirty && !!id)} onClick={() => void save()}>
-                {saving ? "Saving…" : id ? (dirty ? "Save" : "Saved") : "Create"}
-              </Button>
+              {/* Saved: a quiet, readable state with its tick, not a pale primary button (2026-12-07 audit). */}
+              {id && !dirty && !saving ? (
+                <Button size="sm" variant="ghost" className="h-8 px-3 text-[13px] text-[var(--text-muted)] disabled:opacity-100" disabled>
+                  <CheckIcon /> Saved
+                </Button>
+              ) : (
+                <Button size="sm" className="h-8 px-3 text-[13px]" disabled={saving} onClick={() => void save()}>
+                  {saving ? "Saving…" : id ? "Save" : kit ? `Create ${kit.noun}` : "Create"}
+                </Button>
+              )}
             </>
           )}
         </div>
@@ -993,9 +1061,7 @@ function Builder({
           </div>
         )}
         {live?.status === "asking" && id && (
-          <div className="wf-asks-float">
-            <WorkflowAsksFor identity={identity} id={id} onAnswered={onRan} />
-          </div>
+          <div className="wf-asks-float">{kit ? <WorkflowAsks identity={identity} asks={kit.asks(view)} onAnswered={onRan} /> : <WorkflowAsksFor identity={identity} id={id} onAnswered={onRan} />}</div>
         )}
         <Canvas
           d={d}
@@ -1046,6 +1112,8 @@ function Builder({
         )}
       </section>
     </div>
+    </CanvasKindsCtx.Provider>
+    </FlowKitCtx.Provider>
   );
 }
 
@@ -1069,7 +1137,8 @@ function LiveLine({ run, steps }: { run: WorkflowRun; steps: WorkflowStep[] }) {
   );
 }
 
-function TemplatePanel({ names, onUse, onClose }: { names: Names; onUse: (t: WorkflowTemplate) => void; onClose: () => void }) {
+function TemplatePanel({ names, onUse, onClose }: { names: Names; onUse: (t: WorkflowTemplate | FlowKit["templates"][number]) => void; onClose: () => void }) {
+  const kit = useContext(FlowKitCtx);
   return (
     <aside className="wf-side" aria-label="Templates">
       <div className="wf-side-head">
@@ -1078,9 +1147,18 @@ function TemplatePanel({ names, onUse, onClose }: { names: Names; onUse: (t: Wor
           <XIcon />
         </Button>
       </div>
-      <p className="wf-side-note">Each fills its steps with the teammates that suit them. Pick the rest yourself.</p>
+      <p className="wf-side-note">{kit ? "Each fills its steps with the coding tools on this computer that suit them. Pick the rest yourself." : "Each fills its steps with the teammates that suit them. Pick the rest yourself."}</p>
       <ul className="wf-side-list">
-        {WORKFLOW_TEMPLATES.map((t) => (
+        {kit?.templates.map((t) => (
+          <li key={t.id}>
+            <button type="button" className="wf-side-tpl" onClick={() => onUse(t)}>
+              <span className="wf-side-tpl-name">{t.name}</span>
+              <span className="wf-side-tpl-blurb">{t.blurb}</span>
+              <StepFaces steps={t.steps} room={TEAM_ROOM} names={names} size={18} />
+            </button>
+          </li>
+        ))}
+        {!kit && WORKFLOW_TEMPLATES.map((t) => (
           <li key={t.id}>
             <button type="button" className="wf-side-tpl" onClick={() => onUse(t)}>
               <span className="wf-side-tpl-name">{t.name}</span>
@@ -1096,6 +1174,7 @@ function TemplatePanel({ names, onUse, onClose }: { names: Names; onUse: (t: Wor
 
 /** What is missing, worst first, in a chip that opens to the list; an item pressed goes to its card. */
 function ReadyChip({ checks, onPick, quiet }: { checks: WorkflowCheck[]; onPick: (c: WorkflowCheck) => void; /** Not yet saved or run: what is left, in neutral words (audit CREW-36). */ quiet?: boolean }) {
+  const kit = useContext(FlowKitCtx);
   const fixes = checks.filter((c) => c.level === "fix").length;
   const tone: DotState = fixes && !quiet ? "bad" : checks.length ? "idle" : "done";
   // The steps still to finish, each once, however many things each lacks.
@@ -1113,7 +1192,7 @@ function ReadyChip({ checks, onPick, quiet }: { checks: WorkflowCheck[]; onPick:
         <ul className="m-0 flex list-none flex-col p-0" role="list">
           {checks.length === 0 ? (
             <li className="flex items-start gap-2.5 rounded-md px-2 py-1.5 text-[13px] text-[var(--ink-2)]">
-              <Dot state="done" className="mt-[5px]" /> Every step has a teammate and its instructions.
+              <Dot state="done" className="mt-[5px]" /> Every step has {kit ? "a coding tool" : "a teammate"} and its instructions.
             </li>
           ) : (
             checks.map((c) => (
@@ -1132,12 +1211,12 @@ function ReadyChip({ checks, onPick, quiet }: { checks: WorkflowCheck[]; onPick:
 }
 
 /** The last runs, each opening its room, with its steps while it goes. */
-function RunsButton({ identity, id, runs: recent, team, onRan }: { identity: Identity; id: string; runs: WorkflowRun[]; team: Team | null; onRan: () => void }) {
+function RunsButton({ identity, id, runs: recent, team, onRan, kit }: { identity: Identity; id: string; runs: WorkflowRun[]; team: Team | null; onRan: () => void; kit?: FlowKit | null }) {
   const [open, setOpen] = useState(false);
   const [runs, setRuns] = useState(recent);
   const [retrying, setRetrying] = useState("");
   useEffect(() => setRuns(recent), [recent]);
-  const read = useCallback(() => void api<{ runs: WorkflowRun[] }>(identity, `/api/workflows/${id}/runs`).then((r) => setRuns(r.runs), () => {}), [id, identity]);
+  const read = useCallback(() => void (kit ? kit.runs(id).then((r) => ({ runs: r })) : api<{ runs: WorkflowRun[] }>(identity, `/api/workflows/${id}/runs`)).then((r) => setRuns(r.runs), () => {}), [id, identity, kit]);
   useEffect(() => {
     if (open) read();
   }, [open, read]);
@@ -1145,7 +1224,7 @@ function RunsButton({ identity, id, runs: recent, team, onRan }: { identity: Ide
   const retry = async (r: WorkflowRun) => {
     setRetrying(r.id);
     try {
-      const got = await api<{ run: WorkflowRun }>(identity, `/api/workflows/${id}/runs/${r.id}/retry`, { method: "POST", body: "{}", headers: JSON_BODY });
+      const got = kit ? { run: await kit.retry(id, r.id) } : await api<{ run: WorkflowRun }>(identity, `/api/workflows/${id}/runs/${r.id}/retry`, { method: "POST", body: "{}", headers: JSON_BODY });
       setRuns((l) => l.map((x) => (x.id === r.id ? got.run : x)));
       onRan();
     } catch (e) {
@@ -1156,6 +1235,7 @@ function RunsButton({ identity, id, runs: recent, team, onRan }: { identity: Ide
   };
   const last = recent[0];
   const openRoom = (r: WorkflowRun) => {
+    if (kit) return kit.openRun(r);
     const invite = r.sid === team?.sid ? team?.invite : team?.rooms.find((x) => x.sid === r.sid)?.invite;
     if (r.sid && invite) dispatchEvent(new CustomEvent("friday:open-session", { detail: { sid: r.sid, invite } }));
   };
@@ -1170,8 +1250,10 @@ function RunsButton({ identity, id, runs: recent, team, onRan }: { identity: Ide
           </Button>
         </PopoverTrigger>
       </Tip>
-      <PopoverContent align="end" className="w-[340px] p-1.5">
-        {!runs.length ? (
+      <PopoverContent align="end" className={cn("p-1.5", kit?.runsPanel ? "pf-runs-pop w-[440px] max-w-[calc(100vw-16px)]" : "w-[340px]")}>
+        {kit?.runsPanel ? (
+          <div className="max-h-[420px] overflow-y-auto p-1">{kit.runsPanel(() => setOpen(false))}</div>
+        ) : !runs.length ? (
           <p className="m-0 px-2.5 py-2 text-[13px] text-[var(--text-muted)]">It hasn't run yet. Run now starts one, or its trigger will.</p>
         ) : (
           <ul className="m-0 flex max-h-[360px] list-none flex-col overflow-y-auto p-0" role="list">
@@ -1252,6 +1334,7 @@ type Box = Pt & { id: string; w: number; h: number };
 const avg = (xs: number[]) => xs.reduce((t, x) => t + x, 0) / Math.max(1, xs.length);
 
 function Canvas({ d, steps, names, others, sel, live, shown, tried, checks, hookUrl, hidden, cursor, palette, onPalette, onDropItem, onRun, running, runTitle, onPick, onAdd, onMove, onLayout, onConnect }: { d: Draft; steps: WorkflowStep[]; names: Names; others: { id: string; name: string }[]; sel: Sel; live: WorkflowRun | null; /** The run its cards light up for: the one going, or the one just through. */ shown: WorkflowRun | null; /** Saved or run once: what is missing is said as a fault. */ tried: boolean; checks: WorkflowCheck[]; hookUrl?: string; /** Steps a crew mate just added, not landed yet (Builder `building`). */ hidden: Set<string>; /** That crew mate's pointer: on which card, saying what. */ cursor: { lane: string; on: string; words: string } | null; /** What can be added, open or not; null where nothing can be (someone else's). */ palette: boolean | null; onPalette: () => void; onDropItem?: (it: PalItem, on: string) => void; onRun?: () => void; running?: boolean; runTitle?: string; onPick: (s: Sel) => void; onAdd: AddStep; /** A step's card dropped: onto column `col` (alongside), or into the space before it. */ onMove?: (id: string, col: number, alongside: boolean) => void; /** Cards moved by hand: each one's offset from where its column puts it; {} puts them all back. */ onLayout?: (l: WorkflowLayout) => void; onConnect?: (source: string, port: WorkflowPort, target: string) => void }) {
+  const kit = useContext(FlowKitCtx);
   const scroll = useRef<HTMLDivElement>(null);
   const flow = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ w: 1000, h: 600, fw: 900, fh: 400 });
@@ -1912,7 +1995,7 @@ function Canvas({ d, steps, names, others, sel, live, shown, tried, checks, hook
           )}
         </div>
       </div>
-      {palette && !stacked && <Palette mates={names.pickable} trigger={d.trigger.kind} outcomes={d.outcomes} full={full} onPick={(it) => onDropItem?.(it, "")} onClose={onPalette} />}
+      {palette && !stacked && <Palette mates={names.pickable} trigger={kit ? kit.trigger(d).kind : d.trigger.kind} outcomes={d.outcomes} full={full} onPick={(it) => onDropItem?.(it, "")} onClose={onPalette} />}
       {!stacked && <CanvasToolbar palette={palette} onPalette={onPalette} zoom={zoom} onZoom={(dir) => setZoom((z) => stepZoom(z, dir))} onFit={fitAll} onTidy={moved && onLayout && !live ? tidy : undefined} onRun={onRun} running={running || !!live} runTitle={live ? "It's running" : runTitle} />}
     </div>
   );
@@ -2028,6 +2111,23 @@ function triggerStrip(d: Draft, names: Names, hookUrl?: string): string {
 }
 
 function TriggerBody({ d, names, pill, hookUrl }: { d: Draft; names: Names; pill: PillSay; hookUrl?: string }) {
+  const kit = useContext(FlowKitCtx);
+  if (kit) {
+    const t = kit.trigger(d);
+    return (
+      <>
+        <Head tile={<span className="wf-tile" data-k="trigger">{t.icon}</span>} title={t.title} sub={<span className="tm-sub">{t.sub}</span>} pill={pill} />
+        <code className="wf-strip" title={t.strip}>{t.strip}</code>
+        <span className="wf-chips">
+          {t.chips.map((c) => (
+            <span key={c} className="wf-chip-sm">
+              {c}
+            </span>
+          ))}
+        </span>
+      </>
+    );
+  }
   const Icon = TRIGGER_ICON[d.trigger.kind];
   return (
     <>
@@ -2051,9 +2151,10 @@ function TriggerBody({ d, names, pill, hookUrl }: { d: Draft; names: Names; pill
 }
 
 function OutcomesBody({ d, others, pill }: { d: Draft; others: { id: string; name: string }[]; pill: PillSay }) {
+  const kit = useContext(FlowKitCtx);
   const o = d.outcomes;
   const then = o.then ? (others.find((w) => w.id === o.then)?.name ?? "a workflow that's gone") : "";
-  const on: [LucideIcon, string][] = [
+  const on: [LucideIcon, string][] = kit ? kit.outcomes(d) : [
     ...(o.brief ? [[FileTextIcon, "A brief"] as [LucideIcon, string]] : []),
     ...(o.notify ? [[BellRingIcon, "Tells you"] as [LucideIcon, string]] : []),
     ...(o.pr ? [[GitPullRequestIcon, "One pull request"] as [LucideIcon, string]] : []),
@@ -2068,7 +2169,7 @@ function OutcomesBody({ d, others, pill }: { d: Draft; others: { id: string; nam
           </span>
         }
         title="When the run is through"
-        sub={<span className="tm-sub">{on.length ? `${on.length} thing${on.length === 1 ? "" : "s"} happen` : "Nothing happens"}</span>}
+        sub={<span className="tm-sub">{on.length ? (on.length === 1 ? "1 thing happens" : `${on.length} things happen`) : "Nothing happens"}</span>}
         pill={pill}
       />
       <span className="wf-chips">
@@ -2089,20 +2190,22 @@ function OutcomesBody({ d, others, pill }: { d: Draft; others: { id: string; nam
 
 /** A step's card: its crew mate's face and how it stands (mateStatus), the first line of what it does, and what it owns. */
 function StepBody({ s, names, room, at, asked, again = 0, pill }: { s: WorkflowStep; n: number; names: Names; room: string; /** How this step stands in the run going now. */ at: BoardStatus | null; /** Asked of its teammate's keeper in that run (the hosted service's). */ asked: WorkflowRunStep["asked"] | null; /** Sent back to it this many times in that run. */ again?: number; pill: PillSay }) {
-  const lead = s.mate === LEAD;
-  const m = lead ? names.lead(room) : names.mate(s.mate);
+  const kit = useContext(FlowKitCtx);
+  const lead = !kit && s.mate === LEAD;
+  const m = kit ? null : lead ? names.lead(room) : names.mate(s.mate);
+  const tool = kit?.doer(s) ?? null;
   // On this step in the run going now, the face and its line say so: the face read "Idle" beside it, being the teammate's standing
   // in the Crew room (QA, 2026-10-28).
   const onIt = at === "claimed" || at === "review";
   // Asked of its keeper: waiting on them, or turned down, said in their name.
   const waits = asked && at === "open" && asked.status === "open" ? { state: "waiting", line: `Waiting on ${asked.keeper} to take it on` } : asked?.status === "declined" ? { state: "idle", line: `${asked.keeper} didn't take it on` } : null;
-  const says = m ? (onIt ? { state: "working", line: at === "review" ? "Being checked" : "On this step" } : (waits ?? mateStatus(m))) : null;
+  const says = tool ? { state: onIt ? "working" : "idle", line: onIt ? "On this step" : tool.line } : m ? (onIt ? { state: "working", line: at === "review" ? "Being checked" : "On this step" } : (waits ?? mateStatus(m))) : null;
   const does = firstLine(s.does);
   return (
     <>
       <Head
-        tile={m ? <Face seed={m.look ?? m.name} size={28} status={onIt ? "working" : m.status} lead={lead} /> : <span className="wf-face-none" style={{ width: 28, height: 28 }} />}
-        title={m ? (lead ? `The lead · ${m.name}` : m.name) : lead ? "The lead" : "Pick a crew mate"}
+        tile={tool ? <span className="wf-tool-tile">{tool.mark(18)}</span> : m ? <Face seed={m.look ?? m.name} size={28} status={onIt ? "working" : m.status} lead={lead} /> : <span className="wf-face-none" style={{ width: 28, height: 28 }} />}
+        title={tool ? tool.name : m ? (lead ? `The lead · ${m.name}` : m.name) : kit ? "Pick a coding tool" : lead ? "The lead" : "Pick a crew mate"}
         sub={
           says ? (
             <span className={cn("tm-sub", `s-${says.state}`)}>
@@ -2138,8 +2241,10 @@ function StepBody({ s, names, room, at, asked, again = 0, pill }: { s: WorkflowS
  * sends the work (Canvas).
  */
 function GateBody({ s, names, room, run, pill }: { s: WorkflowStep; n: number; steps: WorkflowStep[]; names: Names; room: string; run: ReturnType<RunStepOf>; pill: PillSay }) {
+  const kit = useContext(FlowKitCtx);
   const ok = s.kind === "approve";
-  const m = ok ? null : s.mate === LEAD ? names.lead(room) : names.mate(s.mate);
+  const m = ok || kit ? null : s.mate === LEAD ? names.lead(room) : names.mate(s.mate);
+  const tool = ok ? null : (kit?.doer(s) ?? null);
   const onIt = run?.status === "claimed" || run?.status === "review";
   const does = firstLine(s.does);
   return (
@@ -2150,6 +2255,8 @@ function GateBody({ s, names, room, run, pill }: { s: WorkflowStep; n: number; s
             <span className="wf-tile" data-k="ok" aria-hidden="true">
               <HandIcon className="size-4" />
             </span>
+          ) : tool ? (
+            <span className="wf-tool-tile">{tool.mark(18)}</span>
           ) : m ? (
             <Face seed={m.look ?? m.name} size={28} status={onIt ? "working" : m.status} lead={s.mate === LEAD} />
           ) : (
@@ -2158,7 +2265,7 @@ function GateBody({ s, names, room, run, pill }: { s: WorkflowStep; n: number; s
             </span>
           )
         }
-        title={ok ? "You" : m ? (s.mate === LEAD ? `The lead · ${m.name}` : m.name) : "Pick who checks"}
+        title={ok ? "You" : tool ? tool.name : m ? (s.mate === LEAD ? `The lead · ${m.name}` : m.name) : kit ? "Pick the tool that checks" : "Pick who checks"}
         sub={
           <span className="tm-sub">
             {(run?.again ?? 0) > 0 ? `Try ${(run?.again ?? 0) + 1} · ` : ""}
@@ -2206,6 +2313,7 @@ function Inspector({
   /** A fix step for this check, under it. */
   addFix: (gate: string) => void;
 }) {
+  const kit = useContext(FlowKitCtx);
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     // Into its first field, so a card opened from the keyboard is edited from the keyboard.
@@ -2214,6 +2322,8 @@ function Inspector({
   }, []);
   const s = steps.find((x) => x.id === sel);
   const title = sel === "trigger" ? "Trigger" : sel === "outcomes" ? "Then" : s ? `Step ${steps.indexOf(s) + 1}${s.kind === "check" ? " · Check" : s.kind === "approve" ? " · Your OK" : ""}` : "";
+  // Open: the corner's pill and toasts step left of it (workflows.css).
+  useRootFlag("wf-inspector", !!title);
   if (!title) return null;
   return (
     <aside
@@ -2234,15 +2344,15 @@ function Inspector({
         </Button>
       </div>
       <div className="wf-insp-body">
-        {sel === "trigger" && <TriggerForm identity={identity} d={d} names={names} hookUrl={hookUrl} set={set} />}
-        {sel === "outcomes" && <OutcomesForm d={d} others={others} set={set} />}
-        {s && <StepForm identity={identity} s={s} n={steps.indexOf(s) + 1} steps={steps} d={d} names={names} setStep={setStep} moveStep={moveStep} removeStep={removeStep} addFix={addFix} />}
+        {sel === "trigger" && (kit ? kit.triggerForm(d, set) : <TriggerForm identity={identity} d={d} names={names} hookUrl={hookUrl} set={set} />)}
+        {sel === "outcomes" && (kit ? kit.outcomesForm(d, set) : <OutcomesForm d={d} others={others} set={set} />)}
+        {s && <StepForm identity={identity} s={s} n={steps.indexOf(s) + 1} steps={steps} d={d} names={names} set={set} setStep={setStep} moveStep={moveStep} removeStep={removeStep} addFix={addFix} />}
       </div>
     </aside>
   );
 }
 
-function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <div className="wf-field">
       <span className="wf-field-label">{label}</span>
@@ -2252,7 +2362,7 @@ function Field({ label, hint, children }: { label: string; hint?: ReactNode; chi
   );
 }
 
-function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+export function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" aria-pressed={on} onClick={onClick} className={cn("wf-daychip", on && "on")}>
       {children}
@@ -2403,7 +2513,8 @@ function FixPick({ identity, s, d, steps, names, lead, setStep }: { identity: Id
   );
 }
 
-function StepForm({ identity, s, n, steps, d, names, setStep, moveStep, removeStep, addFix }: { addFix: (gate: string) => void; identity: Identity; s: WorkflowStep; n: number; steps: WorkflowStep[]; d: Draft; names: Names; setStep: (id: string, c: Partial<WorkflowStep>) => void; moveStep: (id: string, by: -1 | 1) => void; removeStep: (id: string) => void }) {
+function StepForm({ identity, s, n, steps, d, names, set, setStep, moveStep, removeStep, addFix }: { addFix: (gate: string) => void; identity: Identity; s: WorkflowStep; n: number; steps: WorkflowStep[]; d: Draft; names: Names; set: (c: Partial<Draft>) => void; setStep: (id: string, c: Partial<WorkflowStep>) => void; moveStep: (id: string, by: -1 | 1) => void; removeStep: (id: string) => void }) {
+  const kit = useContext(FlowKitCtx);
   const [own, setOwn] = useState("");
   const lead = names.lead(d.room);
   const cols = columnsOf(steps);
@@ -2427,12 +2538,15 @@ function StepForm({ identity, s, n, steps, d, names, setStep, moveStep, removeSt
   const setKind = (k: StepKind) => {
     if (k === kind) return;
     const last = earlier.at(-1);
-    setStep(s.id, k === "do" ? { kind: undefined, ifNot: undefined, back: undefined, tries: undefined, otherwise: undefined } : { kind: k, mate: k === "approve" ? "" : s.mate || LEAD, owns: [], ifNot: s.ifNot ?? (last ? "back" : "stop"), back: s.back ?? last?.id, tries: s.tries ?? DEFAULT_TRIES, ...(k === "approve" && !s.does.trim() ? { does: "Is this ready to go on?" } : {}) });
+    setStep(s.id, k === "do" ? { kind: undefined, ifNot: undefined, back: undefined, tries: undefined, otherwise: undefined } : { kind: k, mate: k === "approve" ? "" : s.mate || (kit ? kit.checker : LEAD), owns: [], ifNot: s.ifNot ?? (last ? "back" : "stop"), back: s.back ?? last?.id, tries: s.tries ?? DEFAULT_TRIES, ...(k === "approve" && !s.does.trim() ? { does: "Is this ready to go on?" } : {}) });
   };
   const kindTabs = (
     <Field label="Kind">
-      <PageTabs<StepKind>
-        label="Kind"
+      {/* The trigger's Preflight picker's control, so the step and trigger panels pick alike. */}
+      <SegmentedControl<StepKind>
+        aria-label="Kind"
+        variant="tray"
+        size="sm"
         value={kind}
         onChange={setKind}
         options={[
@@ -2447,11 +2561,14 @@ function StepForm({ identity, s, n, steps, d, names, setStep, moveStep, removeSt
     return (
       <>
         {kindTabs}
-        {kind === "check" && (
-          <Field label="Who checks" hint="Often QA, or the lead. It doesn't change anything, only says PASS or FAIL.">
-            <MatePick identity={identity} s={s} d={d} names={names} lead={lead} setStep={setStep} />
-          </Field>
-        )}
+        {kind === "check" &&
+          (kit ? (
+            kit.stepWho(s, setStep, true, d, set)
+          ) : (
+            <Field label="Who checks" hint="Often QA, or the lead. It doesn't change anything, only says PASS or FAIL.">
+              <MatePick identity={identity} s={s} d={d} names={names} lead={lead} setStep={setStep} />
+            </Field>
+          ))}
         <Field label={kind === "check" ? "What has to hold" : "What you're asked"} hint={kind === "check" ? "It's handed what the steps before came to." : "You see what the steps before came to, beside the question."}>
           <Textarea value={s.does} onChange={(e) => setStep(s.id, { does: e.target.value })} placeholder={kind === "check" ? "The tests pass and every bug QA listed is fixed." : "Is the post ready to go out?"} className="min-h-[96px] text-[13px] leading-relaxed md:text-[13px]" maxLength={4000} />
         </Field>
@@ -2509,7 +2626,7 @@ function StepForm({ identity, s, n, steps, d, names, setStep, moveStep, removeSt
             )}
           </div>
         </Field>
-        {sendsOn(s) && !s.otherwise && <FixPick identity={identity} s={s} d={d} steps={steps} names={names} lead={lead} setStep={setStep} />}
+        {sendsOn(s) && !s.otherwise && !kit && <FixPick identity={identity} s={s} d={d} steps={steps} names={names} lead={lead} setStep={setStep} />}
         <Field label="When it runs">
           <div className="flex flex-wrap gap-1.5">
             <Button variant="outline" size="sm" className="h-8 border-[var(--border)] px-2.5 text-[13px] shadow-none" disabled={s.col === 0} onClick={() => moveStep(s.id, -1)}>
@@ -2530,13 +2647,23 @@ function StepForm({ identity, s, n, steps, d, names, setStep, moveStep, removeSt
   return (
     <>
       {kindTabs}
-      <Field label="Who does it" hint={d.room === TEAM_ROOM ? undefined : `Only teammates in ${names.room(d.room)} can take a step there.`}>
-        <MatePick identity={identity} s={s} d={d} names={names} lead={lead} setStep={setStep} />
-      </Field>
+      {kit ? (
+        kit.stepWho(s, setStep, false, d, set)
+      ) : (
+        <Field label="Who does it" hint={d.room === TEAM_ROOM ? undefined : `Only teammates in ${names.room(d.room)} can take a step there.`}>
+          <MatePick identity={identity} s={s} d={d} names={names} lead={lead} setStep={setStep} />
+        </Field>
+      )}
       <Field label="What it does" hint={n > 1 && s.col > 0 ? "Gets what the steps before it found." : "Gets what started the run."}>
-        <Textarea value={s.does} onChange={(e) => setStep(s.id, { does: e.target.value })} placeholder="Read what merged this week and list the changes, grouped as new, improved and fixed." className="min-h-[132px] text-[13px] leading-relaxed md:text-[13px]" maxLength={4000} />
-        {/* A crew skill for the step: its line leads what it does, and the teammate fetches the steps (CrewSkills.tsx). */}
-        <StepSkill does={s.does} onChange={(does) => setStep(s.id, { does })} />
+        {kit ? (
+          kit.stepDoes(s, setStep)
+        ) : (
+          <>
+            <Textarea value={s.does} onChange={(e) => setStep(s.id, { does: e.target.value })} placeholder="Read what merged this week and list the changes, grouped as new, improved and fixed." className="min-h-[132px] text-[13px] leading-relaxed md:text-[13px]" maxLength={4000} />
+            {/* A crew skill for the step: its line leads what it does, and the teammate fetches the steps (CrewSkills.tsx). */}
+            <StepSkill does={s.does} onChange={(does) => setStep(s.id, { does })} />
+          </>
+        )}
       </Field>
       <NextField s={s} steps={steps} setStep={setStep} />
       <Field label="Files or folders it owns" hint="No other step edits these while it runs.">

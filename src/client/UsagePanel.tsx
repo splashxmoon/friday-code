@@ -42,7 +42,6 @@ export function UsagePanel({ state, events, identity, solo = false }: { state: S
       <div className="usage">
         <div className="usage-empty">
           <p className="usage-empty-title">Nothing has run yet</p>
-          <p className="usage-empty-sub">Once an agent starts working, you'll see who is doing what here, and what it used.</p>
         </div>
       </div>
     );

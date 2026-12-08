@@ -9,36 +9,36 @@
 [data-color="red"] { --tc: #e06f5b; }
 [data-color="green"] { --tc: #5fae5a; }
 
-.crew-team-mark { display: inline-grid; place-items: center; flex: none; border-radius: 6px; background: var(--tc); color: #fff; font-weight: 600; line-height: 1; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); }
+.crew-team-mark { display: inline-grid; place-items: center; flex: none; border-radius: var(--r-sm); background: var(--tc); color: #fff; font-weight: 600; line-height: 1; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); }
 
 /* Teams / All */
-.crew-seg { display: flex; gap: 2px; margin: 0 8px 6px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 5%, transparent); }
-.crew-seg button { flex: 1; height: 22px; border: 0; border-radius: 6px; background: none; color: var(--text-muted); font: 500 12px/1 var(--font); cursor: pointer; }
+.crew-seg { display: flex; gap: 2px; margin: 0 8px 6px; padding: 2px; border-radius: var(--r-md); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.crew-seg button { flex: 1; height: 24px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); font: 500 12px/1 var(--font); cursor: pointer; }
 .crew-seg button[aria-checked="true"] { background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / .12); }
 
 /* Leads: tiles, three across, glowing from the foot with what each does. */
 .crew-leads { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 6px 8px 10px; }
-.crew-lead { position: relative; isolation: isolate; overflow: hidden; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--border); transition: box-shadow .2s ease, transform .2s ease; }
+.crew-lead { position: relative; isolation: isolate; overflow: hidden; border-radius: var(--r-md); background: var(--card); box-shadow: 0 0 0 1px var(--border); transition: box-shadow .2s ease, transform .2s ease; }
 .crew-lead:hover { box-shadow: 0 0 0 1px var(--border-strong), 0 4px 12px rgb(0 0 0 / .16); transform: translateY(-1px); }
 .crew-lead[data-active] { box-shadow: 0 0 0 1px var(--border-strong); background: var(--hover); }
 .crew-lead-btn { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; padding: 14px 4px 9px; border: 0; background: none; color: var(--ink); cursor: pointer; }
-.crew-lead-name { max-width: 100%; overflow: hidden; font-size: 12.5px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+.crew-lead-name { max-width: 100%; overflow: hidden; font-size: 13px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
 .crew-lead::before { content: ""; position: absolute; inset: auto -20% -64% -20%; z-index: -1; height: 90%; opacity: 0; filter: blur(10px); pointer-events: none; transition: opacity .4s ease; }
 /* Still, not breathing: an endless animation on a blurred layer kept the window drawing every frame (perf pass, 2026-11-29). */
 .crew-lead[data-s="working"]::before { opacity: 1; background: radial-gradient(50% 50% at 50% 50%, color-mix(in srgb, var(--live) 34%, transparent), transparent 72%); }
 .crew-lead[data-s="waiting"]::before { opacity: 1; background: radial-gradient(50% 50% at 50% 50%, color-mix(in srgb, var(--amber) 28%, transparent), transparent 72%); }
-.crew-lead[data-s="stopped"]::before { opacity: 1; background: radial-gradient(50% 50% at 50% 50%, color-mix(in srgb, var(--red, #e5484d) 24%, transparent), transparent 72%); }
+.crew-lead[data-s="stopped"]::before { opacity: 1; background: radial-gradient(50% 50% at 50% 50%, color-mix(in srgb, var(--red) 24%, transparent), transparent 72%); }
 @keyframes crew-floor { 0%, 100% { opacity: .55; transform: scaleY(.9); } 50% { opacity: 1; transform: scaleY(1.1); } }
 .crew-lead-ask { position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 18%, transparent); }
 .crew-lead .crew-working-orb { top: 4px; right: 4px; bottom: auto; transform: scale(.8); transform-origin: top right; }
-.crew-lead-unpin { position: absolute; top: 4px; left: 4px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-muted); opacity: 0; cursor: pointer; }
+.crew-lead-unpin { position: absolute; top: 4px; left: 4px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); opacity: 0; cursor: pointer; }
 .crew-lead:hover .crew-lead-unpin, .crew-lead-unpin:focus-visible { opacity: 1; }
 .crew-lead-unpin:hover { background: var(--hover-strong); color: var(--ink); }
 
 /* A team's head. */
 .crew-team-head { gap: 8px; min-height: 32px; color: var(--ink); font-size: 13px; }
 .crew-team-head .oss-folder-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.crew-team-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 4px; font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+.crew-team-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 4px; font-size: 12px; font-weight: 500; white-space: nowrap; }
 .crew-team-chip.s-amber { background: color-mix(in srgb, var(--amber) 15%, transparent); color: var(--amber); }
 .crew-team-busy { display: inline-flex; align-items: center; gap: 6px; }
 .crew-team-busy .crew-working-orb { position: static; transform: scale(.75); }
@@ -58,23 +58,23 @@
 .crew-one-role { flex: none; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 .crew-one-line { min-width: 0; overflow: hidden; font-size: 12px; white-space: nowrap; text-overflow: ellipsis; color: var(--text-muted); }
 .crew-one-line.s-amber { color: var(--amber); }
-.crew-one-line.s-red { color: var(--red, #e5484d); }
+.crew-one-line.s-red { color: var(--red); }
 .crew-tree-row .crew-working-orb { top: 50%; right: 8px; bottom: auto; transform: translateY(-50%) scale(.8); }
 .crew-tree-row .crew-acts { top: 50%; }
 .crew-tree-row:hover .crew-working-orb, .crew-tree-row:focus-within .crew-working-orb { opacity: 0; }
 
 /* The New team sheet. */
 .crew-team-form { display: flex; flex-direction: column; gap: 14px; }
-.crew-team-name { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--border-strong); }
+.crew-team-name { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--border-strong); }
 .crew-team-name input { flex: 1; min-width: 0; border: 0; background: none; color: var(--ink); font: inherit; outline: none; }
 .crew-team-colors { display: flex; gap: 6px; }
-.crew-team-colors button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: var(--tc); cursor: pointer; }
+.crew-team-colors button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-sm); background: var(--tc); cursor: pointer; }
 .crew-team-colors button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--tc); }
 .crew-team-picks { display: flex; flex-wrap: wrap; gap: 6px; max-height: 180px; overflow: auto; }
-.crew-team-pick { display: inline-flex; align-items: center; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--border); }
+.crew-team-pick { display: inline-flex; align-items: center; border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--border); }
 .crew-team-pick[data-on] { box-shadow: inset 0 0 0 1px var(--live); background: color-mix(in srgb, var(--live) 10%, transparent); }
-.crew-team-pick > button:first-child { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 4px; border: 0; background: none; color: var(--ink); font: 500 12.5px/1 var(--font); cursor: pointer; }
-.crew-team-crown { display: grid; place-items: center; width: 22px; height: 22px; margin-right: 3px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; }
+.crew-team-pick > button:first-child { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 4px; border: 0; background: none; color: var(--ink); font: 500 13px/1 var(--font); cursor: pointer; }
+.crew-team-crown { display: grid; place-items: center; width: 22px; height: 22px; margin-right: 3px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); cursor: pointer; }
 .crew-team-crown:hover { background: var(--hover-strong); color: var(--amber); }
 .crew-team-foot { display: flex; justify-content: flex-end; gap: 8px; }
 .crew-team-swatch { width: 12px; height: 12px; border-radius: 4px; background: var(--tc); }
@@ -82,4 +82,4 @@
 html.reduce-motion .crew-lead::before { animation: none; }
 /* In the head, beside the ⋯: snug, sized to its words. */
 .crew-seg.in-head { flex: none; margin: 0 2px 0 0; }
-.crew-seg.in-head button { flex: none; height: 20px; padding: 0 8px; font-size: 11.5px; }
+.crew-seg.in-head button { flex: none; height: 20px; padding: 0 8px; font-size: 12px; }

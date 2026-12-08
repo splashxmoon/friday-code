@@ -93,8 +93,8 @@ const css = /* css */ `
   --ui-icbc-wash: rgba(0, 0, 0, 0.04);
   --ui-icbc-pressed: var(--aui-subtle, rgba(0, 0, 0, 0.06));
   --ui-icbc-surface: var(--aui-surface, #ffffff);
-  --ui-icbc-shadow: 0 0 0 0.5px var(--aui-border, rgba(0, 0, 0, 0.06)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --ui-icbc-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 2px 6px -1px rgba(0, 0, 0, 0.08), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-icbc-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(0, 0, 0, 0.06)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-icbc-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 2px 6px -1px rgba(0, 0, 0, 0.08), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   --ui-icbc-line: var(--aui-border, rgba(0, 0, 0, 0.06));
   --ui-icbc-solid: var(--aui-primary, rgba(0, 0, 0, 0.88));
   --ui-icbc-solid-hover: rgba(0, 0, 0, 0.8);
@@ -171,7 +171,7 @@ const css = /* css */ `
 /* Pressed sinks into a gray fill with only the hairline left */
 .ui-icbc[data-variant="secondary"][aria-pressed="true"] {
   background: var(--ui-icbc-pressed);
-  box-shadow: inset 0 0 0 0.5px var(--ui-icbc-line);
+  box-shadow: inset 0 0 0 var(--hair) var(--ui-icbc-line);
   color: var(--ui-icbc-ink);
 }
 
@@ -224,8 +224,8 @@ const css = /* css */ `
   --ui-icbc-wash: rgba(255, 255, 255, 0.06);
   --ui-icbc-pressed: var(--aui-subtle, rgba(255, 255, 255, 0.09));
   --ui-icbc-surface: var(--aui-surface, #1b1b1e);
-  --ui-icbc-shadow: 0 0 0 0.5px var(--aui-border, rgba(255, 255, 255, 0.1)), 0 1px 2px rgba(0, 0, 0, 0.4);
-  --ui-icbc-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.16)), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --ui-icbc-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(255, 255, 255, 0.1)), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --ui-icbc-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.16)), 0 2px 6px rgba(0, 0, 0, 0.4);
   --ui-icbc-line: var(--aui-border, rgba(255, 255, 255, 0.08));
   --ui-icbc-solid: var(--aui-primary, rgba(255, 255, 255, 0.9));
   --ui-icbc-solid-hover: rgba(255, 255, 255, 0.82);

@@ -93,6 +93,66 @@ const CAPTAIN = "v2:Ivy-7";
 const tick = <span className="wnb-mk ok" aria-hidden="true"><Icon name="check" size={9} /></span>;
 
 function Art({ art }: { art: BentoArt }) {
+  if (art === "ticket")
+    return (
+      <div className="wnb-flow">
+        <div className="wnb-card wnb-issue">
+          <div className="wnb-who"><b className="wnb-num">#214</b>Issue</div>
+          <p>Cart total is off</p>
+        </div>
+        <span className="wnb-arrow" aria-hidden="true"><Icon name="arrowRight" size={13} /></span>
+        <div className="wnb-card wnb-rows wnb-steps">
+          <div className="wnb-line">{tick}<span>Planned</span></div>
+          <div className="wnb-line">{tick}<span>Built</span></div>
+          <div className="wnb-line">{tick}<span>Checked</span></div>
+          <div className="wnb-line">{tick}<span>Reviewed</span></div>
+        </div>
+        <span className="wnb-arrow" aria-hidden="true"><Icon name="arrowRight" size={13} /></span>
+        <div className="wnb-card wnb-pr">
+          <div className="wnb-who"><Icon name="gitPullRequest" size={13} />Fix rounding</div>
+          <span className="wnb-chip">Ready to merge</span>
+        </div>
+      </div>
+    );
+  if (art === "layout")
+    return (
+      <div className="wnb-card wnb-quad">
+        {(["claude", "codex", "cursor", "claude"] as const).map((t, i) => (
+          <div key={i} className="wnb-q">
+            <div className="wnb-qh"><EngineMark tool={t} size={11} />{["Cart fix", "Search", "Sign-up", "Dark mode"][i]}</div>
+            <i style={{ width: `${[78, 62, 70, 54][i]}%` }} />
+            <i style={{ width: `${[52, 74, 44, 66][i]}%` }} />
+          </div>
+        ))}
+      </div>
+    );
+  if (art === "review")
+    return (
+      <div className="wnb-card wnb-rv">
+        <div className="wnb-seg"><span className="on">Changes</span><span>Summary</span><span>Commits</span></div>
+        <div className="wnb-row"><Icon name="file" size={12} /><b>cart.ts</b><span><em className="ad">+8</em> <em className="rm">−3</em></span></div>
+        <div className="wnb-row"><Icon name="file" size={12} /><b>cart.test.ts</b><span><em className="ad">+21</em></span></div>
+      </div>
+    );
+  if (art === "browser")
+    return (
+      <div className="wnb-card wnb-br">
+        <div className="wnb-url"><Icon name="globe" size={11} /><span>localhost:3000</span><Icon name="phone" size={11} /></div>
+        <div className="wnb-page">
+          <i style={{ width: "46%" }} />
+          <div className="wnb-pt"><i style={{ width: "70%" }} /><i style={{ width: "52%" }} /></div>
+          <span className="wnb-pin" aria-hidden="true"><Icon name="pointer" size={12} /></span>
+        </div>
+      </div>
+    );
+  if (art === "move")
+    return (
+      <div className="wnb-mv">
+        <div className="wnb-card wnb-pc"><Icon name="monitor" size={14} /><b>MacBook</b><span>here</span></div>
+        <div className="wnb-card wnb-th"><EngineMark tool="claude" size={12} /><b>Cart fix</b><span>fix/cart</span></div>
+        <div className="wnb-card wnb-pc"><Icon name="server" size={14} /><b>Studio</b><span>carries on</span></div>
+      </div>
+    );
   if (art === "tabs")
     return (
       <div className="wnb-card wnb-win">

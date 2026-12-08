@@ -131,7 +131,20 @@ for (const edition of ["hosted", "local"] as const) {
     // thread card row and PR form load on their own (459.2 local, 458.1 hosted).
     // To 461 at release 0.4.11 (cb9018f8, 460.0 local, 459.1 hosted): today's fixes that live in the first screen, the per-repo
     // Commit in the changes tree, the file tab's Open in Code and its line, and Make's logo asked for where it exists.
-    const FIRST = 461;
+    // To 462 on Dec 6 2026 for the ADE session's polish that lives in the first screen (Arun: "close any gaps"): the star asked only
+    // when the agents are idle and no panel is under its corner (DoneToasts.tsx), done pills grey (agent-viz.css, thread-card.css) and the
+    // narrow tab strip keeping its front tab's name (tab-groups.css): 461.4 local, 460.7 hosted.
+    // To 463 on Dec 6 2026 for the check audit (462.4 local; Arun: "the whole entire checks process is fully accurate and stable"):
+    // the session socket reads older verdict records whole and keeps a running check's output for the Check panel (verdict-read.ts
+    // tolerateVerdict and settled, check-out.ts), which must be there before any panel opens.
+    // Both raises above landed together in the Dec 6 2026 merge; set from the measured size after the merge.
+    // To 467 on Dec 6 2026 for the sidebar sliding without the session reflowing every frame (shell-slide.ts, listening from the
+    // app's first screen; Arun: "openning and closing the side bar in a coding sessions is so laggy and slow as well"): install-next
+    // already measured 465.3 local before it; 466.1 local, 465.1 hosted with it.
+    // To 468 on Dec 7 2026 for the v0.4.13 release check (467.1 local): the day's sidebar fold work (the tab bar's insets, the box
+    // measured in one layout), the huddle gap and the folded change card, each a few hundred bytes in what the first screen already
+    // draws; no one piece is big enough to be worth loading later.
+    const FIRST = 468;
     assert.ok(kb < FIRST, `The first screen downloads ${kb.toFixed(1)} KB brotli of app.js and its static imports, ${(kb - FIRST).toFixed(1)} KB over its ${FIRST} KB budget: something now loads with the app that could wait. Load it lazily (lazy-answer.tsx, React.lazy) or say why above and raise the budget. Its biggest modules as built: ${first.biggest}.`);
     // A session link waits on the session screen too: CodeMirror (~150 KB packed) loads with the first file opened, not here
     // (mirror-editor.tsx). Nov 4 2026, merged with build/e2e-hardening: 890 KB hosted (1,048 KB before; Oct 22: 710 KB).
@@ -203,8 +216,24 @@ for (const edition of ["hosted", "local"] as const) {
     // for the new logo (Arun: "i also want to update the logo as well!"): each theme draws its own petals (friday-mark.ts), traced
     // from his two files, and the first launch flies in four of them (993.2 local). To 996 the same day for browser pages as tabs
     // (Arun: "make it easier for handling multiple yk urls"), the check moving live after a review or a send-back, and the side
-    // panel button that opens and closes in one press (994.2 local).
-    const SESSION = 996;
+    // panel button that opens and closes in one press (994.2 local). To 997 on Dec 6 2026 for the Check panel v2 (Arun: "Yes, build
+    // it"): check-truth's verdict reading (995.8 local), then Checks in the panel menus and a check's whole command line and Count
+    // the tests on the verdict (996.2 local); the panel and its list stay a lazy chunk (VerifyPane.tsx). To 998 on Dec 6 2026 for the
+    // model menu's two chips (Arun: "looks good but try to cap the height...."): the model chip with "next step" for a pick made
+    // mid-run, the lane's pick folded from the log (lane.model) and the runner started on it once the run ends, access picked mid-run
+    // kept until then, and one coding tool alone getting both chips (997.1 local, 996.3 hosted, after the menus, their CSS, your
+    // models' grouping and the model facts moved into the lazy chunk, AgentMenu.tsx).
+    // To 1002 on Dec 6 2026 for the ADE session (Arun: "I want the coding sessions to feel so agentic and basically an ADE"): the turn's
+    // wiring to its cards (two lazy mounts in Activity.tsx, the question form behind the ask card), reads folded into one line and plan
+    // steps out of the tool group (run-line.tsx, ade-fold.ts), the Canvas tab named by what is open, fence tables at narrow widths
+    // (LiveBlock.tsx) and the friday-graph fence: 1001.6 local, 1000.9 hosted. The cards, the side panel's views, the diagram and the
+    // shelf are lazy chunks of their own (ade/AdeCards.tsx, ade/AdePane.tsx, ade/GraphCard.tsx).
+    // the tests on the verdict (996.2 local); the panel and its list stay a lazy chunk (VerifyPane.tsx).
+    // To 999 on Dec 6 2026 for the check audit (997.6 local): the same first-load reading of older verdicts and a running check's output.
+    // Dec 6 2026, the browser side panel rework (Preview.tsx and its browser/ parts, now a chunk loaded with the first browser shown;
+    // its hooks in preview-hooks.ts): 991.0 local, 990.1 hosted, the budget unchanged.
+    // Merged Dec 6 2026 (check-audit, browser-panel, split-layout); set from the measured size after the merge.
+    const SESSION = 1004;
     assert.ok(session.kb < SESSION, `A session link downloads ${session.kb.toFixed(1)} KB brotli before it can draw, ${(session.kb - SESSION).toFixed(1)} KB over its ${SESSION} KB budget: something now loads with the session screen that could wait for the card or panel that shows it. Its biggest modules as built: ${session.biggest}.`);
   });
 }

@@ -65,6 +65,20 @@ test("two mates on one artifact: both changes land, each marked as its own, kept
     assert.deepEqual(await s.summaries("elsewhere"), [], "each session has its own");
   }));
 
+test("an artifact is found however an agent names it: no name in a room with one, an id without its ending, a title written as an id, or under id or name (2026-12-07)", () =>
+  withStore(async (s) => {
+    const t = artifactTools(s, async (sid) => ({ sid, who: ivy }));
+    await t.call("room", "l-ivy", "make_artifact", { kind: "doc", title: "PeerPush launch post", content: "Hello." });
+    assert.match((await t.call("room", "l-ivy", "read_artifact", {})).output, /"PeerPush launch post"/, "the room's only one");
+    assert.match((await t.call("room", "l-ivy", "read_artifact", { artifact: "peerpush-launch-post" })).output, /"PeerPush launch post"/);
+    assert.match((await t.call("room", "l-ivy", "read_artifact", { id: "PeerPush launch post" })).output, /"PeerPush launch post"/);
+    await t.call("room", "l-ivy", "make_artifact", { kind: "doc", title: "Reddit drafts", content: "Hi." });
+    const none = await t.call("room", "l-ivy", "read_artifact", {});
+    assert.equal(none.isError, true, "two now: it has to say which");
+    assert.match(none.output, /Say which artifact[\s\S]*Reddit drafts/);
+    assert.match((await t.call("room", "l-ivy", "edit_artifact", { name: "reddit drafts", edits: [{ find: "Hi.", replace: "Hey." }] })).output, /Changed "Reddit drafts"/);
+  }));
+
 test("the tools: made, listed, read, changed by title, noted; a page must be HTML; outside a crew, none", () =>
   withStore(async (s) => {
     const t = artifactTools(s, async (sid, lane) => (sid === "room" ? { sid, who: lane === "l-rex" ? rex : ivy } : null));

@@ -311,7 +311,8 @@
     ...(st.crew?.mates || []).map((m) => ({ kind: "mate", id: m.id, name: m.name, mate: m, members: [m] })),
     ...rooms().map((r) => ({ kind: "room", id: r.id, name: r.name, room: r, members: r.members.map(mateById).filter(Boolean) })),
   ];
-  const liveIn = (o) => o.members.some((m) => st.live[m.id]);
+  const liveOf = (id) => (st.live[id] && liveNow().includes(st.live[id]) ? st.live[id] : null);
+  const liveIn = (o) => o.members.some((m) => liveOf(m.id));
   const busyIn = (o) => o.members.some((m) => m.status === "working");
   const lead = (o, size) => (o.kind === "room" ? stack(o.members, size === 24 ? 16 : 14) : face(o.mate, size, o.mate.status === "working"));
   const labelOf = (o) => {
@@ -322,7 +323,7 @@
   const stateOf = (o) => {
     const n = needsOf(o).length;
     if (n) return { text: `${n} waiting on you`, cls: "wait" };
-    const l = o.members.map((m) => st.live[m.id]).find(Boolean);
+    const l = o.members.map((m) => liveOf(m.id)).find(Boolean);
     if (l) return { text: `${o.kind === "room" ? `${l.name} · ` : ""}${l.line}${l.where ? ` · ${l.where}` : ""}`, cls: "live" };
     if (busyIn(o)) return { text: "Working", cls: "" };
     return { text: o.kind === "room" ? o.members.map((m) => m.name).join(", ") : o.mate.role || "Crew mate", cls: "" };
@@ -489,10 +490,28 @@
   }
 
   // ── Who is in Chrome now ────────────────────────────────────────────────────────────────────────────────────────────────
+  // A line outlives its mate's turn when the worker's clear-it-in-a-moment timer is lost (Chrome put the worker to sleep), and for
+  // that moment anyway: it said "Rex Picking from a menu" with Stop under Rex's finished answer. Gone once Friday says the mate
+  // isn't working, or once the chat holds its answer (words, no more steps) from after the line was set.
+  const answeredSince = (l) =>
+    st.events.some((ev) => {
+      const b = ev.body;
+      if (b?.type !== "agent.message" || (b.toolCalls || []).length || !(b.text || "").trim()) return false;
+      if (!(new Date(ev.ts).getTime() > l.at)) return false;
+      const t = target();
+      return !!t && speaker(t, ev)?.id === l.id;
+    });
+  const liveNow = () => Object.values(st.live).filter((l) => {
+    const m = mateById(l.id);
+    // Friday's word only once it was asked after the line was set: the crew is read every 8 s, so a mate just started can still read idle.
+    const idle = !!m && !!m.status && m.status !== "working" && (st.crewAt || 0) > l.at;
+    return !idle && !answeredSince(l);
+  });
   function renderLive() {
     const box = $("live");
     box.replaceChildren();
-    for (const l of Object.values(st.live).sort((a, b) => a.at - b.at)) {
+    const now = liveNow();
+    for (const l of now.sort((a, b) => a.at - b.at)) {
       const row = el("div", "lv");
       row.style.setProperty("--fc", l.tint || "#9a7cf0");
       const t = el("div", "t");
@@ -519,7 +538,7 @@
       }
       box.append(row);
     }
-    $("stopAll").hidden = Object.keys(st.live).length < 2;
+    $("stopAll").hidden = now.length < 2;
     renderTargets();
   }
 
@@ -786,7 +805,7 @@
       const d = el("div", "typing");
       const dots = el("span", "dots");
       dots.append(el("i"), el("i"), el("i"));
-      d.append(face(m, 24, true), el("span", "", st.live[m.id] ? `${m.name} is ${st.live[m.id].line.replace(/^\w/, (x) => x.toLowerCase())}` : `${m.name} is working`), dots);
+      d.append(face(m, 24, true), el("span", "", liveOf(m.id) ? `${m.name} is ${liveOf(m.id).line.replace(/^\w/, (x) => x.toLowerCase())}` : `${m.name} is working`), dots);
       feed.append(d);
     }
     for (const n of st.needs) feed.append(needCard(n));
@@ -952,12 +971,13 @@
   async function refreshCrew() {
     const c = await L.api("/api/chrome/crew");
     st.crew = c;
+    st.crewAt = Date.now();
     st.friday = c.friday || "";
     if (!st.target) {
       const saved = (await chrome.storage.local.get(["target", "mate"])) || {};
       st.target = saved.target || (saved.mate ? { kind: "mate", id: saved.mate } : null);
     }
-    renderTargets();
+    renderLive();
   }
   async function refreshChat() {
     const t = target();
@@ -979,7 +999,7 @@
     if (sig === st.sig) return;
     st.sig = sig;
     st.events = events;
-    renderTargets();
+    renderLive();
     render();
   }
   async function refreshTab() {

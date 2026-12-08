@@ -106,7 +106,7 @@
   }
   .dass-rail-btn:hover { @apply bg-sidebar-accent text-sidebar-accent-foreground; }
   .dass-rail-btn:focus-visible { box-shadow: var(--dass-ring); outline: none; }
-  .dass-rail-btn[data-active="true"] { background: var(--hover-strong); color: var(--ink); box-shadow: none; }
+  .dass-rail-btn[data-active="true"] { background: var(--hover-strong); color: var(--acc-text); box-shadow: none; }
   .dass-rail-badge {
     @apply absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[12px] font-semibold leading-none;
     background: color-mix(in srgb, var(--dass-needs) 16%, var(--sidebar)); color: var(--dass-needs); box-shadow: 0 0 0 2px var(--sidebar);
@@ -192,3 +192,35 @@
 @media (max-width: 640px) {
   .hero-title { min-height: 2lh; display: flex; align-items: flex-end; justify-content: center; }
 }
+
+/* A group's hover and focus-within drawn on the child it changes (Arun, 2026-12-06: "the whole app is laggy when i close and open
+   the side bar"). Tailwind writes `group-hover:x` as `.group-hover\:x:is(:where(.group):hover *)`, and Chrome can only narrow a
+   hover inside :is() to "everything under the hovered element": the sidebar sliding under a resting pointer restyled all of it, a
+   message hovered all of that message, some 800 elements in one pass. Not generated (some come from streamdown's markup, so the
+   class names stay), and drawn here as `:where(.group):hover .group-hover\:x`, which matches the same elements with the same
+   specificity and restyles only those that carry the class. css-has.test.ts keeps new ones from being generated. */
+@source not inline("group-hover:block group-hover:opacity-100 group-hover:bg-muted/40 group-hover:text-foreground group-hover:text-muted-foreground group-hover:text-sidebar-accent-foreground group-hover/card:opacity-100 group-hover/citation:text-foreground group-hover/citation:text-muted-foreground group-hover/line:opacity-100 group-hover/menu-item:opacity-100 group-focus-within/card:opacity-100 group-focus-within/menu-item:opacity-100 peer-hover/menu-button:text-sidebar-accent-foreground");
+@layer utilities {
+  :where(.group\/card):focus-within .group-focus-within\/card\:opacity-100,
+  :where(.group\/menu-item):focus-within .group-focus-within\/menu-item\:opacity-100 { @apply opacity-100; }
+  @media (hover: hover) {
+    :where(.group):hover .group-hover\:block { @apply block; }
+    :where(.group):hover .group-hover\:bg-muted\/40 { @apply bg-muted/40; }
+    :where(.group):hover .group-hover\:text-foreground { @apply text-foreground; }
+    :where(.group):hover .group-hover\:text-muted-foreground { @apply text-muted-foreground; }
+    :where(.group):hover .group-hover\:text-sidebar-accent-foreground { @apply text-sidebar-accent-foreground; }
+    :where(.group):hover .group-hover\:opacity-100,
+    :where(.group\/card):hover .group-hover\/card\:opacity-100,
+    :where(.group\/line):hover .group-hover\/line\:opacity-100,
+    :where(.group\/menu-item):hover .group-hover\/menu-item\:opacity-100 { @apply opacity-100; }
+    :where(.group\/citation):hover .group-hover\/citation\:text-foreground { @apply text-foreground; }
+    :where(.group\/citation):hover .group-hover\/citation\:text-muted-foreground { @apply text-muted-foreground; }
+    :where(.peer\/menu-button):hover ~ .peer-hover\/menu-button\:text-sidebar-accent-foreground { @apply text-sidebar-accent-foreground; }
+  }
+}
+
+/* The hairline every ring-drawn edge uses (box-shadow 0 0 0 var(--hair)). Half a pixel is one device pixel on a Retina screen, but
+   on a standard one, or a card that lands on a fractional pixel, its sides dropped out and cards looked cut off (Arun, 2026-12-08:
+   "why are these components being cutoff like majority of the settings pages"). */
+:root { --hair: 1px; }
+@media (min-resolution: 2dppx) { :root { --hair: .5px; } }

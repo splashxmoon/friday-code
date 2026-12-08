@@ -99,7 +99,7 @@ const css = /* css */ `
   padding: 48px 24px 52px;
   border-radius: calc(var(--aui-radius-lg, 10px) + 2px);
   background: var(--ui-estc-frame);
-  box-shadow: inset 0 0 0 0.5px var(--ui-estc-line);
+  box-shadow: inset 0 0 0 var(--hair) var(--ui-estc-line);
   font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
   font-size: 13px;
   line-height: 20px;

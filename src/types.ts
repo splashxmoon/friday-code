@@ -13,6 +13,7 @@ export type LinkRole = "editor" | "viewer";
 export type ControlMode = "ask" | "takeover";
 
 /** What non-owners may do. Owners can always do everything. */
+import type { Ask } from "./ask-parse.js";
 import type { CommandClass } from "./command-class.js";
 import type { Proof } from "./team-proof.js";
 export type Permission = "suggest" | "control" | "upload" | "invite";
@@ -133,8 +134,18 @@ export interface SessionOptions {
    * together in the session's own copy and left there uncommitted for the person to review and ship (hubs.ts finish).
    */
   byCaptain?: string;
+  /**
+   * Started by Friday with nobody watching (an automation's run, the pull request autopilot): a coding tool's own question there is
+   * left to it to decide, as in Away (live-question.ts; Arun, 2026-12-07).
+   */
+  unattended?: "automation" | "autopilot";
   /** The agent may read and plan, but may not change anything until the driver approves its plan. */
   planFirst: boolean;
+  /**
+   * Freehand (experimental, freehand.ts): its coding tools get only the task, their shell and their own tools, and Friday adds
+   * nothing inside their turns. Unset: the person's default (Settings › Agents › Freehand).
+   */
+  freehand?: boolean;
   /** How many teammates other than the approver must sign off on the plan first. 0 is the driver's call alone. */
   signoff: number;
   /** After changing code the agent finds the project's tests and runs them. On unless turned off. */
@@ -544,6 +555,12 @@ export interface EngineModelInfo {
   gate?: string;
 }
 
+/**
+ * The model a turn names to ask for its tool's own default model over the one its runner was started with: a pick of Default
+ * made while a run was under way (`lane.model`). Never passed to a tool (runner.ts spec).
+ */
+export const MODEL_DEFAULT_PICK = "default";
+
 /** A list as a picker offers it: a gated model only where its gate is open. Labels are still looked up in the whole list. */
 export const ungated = <T extends { gate?: string }>(list: readonly T[], open: (gate: string) => boolean): T[] => list.filter((m) => !m.gate || open(m.gate));
 
@@ -758,6 +775,11 @@ export interface EngineInfo {
    * resolved on the host's machine. Absent from older runners, which are compared by `cwd`.
    */
   root?: string;
+  /**
+   * In a git worktree, the repository's main checkout (RepoInfo.home): what names the thread's project, whatever the worktree's
+   * own folder is called. Absent outside a worktree and from older runners.
+   */
+  home?: string;
   /** The host's platform, which says whether its paths differ by case. */
   os?: string;
   /** Which machine that is, when someone has more than one. */
@@ -1194,11 +1216,17 @@ export type EventBody =
    * `try`: which try this run is (1 to MAX_TRIES), `root`: the run.ended of the first try in its chain; `sent`: a follow-up went back
    * to the same agent with the failure (instruction.verify).
    */
-  | { type: "proof.verdict"; run: number; root: number; try: number; phase: import("./verdict.js").VerdictPhase; why?: string; claim?: { kind: "tests" | "build" | "lint" | "types"; words: string; backed: boolean }; claims: number; stages: import("./verdict.js").VerifyStage[]; checks: import("./verdict.js").VerifyCheck[]; files: import("./verdict.js").VerifyFile[]; more?: number; /** Lines added and removed over every changed file. */ lines?: { add: number; del: number }; notChecked: string[]; sent?: true; commit?: string; where: string; started: number; ui?: true; /** Another agent's read of the change (verdict.ts VerifyReview). */ review?: import("./verdict.js").VerifyReview; /** The page walked (spec 19, walk.ts): the walk as planned, where it came from, or why there was none. */ walk?: import("./verdict.js").VerifyWalk; /** Each width walked, with its video, steps, console and network. */ walks?: import("./walk.js").WalkResult[] }
+  | { type: "proof.verdict"; run: number; root: number; try: number; phase: import("./verdict.js").VerdictPhase; why?: string; claim?: { kind: "tests" | "build" | "lint" | "types"; words: string; backed: boolean }; claims: number; stages: import("./verdict.js").VerifyStage[]; checks: import("./verdict.js").VerifyCheck[]; files: import("./verdict.js").VerifyFile[]; more?: number; /** Lines added and removed over every changed file. */ lines?: { add: number; del: number }; /** What tools and installs changed in the same run (skills folders, a lockfile beside an unchanged manifest; run-scope.ts): shown folded, not counted as the change. */ tools?: import("./verdict.js").VerifyFile[]; toolsMore?: number; /** Files already changed before this run, the same after it: not counted. */ earlier?: number; notChecked: string[]; sent?: true; commit?: string; where: string; started: number; ui?: true; /** Another agent's read of the change (verdict.ts VerifyReview). */ review?: import("./verdict.js").VerifyReview; /** The page walked (spec 19, walk.ts): the walk as planned, where it came from, or why there was none. */ walk?: import("./verdict.js").VerifyWalk; /** Each width walked, with its video, steps, console and network. */ walks?: import("./walk.js").WalkResult[]; /** Read as stopped: left on Checking past verdict-read.ts STALE_MS (never kept so; set as it is read). */ stopped?: true; /** A newer turn started before it finished (spec 22 row 18): kept for the Checks list, not drawn under the reply. */ dropped?: true; /** A recording of the change (proof-offer.ts recordDecision): recorded, offered on one quiet line, or why not; `key` is the change's. */ record?: { action: "record" | "offer" | "none"; why: string; key?: string } }
   | { type: "proof.status"; stage: "testing" | "server" | "recording" | "saving" | "failed"; why?: string; asked?: true; /** About the tests Test it runs, not a clip; `command` is the one running. */ tests?: true; command?: string }
   | { type: "proof.clip"; page: string; file: string; durationMs: number; marks?: { atMs: number; label: string }[]; before?: string; phone?: string; gif?: string; /** The page before the change, as a GIF, for the pull request's side by side. */ gifBefore?: string; /** The same clips as MP4 (H.264), which an iPhone plays where WebM doesn't. */ mp4?: string; mp4Before?: string; mp4Phone?: string; /** What was changed, in the agent's words (clip-summary.ts), and the files it touched. */ summary?: string; files?: string[]; by: "check" | "queued" }
   /** An agent given a name of its own ("Reviewer" for the second Claude Code); the main lane's too. */
   | { type: "lane.renamed"; laneId: string; name: string }
+  /**
+   * A person took a check's tests as its proof (the Check panel's Count the tests, check-panel v2, 2026-12-06): on a run left Not
+   * proven by a step that isn't a test or build. Kept for the audit log with who chose it (the event's actor); the verdict itself
+   * stays what Friday found.
+   */
+  | { type: "proof.accepted"; run: number; check: "tests"; why?: string }
   /** A crew mate's home chat deleted by the person (TeammatePage.tsx): its lane's conversation up to here is gone from view, and its coding tool starts a fresh one. */
   | { type: "lane.cleared"; laneId: string }
   /**
@@ -1207,6 +1235,13 @@ export type EventBody =
    * `tool`, and `running` (said while a turn was under way), are for the timeline's line.
    */
   | { type: "lane.effort"; effort: EngineEffort | null; tool?: EngineTool; running?: boolean }
+  /**
+   * A model picked for this lane's coding tool while a run was under way (the model menu, Arun 2026-12-06: "applies from next
+   * step"): its next turn runs on it, the turn already running keeps its own. "" is the tool's own default (sent to the runner as
+   * MODEL_DEFAULT_PICK), null takes the pick back. Kept until the lane's runner attaches again, which its host's window does with
+   * this model once the run ends, so the engine's own model says it from then on.
+   */
+  | { type: "lane.model"; model: string | null; tool?: EngineTool }
   /**
    * The lane's coding tool opened in its host's own terminal, on the lane's conversation (`open`), or back (terminal-line.ts).
    * While it is open the lane takes no turns: what is sent to it waits, and runs once it is back, where the terminal left it.
@@ -1260,6 +1295,11 @@ export type EventBody =
       scripts?: string;
       /** A secret, or a file outside the folder, the command would read through a link or a search of every file: never answered in advance. */
       secretRead?: string;
+      /**
+       * The coding tool's own question to the person, asked mid-turn (Claude Code's AskUserQuestion, Codex's requestUserInput;
+       * live-question.ts): shown as its question card, and the person's words are the answer the waiting tool gets, never a yes.
+       */
+      questions?: Ask[];
     }
   // Anyone allowed to suggest who isn't driving. Never reaches the agent unless promoted.
   | { type: "suggestion"; text: string; mentions?: string[]; attachments?: Attachment[]; /** Raised at one step of a run: the tool call it is about, and the step's label. */ at?: { call: string; step: string } }
@@ -1394,6 +1434,8 @@ export type EventBody =
       interrupted?: boolean;
       /** Pictures the step gave back (a screenshot, an image it read), as files on its computer: never their bytes (runner/tool-pictures.ts). */
       pictures?: string[];
+      /** The whole output, kept as a file on that computer when `output` is only its head and tail (runner/output-keep.ts): where, its size, its lines. */
+      full?: { file: string; bytes: number; lines: number };
     }
   /**
    * A decision the agent needs from a person. Options are separate from the
@@ -1549,6 +1591,8 @@ export type EventBody =
       tool?: EngineTool;
       before: number;
       window?: number;
+      /** Compacted mid-turn by the tool itself, its context full (Claude Code's auto compaction), rather than by a /compact. */
+      auto?: true;
       /**
        * Friday's agent on an own model (HANDOFF-local-models-2026-11-28, phase 2): what it came to after, in tokens; how many of
        * its turns were summarised; the summary its model wrote (Goal, Done, Next, Files, Decisions), sent in their place from now

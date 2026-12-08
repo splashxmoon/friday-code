@@ -176,7 +176,7 @@ function MarketplaceRows({ identity }: { identity: Identity }) {
   };
   const field = (id: string, label: string, hint: string, value: string, set: (v: string) => void, placeholder: string) => (
     <SettingsRow stack label={label} hint={hint} htmlFor={id}>
-      <Input id={id} className="h-8 font-mono text-[12.5px] md:text-[12.5px]" value={value} spellCheck={false} autoComplete="off" placeholder={placeholder} onChange={(e) => set(e.target.value)} />
+      <Input id={id} className="h-8 font-mono text-[13px] md:text-[13px]" value={value} spellCheck={false} autoComplete="off" placeholder={placeholder} onChange={(e) => set(e.target.value)} />
     </SettingsRow>
   );
   return (

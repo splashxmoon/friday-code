@@ -24,6 +24,7 @@ const CARD_FENCES: Record<string, { cls: string; writing: string }> = {
   "friday-plan": { cls: "rfp-writing", writing: "Writing the plan…" },
   "friday-refactor-done": { cls: "rfp-writing", writing: "Finishing up…" },
   "friday-stack": { cls: "stk-writing", writing: "Writing the split…" },
+  "friday-graph": { cls: "rfp-writing", writing: "Drawing the diagram…" },
 };
 import { chipLabel, titlesChanged, titlesNow } from "./work-outputs.js";
 
@@ -345,8 +346,11 @@ export function mathText(md: string): string {
     .join("");
 }
 
-/** What an answer is rendered with: spread onto MessageResponse. Constant, so the renderer's memo holds. */
-export const ANSWER = { components: COMPONENTS, remarkPlugins: REMARK, rehypePlugins: REHYPE, tableMaxHeight: 520, math: true } as const;
+/**
+ * What an answer is rendered with: spread onto MessageResponse. Constant, so the renderer's memo holds. No table height cap: the chat
+ * hid what was past 520px with no way to scroll to it, a findings table ending at row 4 of 6 (Arun, 2026-12-07: "fix this table thing").
+ */
+export const ANSWER = { components: COMPONENTS, remarkPlugins: REMARK, rehypePlugins: REHYPE, math: true } as const;
 
 /** Streamdown keeps an answer with a footnote in it as one block; so does everything here. */
 const FOOTNOTE = /\[\^[\w-]{1,200}\]/;

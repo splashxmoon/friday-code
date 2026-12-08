@@ -286,7 +286,7 @@ export interface HubLike {
   endedAt: number | null;
   model: string | null;
   branch: string | null;
-  ask: { id: string; items: string[]; scope: string } | null;
+  ask: { id: string; items: string[]; scope: string; question?: boolean } | null;
   needsYou: boolean;
 }
 const HUB_STATUS: Record<HubLike["status"], VizStatus> = { working: "working", waiting: "needs", paused: "idle", offline: "idle", limited: "idle", failed: "failed", done: "done", ready: "idle" };
@@ -308,7 +308,8 @@ export function hubMonitor(a: HubLike, recent: { lane: string; text: string; ts:
     status,
     words: { idle: a.status === "paused" ? "Paused" : a.status === "offline" ? "Offline" : a.status === "limited" ? "Out of usage" : "Idle", done: "Done", failed: "Stopped" },
     ...(status === "working" ? { current: { key: line, text: clip(line, 80), tool: stepTool(line, o.marks), since } } : {}),
-    ...(a.ask ? { ask: { title: a.ask.scope === "commands" ? "Wants to run" : "Wants to go on", command: a.ask.items[0] ?? "a command", tool: stepTool("Ran", o.marks), since, allow: a.ask.scope === "commands" ? "Run it" : "Allow" } } : {}),
+    // The tool's own question (live-question.ts) is answered in words in the thread, so it has no Allow here.
+    ...(a.ask?.question ? { ask: { title: "Asks you", command: a.ask.items[0] ?? "a question", tool: stepTool("Ask", o.marks), since } } : a.ask ? { ask: { title: a.ask.scope === "commands" ? "Wants to run" : "Wants to go on", command: a.ask.items[0] ?? "a command", tool: stepTool("Ran", o.marks), since, allow: a.ask.scope === "commands" ? "Run it" : "Allow" } } : {}),
     steps,
     ...(a.plan ? { progress: a.plan } : {}),
     ...(a.startedAt ? { started: a.startedAt } : {}),

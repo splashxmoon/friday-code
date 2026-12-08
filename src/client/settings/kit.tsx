@@ -159,10 +159,10 @@ export function Help({ text, label }: { text: ReactNode; label?: string }) {
   );
 }
 
-/** One status style for the whole of Settings: a tinted badge, green with a dot when it is connected or ready. */
+/** One status style for the whole of Settings: a tinted badge, the accent with a dot when it is connected or ready (Cobalt: green is only for done). */
 export function Status({ tone = "neutral", children, title }: { tone?: "ok" | "warn" | "bad" | "info" | "neutral"; children: ReactNode; title?: string }) {
   return (
-    <Badge tone={tone === "ok" ? "success" : tone === "warn" ? "warning" : tone === "bad" ? "danger" : tone === "info" ? "info" : "neutral"} dot={tone === "ok"} className="set-status" title={title}>
+    <Badge tone={tone === "ok" ? "info" : tone === "warn" ? "warning" : tone === "bad" ? "danger" : tone === "info" ? "info" : "neutral"} dot={tone === "ok"} className="set-status" title={title}>
       {children}
     </Badge>
   );
@@ -210,7 +210,7 @@ export function SetDialog({ open, onOpenChange, title, sub, children, wide }: { 
     <Modal open={open} onOpenChange={onOpenChange}>
       <DialogContent className={`set-dialog max-h-[min(860px,calc(100vh-48px))] overflow-y-auto ${wide ? "sm:max-w-[720px]" : "sm:max-w-[560px]"}`}>
         <DialogHeader>
-          <DialogTitle className="text-[17px]">{title}</DialogTitle>
+          <DialogTitle className="text-[16px]">{title}</DialogTitle>
           {sub ? <DialogDescription className="text-[13px]">{sub}</DialogDescription> : null}
         </DialogHeader>
         <div className="settings-page set-page set-dialog-body">{children}</div>

@@ -85,18 +85,62 @@ const patch = async (identity: Identity, body: Partial<AutopilotSettings>) => {
 export const stopPilot = async (identity: Identity, url: string) => take(await api<{ prs: PilotPrRecord[] }>(identity, "/api/autopilot/stop", { method: "POST", body: JSON.stringify({ url }) }));
 const lookNow = async (identity: Identity) => take(await api<{ prs: PilotPrRecord[] }>(identity, "/api/autopilot/look", { method: "POST" }));
 
-const MAY: { key: "checks" | "comments" | "conflicts"; label: string; sub: string; icon: IconName }[] = [
-  { key: "checks", label: "Fix failing checks", sub: "Reads the log, fixes it, pushes", icon: "flask" },
-  { key: "comments", label: "Answer review comments", sub: "Changes the code a reviewer asked for", icon: "message" },
-  { key: "conflicts", label: "Resolve conflicts", sub: "Merges the base in and settles them", icon: "gitMerge" },
+const MAY: { key: "checks" | "comments" | "conflicts"; label: string; icon: IconName }[] = [
+  { key: "checks", label: "Fix failing checks", icon: "flask" },
+  { key: "comments", label: "Answer review comments", icon: "message" },
+  { key: "conflicts", label: "Resolve conflicts", icon: "gitMerge" },
 ];
 
-/** How many at once, in the settings menu: read live, so a press shows at once while the menu stays open. */
-function AtOnce({ identity }: { identity: Identity }) {
-  const s = useAutopilot(identity);
+/** A setting that is on or off, as a row with its icon and a check. */
+function Check({ label, icon, on, onPress }: { label: string; icon: IconName; on: boolean; onPress: () => void }) {
   return (
-    <div className="ap-menu-seg">
-      <Segmented value={String(s?.settings.max ?? AUTOPILOT_DEFAULTS.max)} options={AUTOPILOT_MAX.map((n) => [String(n), String(n)] as [string, string])} onChange={(v) => void patch(identity, { max: Number(v) })} />
+    <button type="button" role="checkbox" aria-checked={on} className="ap-set-row" onClick={onPress}>
+      <span className="ap-set-ic" aria-hidden="true">
+        <Icon name={icon} size={14} />
+      </span>
+      <span className="ap-set-label">{label}</span>
+      {on && <Icon name="check" size={14} className="ap-set-check" />}
+    </button>
+  );
+}
+
+/** Autopilot's settings, inside its card under the head: what it may do, how many at once, who fixes them, when one is done. */
+function PilotSettings({ identity, settings, tools }: { identity: Identity; settings: AutopilotSettings; tools: EngineTool[] }) {
+  const pick = (tool: AutopilotSettings["tool"]) => void patch(identity, { tool });
+  return (
+    <div className="ap-set" id="ap-set" role="group" aria-label="Autopilot settings">
+      <section>
+        <h4>It may</h4>
+        {MAY.map((m) => (
+          <Check key={m.key} label={m.label} icon={m.icon} on={settings[m.key]} onPress={() => void patch(identity, { [m.key]: !settings[m.key] })} />
+        ))}
+      </section>
+      <section className="ap-set-inline">
+        <h4>Pull requests at once</h4>
+        <div className="ap-menu-seg">
+          <Segmented value={String(settings.max)} options={AUTOPILOT_MAX.map((n) => [String(n), String(n)] as [string, string])} onChange={(v) => void patch(identity, { max: Number(v) })} />
+        </div>
+      </section>
+      <section>
+        <h4>Who fixes them</h4>
+        <div className="ap-set-tools" role="radiogroup" aria-label="Who fixes them">
+          {(["auto", ...tools] as AutopilotSettings["tool"][]).map((t) => (
+            <button key={t} type="button" role="radio" aria-checked={settings.tool === t} className="ap-set-tool" onClick={() => pick(t)}>
+              <span className="ap-set-ic" aria-hidden="true">
+                {t === "auto" ? <Icon name="zap" size={14} /> : <EngineMark tool={t as EngineTool} size={14} />}
+              </span>
+              <span className="ap-set-label">{t === "auto" ? "Best for the task" : ENGINE_NAMES[t as EngineTool]}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+      <section>
+        <h4>When one is done</h4>
+        <Check label="Close its session once merged" icon="x" on={settings.closeWhenDone} onPress={() => void patch(identity, { closeWhenDone: !settings.closeWhenDone })} />
+        <p className="ap-set-note">
+          <Icon name="shield" size={13} /> Merging is always yours
+        </p>
+      </section>
     </div>
   );
 }
@@ -128,6 +172,7 @@ export function AutopilotBar({ identity, tools = [], onOpen }: { identity: Ident
   const [all, setAll] = useState(false);
   const [note, setNote] = useState("");
   const [looking, setLooking] = useState(false);
+  const [set, setSet] = useState(false);
   if (!s || s.off) return null;
   const now = Date.now();
   const on = s.settings.on;
@@ -184,10 +229,10 @@ export function AutopilotBar({ identity, tools = [], onOpen }: { identity: Ident
                 </span>
               </span>
             ) : (
-              <span className="ap-line">{may.length ? `Watching your pull requests, up to ${s.settings.max} at once. Asks you before merging.` : "Pick what it may do."}</span>
+              <span className="ap-line">{may.length ? `Watching, up to ${s.settings.max} at once` : "Pick what it may do."}</span>
             )
           ) : (
-            <span className="ap-line">Fixes red checks, review comments and conflicts on your pull requests. Never merges.</span>
+            <span className="ap-line">Fixes checks, reviews and conflicts. Never merges.</span>
           )}
         </div>
         {on && (
@@ -195,31 +240,16 @@ export function AutopilotBar({ identity, tools = [], onOpen }: { identity: Ident
             {looking ? <span className="spinner tiny" aria-hidden="true" /> : <Icon name="refresh" size={14} />}
           </button>
         )}
-        <MenuButton
-          label="Autopilot settings"
-          icon="settings"
-          end
-          className="ap-menu-btn"
-          items={() => [
-            { heading: "It may" },
-            ...MAY.map((m) => ({ label: m.label, sub: m.sub, icon: m.icon, checked: s.settings[m.key], onSelect: () => void patch(identity, { [m.key]: !s.settings[m.key] }) })),
-            { heading: "Pull requests at once" },
-            {
-              node: <AtOnce identity={identity} />,
-              height: 40,
-            },
-            { heading: "Who fixes them" },
-            { label: "Best for the task", sub: "Picked for each fix", icon: "zap" as IconName, checked: s.settings.tool === "auto", onSelect: () => void patch(identity, { tool: "auto" }) },
-            ...tools.map((t) => ({ label: ENGINE_NAMES[t], mark: <EngineMark tool={t} size={14} />, checked: s.settings.tool === t, onSelect: () => void patch(identity, { tool: t }) })),
-            { heading: "When one is done" },
-            { label: "Close its session", sub: "Once the pull request merges or closes", icon: "check" as IconName, checked: s.settings.closeWhenDone, onSelect: () => void patch(identity, { closeWhenDone: !s.settings.closeWhenDone }) },
-            { label: "Merging is always yours", sub: "It asks you every time", icon: "shield" as IconName, disabled: true, onSelect: () => {} },
-          ]}
-        />
+        {/* Its settings open inside the card, under its head, not as a second menu over it (Arun, 2026-12-08: "make it like appear
+            within the autopilot card too instead of a seperate dropdwon on top"). */}
+        <button type="button" className="ap-icon-btn ap-set-btn" aria-label="Autopilot settings" title="Autopilot settings" aria-expanded={set} aria-controls="ap-set" onClick={() => setSet(!set)}>
+          <Icon name="settings" size={15} />
+        </button>
         <button type="button" role="switch" aria-checked={on} aria-label="Pull request autopilot" className="ap-switch" onClick={() => void patch(identity, { on: !on })}>
           <i aria-hidden="true" />
         </button>
       </div>
+      {set && <PilotSettings identity={identity} settings={s.settings} tools={tools} />}
       {note && (
         <p className="ap-note" role="status">
           {note}

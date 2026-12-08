@@ -316,8 +316,8 @@ const css = /* css */ `
   --ui-tagc-chip-armed: rgba(0, 0, 0, 0.1);
   --ui-tagc-avatar: rgba(0, 0, 0, 0.08);
   --ui-tagc-flash: rgba(0, 96, 226, 0.14);
-  --ui-tagc-shadow: 0 0 0 0.5px var(--aui-border, rgba(0, 0, 0, 0.08)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --ui-tagc-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.13)), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
+  --ui-tagc-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(0, 0, 0, 0.08)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-tagc-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.13)), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
   --ui-tagc-shadow-focus: 0 0 0 1px var(--aui-border-strong, rgba(0, 0, 0, 0.28)), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
   --ui-tagc-danger: var(--aui-danger, #c4320a);
   --ui-tagc-danger-edge: color-mix(in srgb, var(--aui-red, #f04438) 55%, transparent);
@@ -381,7 +381,7 @@ const css = /* css */ `
   padding: 0 3px 0 8px;
   border-radius: 5px;
   background: var(--ui-tagc-chip);
-  box-shadow: inset 0 0 0 0.5px var(--ui-tagc-chip-edge);
+  box-shadow: inset 0 0 0 var(--hair) var(--ui-tagc-chip-edge);
   font-size: 12.5px;
   color: var(--ui-tagc-ink);
   outline: none;
@@ -472,8 +472,8 @@ const css = /* css */ `
   --ui-tagc-chip-armed: rgba(255, 255, 255, 0.14);
   --ui-tagc-avatar: rgba(255, 255, 255, 0.12);
   --ui-tagc-flash: rgba(77, 141, 255, 0.28);
-  --ui-tagc-shadow: 0 0 0 0.5px var(--aui-border, rgba(255, 255, 255, 0.14)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --ui-tagc-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.2)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-tagc-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(255, 255, 255, 0.14)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-tagc-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.2)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
   --ui-tagc-shadow-focus: 0 0 0 1px var(--aui-border-strong, rgba(255, 255, 255, 0.3)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
   --ui-tagc-danger: var(--aui-danger, #ff8a7a);
   --ui-tagc-danger-edge: color-mix(in srgb, var(--aui-red, #ff6b5f) 50%, transparent);

@@ -9,6 +9,7 @@ import { useState } from "react";
 import { Select } from "@/components/affect";
 import { Switch, Choice } from "../settings-kit.js";
 import { PROOF_CLIPS_DEFAULT, setProofClips, useProofClips, type ProofClips } from "../proof-clips.js";
+import type { RecordMode } from "../../proof-offer.js";
 import type { Identity } from "../storage.js";
 import { ENGINE_NAMES, ENGINE_TOOLS, type EngineTool } from "../../types.js";
 import { EngineMark } from "../BrandMarks.js";
@@ -49,15 +50,27 @@ export function ReviewControl({ identity }: { identity: Identity }) {
   );
 }
 
-/** Web walks (spec 19; walk.ts): the check walks a changed page in a real browser, on by default. */
+/** Web walks (spec 19; walk.ts): the check walks a changed page in a real browser, on by default; a check, not a recording. */
 export function WalkControl({ identity }: { identity: Identity }) {
   const { p, put } = useChecks(identity);
   return <Switch aria-label="Walk the change in a browser" checked={p.walks} onCheckedChange={(walks) => put({ walks })} />;
 }
 
+/** Recording (proof-offer.ts): offered after green checks, made without asking, or never. */
 export function RecordClipsControl({ identity }: { identity: Identity }) {
   const { p, put } = useChecks(identity);
-  return <Switch aria-label="Record proof clips" checked={p.on} onCheckedChange={(on) => put({ on })} />;
+  return (
+    <Choice<RecordMode>
+      label="Recordings"
+      value={p.record}
+      onChange={(record) => put({ record })}
+      options={[
+        ["offer", "Offer"],
+        ["auto", "Without asking"],
+        ["never", "Never"],
+      ]}
+    />
+  );
 }
 
 export function ChecksSettings({ identity }: { identity: Identity }) {
@@ -68,7 +81,7 @@ export function ChecksSettings({ identity }: { identity: Identity }) {
         <SetRow
           label="Check finished work"
           setting="verify"
-          help="After a run that changed files, Friday runs its checks and says Verified, Not proven or Failed under the reply. A failure goes back to the agent, up to 3 tries."
+          help="Only after a run that changed code: docs, comments and config are left alone, and work already checked isn't checked again. A pass is one line under the reply; a failure goes back to the agent, up to 3 tries."
         >
           <Switch aria-label="Check finished work" checked={p.verify} onCheckedChange={(verify) => put({ verify })} />
         </SetRow>
@@ -81,11 +94,15 @@ export function ChecksSettings({ identity }: { identity: Identity }) {
             <ReviewControl identity={identity} />
           </SetRow>
         )}
+      </SetSection>
+      {/* One proof model (proof-offer.ts; Arun, 2026-12-06: "THIS NEEDS TO BE DONE PROPERLY AND SMART"): checks always run; a walk is
+          part of the check and keeps no video; a recording is offered after green checks, never started by itself unless chosen. */}
+      <SetSection id="proof-clips" title="Proof">
         {p.verify && (
           <SetRow
             label="Walk the change in a browser"
             setting="walks"
-            help="When a run changes a page and the dev server can be found or started, Friday walks the change like a person would, records it, and fails the run if the page doesn't do what it should. One cheap model call plans it; about a minute of this computer runs it."
+            help="When a run changes a page and a dev server answers, the check presses, types and looks like a person would, and fails the run if the page doesn't do what it should. It keeps the steps and the frame it broke on, not a video. About a minute at most."
           >
             <WalkControl identity={identity} />
           </SetRow>
@@ -95,44 +112,28 @@ export function ChecksSettings({ identity }: { identity: Identity }) {
             <Switch aria-label="Walk at a phone's width too" checked={p.walkPhone} onCheckedChange={(walkPhone) => put({ walkPhone })} />
           </SetRow>
         )}
-      </SetSection>
-      <SetSection id="proof-clips" title="Proof clips" badge={<Status>IDE chats only</Status>}>
         <SetRow
-          label="Record proof clips"
-          setting="proof-clips"
-          help="After a change to a page, a few seconds of the app: Friday goes to what changed, points it out and clicks it. Each IDE chat can have its own setting, in its menu. Coding sessions and Crew don't take proof; the preview check still takes its pictures."
+          label="Recordings"
+          setting="proof-record"
+          help={
+            p.record === "auto"
+              ? "After green checks on a change you can see, Friday records the changed flow being used, with a caption per step, and keeps the walk's video too. Uses this computer, not your coding tools' usage."
+              : p.record === "never"
+                ? "Nothing is recorded. Checks and walks still run."
+                : "After green checks on a change you can see, one quiet line offers Record a test: in IDE chats, and in agent sessions where the project turns it on. Say “show me” or “record it” in your message to have it recorded."
+          }
         >
-          <Switch aria-label="Record proof clips" checked={p.on} onCheckedChange={(on) => put({ on })} />
+          <RecordClipsControl identity={identity} />
         </SetRow>
-        {p.on && (
+        {p.record !== "never" && (
           <>
-            {/* When (Arun, 2026-11-22: "an option where the user can either click to see the proof after the task was done…"). */}
-            <SetRow
-              label="When"
-              setting="proof-when"
-              help={
-                p.auto
-                  ? "After work nobody was watching, the tests it ran show in the chat and a clip is recorded, at most once every ten minutes in a session. Recording uses this computer, not your coding tools' usage."
-                  : "Finished work offers Test it: press it to see the tests it ran and a clip of the page it changed. Work queued for later still comes with its clip."
-              }
-            >
-              <Choice<"auto" | "ask">
-                label="When to test"
-                value={p.auto ? "auto" : "ask"}
-                onChange={(v) => put({ auto: v === "auto" })}
-                options={[
-                  ["ask", "When I ask"],
-                  ["auto", "Pre-approved"],
-                ]}
-              />
-            </SetRow>
             <SetRow label="Before and after" setting="proof-before" help="Also records the page before the change.">
               <Switch aria-label="Before and after" checked={p.before} onCheckedChange={(before) => put({ before })} />
             </SetRow>
-            <SetRow label="Add to pull requests" setting="proof-pr" help="The clip as a GIF in the description.">
+            <SetRow label="Add to pull requests" setting="proof-pr" help="A recording, when there is one, as a GIF in the description.">
               <Switch aria-label="In pull requests" checked={p.pr} onCheckedChange={(pr) => put({ pr })} />
             </SetRow>
-            <SetRow label="Also at phone width" setting="proof-phone" help="A second clip at 390px.">
+            <SetRow label="Also at phone width" setting="proof-phone" help="A second recording at 390px.">
               <Switch aria-label="At a phone's width too" checked={p.phone} onCheckedChange={(phone) => put({ phone })} />
             </SetRow>
           </>

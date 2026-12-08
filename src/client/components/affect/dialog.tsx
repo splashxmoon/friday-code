@@ -500,10 +500,10 @@ const css = /* css */ `
   --ui-dlgc-icon: var(--aui-muted, rgba(0, 0, 0, 0.45));
   --ui-dlgc-line: var(--aui-border, rgba(0, 0, 0, 0.07));
   --ui-dlgc-wash: rgba(0, 0, 0, 0.04);
-  --ui-dlgc-shadow: var(--aui-shadow-popover, 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 24px 48px -12px rgba(0, 0, 0, 0.22), 0 4px 12px -4px rgba(0, 0, 0, 0.06));
+  --ui-dlgc-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 24px 48px -12px rgba(0, 0, 0, 0.22), 0 4px 12px -4px rgba(0, 0, 0, 0.06));
   --ui-dlgc-btn: var(--aui-surface, #ffffff);
-  --ui-dlgc-btn-shadow: 0 0 0 0.5px var(--aui-border, rgba(0, 0, 0, 0.06)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --ui-dlgc-btn-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 3px 0 rgba(0, 0, 0, 0.07);
+  --ui-dlgc-btn-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(0, 0, 0, 0.06)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-dlgc-btn-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 3px 0 rgba(0, 0, 0, 0.07);
   --ui-dlgc-solid: var(--aui-primary, rgba(0, 0, 0, 0.88));
   --ui-dlgc-solid-hover: rgba(0, 0, 0, 0.8);
   --ui-dlgc-on-solid: var(--aui-on-primary, #fcfcfc);
@@ -741,10 +741,10 @@ const css = /* css */ `
   --ui-dlgc-icon: var(--aui-muted, rgba(255, 255, 255, 0.46));
   --ui-dlgc-line: var(--aui-border, rgba(255, 255, 255, 0.08));
   --ui-dlgc-wash: rgba(255, 255, 255, 0.06);
-  --ui-dlgc-shadow: var(--aui-shadow-popover, 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.14)), 0 24px 48px -12px rgba(0, 0, 0, 0.6));
+  --ui-dlgc-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.14)), 0 24px 48px -12px rgba(0, 0, 0, 0.6));
   --ui-dlgc-btn: var(--aui-surface, #232326);
-  --ui-dlgc-btn-shadow: 0 0 0 0.5px var(--aui-border, rgba(255, 255, 255, 0.12)), 0 1px 2px rgba(0, 0, 0, 0.4);
-  --ui-dlgc-btn-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.18)), 0 1px 3px rgba(0, 0, 0, 0.45);
+  --ui-dlgc-btn-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(255, 255, 255, 0.12)), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --ui-dlgc-btn-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.18)), 0 1px 3px rgba(0, 0, 0, 0.45);
   --ui-dlgc-solid: var(--aui-primary, rgba(255, 255, 255, 0.9));
   --ui-dlgc-solid-hover: rgba(255, 255, 255, 0.82);
   --ui-dlgc-on-solid: var(--aui-on-primary, #161618);

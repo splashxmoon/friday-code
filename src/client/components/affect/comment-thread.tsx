@@ -340,7 +340,7 @@ const css = /* css */ `
   --ui-ctc-shine: rgba(255, 255, 255, 0.82);
   --ui-ctc-avatar-ring: rgba(0, 0, 0, 0.08);
   /* Strokes are shadows: a 0.5px hairline plus a soft lift */
-  --ui-ctc-shadow: var(--aui-shadow-card, 0 0 0 0.5px var(--aui-border, rgba(0, 0, 0, 0.06)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
+  --ui-ctc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) var(--aui-border, rgba(0, 0, 0, 0.06)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
   --ui-ctc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   --ui-ctc-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
   box-sizing: border-box;
@@ -434,7 +434,7 @@ const css = /* css */ `
   object-fit: cover;
   overflow: hidden;
 }
-img.ui-ctc__avatar { box-shadow: 0 0 0 0.5px var(--ui-ctc-avatar-ring); }
+img.ui-ctc__avatar { box-shadow: 0 0 0 var(--hair) var(--ui-ctc-avatar-ring); }
 .ui-ctc__avatar svg { width: 100%; height: 100%; }
 .ui-ctc__avatar--initials { background: var(--ui-ctc-fill); font-size: 9px; font-weight: 500; line-height: 1; color: var(--ui-ctc-text); }
 .ui-ctc__name { min-width: 0; overflow: hidden; font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; text-overflow: ellipsis; color: var(--ui-ctc-strong); }
@@ -632,7 +632,7 @@ img.ui-ctc__avatar { box-shadow: 0 0 0 0.5px var(--ui-ctc-avatar-ring); }
   --ui-ctc-ok: var(--aui-green, #5fc88a);
   --ui-ctc-shine: #ffffff;
   --ui-ctc-avatar-ring: rgba(255, 255, 255, 0.1);
-  --ui-ctc-shadow: var(--aui-shadow-card, 0 0 0 0.5px var(--aui-border, rgba(255, 255, 255, 0.1)), 0 1px 2px 0 rgba(0, 0, 0, 0.4));
+  --ui-ctc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) var(--aui-border, rgba(255, 255, 255, 0.1)), 0 1px 2px 0 rgba(0, 0, 0, 0.4));
   --ui-ctc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
 }
 `;

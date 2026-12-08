@@ -353,7 +353,7 @@ const css = /* css */ `
   --ui-fmc-check: #ffffff;
   --ui-fmc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   /* Strokes are shadows: a 0.5px hairline plus a soft lift */
-  --ui-fmc-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-fmc-shadow: 0 0 0 var(--hair) rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   --ui-fmc-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
   --ui-fmc-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   box-sizing: border-box;
@@ -507,7 +507,7 @@ const css = /* css */ `
   height: 14px;
   border-radius: 4px;
   background: var(--ui-fmc-card);
-  box-shadow: inset 0 0 0 0.5px var(--ui-fmc-box-ring), 0 1px 1px 0 rgba(0, 0, 0, 0.04);
+  box-shadow: inset 0 0 0 var(--hair) var(--ui-fmc-box-ring), 0 1px 1px 0 rgba(0, 0, 0, 0.04);
   transition: background-color 160ms ease, box-shadow 160ms ease;
 }
 .ui-fmc__box svg {
@@ -598,6 +598,6 @@ const css = /* css */ `
   --ui-fmc-accent: var(--aui-blue, #4fb0fe);
   --ui-fmc-check: #ffffff;
   --ui-fmc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  --ui-fmc-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-fmc-shadow: 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
 }
 `;

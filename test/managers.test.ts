@@ -73,7 +73,7 @@ const fakeRedis = () => {
 };
 const key = (f: string) => f.toLowerCase().replace(/\/+$/, "");
 const made = (over: Record<string, unknown> = {}, now = 1_000) => {
-  const m = cleanManager({ folder: "/Users/a/shop", ...over }, null, key, now);
+  const m = cleanManager({ folder: "/Users/a/shop", mind: true, ...over }, null, key, now);
   assert.equal(typeof m, "object", String(m));
   return m as Manager;
 };
@@ -3239,4 +3239,17 @@ test("editPlan changes only the steps that haven't started: renamed, retooled, d
   // A started step can't be renamed through it, and nothing changed is null.
   assert.equal(editPlan(plan, [{ id: "c", text: "c: do it" }, { id: "d", text: "d: do it" }], 1000), null);
   assert.equal(editPlan({ ...plan, status: "done" }, [], 1000), null);
+});
+
+test("a new Captain made with a task autonomy leaves your threads alone; older ones keep minding (phase 1, 2026-12-07)", () => {
+  const key = (f: string) => f;
+  const fresh = cleanManager({ folder: "/tmp/p1", autonomy: "merge" }, null, key);
+  assert.ok(typeof fresh !== "string" && fresh.mind === false);
+  assert.match(managerBrief(fresh as Manager), /Leave the person's own threads/);
+  const old = cleanManager({ folder: "/tmp/p1", level: "run" }, null, key);
+  assert.ok(typeof old !== "string" && old.mind === undefined);
+  const kept = cleanManager({ autonomy: "ask" }, old as Manager, key);
+  assert.ok(typeof kept !== "string" && kept.mind === undefined, "turning on a task autonomy later doesn't stop minding");
+  const off = cleanManager({ mind: false }, old as Manager, key);
+  assert.ok(typeof off !== "string" && off.mind === false);
 });

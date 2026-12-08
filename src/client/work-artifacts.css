@@ -22,7 +22,7 @@
 
 .work-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .work-tile { display: flex; flex-direction: column; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius); background: var(--card); box-shadow: 0 0 0 1px var(--border); color: var(--ink); font: inherit; text-align: left; cursor: pointer; transition: box-shadow .2s ease, transform .2s ease; }
-.work-tile:hover { box-shadow: 0 0 0 1px var(--border-strong), 0 2px 8px -2px rgb(0 0 0 / .14); }
+.work-tile:hover { box-shadow: 0 0 0 1px var(--border-strong); }
 .work-tile:focus-visible, .work-live:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 2px; }
 .work-tile > .art-thumb { height: 96px; border-bottom: 1px solid var(--border); }
 .work-tile-foot { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 7px 9px 8px; }
@@ -53,9 +53,9 @@ html.dark .art-slide { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08); }
 .art-thumb-doc { display: flex; flex-direction: column; gap: 3px; padding: 11px 12px; font-size: 8.5px; line-height: 1.35; color: var(--text-muted); }
 .art-thumb-doc > b { color: var(--ink); font-size: 10.5px; font-weight: 600; margin-bottom: 2px; }
 .art-thumb-doc > i { font-style: normal; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.art-thumb-doc.is-big { padding: 16px 20px; gap: 5px; font-size: 11px; }
-.art-thumb-doc.is-big > b { font-size: 15px; }
-.art-thumb.is-chip { display: grid; place-items: center; width: 44px; height: 34px; flex: none; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--border); padding: 4px 5px; }
+.art-thumb-doc.is-big { padding: 16px 20px; gap: 5px; font-size: 12px; }
+.art-thumb-doc.is-big > b { font-size: 14px; }
+.art-thumb.is-chip { display: grid; place-items: center; width: 44px; height: 34px; flex: none; border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--border); padding: 4px 5px; }
 .art-thumb-doc.is-chip { place-items: initial; gap: 1px; font-size: 4px; }
 .art-thumb-doc.is-chip > b { font-size: 5px; margin: 0; }
 .art-faces { display: inline-flex; flex: none; }
@@ -95,8 +95,8 @@ html.dark .art-slide { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08); }
 .art-ptr { position: absolute; display: flex; align-items: flex-start; transition: left .35s cubic-bezier(.32, .72, .24, 1), top .35s cubic-bezier(.32, .72, .24, 1); z-index: 2; }
 .art-flag { display: flex; flex-direction: column; max-width: 240px; margin: 12px 0 0 -3px; padding: 3px 8px 4px; border-radius: 4px 9px 9px 9px; background: var(--who); color: #fff; font-size: 12px; line-height: 1.25; box-shadow: 0 2px 8px rgb(0 0 0 / .18); }
 .art-flag > b { font-weight: 500; }
-.art-flag > small { font-size: 11px; opacity: .85; white-space: nowrap; }
-.art-flag > em { margin-top: 3px; padding-top: 3px; border-top: 1px solid rgb(255 255 255 / .25); font-style: normal; font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
+.art-flag > small { font-size: 12px; opacity: .85; white-space: nowrap; }
+.art-flag > em { margin-top: 3px; padding-top: 3px; border-top: 1px solid rgb(255 255 255 / .25); font-style: normal; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
 .art-caret { display: inline-block; width: 1.5px; height: 1.05em; margin-left: 1px; vertical-align: -.15em; background: currentColor; animation: art-blink 1s steps(2) infinite; }
 @keyframes art-blink { 50% { opacity: 0; } }
 .art-pin { position: absolute; right: 6px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--who), 0 2px 6px rgb(0 0 0 / .2); cursor: pointer; pointer-events: auto; }
@@ -136,7 +136,7 @@ html.dark .art-slide { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08); }
 .work-making-doc h1 { font-size: 16px; }
 .work-making-doc :is(p, li) { margin: 0 0 5px; }
 .work-making-doc > :last-child { display: inline; }
-.work-making-sheet { border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.work-making-sheet { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .work-making-sheet :is(th, td) { padding: 3px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
 .work-making-sheet th { color: var(--ink); background: var(--hover); }
 .work-making-code { margin: 0; font: 11px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); }
@@ -150,7 +150,7 @@ html.dark .art-slide { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08); }
 :is(.art-doc, .art-slide, .work-making-doc) :is(h1, h2, h3, h4) { color: var(--ink); font-weight: 600; letter-spacing: -.01em; }
 .art-doc h1 { margin: 0 0 14px; font-size: 25px; line-height: 1.25; letter-spacing: -.02em; }
 .art-doc h2 { margin: 26px 0 10px; font-size: 18px; line-height: 1.35; }
-.art-doc h3 { margin: 20px 0 8px; font-size: 15px; line-height: 1.4; }
+.art-doc h3 { margin: 20px 0 8px; font-size: 16px; line-height: 1.4; }
 .art-doc h4 { margin: 16px 0 6px; font-size: 14px; }
 .art-doc p { margin: 0 0 12px; }
 :is(.art-doc, .art-slide, .work-making-doc) ul { margin: 0 0 12px; padding-left: 22px; list-style: disc; }

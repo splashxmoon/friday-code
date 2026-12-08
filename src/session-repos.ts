@@ -13,7 +13,11 @@ export function reposOf(state: SessionState | null | undefined): RepoUse[] {
   const by = new Map<string, RepoUse>();
   for (const [lane, e] of Object.entries(state.engines)) {
     if (!e.cwd || /friday-race-[0-9a-f]{8}/.test(e.cwd)) continue;
-    const base = e.cwd.split(/[\\/]/).filter(Boolean).pop() ?? e.cwd;
+    // A worktree is its repository's, named by the repository's own folder (EngineInfo.home, said by the runner), else by the
+    // folder it was copied from: a copy an agent's new thread works in is named after its task ("sidecar"), and made from a
+    // worktree of edge called "host" it was filed as "host", a card of its own (Arun, 2026-12-06: "THE PROJECTS THING IS BUGGY").
+    const repoDir = e.home || e.copyOf || e.cwd;
+    const base = repoDir.split(/[\\/]/).filter(Boolean).pop() ?? e.cwd;
     // A worktree's folder is `<repo>-<id>`: it belongs to the repo, whatever lane is in it.
     const name = base.replace(/-[0-9a-f]{8}$/, "");
     const had = by.get(name);
@@ -21,8 +25,8 @@ export function reposOf(state: SessionState | null | undefined): RepoUse[] {
     // Made by Friday for the session, when nobody picked a folder: ~/Friday/Projects/<what was asked> (audit CODE-20).
     const made = /[\\/]Friday[\\/]Projects[\\/][^\\/]+[\\/]?$/.test(e.cwd);
     // The folder itself, so a new thread in the project can start there; the main lane's when it has one.
-    const path = lane === MAIN_LANE || !had?.path ? (e.copyOf ?? e.cwd) : had.path;
-    const worktree = lane === MAIN_LANE || !had ? !!e.copyOf : !!had.worktree;
+    const path = lane === MAIN_LANE || !had?.path ? (e.home || e.copyOf || e.cwd) : had.path;
+    const worktree = lane === MAIN_LANE || !had ? !!e.copyOf || !!e.home : !!had.worktree;
     // Where that lane really edits (the worktree), for Code, whose folder must be the one the agent's changes land in.
     const cwd = lane === MAIN_LANE || !had?.cwd ? e.cwd : had.cwd;
     if (!had || lane === MAIN_LANE) by.set(name, { name, branch: lane === MAIN_LANE || !had ? e.branch : had.branch, live: !!had?.live || e.online, ...(made || had?.made ? { made: true } : {}), path, ...(worktree ? { worktree: true, cwd } : {}) });

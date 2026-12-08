@@ -1,13 +1,14 @@
+import { placeLane, placeName } from "./placeLane.js";
+import { computerName } from "./continue-on.js";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { SessionState } from "../session/projection.js";
 import type { EnvironmentInfo, ToolVersion } from "../runner/environment.js";
-import { MAIN_LANE } from "../types.js";
 import { Icon } from "./icons.js";
 import { connectThisComputer, hostApi } from "./local.js";
 import { isLocal } from "./edition.js";
 import { openSettings } from "./openSettings.js";
-import { localServers, useBackgroundTasks, useLocalServers, usePreviewInfo } from "./Preview.js";
+import { localServers, useBackgroundTasks, useLocalServers, usePreviewInfo } from "./preview-hooks.js";
 import { openInPreview } from "./previewBus.js";
 import type { Identity } from "./storage.js";
 import { Switch } from "./ui.js";
@@ -36,7 +37,7 @@ const major = (v: string | null | undefined) => (v ? v.replace(/^[^\d]*/, "").sp
 const mismatch = (t: ToolVersion) => !!t.wants && !!t.version && /^\D*\d/.test(t.wants) && !/[x*^~<>=|]/.test(t.wants.replace(/^v/, "")) && major(t.wants) !== major(t.version);
 
 export function EnvironmentButton({ state, me, sid, invite, identity, onOpen }: { state: SessionState; me: string; sid: string; invite: string; identity: Identity; /** Opens a panel: Tasks, where the setup command's output is read, or the Preview. */ onOpen: (tab: "overview" | "preview") => void }) {
-  const lane = state.engines[MAIN_LANE] ? MAIN_LANE : (Object.keys(state.engines)[0] ?? MAIN_LANE);
+  const lane = placeLane(state);
   const engine = state.engines[lane];
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
@@ -190,7 +191,7 @@ function Panel({ anchor, close, state, me, sid, invite, identity, lane, onOpen }
   const folder = info?.folder ?? engine?.cwd ?? "";
   const folderName = folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
   const where = shortPath(folder.slice(0, Math.max(0, folder.length - folderName.length)).replace(/[\\/]+$/, "") || "/");
-  const machine = engine ? (engine.hostId === me ? "This computer" : `${engine.hostName.split(/\s+/)[0]}'s computer`) : state.upload ? "Uploaded folder" : "No computer";
+  const machine = placeName(engine, me, !!state.upload, computerName);
 
   return createPortal(
     <div ref={pop} className={`env-pop env-compact ${more ? "more" : ""}`} style={{ ...place, maxHeight: place.maxHeight }} role="dialog" aria-label="Environment">

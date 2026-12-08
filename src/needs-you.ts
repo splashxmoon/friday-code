@@ -65,9 +65,37 @@ export interface NeedsDeps {
   /** Hosted Crew: the workspace's asks, and a keeper's answer to one. */
   crew?: { asks(wid: string): Promise<CrewAskLike[]>; answer(wid: string, me: Me, id: string, take: boolean, note?: string): Promise<unknown> };
   /** Project Captains (managers.ts): their open questions for the person, and an answer to one (or put away, with null). */
-  captains?: { asks(): Promise<CaptainAskLike[]>; answer(id: string, at: number, text: string | null): Promise<unknown> };
+  captains?: { asks(): Promise<CaptainAskLike[]>; answer(id: string, at: number, text: string | null): Promise<unknown>; start(id: string, plan: string): Promise<unknown> };
   /** The open-source edition's crew workflows: runs waiting at a Your OK, and the answer to one (team-workflows.ts). */
   workflows?: { asks(): Promise<WorkflowAskLike[]>; answer(id: string, run: string, ok: boolean, said: string): Promise<unknown> };
+  /** `/friday` asks on pull requests from people with write access, held for the person's OK (pr-commands.ts), and the answer. */
+  prCommands?: { asks(): Promise<PrAskLike[]>; answer(id: string, ok: boolean): Promise<unknown> };
+  /** Ticket → PR and the CI fixer (ship-loop.ts): a ticket that stopped, a pull request whose CI Friday couldn't fix; Try again or Leave it. */
+  ship?: { asks(): Promise<ShipAskLike[]>; answer(id: string, ok: boolean): Promise<unknown> };
+}
+
+/** A ticket that stopped, or a pull request's CI Friday gave up on. */
+export interface ShipAskLike {
+  id: string;
+  kind: "ticket" | "ci";
+  title: string;
+  text: string;
+  detail: string;
+  at: number;
+  sid?: string;
+  url?: string;
+}
+
+/** A `/friday` ask held for the person's OK: who asked, on which pull request, what. */
+export interface PrAskLike {
+  id: string;
+  repo: string;
+  pr: number;
+  verb: string;
+  text: string;
+  author: string;
+  at: number;
+  comments: { url: string }[];
 }
 
 /** A Captain's question for the person: which Captain, when it asked, what, about which project and thread. */
@@ -77,6 +105,8 @@ export interface CaptainAskLike {
   text: string;
   project: string;
   sid?: string;
+  /** A plan of its waiting for the person's Start (Ask first): Start runs it. Counted by the sidebar, so listed here too. */
+  plan?: string;
 }
 
 /** A crew workflow's run waiting at its Your OK step. */
@@ -103,7 +133,9 @@ type Act =
   | { do: "resume"; sid: string; lane: string; at: number }
   | { do: "crew"; ask: string }
   | { do: "workflow"; id: string; run: string }
-  | { do: "captain"; id: string; at: number }
+  | { do: "prcmd"; id: string }
+  | { do: "ship"; id: string }
+  | { do: "captain"; id: string; at: number; plan?: string }
   | { do: "check"; repo: string; entry: string }
   | { do: "open" };
 
@@ -227,6 +259,20 @@ export function needsIn(state: SessionState, events: SessionEvent[], me: string,
         context,
         ...tool,
         ask: !q.recommended && !secret,
+      });
+    } else if (a.kind === "ask" && state.approvals[lane]?.questions?.length) {
+      // A coding tool's own question while it waits (live-question.ts): as its numbered questions are, and said as the person's
+      // words, which the hub hands the waiting tool as the answer.
+      const asks = state.approvals[lane]!.questions!;
+      const first = asks[0]!;
+      const choices = first.options.map((o) => ({ label: o.label, value: askReply(asks, [{ key: o.key, label: o.label }]) }));
+      const secret = touchesSecret(...asks.map((x) => x.question), ...first.options.map((o) => o.label));
+      out.push({
+        need: { ...base(a, "ask", who, first.question || a.text), asks: asks.map((q) => ({ question: q.question, options: q.options.map((o) => ({ key: o.key, label: o.label, ...(o.detail ? { detail: o.detail } : {}) })) })), choices, free: true, ...(secret ? { noSuggestion: "Friday doesn't suggest answers about keys or passwords." } : {}) },
+        act: { do: "say", sid: state.id, lane, asks },
+        context,
+        ...tool,
+        ask: !secret,
       });
     } else if (a.kind === "ask" && state.asks[lane]) {
       // A coding tool's numbered questions: one row for the agent, the first question's choices one tap each.
@@ -415,6 +461,21 @@ export function crewNeed(a: CrewAskLike, board?: SessionState): Found {
 
 /** A project Captain's question: answered in your own words, which it passes on to the thread, or put away. */
 export function captainNeed(a: CaptainAskLike): Found {
+  if (a.plan)
+    return {
+      need: {
+        id: `cap~${a.id}~plan~${a.plan}`,
+        kind: "crew",
+        who: `${a.project}'s Captain`,
+        where: { title: a.project, ...(a.sid ? { sid: a.sid } : {}) },
+        text: a.text,
+        since: a.at,
+        blocks: { agents: 0, tasks: 1 },
+        choices: [{ label: "Start", value: "start" }],
+        free: false,
+      },
+      act: { do: "captain", id: a.id, at: a.at, plan: a.plan },
+    };
   return {
     need: {
       id: `cap~${a.id}~${a.at}`,
@@ -452,6 +513,55 @@ export function workflowNeed(a: WorkflowAskLike): Found {
       free: true,
     },
     act: { do: "workflow", id: a.id, run: a.run },
+  };
+}
+
+/**
+ * Someone with write access asked Friday on a pull request: a Permission, Allow once or Deny, since the work runs on the person's own
+ * plans and computer. Never suggested by a model: who may spend them is the person's call alone.
+ */
+export function prAskNeed(a: PrAskLike): Found {
+  const what = a.verb === "review" ? "review it" : a.verb === "explain" ? "explain something" : a.verb === "fix" ? "fix something and push to its branch" : "do a task and push to its branch";
+  return {
+    need: {
+      id: `prcmd~${a.id}`,
+      kind: "permission",
+      who: `@${a.author}`,
+      where: { title: `${a.repo} #${a.pr}` },
+      text: `@${a.author} asked Friday to ${what} on ${a.repo} #${a.pr}: /friday ${a.text.split("\n")[0]!.slice(0, 200)}`,
+      detail: "It runs on your computer and your plans, and replies on the pull request through your GitHub login.",
+      since: a.at,
+      blocks: { agents: 0, tasks: 1 },
+      choices: [{ label: "Allow once", value: "yes" }, { label: "Deny", value: "no" }],
+      free: false,
+      noSuggestion: "Who may spend your plans is your call.",
+      ...(a.comments[0]?.url ? { url: a.comments[0].url } : {}),
+    },
+    act: { do: "prcmd", id: a.id },
+  };
+}
+
+/**
+ * A ticket's work that stopped, or CI Friday couldn't fix after its tries: Try again, or Leave it (the ticket closed, the pull request
+ * watched no more). With the log's last lines for CI.
+ */
+export function shipNeed(a: ShipAskLike): Found {
+  return {
+    need: {
+      id: `ship~${a.id}`,
+      kind: "stopped",
+      who: "Friday",
+      where: { ...(a.sid ? { sid: a.sid } : {}), title: a.title },
+      text: a.text,
+      detail: a.detail,
+      since: a.at,
+      blocks: { agents: 0, tasks: 1 },
+      choices: [{ label: "Try again", value: "yes" }, { label: "Leave it", value: "no" }],
+      free: false,
+      noSuggestion: a.kind === "ci" ? "Whether to spend another try is your call." : "Whether to carry on is your call.",
+      ...(a.url ? { url: a.url } : {}),
+    },
+    act: { do: "ship", id: a.id },
   };
 }
 
@@ -521,6 +631,8 @@ export class NeedsYou {
       }),
     );
     if (this.d.workflows) for (const a of await this.d.workflows.asks().catch(() => [] as WorkflowAskLike[])) found.push(workflowNeed(a));
+    if (this.d.prCommands) for (const a of await this.d.prCommands.asks().catch(() => [] as PrAskLike[])) found.push(prAskNeed(a));
+    if (this.d.ship) for (const a of await this.d.ship.asks().catch(() => [] as ShipAskLike[])) found.push(shipNeed(a));
     if (this.d.captains) for (const a of await this.d.captains.asks().catch(() => [] as CaptainAskLike[])) found.push(captainNeed(a));
     if (this.d.crew && wid) {
       const asks = (await this.d.crew.asks(wid).catch(() => [])).filter((a) => a.keeper.id === me.id && a.status === "open");
@@ -659,8 +771,17 @@ export class NeedsYou {
           // Your own words: a no, with what to change, as the canvas's Say no takes it.
           await this.d.workflows!.answer(a.id, a.run, !!choice && answer === "yes", choice ? "" : text);
           break;
+        case "prcmd":
+          if (!this.d.prCommands || !choice) return { ok: false, status: 400, error: "Allow once or Deny." };
+          await this.d.prCommands.answer(a.id, answer === "yes");
+          break;
+        case "ship":
+          if (!this.d.ship || !choice) return { ok: false, status: 400, error: "Try again or Leave it." };
+          await this.d.ship.answer(a.id, answer === "yes");
+          break;
         case "captain":
-          await this.d.captains!.answer(a.id, a.at, choice ? null : text);
+          if (a.plan) await this.d.captains!.start(a.id, a.plan);
+          else await this.d.captains!.answer(a.id, a.at, choice ? null : text);
           break;
         case "check":
           if (!this.d.checks) return { ok: false, status: 400, error: "Open it to answer." };

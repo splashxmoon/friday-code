@@ -18,7 +18,7 @@
   display: block;
   box-sizing: border-box;
   padding: 16px 16px 12px;
-  border-radius: 14px;
+  border-radius: var(--r-lg);
   background: var(--viz-card);
   box-shadow: var(--viz-sh);
   color: var(--viz-t2);
@@ -39,9 +39,9 @@ html.glass .arc { --rc-well: color-mix(in srgb, var(--ink) 4%, transparent); }
 
 /* ── header ── */
 .arc-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 16px; min-height: 44px; }
-.arc-title { font-size: 15px; font-weight: 500; line-height: 24px; color: var(--viz-t0); }
+.arc-title { font-size: 16px; font-weight: 500; line-height: 24px; color: var(--viz-t0); }
 .arc-since { display: flex; align-items: center; gap: 6px; margin-top: 2px !important; font-size: 12px; line-height: 18px; color: var(--viz-t3); }
-.arc-dur { height: 18px; padding: 0 6px; border-radius: 5px; background: var(--rc-chip); font-size: 11.5px; font-weight: 500; line-height: 18px; color: var(--viz-t2); }
+.arc-dur { height: 18px; padding: 0 6px; border-radius: var(--r-sm); background: var(--rc-chip); font-size: 12px; font-weight: 500; line-height: 18px; color: var(--viz-t2); }
 .arc-sum { display: flex; flex-wrap: wrap; gap: 4px 12px; padding-top: 4px !important; }
 .arc-sum li { display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 16px; color: var(--viz-t3); white-space: nowrap; }
 .arc-sum li > svg { flex: none; }
@@ -62,23 +62,23 @@ html.glass .arc-dot { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ink) 8%, 
 .arc-dot[data-on][data-lit] { transform: translate(-2.5px, -2.5px) scale(1.8); }
 .arc-dot[data-k="needs"] { background: var(--rc-needs); }
 .arc-dot[data-k="failed"] { background: var(--rc-failed); }
-.arc-tip { position: absolute; z-index: 2; height: 20px; padding: 0 7px; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 500; line-height: 20px; white-space: nowrap; transform: translateX(-50%); pointer-events: none; box-shadow: var(--shadow-pop); animation: viz-swap .16s ease both; }
+.arc-tip { position: absolute; z-index: 2; height: 20px; padding: 0 7px; border-radius: var(--r-sm); background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 500; line-height: 20px; white-space: nowrap; transform: translateX(-50%); pointer-events: none; box-shadow: var(--shadow-pop); animation: viz-swap .16s ease both; }
 .arc-tip[data-edge="start"] { transform: translateX(-12px); }
 .arc-tip[data-edge="end"] { transform: translateX(calc(-100% + 12px)); }
 .arc-ends { display: flex; justify-content: space-between; margin-top: 4px; font-size: 10.5px; line-height: 14px; color: var(--viz-t4); }
 
 /* ── the board ── */
 .arc-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
-.arc-lane { display: flex; flex-direction: column; padding: 4px; border-radius: 14px; background: var(--rc-well); min-width: 0; }
-.arc-lane-head { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 10px 0 9px !important; font-size: 11.5px; font-weight: 500; line-height: 16px; color: var(--viz-t3); }
+.arc-lane { display: flex; flex-direction: column; padding: 4px; border-radius: var(--r-lg); background: var(--rc-well); min-width: 0; }
+.arc-lane-head { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 10px 0 9px !important; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--viz-t3); }
 .arc-lane-name { display: flex; align-items: center; gap: 8px; }
 .arc-lane-ic { display: grid; place-items: center; width: 18px; height: 14px; }
-.arc-lane-n { display: grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 6px; background: var(--rc-lane-n); font-size: 11px; font-weight: 500; line-height: 16px; color: var(--viz-t2); }
+.arc-lane-n { display: grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: var(--r-sm); background: var(--rc-lane-n); font-size: 11px; font-weight: 500; line-height: 16px; color: var(--viz-t2); }
 /* Room for `limit` cards in every lane, so the three stay the same height. */
 .arc-list { display: grid; align-content: start; gap: 4px; min-height: calc(var(--rc-n, 3) * 90px + (var(--rc-n, 3) - 1) * 4px); }
 .arc-empty { display: grid; place-items: center; min-height: calc(var(--rc-n, 3) * 90px + (var(--rc-n, 3) - 1) * 4px); font-size: 12px; line-height: 16px; color: var(--viz-t4); }
 
-.arc-card { display: grid; gap: 2px; padding: 9px 10px 9px 9px !important; border-radius: 10px; background: var(--viz-card); box-shadow: var(--viz-sh); min-width: 0; opacity: 0; filter: blur(2px); transform: translateY(4px); pointer-events: none; transition: opacity .32s ease, filter .32s ease, transform .42s var(--viz-sheet), box-shadow .16s ease, background-color .16s ease; }
+.arc-card { display: grid; gap: 2px; padding: 9px 10px 9px 9px !important; border-radius: var(--r-lg); background: var(--viz-card); box-shadow: var(--viz-sh); min-width: 0; opacity: 0; filter: blur(2px); transform: translateY(4px); pointer-events: none; transition: opacity .32s ease, filter .32s ease, transform .42s var(--viz-sheet), box-shadow .16s ease, background-color .16s ease; }
 .arc-card[data-in] { opacity: 1; filter: none; transform: none; pointer-events: auto; }
 .arc-card[data-lit] { background: color-mix(in srgb, var(--ink) 2%, var(--viz-card)); box-shadow: var(--viz-sh-hover); }
 .arc-top { display: flex; align-items: center; gap: 8px; height: 20px; min-width: 0; }
@@ -88,13 +88,13 @@ html.glass .arc-dot { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ink) 8%, 
 .arc-card[data-k="failed"] .arc-detail { color: var(--red); }
 .arc-end { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
 .arc-count { height: 16px; padding: 0 5px; border-radius: 4px; background: var(--rc-chip); font-size: 10.5px; font-weight: 500; line-height: 16px; color: var(--viz-t2); }
-.arc-end time { font-size: 11px; line-height: 20px; color: var(--viz-t4); white-space: nowrap; }
+.arc-end time { font-size: 12px; line-height: 20px; color: var(--viz-t4); white-space: nowrap; }
 .arc-foot { display: flex; align-items: center; gap: 4px; height: 24px; margin-top: 6px; }
 .arc-state { display: flex; flex: 1; min-width: 0; }
-.arc-tag { height: 20px; padding: 0 6px; border-radius: 5px; background: var(--rc-ok-bg); font-size: 11.5px; font-weight: 500; line-height: 20px; color: var(--rc-ok); white-space: nowrap; animation: viz-swap .3s ease both; }
+.arc-tag { height: 20px; padding: 0 6px; border-radius: var(--r-sm); background: var(--rc-ok-bg); font-size: 12px; font-weight: 500; line-height: 20px; color: var(--rc-ok); white-space: nowrap; animation: viz-swap .3s ease both; }
 .arc-tag.off { background: var(--rc-chip); color: var(--viz-t3); }
 
-.arc-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 24px; padding: 0 8px; flex: none; border: 0; border-radius: 6px; background: transparent; font-size: 12px; font-weight: 500; line-height: 20px; color: var(--viz-t3) !important; cursor: pointer; transition: background-color .16s ease, color .16s ease, transform .16s ease, opacity .16s ease; }
+.arc-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 24px; padding: 0 8px; flex: none; border: 0; border-radius: var(--r-sm); background: transparent; font-size: 12px; font-weight: 500; line-height: 20px; color: var(--viz-t3) !important; cursor: pointer; transition: background-color .16s ease, color .16s ease, transform .16s ease, opacity .16s ease; }
 .arc-btn:hover:not(:disabled) { background: var(--viz-f6); color: var(--viz-t1) !important; }
 .arc-btn.raised { padding: 0 9px; background: var(--viz-card); box-shadow: var(--viz-sh); color: var(--viz-t1) !important; }
 .arc-btn.raised:hover:not(:disabled) { background: var(--hover); }
@@ -117,7 +117,7 @@ html.glass .arc-dot { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ink) 8%, 
 }
 
 /* A lane with more than fits: opens in place to show every card, and folds back. */
-.arc-more { display: flex; align-items: center; justify-content: center; gap: 6px; height: 30px; margin-top: 4px; border: 0; border-radius: 10px; background: transparent; font: inherit; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--viz-t3); cursor: pointer; transition: background-color 0.15s ease, color 0.15s ease; }
+.arc-more { display: flex; align-items: center; justify-content: center; gap: 6px; height: 30px; margin-top: 4px; border: 0; border-radius: var(--r-lg); background: transparent; font: inherit; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--viz-t3); cursor: pointer; transition: background-color 0.15s ease, color 0.15s ease; }
 .arc-more:hover { background: var(--rc-lane-n); color: var(--viz-t1); }
 .arc-more:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: -2px; }
 .arc-more .fi { transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1); }

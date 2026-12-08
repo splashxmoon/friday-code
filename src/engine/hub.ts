@@ -1,4 +1,5 @@
 import type { ArtifactDraft } from "../step-words.js";
+import { coauthorNote } from "../coauthor.js";
 import { baseNote } from "../baseline.js";
 import { ownPlan, refusal, whoseWork } from "../own-plan.js";
 import { slowly } from "../slow.js";
@@ -9,7 +10,11 @@ import { meshHead } from "../mesh-note.js";
 import { leadBrief, meshListing, newNotes, type AgentMesh } from "../agent-mesh.js";
 import { backNote } from "../limit-handoff.js";
 import { keepGoingNote } from "../keep-going.js";
+import { FREEHAND_REFUSED, freehandBlocks, freehandLost, freehandOf, freehandPrompt } from "../freehand.js";
+import { CONTINUE_RESTART, cutShortTurn, RESTART_LIMIT, RESTART_LOOP, restartsLately } from "../restart-continue.js";
+import { someoneThere } from "../live-question.js";
 import { runnableQueue } from "../held.js";
+import { steerWaiting } from "../steer-wait.js";
 import { limitHit, planLimitHit } from "../limit-reset.js";
 import { fitModels, routable, routeTool, stickyPick, taskTier, type ToolWindow } from "../routing.js";
 import { burn, signInOf } from "../forecast.js";
@@ -22,7 +27,7 @@ import { lastRunStart, spentBefore, tokensIn, ToolUsage } from "../tool-usage.js
 import { WebSocket } from "ws";
 import type { Bus, BusMessage } from "../bus.js";
 import { allowedCommand, entriesAllow } from "../command-allow.js";
-import { can, canDriveLane, laneEffort, laneHeld, pendingFor, roleOf, runOf, unreadPosts, type MeshPost, type SessionState, effortResets } from "../session/projection.js";
+import { can, canDriveLane, laneEffort, laneHeld, laneNextModel, pendingFor, roleOf, runOf, unreadPosts, type MeshPost, type SessionState, effortResets } from "../session/projection.js";
 import { accessCommand, type SessionCore } from "../session/core.js";
 import { CUT_OFF_CHECK, cutOffBefore, handoffBrief } from "../handoff.js";
 import { startCheckpoint } from "../rewind.js";
@@ -90,6 +95,9 @@ export const SYSTEM_NOTE = [
   "Answer in the chat. Don't create documentation, report, notes, summary or plan files (*.md, README) unless someone asked for that file: findings, plans and reviews go in your reply.",
   "When something is clearer shown than said (numbers over time, how parts connect, a comparison, a before-and-after, a small tool to try), show it in your reply: ```mermaid for a diagram, ```svg for a drawing, or ```html for a page such as a chart, a dashboard or a small interactive tool. These render live in the session's chat. The page already has Friday's look, so build on it rather than styling from scratch: the variables --fg, --muted, --surface, --border, --accent, --good, --bad and --series-1 to --series-8, and the parts .card, .grid, .stat (with .label, .value and .delta.up or .delta.down), tables with .num cells, .badge and button.primary. Chart.js from cdn.jsdelivr.net is themed automatically: put each chart's canvas in a div with class chart, and leave its colours to the theme. Label series directly rather than relying on colour alone. Other libraries load from cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com or esm.sh (D3, three.js, p5.js, Leaflet with its map tiles, and the like), so it can be more than a chart: a 3D scene, a simulation, a map, an animated explainer, a small game or tool to try. It runs sandboxed with no network access beyond loading those, so put the data in the page. The people watching can copy it, download it (a page as an .html file, a drawing or diagram as an .svg) or open it full screen, so make it work at any size. Show when it helps someone understand, not as decoration.",
   "The session has a Preview panel beside the chat. When someone asks to see, preview or load up the app or a page: start its dev server in the background (never in the foreground, where it blocks you), wait until it is serving, then call the friday show_preview tool with its address (or, without that tool, write the address on a line of its own as `Preview: http://localhost:PORT`), and Friday opens it in the Preview panel, where the people watching see it. To see a page yourself (to check your work after a change), call the friday preview_screenshot tool: Friday takes the picture on this computer without opening anything. Never launch Chrome or another browser, headless or not, or install one, to look: each opens an app on the person's computer. For an iOS app on a Mac, write `Preview: ios` on a line of its own instead: Friday builds the folder's Xcode project, runs it in an iOS simulator and shows its screen there.",
+  // The ADE redesign (Arun, 2026-12-06): agents made no show or show_ui calls since Dec 1, because Claude Code keeps MCP tools behind
+  // ToolSearch where nothing names them. Named here, as the fences are, so an agent can load and call them directly.
+  "For a diagram of how the code fits together, write ```friday-graph: a line per part, `node id \"Label\" path/to/file.ts#symbol` (add `outside` for a service that isn't in the code), and `a -> b \"what it does\"` per link, or just `from: src/folder` to draw that folder from its imports. Friday draws it with each part opening its file, and marks what changed. If you have Friday's tools, two are worth calling directly (with ToolSearch they are `select:mcp__friday__show,mcp__friday__show_ui`): show puts a file or localhost page you made in the chat as itself, and show_ui draws a card (choices, a form, a table, a chart, stats). Test runs, edits, long outputs, dev servers and queries are drawn as cards by Friday from what you run, so you never need to show those.",
   "The chat also draws Markdown tables (figures right-aligned), numbered plans, callouts (> [!NOTE], > [!WARNING], or a line starting \"Note:\" or \"Warning:\") and file paths in backticks (`src/app.ts:42`, which open the file), so prefer them to long prose when they fit. Maths is typeset from LaTeX: \\( … \\) inline, \\[ … \\] or $$ … $$ on their own lines for an equation (a single $ stays a dollar sign).",
 ].join(" ");
 
@@ -257,6 +265,8 @@ export interface RunnerParams {
   cwd: string;
   /** The folder `cwd` is a separate copy of, when it is one. */
   copyOf?: string;
+  /** In a git worktree, the repository's main checkout (EngineInfo.home). */
+  home?: string;
   /** In the folder beside another agent that edits it, by choice (EngineInfo.shared). */
   share?: boolean;
   /** `cwd` with its links resolved on the host's machine, and the git repository it is in (or `real` again outside one). */
@@ -288,6 +298,8 @@ export interface RunnerParams {
   resumeMessages?: number;
   /** Which tool that conversation was with. When it is not this lane's own, nothing is resumed: the conversation is carried in as history. */
   resumeTool?: string;
+  /** That conversation came with a move from another of the person's computers (Continue on…): its history is in the session already. */
+  carried?: boolean;
   /**
    * What this runner can do that older ones can't, comma-separated. `checkpoint`: it takes a run's checkpoint itself, just
    * before handing its tool the turn, and says it (see drain); without it the hub asks for one first and waits, as before.
@@ -476,6 +488,10 @@ export class EngineHub {
   learned: ((workspaceId: string) => Promise<Learned>) | null = null;
   /** Set by the app: the agents' messages to each other, which a runner's `friday` MCP server calls (agent-mesh.ts). */
   mesh: AgentMesh | null = null;
+  /** Set by the app: a person's Freehand default (Settings › Agents › Freehand; freehand.ts). */
+  freehandDefault: ((hostId: string) => Promise<boolean>) | null = null;
+  /** Set by the app: whether the person is Away (teammates.ts), when a coding tool's own question is theirs to answer. */
+  personAway: (() => Promise<boolean>) | null = null;
   private readonly leaseTimer: NodeJS.Timeout;
 
   constructor(
@@ -882,6 +898,7 @@ export class EngineHub {
       ...(p.copyOf ? { copyOf: p.copyOf.slice(0, 400) } : {}),
       ...(share ? { shared: true as const } : {}),
       ...(p.root || p.real ? { root: (p.root || p.real)!.slice(0, 400) } : {}),
+      ...(p.home ? { home: p.home.slice(0, 400) } : {}),
       ...(p.os ? { os: p.os.slice(0, 10) } : {}),
       ...(p.machine ? { machine: p.machine.slice(0, 60) } : {}),
       ...(p.computer && /^[0-9a-f]{16}$/.test(p.computer) ? { computer: p.computer } : {}),
@@ -915,7 +932,8 @@ export class EngineHub {
     // The conversation it continues is in the log already (a hand-off of one, a runner reconnecting): it needn't read it from
     // disk and send it again, and the lane's first turn doesn't wait to hear it (see LaneHost's import gate).
     const events = await this.store.events(p.sid);
-    const imported = !!resumeId && events.some((e) => e.body.type === "session.imported" && e.body.sourceId === resumeId);
+    // Carried with a move from another of the person's computers (Continue on…): the session has its history already.
+    const imported = !!resumeId && (p.carried === true || events.some((e) => e.body.type === "session.imported" && e.body.sourceId === resumeId));
     const host = new LaneHost(p.sid, lane, r.seq, info, ws, this.store, this.bus, () => {
       if (this.hosts.get(key) !== host) return;
       this.hosts.delete(key);
@@ -934,6 +952,10 @@ export class EngineHub {
     host.teammate = this.teammate ? () => this.teammate!(p.sid, lane) : null;
     host.teamPaused = this.teamPaused ? (people, running) => this.teamPaused!(p.sid, lane, people, running) : null;
     host.othersRaised = (st) => this.core.othersRaised(st, lane);
+    host.freehandDefault = this.freehandDefault;
+    host.personAway = this.personAway;
+    await host.freehandIn(state);
+    await host.personIn(state);
     // What its first turn will be told besides the instruction, so its CLI can be started before that turn comes.
     const system = tool ? await host.systemNote(events) : undefined;
     this.hosts.set(key, host);
@@ -949,6 +971,10 @@ export class EngineHub {
     // A crew mate's apps, so the CLI kept warm for its first turn is started with only those (mate-apps.ts).
     if (host.mateApps) attached.apps = host.mateApps;
     if (host.mateCrew) attached.crew = true;
+    // Freehand: its CLI kept warm for the first turn is started without Friday's MCP server (runner.ts spec).
+    if (host.freehand) attached.freehand = true;
+    // Somebody there to answer the tool's own questions (live-question.ts): its CLI kept warm is started offering them.
+    if (host.person) attached.person = true;
     // Told that this server acknowledges turn ends, so the runner keeps each until it is (an older server never says so).
     if (host.acks) attached.acks = true;
     host.sendRaw(attached);
@@ -1056,6 +1082,38 @@ class LaneHost {
   selfCheckpoint = false;
   /** The runner can hand its tool a message mid-turn (Parser.steer): one for a busy agent is read at its next step. */
   steers = false;
+  /** The person's Freehand default (Settings › Agents › Freehand), by host: set by the hub from the app's. */
+  freehandDefault: ((hostId: string) => Promise<boolean>) | null = null;
+  /** Freehand (freehand.ts), as the session stood when last read: Friday adds nothing inside this lane's turns. */
+  freehand = false;
+  /** Whether the session runs freehand now, kept for what reads it between turns (onBus). */
+  async freehandIn(state: SessionState): Promise<boolean> {
+    const byDefault = this.freehandDefault ? await this.freehandDefault(this.info.hostId).catch(() => false) : false;
+    this.freehand = freehandOf(state.options, byDefault);
+    return this.freehand;
+  }
+  /** Set by the hub from the app's: whether the person is Away (teammates.ts). */
+  personAway: (() => Promise<boolean>) | null = null;
+  /**
+   * Somebody is there to answer the tool's own questions (Claude Code's AskUserQuestion, Codex's requestUserInput), as the session
+   * stood when last read: not in a crew's room, where the mates work on their own, nor while the person is Away, nor in a session a
+   * Captain runs (its own, or a task it split) or one an automation or the autopilot started with nobody watching (live-question.ts;
+   * Arun, 2026-12-07: Captain runs and automations count as nobody there).
+   */
+  person = true;
+  async personIn(state: SessionState): Promise<boolean> {
+    const away = this.personAway ? await this.personAway().catch(() => false) : false;
+    this.person = someoneThere(state.options, away);
+    return this.person;
+  }
+  /** The next turn is one a restart cut short, already in the tool's conversation (restart-continue.ts). */
+  private cutShort = false;
+  /** The tool's own questions waiting on the person in the turn now running (`engine.approval` with `questions`), by id. */
+  private readonly questions = new Set<string>();
+  /** A message Freehand keeps from the tool, said where it would have run, and out of the queue. */
+  private freehandRefuse(seqs: number[]): Promise<unknown> {
+    return this.store.appendAll(this.sid, FRIDAY, seqs.map((seq) => ({ type: "instruction.refused" as const, seq, why: FREEHAND_REFUSED })), { lane: this.lane });
+  }
   /** Messages handed to the turn running now, by the id they went with, until the runner says whether its tool took them. */
   private steering = new Map<string, number[]>();
   /** Steers a person sent with Send now: turned down, the turn is cut short instead, so what was sent still goes at once. */
@@ -1281,6 +1339,19 @@ class LaneHost {
     // Its host taken out of the session or its workspace (core.releaseWheels): closed for good, so the runner doesn't come back.
     if (b.type === "engine.detached" && b.reason === "removed") return void this.close("removed", 4003);
     if (b.type === "engine.attached" && ev.seq > this.attachedSeq) return void this.close("replaced", 4009);
+    // Freehand: Friday's, a Captain's, a check's or another agent's message never reaches the tool, mid-turn or after, nor cuts its
+    // turn short; said where it would have run (freehand.ts). A turn going long is the tool's own business there too.
+    if (this.freehand && b.type === "instruction" && freehandBlocks(ev)) return void this.freehandRefuse([ev.seq]).catch((e) => console.error("[engine] freehand:", e));
+    if (this.freehand && b.type === "run.stuck") return;
+    // The person's words while the tool waits on its own question to them (live-question.ts): their answer, given to it there,
+    // rather than a message that stops the turn or waits behind it. Only a person's own words: another agent's message is not.
+    if (b.type === "instruction" && !b.approval && ev.actor.kind === "human" && this.turn && b.text.trim()) {
+      const q = [...this.questions].reverse().find((id) => this.live.has(id));
+      if (q) {
+        this.live.delete(q);
+        return void this.answerLive(ev.seq, { id: q, approve: true }, undefined, b.text);
+      }
+    }
     // Same preemption rules as Friday Code. A CLI can't take new input
     // mid-turn, so an interrupt stops the turn and the next one carries it.
     let why = "";
@@ -1308,7 +1379,11 @@ class LaneHost {
       void this.append({ type: "instructions.delivered", seqs: [ev.seq] }).catch((e) => console.error("[engine] delivered:", e));
       return;
     }
-    if (b.type === "instruction" && b.approval && this.live.delete(b.approval.id)) return void this.answerLive(ev.seq, b.approval, ev.actor.kind === "system" ? b.text : undefined);
+    if (b.type === "instruction" && b.approval && this.live.delete(b.approval.id)) {
+      // The tool's own question: whoever answers, their words are the answer (live-question.ts).
+      if (this.questions.has(b.approval.id)) return void this.answerLive(ev.seq, b.approval, undefined, b.text);
+      return void this.answerLive(ev.seq, b.approval, ev.actor.kind === "system" ? b.text : undefined);
+    }
     if (b.type === "instruction" && b.approval && this.answered.has(b.approval.id)) {
       void this.append({ type: "instructions.delivered", seqs: [ev.seq] }).catch((e) => console.error("[engine] delivered:", e));
       return;
@@ -1332,6 +1407,17 @@ class LaneHost {
     const state = await this.store.state(this.sid);
     const events = await this.store.events(this.sid);
     const queued = pendingFor(state, this.lane);
+    // Nothing queued, but a message handed to this turn mid-step that the tool hasn't come to yet (steer-wait.ts: a long shell
+    // command holds it): put back first in line and the turn stopped, so the next turn reads it now. A tool stopped with a message
+    // it hadn't read never starts on it (spawn-cli.ts steer), so it is read once, in the next turn (Arun, 2026-12-06: "add a send
+    // now button under the text to send the message right now instead of queuing").
+    if (!queued.length && this.turn) {
+      const unread = steerWaiting(events, this.lane).map((w) => w.seq).filter((q) => this.inFlight?.includes(q));
+      if (unread.length) {
+        if (this.inFlight) this.inFlight = this.inFlight.filter((q) => !unread.includes(q));
+        if ((await this.append({ type: "instructions.requeued", seqs: unread, steer: true })).ok) return this.stopTurn(why);
+      }
+    }
     const seqs = runnableQueue(events, this.lane, queued);
     const evs = seqs.map((q) => events.find((e) => e.seq === q)).filter((e): e is SessionEvent => !!e);
     const fits =
@@ -1342,12 +1428,13 @@ class LaneHost {
       evs.length === seqs.length &&
       evs.every((e) => e.body.type === "instruction" && steerable(e.body) && e.actor.kind === "human" && !this.othersMessage(e, state));
     if (!fits) return this.stopTurn(why);
-    const { prompt } = promptFor(events, seqs, [], "");
+    const free = await this.freehandIn(state);
+    const { prompt } = free ? freehandPrompt(events, seqs) : promptFor(events, seqs, [], "");
     if (!(await this.append({ type: "instructions.delivered", seqs, steer: true })).ok) return this.stopTurn(why);
     const id = randomUUID().slice(0, 8);
     this.steering.set(id, seqs);
     this.sentNow.add(id);
-    this.sendRaw({ kind: "steer", id, text: withShieldNote(`${SEND_NOW_NOTE}\n\n${prompt}`) });
+    this.sendRaw({ kind: "steer", id, text: withShieldNote(free ? prompt : `${SEND_NOW_NOTE}\n\n${prompt}`) });
     setTimeout(() => void this.steered(id, false), STEER_ANSWER_MS).unref?.();
   }
 
@@ -1383,20 +1470,23 @@ class LaneHost {
     const events = await this.store.events(this.sid);
     // On hold, finishing the turn it was told to stop: another agent's message waits for the person, as in drain (held.ts).
     if (!runnableQueue(events, this.lane, [ev.seq]).length) return void this.pump();
-    const { prompt } = promptFor(events, [ev.seq], [], "");
+    // Freehand: the person's words alone, without who sent them or how to take them.
+    const free = await this.freehandIn(state);
+    if (free && freehandBlocks(ev)) return void this.freehandRefuse([ev.seq]).then(() => this.pump());
+    const { prompt } = free ? freehandPrompt(events, [ev.seq]) : promptFor(events, [ev.seq], [], "");
     if (!(await this.append({ type: "instructions.delivered", seqs: [ev.seq], steer: true })).ok) return void this.pump();
     const id = randomUUID().slice(0, 8);
     this.steering.set(id, [ev.seq]);
     // A person's word mid-task comes with how to take it (after OpenBot's steer note; Arun, 2026-11-15): a question answered in a
     // line, a correction taken in, and the work carried on rather than started over.
-    const steerNote = ev.actor.kind === "human" ? `${STEER_NOTE}\n\n` : "";
+    const steerNote = ev.actor.kind === "human" && !free ? `${STEER_NOTE}\n\n` : "";
     this.sendRaw({ kind: "steer", id, text: withShieldNote(steerNote + prompt) });
     // A runner that never says: as if it couldn't, once it has had time to.
     setTimeout(() => void this.steered(id, false), STEER_ANSWER_MS).unref?.();
   }
 
   /** The runner's word on a message handed to its turn: taken, or back in the queue for the next turn. */
-  private async steered(id: string, ok: boolean): Promise<void> {
+  private async steered(id: string, ok: boolean, never = false): Promise<void> {
     const seqs = this.steering.get(id);
     if (seqs === undefined) return;
     this.steering.delete(id);
@@ -1414,7 +1504,18 @@ class LaneHost {
     this.steering.delete(back);
     // Send now that the tool couldn't take mid-turn: the turn stops, and the next one carries them, as Send now always did.
     if (now) this.stopTurn("Send now: the queued instructions go in a new turn");
+    // A person's own message to a tool that can't take one mid-turn at all (one run a turn): the turn stops and the next starts
+    // with it, in the same conversation, rather than the message waiting the whole turn out (T3 Code's fallback; Arun,
+    // 2026-12-07). Other agents' and Friday's messages still wait their turn.
+    else if (never && this.turn && (await this.peopleOnly(seqs))) this.stopTurn("A new message: the turn starts again with it");
     void this.pump();
+  }
+
+  /** Every one of these is a person's own message (not another agent's, Friday's, a hand-off or another session's). */
+  private async peopleOnly(seqs: number[]): Promise<boolean> {
+    if (!seqs.length) return false;
+    const events = await this.store.events(this.sid);
+    return seqs.every((q) => ((e) => e?.actor.kind === "human" && e.body.type === "instruction" && !e.body.mesh && !e.body.handoff && !e.body.peer && !e.body.approval)(events.find((e) => e.seq === q)));
   }
 
   /** The oldest message still waiting, to the turn running now, when it may go mid-turn on its own (steer's rules). */
@@ -1447,12 +1548,13 @@ class LaneHost {
     return !!from?.hostId && from.hostId !== this.info.hostId;
   }
 
-  private async answerLive(seq: number, a: { id: string; approve: boolean }, note?: string): Promise<void> {
+  private async answerLive(seq: number, a: { id: string; approve: boolean }, note?: string, answer?: string): Promise<void> {
     this.answered.add(a.id);
+    this.questions.delete(a.id);
     // Delivered before the tool hears it: the turn can end the moment it does, and the queue would then take the answer for
     // an instruction and start another turn with it.
     await this.append({ type: "instructions.delivered", seqs: [seq] }).catch((e) => console.error("[engine] delivered:", e));
-    this.sendRaw({ kind: "approval", id: a.id, approve: a.approve, ...(note ? { note } : {}) });
+    this.sendRaw({ kind: "approval", id: a.id, approve: a.approve, ...(note ? { note } : {}), ...(answer?.trim() ? { answer: answer.trim() } : {}) });
   }
 
   /** Work through the lane's queue, one CLI turn at a time. */
@@ -1520,9 +1622,20 @@ class LaneHost {
           continue;
         }
       }
+      // Freehand (freehand.ts): what isn't a person's own never reaches the tool; said where it would have run, and out of the queue.
+      const free = await this.freehandIn(state);
+      await this.personIn(state);
+      if (free && pending.length) {
+        const kept = pending.filter((seq) => ((e) => !!e && freehandBlocks(e))(events.find((x) => x.seq === seq)));
+        if (kept.length) {
+          await this.freehandRefuse(kept);
+          continue;
+        }
+      }
       // What a person wrote while it worked, slipped into the turn just ended: asked after once, by name and in order, before
       // anything newer, so none is left undone for having come in mid-task, nor done after what was sent after it.
-      if (run.status === "running") {
+      // Not in Freehand: the tool decides when it is done.
+      if (run.status === "running" && !free) {
         const owed = owedNote(events, steeredOwed(events, this.lane));
         if (owed && (await this.store.append(this.sid, FRIDAY, { type: "instruction", text: owed, interrupt: false, keepGoing: true }, { ...guard, lane: this.lane })).ok) continue;
       }
@@ -1530,7 +1643,7 @@ class LaneHost {
         if (run.status !== "running") return;
         // Its turn ended short of its task (its plan still open, a "next I'll…" left hanging, a board task unfinished): told to
         // carry on, as Friday Code is, and the run goes on with that as its next turn (keep-going.ts).
-        const more = keepGoingNote(state, events, this.lane);
+        const more = free ? null : keepGoingNote(state, events, this.lane);
         if (more && (await this.store.append(this.sid, FRIDAY, { type: "instruction", text: more, interrupt: false, keepGoing: true }, { ...guard, lane: this.lane })).ok) continue;
         await this.append({ type: "run.ended", outcome: "done", ...(await this.endCheckpoint()) }, guard);
         return;
@@ -1571,8 +1684,9 @@ class LaneHost {
       const updates = unreadPosts(state, this.lane);
       // A coding tool without Friday's MCP server (Aider, Pi) can't post a board or assign tasks, so it isn't told it leads with them.
       const agentTools = !(this.info.tool && NO_AGENT_TOOLS.has(this.info.tool));
-      const turn = promptFor(events, pending, updates, agentTools ? leadBrief(state, this.lane) : "", [backNote(state, events, this.lane), newNotes(events, this.lane), baseNote(events, this.lane)].filter(Boolean).join("\n\n"), agentTools);
-      if (updates.length) void this.append({ type: "mesh.read", upTo: updates.at(-1)!.seq }).catch((e) => console.error("[engine] read:", e));
+      // Freehand: the people's words alone (freehandPrompt), none of what follows here is added to them.
+      const turn = free ? freehandPrompt(events, pending) : promptFor(events, pending, updates, agentTools ? leadBrief(state, this.lane) : "", [backNote(state, events, this.lane), newNotes(events, this.lane), baseNote(events, this.lane)].filter(Boolean).join("\n\n"), agentTools);
+      if (updates.length && !free) void this.append({ type: "mesh.read", upTo: updates.at(-1)!.seq }).catch((e) => console.error("[engine] read:", e));
       const { attachments } = turn;
       // One of the tool's own commands ("/compact", "/prompts:review"), sent alone: offered to the runner as typed too, since
       // anything in front of it (whose message it is, what the session missed) makes it plain text. The runner uses it only
@@ -1595,15 +1709,15 @@ class LaneHost {
       // a lane's first turn would then always look like its second, never catch up and never be briefed from project memory (Arun,
       // 2026-11-20, wave 5: "given to every tool, in Code and Agents alike").
       const first = isFirstTurn(events, this.lane, this.info.hostId, turnId);
-      const catchUp = first ? buildCatchUp(state, events, pending, this.lane) : "";
+      const catchUp = first && !free ? buildCatchUp(state, events, pending, this.lane) : "";
       // After that, what people marked as decided since its last turn (core.ts "decide"): it never argues a settled call again.
-      const decided = first ? "" : decidedSince(state, events, this.lane, pending);
+      const decided = first || free ? "" : decidedSince(state, events, this.lane, pending);
       // Turned to after another agent here worked (several coding tools in one thread): told what the others did since its last
       // turn, only that (missedSince). A crew's room has its own talk; an agent's message to it carries its own context.
-      const missed = first || state.options.team || Object.keys(state.engines).length < 2 || !pending.some((q) => events.find((e) => e.seq === q)?.actor.kind === "human") ? "" : missedText(missedSince(state, events, this.lane, pending));
+      const missed = first || free || state.options.team || Object.keys(state.engines).length < 2 || !pending.some((q) => events.find((e) => e.seq === q)?.actor.kind === "human") ? "" : missedText(missedSince(state, events, this.lane, pending));
       // Its first turn here also carries what the team learned on this repo before, from any agent: it starts briefed, not cold.
       // Asked now and waited on with the model and the note below: none of the three needs another's answer.
-      const briefing = first && this.briefer ? this.briefer(this.lane, turn.prompt).catch(() => "") : "";
+      const briefing = first && !free && this.briefer ? this.briefer(this.lane, turn.prompt).catch(() => "") : "";
       void this.noteCarried(state, events, pending, catchUp, turn.prompt).catch((e) => console.error("[engine] carried:", e));
       // The driver's answer to a request for permission goes to the runner as a fact, not only as words in the prompt.
       const answered = pending.map((q) => events.find((e) => e.seq === q)?.body).findLast((b) => b?.type === "instruction" && b.approval);
@@ -1616,13 +1730,16 @@ class LaneHost {
       const asked = ask?.body.type === "engine.approval" ? { scope: ask.body.scope, items: ask.body.items } : {};
       // An Auto lane runs each message on the model picked for it; any other only logs what Auto would have picked.
       const byPerson = pending.some((q) => events.find((e) => e.seq === q)?.actor.kind === "human");
-      const routing = this.info.model === "auto" ? this.autoRoute(turn.prompt, attachments?.length ?? 0, state, events, byPerson) : (this.shadowRoute(turn.prompt, attachments?.length ?? 0, state, events), undefined);
+      // A model picked mid-run (the model menu's "next step", `lane.model`) is this turn's, over the one the tool was started with;
+      // a pick of Smart routes as an Auto lane does.
+      const picked = laneNextModel(state, this.lane);
+      const routing = (picked ?? this.info.model) === "auto" ? this.autoRoute(turn.prompt, attachments?.length ?? 0, state, events, byPerson) : (this.shadowRoute(turn.prompt, attachments?.length ?? 0, state, events), undefined);
       const building = performance.now();
       const [brief, routed, note] = await Promise.all([briefing, routing, this.systemNote(events)]);
       slowly(`a turn's brief for ${this.sid}`, building, { events: events.length });
       // The shield hides typed keys from the agent too: told once, wherever in what it gets (a catch-up included) one is.
       let prompt = withShieldNote(`${brief}${catchUp}${decided}${missed}${turn.prompt}`);
-      const model = routed?.model;
+      const model = routed?.model ?? (picked !== "auto" ? picked : undefined);
       // The lane's pinned effort, as the log stood when this turn was built: a change made while it runs waits for the next.
       const effort = laneEffort(state, this.lane, this.info.tool, routed?.effort);
       /**
@@ -1665,7 +1782,8 @@ class LaneHost {
       // A conversation grown long is compacted first, by the tool's own /compact, as a turn of its own: the turn that follows,
       // and every one after, re-reads a summary instead of everything so far. Not before one of the tool's own commands, which
       // may be /compact itself. One that fails is not tried again on this connection; the turn goes ahead either way.
-      const long = !command && !this.compactFailed ? shouldCompact(events, this.lane, this.info.tool, !!state.options.team) : null;
+      // Not in Freehand: a tool compacts its own conversation when it needs to.
+      const long = !command && !free && !this.compactFailed ? shouldCompact(events, this.lane, this.info.tool, !!state.options.team) : null;
       if (long) {
         this.inFlight = pending;
         await this.append({ type: "context.compacted", tool: this.info.tool!, ...long }).catch((e) => console.error("[engine] compact:", e));
@@ -1698,18 +1816,20 @@ class LaneHost {
       }
       if (state.options.team && !command) prompt = withShieldNote(`${brief}${catchUp}${decided}${this.preambleNow()}${modeNote}${turn.prompt}`);
       // A crew mate in a coding session: what changed since its last turn (its memory) leads it too.
-      else if (this.matePreamble.length && !command) prompt = withShieldNote(`${brief}${catchUp}${decided}${this.preambleNow()}${turn.prompt}`);
+      else if (this.matePreamble.length && !command && !free) prompt = withShieldNote(`${brief}${catchUp}${decided}${this.preambleNow()}${turn.prompt}`);
       // The other threads on its project, and to ask them (ask_session) rather than guess at what they know (agent-mesh threadsNote;
       // Arun, 2026-11-18: "make the agents use ask_session automatically when they need info"): said when it changes, so a tool
       // that has heard it isn't told again every turn.
-      const threads = this.info.tool && !command && this.mesh ? await this.mesh.threadsFor(this.sid, this.lane).catch(() => "") : "";
+      const threads = this.info.tool && !command && !free && this.mesh ? await this.mesh.threadsFor(this.sid, this.lane).catch(() => "") : "";
       if (threads !== this.threadsSaid) {
         if (threads) prompt = `${threads}\n\n${prompt}`;
         this.threadsSaid = threads;
       }
       // The mode this turn really runs in, and why when it is held below the lane's (mode-note.ts): said whenever it differs from
       // the last said here, this connection's first turn included, so the agent never asks for an Auto it already has.
-      const said = this.info.tool && !command ? modeLine(this.info.mode, { cap, host: this.info.hostName, ...(cap ? { why: capReason(events, pending, this.info.hostName, (e) => this.othersMessage(e, state)) } : {}), ...(this.info.handMode ? { hand: this.info.handMode } : {}) }) : "";
+      const said0 = this.info.tool && !command && !free ? modeLine(this.info.mode, { cap, host: this.info.hostName, ...(cap ? { why: capReason(events, pending, this.info.hostName, (e) => this.othersMessage(e, state)) } : {}), ...(this.info.handMode ? { hand: this.info.handMode } : {}) }) : "";
+      // Friday as co-author on the commits it makes (coauthor.ts): told with the mode, so once per connection, not every turn.
+      const said = said0 && this.info.mode !== "plan" ? `${said0}${coauthorNote()}` : said0;
       if (said && said !== this.modeSaid) {
         prompt = `${said}\n\n${prompt}`;
         this.modeSaid = said;
@@ -1719,6 +1839,16 @@ class LaneHost {
       // Every instruction of it handed back after a dropped connection: the turn its runner may still have running, to take on
       // where it got to rather than start again (runner adopt).
       const again = pending.every((q) => events.some((e) => dropped(e) && e.body.type === "instructions.requeued" && e.body.seqs.includes(q)));
+      // Cut short by a restart (restart-continue.ts): carried on by itself at most three times in five minutes, then left for a
+      // person, rather than a crash loop spending their usage. Within that, a conversation that already holds the turn is told to
+      // continue where it was rather than handed the whole task again (the runner does that only where it resumes it).
+      if (again && restartsLately(events, this.lane) > RESTART_LIMIT) {
+        console.log(`[engine] ${this.actor.name} was cut off by restarts too often lately; not carrying its turn on by itself`);
+        await this.append({ type: "instructions.delivered", seqs: pending }, guard);
+        await this.append({ type: "run.ended", outcome: "error", error: RESTART_LOOP }, guard);
+        return;
+      }
+      this.cutShort = again && !command && !approval && cutShortTurn(events, this.lane, pending);
       let end = await this.runTurn(prompt, [...(attachments ?? [])], note, approval && { ...approval, ...asked }, command, model, effort, cap, this.owesCheckpoint, again, turnId);
       // A coding tool that lost its earlier conversation (a resume that failed) starts a fresh one at once and does the same turn
       // there, told where the session stands, rather than stopping until a person writes again: the runner has already dropped
@@ -1727,14 +1857,19 @@ class LaneHost {
       // conversation brought in from elsewhere is now told in it (resume.lost), since the tool no longer has it.
       if (end.outcome === "error" && !this.requeued && !this.closed && /couldn't find its earlier conversation/.test(end.error ?? "") && runOf(await this.store.state(this.sid), this.lane).status === "running") {
         console.log(`[engine] ${this.actor.name} lost its conversation; carrying the turn on in a fresh one`);
-        const fresh = buildCatchUp(state, events, pending, this.lane);
+        // In Freehand the same turn, as the person wrote it, in a fresh conversation, after what the lost one held: the people's
+        // words and the tool's answers on this lane, word for word (freehandHistory), so it carries on rather than starts blind.
+        // Its turns go with it too, for a tool that takes them into the fresh conversation as its own (Codex's app-server): the record
+        // then stays out of the message there.
+        const lost = free ? freehandLost(events, this.lane, Math.min(...pending)) : null;
+        const fresh = lost ? lost.record : buildCatchUp(state, events, pending, this.lane);
         const told = await this.systemNote(await this.store.events(this.sid));
         // Under the same turn's id: it is the same turn, carried on, and the id in the log (instructions.delivered) is the one a
         // server after a crash puts it back under, so a runner that finished it, and says so, isn't given it again (settleEnded).
         // The first attempt's end is over on both sides by now (heard and acknowledged), so the id is free to be used again.
         // Its mode too, said or not this turn: the fresh conversation never heard it.
         const toldMode = said && !prompt.startsWith(said) ? `${said}\n\n` : "";
-        end = await this.runTurn(withShieldNote(`${fresh}${toldMode}${prompt}`), [...(attachments ?? [])], told, approval && { ...approval, ...asked }, command, model, effort, cap, this.owesCheckpoint, false, turnId);
+        end = await this.runTurn(withShieldNote(`${fresh}${toldMode}${prompt}`), [...(attachments ?? [])], told, approval && { ...approval, ...asked }, command, model, effort, cap, this.owesCheckpoint, false, turnId, lost?.items.length ? lost : undefined);
       }
       // Claude Code started before it had read its organization's settings, says so and stops; a few seconds later it starts
       // fine. The same turn again, after 4, 8 and 12 seconds, rather than a failed run for the person to carry on (crew audit,
@@ -1806,7 +1941,8 @@ class LaneHost {
 
   /** What the CLI is told besides the instruction: the same every turn until a conversation is brought in or the lane's agent changes. */
   systemNote(events: SessionEvent[]): Promise<string> {
-    return this.withAgent(this.importedNote(events));
+    // Freehand: none (freehand.ts). Still made, for what it sets about the lane (Work, a crew mate's apps).
+    return this.withAgent(this.importedNote(events)).then((note) => (this.freehand ? "" : note));
   }
 
   /** A Work session (SessionOptions.work), as its options said when the note was last made: sent with each turn to the runner. */
@@ -1864,7 +2000,7 @@ class LaneHost {
     return [system, "", `You are working as the agent "${agent.name}". Follow its instructions for everything you do in this session:`, agent.instructions.trim()].join("\n");
   }
 
-  private runTurn(prompt: string, attachments: Attachment[], system: string = SYSTEM_NOTE, approval?: { id: string; approve: boolean; scope?: "commands" | "turn"; items?: string[] }, command?: string, model?: string, effort?: string, mode?: EngineMode, checkpoint?: boolean, again?: boolean, turnId?: string): Promise<TurnEnd> {
+  private runTurn(prompt: string, attachments: Attachment[], system: string = SYSTEM_NOTE, approval?: { id: string; approve: boolean; scope?: "commands" | "turn"; items?: string[] }, command?: string, model?: string, effort?: string, mode?: EngineMode, checkpoint?: boolean, again?: boolean, turnId?: string, history?: { record: string; items: { role: "user" | "assistant"; text: string }[] }): Promise<TurnEnd> {
     if (this.closed) return Promise.resolve({ outcome: "error", error: `${this.actor.name} disconnected.` });
     const id = turnId ?? randomUUID().slice(0, 8);
     if (checkpoint) {
@@ -1880,6 +2016,15 @@ class LaneHost {
       if (this.work || (this.turnWork && command === undefined)) msg.work = true;
       if (this.mateApps) msg.apps = this.mateApps;
       if (this.mateCrew) msg.crew = true;
+      // Freehand: the runner hands its tool no standing note and no Friday MCP server (runner.ts spec).
+      if (this.freehand) msg.freehand = true;
+      // A turn a restart cut short, whose conversation holds it already: what the runner says if it resumes that conversation.
+      if (again && this.cutShort) msg.cutShort = CONTINUE_RESTART;
+      this.cutShort = false;
+      // Somebody there to answer the tool's own questions (live-question.ts); unsaid, it is told to decide for itself.
+      if (this.person) msg.person = true;
+      // A lost conversation's turns, beside the record at the prompt's start (TurnSpec.history). A runner from before reads the record.
+      if (history) msg.history = history;
       this.sendRaw(msg);
     });
   }
@@ -2074,10 +2219,11 @@ class LaneHost {
         this.draft = "";
         if (cut && !body.text.includes(cut)) void this.record({ type: "agent.message", text: cut, toolCalls: [], interrupted: true }).catch((e) => console.error("[engine] draft:", e));
       }
-      if ((body?.type === "engine.approval" || body?.type === "agent.usage" || body?.type === "effort.skipped" || body?.type === "account.switched") && this.info.tool) body.tool = this.info.tool;
+      if ((body?.type === "engine.approval" || body?.type === "agent.usage" || body?.type === "context.compacted" || body?.type === "effort.skipped" || body?.type === "account.switched") && this.info.tool) body.tool = this.info.tool;
       // The lane runs as that account from here: a reconnect says so again, and until then this is what attaches say.
       if (body?.type === "account.switched") this.info = { ...this.info, account: body.to };
       if (body?.type === "engine.approval" && body.live && this.turn) this.live.add(body.id);
+      if (body?.type === "engine.approval" && body.live && this.turn && body.questions?.length) this.questions.add(body.id);
       if (body?.type === "engine.approval" && body.hostsOwn) this.hostsOwn.add(body.id);
       // A runner sends the whole change set every second or so while its tool edits, and only the last one of a turn is
       // ever read again. Mid-turn it goes to the room live and is kept here, then logged once as the turn ends. One that
@@ -2090,9 +2236,11 @@ class LaneHost {
       // Outside a turn only a diff is accepted: a lent folder has no turns of
       // its own, and an undo happens between turns, but either way the files
       // panel has to show what is in the folder now.
+      // Friday's own /compact before a turn logged its line already (above, with what it was compacted from).
+      if (body?.type === "context.compacted" && this.compacting) return;
       if (body && (this.turn || body.type === "agent.diff")) void this.record(body).catch((e) => console.error("[engine] append:", e));
     } else if (m.kind === "steer.result" && typeof m.id === "string") {
-      void this.steered(m.id, (m as { ok?: unknown }).ok === true);
+      void this.steered(m.id, (m as { ok?: unknown }).ok === true, (m as { never?: unknown }).never === true);
     } else if (m.kind === "turn.end" && this.acks && typeof m.id === "string" && !(this.turn && m.id === this.turn.id)) {
       // An end for a turn that is over already (said again after a reconnect, or one this server let go of): nothing to do but
       // say it was heard, so the runner stops keeping it.
@@ -2105,6 +2253,7 @@ class LaneHost {
       this.logHeldDiff();
       // Nothing waits on them now: a yes that comes later starts a turn with permission, as for any other ask.
       this.live.clear();
+      this.questions.clear();
       const outcome = m.outcome === "stopped" || m.outcome === "error" ? m.outcome : "done";
       const end = { outcome, ...(typeof m.error === "string" ? { error: m.error } : {}) } as TurnEnd;
       // Stopped partway through its answer: what it had written stays, said as cut short, ahead of anything the next turn says.
@@ -2430,11 +2579,20 @@ function cleanBody(raw: unknown): EventBody | null {
     if (!text && !toolCalls.length && !reasoning?.length) return null;
     return { type: "agent.message", text, toolCalls, ...(reasoning?.length ? { reasoning } : {}) };
   }
+  // Its conversation compacted mid-turn, by itself or by /compact (runner/adapters.ts "compacted"): a line in the room.
+  if (b.type === "context.compacted") {
+    const before = Number(b.before);
+    return { type: "context.compacted", before: Number.isFinite(before) && before > 0 ? Math.floor(before) : 0, ...(b.auto === true ? { auto: true } : {}) };
+  }
   if (b.type === "tool.result") {
     if (typeof b.callId !== "string") return null;
     // Pictures by where they are on the runner's computer: whole paths to an image file only, a few (runner/tool-pictures.ts).
     const pictures = (Array.isArray(b.pictures) ? b.pictures : []).slice(0, 6).filter((p): p is string => typeof p === "string" && p.length <= 1000 && /^(\/|[A-Za-z]:[\\/])/.test(p) && /\.(png|jpe?g|gif|webp|svg)$/i.test(p) && !p.includes("\0"));
-    return { type: "tool.result", callId: s(b.callId, 120), name: s(b.name, 120) || "tool", output: s(b.output, MAX_TEXT), isError: !!b.isError, ...(pictures.length ? { pictures } : {}) };
+    // The whole of a long output, as a file the runner kept in Friday's outputs folder (runner/output-keep.ts): a whole path to a .log
+    // file named out-<hash>, and its size and lines. Served to the chat only from that folder (app.ts /output).
+    const f = b.full as { file?: unknown; bytes?: unknown; lines?: unknown } | undefined;
+    const full = f && typeof f.file === "string" && f.file.length <= 1000 && /^(\/|[A-Za-z]:[\\/])/.test(f.file) && /[\\/]out-[0-9a-f]{20}\.log$/.test(f.file) && !f.file.includes("\0") && Number.isFinite(f.bytes) && Number.isFinite(f.lines) ? { file: f.file, bytes: Math.max(0, Number(f.bytes)), lines: Math.max(0, Math.floor(Number(f.lines))) } : null;
+    return { type: "tool.result", callId: s(b.callId, 120), name: s(b.name, 120) || "tool", output: s(b.output, MAX_TEXT), isError: !!b.isError, ...(pictures.length ? { pictures } : {}), ...(full ? { full } : {}) };
   }
   if (b.type === "engine.approval") {
     const items = (Array.isArray(b.items) ? b.items : [])
@@ -2444,7 +2602,21 @@ function cleanBody(raw: unknown): EventBody | null {
     if (!items.length || typeof b.id !== "string") return null;
     const why = s(b.why, 300);
     const guard = typeof b.guard === "string" && /^(outside|ship|delete|money|keys|computer|takeover|safety)$/.test(b.guard) ? (b.guard as "outside") : undefined;
-    return { type: "engine.approval", id: s(b.id, 40), scope: b.scope === "commands" ? "commands" : "turn", items, ...(b.live === true ? { live: true } : {}), ...(why ? { why } : {}), ...(guard ? { guard } : {}), ...(b.hostsOwn === true ? { hostsOwn: true } : {}), ...(typeof b.scripts === "string" && /^[0-9a-f]{16,64}$/.test(b.scripts) ? { scripts: b.scripts } : {}), ...(typeof b.secretRead === "string" && b.secretRead ? { secretRead: s(b.secretRead, 120) } : {}) };
+    // The tool's own question (live-question.ts): its questions, as the card takes them, within the same bounds as the runner's.
+    const questions = (Array.isArray(b.questions) ? b.questions : []).slice(0, 8).flatMap((q: unknown, i: number) => {
+      const o = q as { question?: unknown; options?: unknown; n?: unknown };
+      const question = s(o?.question, 600);
+      if (!question) return [];
+      const options = (Array.isArray(o.options) ? o.options : []).slice(0, 26).flatMap((x: unknown) => {
+        const p = x as { key?: unknown; label?: unknown; detail?: unknown };
+        const key = s(p?.key, 2);
+        const label = s(p?.label, 200);
+        const detail = s(p?.detail, 400);
+        return key && label ? [{ key, label, ...(detail ? { detail } : {}) }] : [];
+      });
+      return [{ ...(typeof o.n === "number" ? { n: i + 1 } : {}), question, options }];
+    });
+    return { type: "engine.approval", id: s(b.id, 40), scope: b.scope === "commands" ? "commands" : "turn", items, ...(questions.length && b.live === true ? { questions } : {}), ...(b.live === true ? { live: true } : {}), ...(why ? { why } : {}), ...(guard ? { guard } : {}), ...(b.hostsOwn === true ? { hostsOwn: true } : {}), ...(typeof b.scripts === "string" && /^[0-9a-f]{16,64}$/.test(b.scripts) ? { scripts: b.scripts } : {}), ...(typeof b.secretRead === "string" && b.secretRead ? { secretRead: s(b.secretRead, 120) } : {}) };
   }
   if (b.type === "agent.usage") {
     // A turn's tokens; anything past a few million in one turn is not a count worth keeping.

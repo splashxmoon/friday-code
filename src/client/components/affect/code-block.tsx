@@ -341,7 +341,7 @@ const css = /* css */ `
   overflow: hidden;
   border-radius: var(--aui-radius-lg, 10px);
   background: var(--ui-codec-bg);
-  box-shadow: 0 0 0 0.5px var(--ui-codec-line);
+  box-shadow: 0 0 0 var(--hair) var(--ui-codec-line);
   color: var(--ui-codec-ink);
   font-family: var(--aui-font, "Inter", "InterVariable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
   font-size: 13px;

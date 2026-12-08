@@ -30,6 +30,8 @@ export interface WorkflowAsk {
   roomName: string;
   ifNot: "stop" | "back";
   backTo?: number;
+  /** Where its answer goes, when not a crew workflow's (a coding-tool automation's run, Automations.tsx). */
+  url?: string;
 }
 
 /** The runs waiting for your OK, in `sid`'s room or everywhere. */
@@ -41,8 +43,9 @@ export function useWorkflowAsks(sid?: string, workflow?: string): WorkflowAsk[] 
   return listOf<WorkflowAsk>(t?.asks).filter((a) => (!sid || a.sid === sid) && (!workflow || a.id === workflow) && !carded.has(a.run));
 }
 
-export function WorkflowAsks({ identity, sid, workflow, onAnswered }: { identity: Identity; /** Only this room's. */ sid?: string; /** Only this workflow's. */ workflow?: string; onAnswered?: () => void }) {
-  const asks = useWorkflowAsks(sid, workflow);
+export function WorkflowAsks({ identity, sid, workflow, asks: given, onAnswered }: { identity: Identity; /** Only this room's. */ sid?: string; /** Only this workflow's. */ workflow?: string; /** These, rather than the crew's (a coding-tool automation's runs). */ asks?: WorkflowAsk[]; onAnswered?: () => void }) {
+  const crews = useWorkflowAsks(sid, workflow);
+  const asks = given ?? crews;
   // Answered here: gone at once, not when the team is next read.
   const [done, setDone] = useState<Set<string>>(() => new Set());
   const open = asks.filter((a) => !done.has(a.run));
@@ -71,7 +74,7 @@ function AskCard({ a, identity, onDone }: { a: WorkflowAsk; identity: Identity; 
     setBusy(true);
     setError("");
     try {
-      await api(identity, `/api/workflows/${a.id}/runs/${a.run}/answer`, { method: "POST", body: JSON.stringify({ ok, note: ok ? "" : note }), headers: { "Content-Type": "application/json" } });
+      await api(identity, a.url ?? `/api/workflows/${a.id}/runs/${a.run}/answer`, { method: "POST", body: JSON.stringify({ ok, note: ok ? "" : note }), headers: { "Content-Type": "application/json" } });
       onDone();
     } catch (e) {
       setError((e as Error).message);

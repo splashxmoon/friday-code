@@ -49,6 +49,8 @@ await cp(path.join(root, "src", "vscode-ext", "friday"), path.join(dist, "vscode
 await cp(path.join(root, "extension"), path.join(dist, "chrome-extension"), { recursive: true });
 // VS Code itself, packed per platform into build/code-server for electron-builder's extraResources (scripts/vscode-bundle.mts).
 execFileSync(process.execPath, [path.join(root, "node_modules", "tsx", "dist", "cli.mjs"), path.join(root, "scripts", "vscode-bundle.mts")], { cwd: root, stdio: "inherit" });
+// Friday's own Tailscale (tailnet/main.go), built with Go for this platform into build/tailnet; skipped, saying so, without Go.
+if (existsSync(path.join(root, "scripts", "tailnet-bundle.mts"))) execFileSync(process.execPath, [path.join(root, "node_modules", "tsx", "dist", "cli.mjs"), path.join(root, "scripts", "tailnet-bundle.mts")], { cwd: root, stdio: "inherit" });
 await build({
   entryPoints: [path.join(root, "src/local/desktop.ts")],
   outfile: path.join(dist, "main.mjs"),

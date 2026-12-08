@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeftIcon, ArrowRightIcon, BotIcon, BugIcon, UsersIcon, CalendarIcon, CheckIcon, ChevronDownIcon, CircleAlertIcon, XIcon, ClockIcon, CopyIcon, FolderOpenIcon, GitPullRequestIcon, InboxIcon, MessageSquareTextIcon, PlayIcon, PlusIcon, ScrollTextIcon, ShieldIcon, Trash2Icon, WebhookIcon, WrenchIcon, ZapIcon, type LucideIcon } from "lucide-react";
+import { ArrowRightIcon, BellRingIcon, LayoutGridIcon, BotIcon, BugIcon, UsersIcon, CalendarIcon, CheckIcon, ChevronDownIcon, CircleAlertIcon, XIcon, ClockIcon, CopyIcon, FolderOpenIcon, GitPullRequestIcon, PlayIcon, PlusIcon, ShieldIcon, Trash2Icon, WebhookIcon, WrenchIcon, ZapIcon, type LucideIcon } from "lucide-react";
 import type { AgentSchedule, AgentView } from "../agents.js";
 import type { Automation, AutomationRun, GithubEvent } from "../automations.js";
 import { ENGINE_NAMES, type EngineMode, type EngineTool } from "../types.js";
 import { api } from "./api.js";
-import { CrewWorkflowRow, useCrewWorkflows } from "./TeamWorkflows.js";
+import { Builder, Chip as DayChip, CrewWorkflowRow, Field, useCrewWorkflows, useNames, type Draft as FlowDraft, type FlowKit } from "./TeamWorkflows.js";
 import { AutoDoors, WhoMark as WeekWhoMark, type WeekItem, type WeekSched, type WeekWho } from "./AutoWeek.js";
-import { useTeamNow } from "./Teammates.js";
-import { LEAD, WORKFLOW_TEMPLATES } from "../team-workflow-model.js";
-import { WorkflowAsks } from "./WorkflowAsks.js";
+import { refreshTeam, useTeamNow } from "./Teammates.js";
+import { ifNotOf, LEAD, packSteps, WORKFLOW_TEMPLATES, type WorkflowLayout, type WorkflowRun, type WorkflowStep, type WorkflowView } from "../team-workflow-model.js";
+import { AUTO_FLOW_TEMPLATES, autoChecks, autoFromTemplate, ONE_STEP, type AutoStep } from "../auto-flow-model.js";
+import type { BoardStatus } from "../session/projection.js";
+import type { Doer } from "./workflow-canvas-bits.js";
+import { WorkflowAsks, type WorkflowAsk } from "./WorkflowAsks.js";
 import { WorkspaceCard } from "./Workspace.js";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { holdLeave } from "./leave-guard.js";
@@ -18,6 +21,8 @@ import { useMachine } from "./local.js";
 import type { Identity, RecentSession } from "./storage.js";
 import { TaskMark, type TaskMarkState } from "./TaskMark.js";
 import { relTime, useConfirm, type Confirmation } from "./ui.js";
+import { PreflightEditor, RunsList, RUN_WORD, runMark, TemplateGallery, templateIcon, onWindows, type DraftPreflight } from "./AutoPreflight.js";
+import { CODING_TEMPLATES, templatePreflight, type CodingTemplate } from "../automation-templates.js";
 import "./auto-flow.css";
 import "./automations.css";
 import { cn } from "@/lib/utils";
@@ -27,8 +32,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/dass";
-import { Tip } from "@/components/dass/page-bits";
-import { Badge, Button as KitButton, NumberInput, SegmentedControl, Spinner, TagInput } from "@/components/affect";
+import { PageTabs, Tip } from "@/components/dass/page-bits";
+import { Button as KitButton, NumberInput, TagInput } from "@/components/affect";
 
 /**
  * Automations (Arun, 2026-10-23: "get rid of the agents tab page and replace it with automations, this will for the coding
@@ -60,6 +65,11 @@ type Draft = {
   does: string;
   then: { pr: boolean; notify: boolean };
   limits: { perDay: number; offline: "wait" | "skip" };
+  preflight: DraftPreflight;
+  /** Its steps, when it has been saved as a workflow (auto-flow-model.ts); one made before reads as one step. */
+  steps?: AutoStep[];
+  layout?: WorkflowLayout;
+  ask?: string;
 };
 
 const TZ = (() => {
@@ -86,120 +96,27 @@ const blank = (): Draft => ({
   does: "",
   then: { pr: false, notify: true },
   limits: { perDay: 10, offline: "wait" },
+  preflight: null,
 });
 
-/** The common ones, a press away. Each is a draft to look over, not something that runs before it is saved. */
-/** `tone`: a state colour from style.css (--st-*), so each template is told apart at a glance. */
-// A scheduled template's line says what it does; its chip says when, once (audit REST-20, Arun 2026-11-04).
-const TEMPLATES: { id: string; title: string; blurb: string; icon: LucideIcon; tone: string; make: () => Partial<Draft> }[] = [
-  {
-    id: "ci",
-    icon: WrenchIcon,
-    tone: "--st-blocked",
-    title: "Fix failing CI",
-    blurb: "Your CI calls its webhook when a build fails; a coding tool finds why and opens a fix.",
-    make: () => ({ name: "Fix failing CI", when: { kind: "webhook" }, does: "A CI build failed. Find out why and fix it, then run the tests again.\n\nWhat the CI sent:\n{{event}}", then: { pr: true, notify: true } }),
-  },
-  {
-    id: "review",
-    icon: GitPullRequestIcon,
-    tone: "--st-review",
-    title: "Review every PR",
-    blurb: "Called for each new pull request: reads the change, runs the tests, says what must change.",
-    make: () => ({ name: "Review every PR", when: { kind: "webhook" }, does: "Review this pull request: read the change against what it says it does, run the tests, and give a short review with anything that must change before it merges.\n\n{{event}}", then: { pr: false, notify: true } }),
-  },
-  {
-    id: "sweep",
-    icon: BugIcon,
-    tone: "--st-queued",
-    title: "Morning bug sweep",
-    blurb: "Goes through the open bugs, fixes the safe ones, lists the rest.",
-    make: () => ({ name: "Morning bug sweep", when: { kind: "schedule", schedule: { every: "weekly", at: "09:00", days: WEEKDAYS, tz: TZ } }, does: "Look through the open bugs and yesterday's errors. Fix the ones you can fix safely and list the rest with where each one lives in the code.", then: { pr: true, notify: true } }),
-  },
-  {
-    id: "triage",
-    icon: InboxIcon,
-    tone: "--st-working",
-    title: "Triage new issues",
-    blurb: "Called when an issue is filed: finds where it lives in the code and how big the fix is.",
-    make: () => ({ name: "Triage new issues", when: { kind: "webhook" }, who: { tool: "claude", team: [], mode: "plan", model: "", agentId: "" }, does: "A new issue came in. Find where in the code it lives, say how big the fix is and who should look at it. Don't change anything.\n\n{{event}}", then: { pr: false, notify: true } }),
-  },
-  {
-    id: "changelog",
-    icon: ScrollTextIcon,
-    tone: "--st-done",
-    title: "Weekly changelog",
-    blurb: "Writes up what merged this week, in plain words, grouped by area.",
-    make: () => ({ name: "Weekly changelog", when: { kind: "schedule", schedule: { every: "weekly", at: "16:00", days: [5], tz: TZ } }, does: "Write a changelog of what merged this week, grouped by area, in plain words a customer would understand.", then: { pr: false, notify: true } }),
-  },
-];
+/** A coding template as a draft to look over (automation-templates.ts): its preflight in this computer's shell, a repository to name. */
+const fromTemplate = (t: CodingTemplate): Partial<Draft> => ({
+  name: t.name,
+  when: t.when.kind === "github" ? github(t.when.event, t.when.label) : { kind: "schedule", schedule: { every: t.when.every, at: t.when.at, days: t.when.days, tz: TZ } },
+  who: { tool: t.who.tool, team: [], mode: t.who.mode, model: "", agentId: "" },
+  does: t.does,
+  then: { ...t.then },
+  limits: { ...t.limits },
+  preflight: templatePreflight(t.preflight, onWindows()),
+});
 
-/**
- * On your own computer: no starter that waits for GitHub to call it, since its webhook is this computer's own address, which
- * GitHub can't reach. Two more that run on a clock instead, so the shelf is as full.
- */
-const LOCAL_TEMPLATES: typeof TEMPLATES = [
-  {
-    id: "gh-ci",
-    icon: WrenchIcon,
-    tone: "--st-blocked",
-    title: "Fix failing CI",
-    blurb: "When a check fails on the main branch, a coding tool finds why and opens a fix.",
-    make: () => ({ name: "Fix failing CI", when: github("ci"), does: "A check failed on the main branch. Read its log, find the cause, fix it, and run the tests again.\n\n{{event}}", then: { pr: true, notify: true } }),
-  },
-  {
-    id: "gh-review",
-    icon: GitPullRequestIcon,
-    tone: "--st-review",
-    title: "Review every PR",
-    blurb: "Each new pull request from someone else: reads it, runs the tests, drafts a review for you.",
-    make: () => ({ name: "Review every PR", when: github("pr"), who: { tool: "claude", team: [], mode: "plan", model: "", agentId: "" }, does: "Review this pull request: read the change against what it says it does, run the tests if you can, and give a short review with anything that must change before it merges.\n\n{{event}}", then: { pr: false, notify: true } }),
-  },
-  {
-    id: "gh-label",
-    icon: BugIcon,
-    tone: "--st-working",
-    title: "Fix labelled issues",
-    blurb: "Label an issue “friday” and a coding tool picks it up and opens a pull request.",
-    make: () => ({ name: "Fix labelled issues", when: github("issue", "friday"), does: "Fix this issue. Find where it lives in the code, make the change, and test it.\n\n{{event}}", then: { pr: true, notify: true } }),
-  },
-  {
-    id: "gh-triage",
-    icon: InboxIcon,
-    tone: "--st-queued",
-    title: "Triage new issues",
-    blurb: "Each new issue: finds where it lives in the code and how big the fix is. Changes nothing.",
-    make: () => ({ name: "Triage new issues", when: github("issue"), who: { tool: "claude", team: [], mode: "plan", model: "", agentId: "" }, does: "A new issue came in. Find where in the code it lives, say how big the fix is and who should look at it. Don't change anything.\n\n{{event}}", then: { pr: false, notify: true } }),
-  },
-  {
-    id: "nightly-tests",
-    icon: CheckIcon,
-    tone: "--st-review",
-    title: "Nightly tests",
-    blurb: "Runs the tests, fixes what fails, and opens a pull request with the fix.",
-    make: () => ({ name: "Nightly tests", when: { kind: "schedule", schedule: { every: "daily", at: "02:00", days: [], tz: TZ } }, does: "Run the project's tests. If anything fails, find the cause, fix it, and run them again until they pass.", then: { pr: true, notify: true } }),
-  },
-  {
-    id: "dependencies",
-    icon: WrenchIcon,
-    tone: "--st-working",
-    title: "Monday dependencies",
-    blurb: "Updates what's safe to update, runs the tests, and says what it left alone.",
-    make: () => ({ name: "Monday dependencies", when: { kind: "schedule", schedule: { every: "weekly", at: "09:00", days: [1], tz: TZ } }, does: "Check the project's dependencies for updates. Update the ones that are safe (patch and minor), run the tests, and list the major updates you left alone with what each would take.", then: { pr: true, notify: true } }),
-  },
-];
-// The GitHub ones first on your own computer: they stand in for the webhook ones, which GitHub can't reach here.
-const templates = () => (isLocal() ? [...LOCAL_TEMPLATES, ...TEMPLATES.filter((t) => t.make().when?.kind !== "webhook")] : TEMPLATES);
 
-const runMark = (s: AutomationRun["status"]): TaskMarkState => (s === "running" || s === "starting" ? "working" : s === "done" || s === "quiet" ? "done" : s === "failed" ? "blocked" : "open");
-// A quiet run had nothing new to say, and nobody was told (automations.ts).
-const RUN_WORD: Record<AutomationRun["status"], string> = { starting: "Starting", running: "Running", done: "Done", failed: "Failed", waiting: "Waiting for your computer", skipped: "Skipped", quiet: "Nothing new" };
 const MODE_WORD: Record<EngineMode, string> = { full: "Full access", edits: "Edits, asks first for commands", plan: "Plan only, changes nothing" };
 
 function toDraft(a: View): Draft {
   const { name, on, who, folder, copy, does, then, limits } = a;
   const when: Draft["when"] = a.when.kind === "webhook" ? { kind: "webhook", ...("url" in a.when && a.when.url ? { url: a.when.url } : {}) } : (a.when as Draft["when"]);
-  return { name, on, when, who: { ...who }, folder, copy, does, then: { ...then }, limits: { ...limits } };
+  return { name, on, when, who: { ...who }, folder, copy, does, then: { ...then }, limits: { ...limits }, preflight: a.preflight ?? null, ...(a.steps?.length ? { steps: a.steps } : {}), ...(a.layout ? { layout: a.layout } : {}), ...(a.ask ? { ask: a.ask } : {}) };
 }
 
 export function AutomationsPage({
@@ -225,10 +142,16 @@ export function AutomationsPage({
   const [list, setList] = useState<View[] | null>(null);
   const [failed, setFailed] = useState("");
   const [editing, setEditing] = useState<{ id: string | null; draft: Draft } | null>(null);
+  // "New automation → From a template": the six coding templates (automation-templates.ts).
+  const [gallery, setGallery] = useState(false);
   const [ask, confirmUI] = useConfirm();
   const [busy, setBusy] = useState("");
   const wf = useCrewWorkflows(identity, !!onWorkflow);
   const teamNow = useTeamNow();
+  // The crew is read here too: opened before anything else asked for it, the crew door said "Make a mate first" over a real crew.
+  useEffect(() => {
+    if (onWorkflow && !teamNow) void refreshTeam(identity);
+  }, [identity, onWorkflow, teamNow]);
   const machine = useMachine(identity).state;
 
   const load = useCallback(async () => {
@@ -297,7 +220,7 @@ export function AutomationsPage({
 
   // The sidebar's Automations, pressed while an automation is open, is the way back to the list.
   useEffect(() => {
-    const again = (e: Event) => (e as CustomEvent).detail === "automations" && setEditing(null);
+    const again = (e: Event) => (e as CustomEvent).detail === "automations" && (setEditing(null), setGallery(false));
     addEventListener("friday:same-page", again);
     return () => removeEventListener("friday:same-page", again);
   }, []);
@@ -308,37 +231,25 @@ export function AutomationsPage({
       {/* The confirm the editor's Delete asks, shown with the editor: it showed only on the list, so Delete seemed to do nothing
           and its question came up later, back on the list (2026-10-27 audit). */}
       {confirmUI}
-      <Editor
+      <CodeBuilder
         identity={identity}
         agents={agents}
         recents={recents}
         id={editing.id}
         initial={editing.draft}
-        runs={list?.find((a) => a.id === editing.id)?.runs ?? []}
-        look={list?.find((a) => a.id === editing.id)?.look ?? null}
-        mine={editing.id ? (list?.find((a) => a.id === editing.id)?.mine ?? true) : true}
+        view={list?.find((a) => a.id === editing.id) ?? null}
         onOpen={onOpen}
         onSavedAgents={onSavedAgents}
         ask={ask}
         onClose={() => (setEditing(null), void load())}
-        onSaved={(v) => (setList((l) => [v, ...(l ?? []).filter((x) => x.id !== v.id)]), setEditing({ id: v.id, draft: toDraft(v) }))}
-        onDelete={(name) =>
-          ask({
-            title: `Delete ${name || "this automation"}?`,
-            body: "It stops running. The sessions its runs started stay where they are.",
-            action: "Delete automation",
-            onConfirm: async () => {
-              await api(identity, `/api/automations/${editing.id}`, { method: "DELETE" });
-              setEditing(null);
-              await load();
-            },
-          })
-        }
+        onSaved={(v) => (setList((l) => [v, ...(l ?? []).filter((x) => x.id !== v.id)]), setEditing((e) => (e && e.id === v.id ? e : { id: v.id, draft: toDraft(v) })))}
+        onRan={() => void load()}
       />
       </>
     );
 
-  const start = (draft: Partial<Draft>) => setEditing({ id: null, draft: { ...blank(), ...Object.fromEntries(Object.entries(draft).filter(([, v]) => v !== undefined)) } });
+  const start = (draft: Partial<Draft>) => (setGallery(false), setEditing({ id: null, draft: { ...blank(), ...Object.fromEntries(Object.entries(draft).filter(([, v]) => v !== undefined)) } }));
+  if (gallery) return <TemplateGallery onUse={(t) => start(fromTemplate(t))} onBlank={() => start({})} onBack={() => setGallery(false)} />;
 
   // The week ahead (AutoWeek.tsx): every automation, crew workflow and crew mate's routine that runs on a schedule, by who runs it.
   const crewSeeds = (teamNow?.teammates ?? []).map((m) => ({ seed: m.look ?? m.name, name: m.name }));
@@ -356,6 +267,7 @@ export function AutomationsPage({
     }),
     ...(isLocal() ? (teamNow?.teammates ?? []) : []).flatMap((m) => (m.checkins ?? []).filter((c) => !c.off).map((c): WeekItem => ({ key: `r:${m.id}:${c.id}`, name: c.name || c.text.split("\n")[0]!.slice(0, 60), kind: `${m.name}'s routine`, who: { kind: "mate", seed: m.look ?? m.name, name: m.name }, sched: asSched(c) }))),
   ];
+  const codeAsks = (list ?? []).flatMap((a) => asksOf(a, a.runs));
   const toolsHere = (machine.tools ?? []).filter((t) => !!t.path).map((t) => t.tool);
   const exTool: WeekWho = { kind: "tool", tool: toolsHere[0] ?? "claude" };
 
@@ -376,22 +288,29 @@ export function AutomationsPage({
                   </Button>
                 </Tip>
               )}
-              {/* Either kind from the one button: what runs it is the first thing chosen. */}
-              {onWorkflow ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button size="sm" className="h-8 px-3 text-[13px]">
-                      <PlusIcon /> New automation
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="auto-new-menu">
-                    <DropdownMenuItem onSelect={() => start({})}>
-                      <ZapIcon />
-                      <span className="auto-new-text">
-                        <span>A coding tool</span>
-                        <span className="auto-new-sub">On a schedule, a webhook or another agent finishing. Each run is a session.</span>
-                      </span>
-                    </DropdownMenuItem>
+              {/* Every way in from the one button: a coding tool from scratch or from a template, or the crew. */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" className="h-8 px-3 text-[13px]">
+                    <PlusIcon /> New automation
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="auto-new-menu">
+                  <DropdownMenuItem onSelect={() => start({})}>
+                    <ZapIcon />
+                    <span className="auto-new-text">
+                      <span>A coding tool</span>
+                      <span className="auto-new-sub">On a schedule, GitHub, a webhook or another agent finishing. Each run is a session.</span>
+                    </span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setGallery(true)}>
+                    <LayoutGridIcon />
+                    <span className="auto-new-text">
+                      <span>From a template</span>
+                      <span className="auto-new-sub">Six common ones, each with a preflight so it only runs when there's work.</span>
+                    </span>
+                  </DropdownMenuItem>
+                  {onWorkflow && (
                     <DropdownMenuItem onSelect={() => onWorkflow(null)}>
                       <UsersIcon />
                       <span className="auto-new-text">
@@ -399,13 +318,9 @@ export function AutomationsPage({
                         <span className="auto-new-sub">Crew mates in steps that hand on to each other. Each run is a board in a room.</span>
                       </span>
                     </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ) : (
-                <Button size="sm" className="h-8 px-3 text-[13px]" onClick={() => start({})}>
-                  <PlusIcon /> New automation
-                </Button>
-              )}
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </>
           }
         />
@@ -416,6 +331,8 @@ export function AutomationsPage({
         )}
         {/* A crew workflow's run waiting for your OK, answered here as on its builder. */}
         {onWorkflow && <WorkflowAsks identity={identity} onAnswered={() => void wf.load()} />}
+        {/* Coding-tool automations' runs waiting for your OK, answered here as the crew's are. */}
+        {codeAsks.length > 0 && <WorkflowAsks identity={identity} asks={codeAsks} onAnswered={() => void load()} />}
 
         {list === null ? (
           <div className="grid gap-2">
@@ -493,16 +410,16 @@ export function AutomationsPage({
               <div className="aw-starters-col">
                 <h3>For a coding tool</h3>
                 <div className="auto-tpls">
-                  {templates().map((t) => {
-                    const made = t.make();
+                  {CODING_TEMPLATES.map((t) => {
+                    const made = fromTemplate(t);
                     return (
                       <button key={t.id} type="button" className="auto-tpl group" onClick={() => start(made)}>
                         <span className="auto-tile">
-                          <WeekWhoMark who={exTool} size={16} />
+                          <WeekWhoMark who={{ ...exTool, tool: t.who.tool }} size={16} />
                         </span>
                         <span className="auto-tpl-text">
                           <span className="auto-tpl-title">{t.title}</span>
-                          <span className="auto-tpl-blurb">{t.blurb}</span>
+                          <span className="auto-tpl-blurb">{t.lines.does}</span>
                         </span>
                         <WhenChip when={made.when ?? { kind: "manual" }} />
                         <span className="auto-use">
@@ -518,16 +435,17 @@ export function AutomationsPage({
           <>
           {/* Templates are rows, not a grid of cards (DIRECTION.md §9.9): what it does, when it runs in meta, and "Use" on hover. */}
           <div className="auto-tpls">
-            {templates().map((t) => {
-              const made = t.make();
+            {CODING_TEMPLATES.map((t) => {
+              const made = fromTemplate(t);
+              const Icon = templateIcon(t);
               return (
-                <button key={t.id} type="button" className="auto-tpl group" style={{ "--tone": `var(${t.tone})` } as React.CSSProperties} onClick={() => start(made)}>
+                <button key={t.id} type="button" className="auto-tpl group" onClick={() => start(made)}>
                   <span className="auto-tile">
-                    <t.icon className="size-4" />
+                    <Icon className="size-4" />
                   </span>
                   <span className="auto-tpl-text">
                     <span className="auto-tpl-title">{t.title}</span>
-                    <span className="auto-tpl-blurb">{t.blurb}</span>
+                    <span className="auto-tpl-blurb">{t.lines.does}</span>
                   </span>
                   <WhenChip when={made.when ?? { kind: "manual" }} />
                   <span className="auto-use">
@@ -642,12 +560,24 @@ function Row({
   people?: { id: string; name: string }[];
 }) {
   const last = a.runs[0];
+  const tools = [...new Set((a.steps ?? []).filter((s) => s.kind !== "approve" && s.mate).map((s) => s.mate as EngineTool | "friday"))];
   return (
     // An automation that is off reads dimmed, its controls not: a paused one's Hand to and Delete are what an admin is there for.
     // min-w-0: in the list's grid a long line used to widen the row past a phone's screen and push those controls off it.
     <li className="auto-row min-w-0">
-      <span className={cn("auto-row-mark grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--hover)]", !a.on && "opacity-70")}>
-        <WhoMark tool={a.who.tool} />
+      <span className={cn("auto-row-mark relative grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--hover)]", tools.length > 1 && "aw-tpl-faces", !a.on && "opacity-70")}>
+        {/* A workflow's first two tools, overlapped as a template's faces are; one tool, its mark. */}
+        {tools.length > 1 ? (
+          <span className="aw-stack">
+            {tools.slice(0, 2).map((t) => (
+              <span key={t}>
+                <WhoMark tool={t} size={13} />
+              </span>
+            ))}
+          </span>
+        ) : (
+          <WhoMark tool={a.who.tool} />
+        )}
       </span>
       <button type="button" className={cn("auto-row-text min-w-0 flex-1 text-left focus-visible:outline-none", !a.on && "opacity-70")} onClick={onEdit} aria-label={`Edit ${a.name}`}>
         <span className="flex min-w-0 items-center gap-2">
@@ -717,55 +647,6 @@ function Row({
 }
 
 
-/**
- * One step of the sentence, read top down: its icon in a small rounded square on the line that joins the steps, then a card with
- * what it is and its controls (friday-polish.html #automation). Cards, not full-width rows (Arun, 2026-11-16: "design this into a
- * card instead of being a full width row").
- */
-function Step({ icon, label, hint, state, children }: { icon: ReactNode; label: string; hint?: ReactNode; /** A test run's progress at this step: going, done, or where it stopped. */ state?: StepState; children: ReactNode }) {
-  return (
-    <div className="af-step" data-state={state}>
-      <span className="af-node" aria-hidden>
-        {icon}
-      </span>
-      <div className="af-card">
-        <div className="af-hd">
-          <b>{label}</b>
-          {hint && <span>{hint}</span>}
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-
-type StepState = "going" | "lit" | "fail";
-type StepKey = "when" | "who" | "where" | "does" | "then" | "limits";
-/**
- * A test run's progress down the steps, from the run itself (app.ts runAutomation): asked, the trigger fired; started, its run
- * exists; running, the tool is at work in its folder on what it was told; done, it got to the end, within its limits. Failed or
- * skipped, the step it stopped at is red. Nothing is lit that the run hasn't said.
- */
-function stepsFor(r: AutomationRun | undefined, asking: boolean): Partial<Record<StepKey, StepState>> {
-  if (!r) return asking ? { when: "going" } : {};
-  const all = { when: "lit", who: "lit", where: "lit", does: "lit", then: "lit", limits: "lit" } as const;
-  switch (r.status) {
-    case "starting":
-    case "waiting":
-      return { when: "lit", who: "going" };
-    case "running":
-      return { when: "lit", who: "lit", where: "lit", does: "going" };
-    case "done":
-    case "quiet":
-      return all;
-    case "failed":
-      return r.sid ? { when: "lit", who: "lit", where: "lit", does: "fail" } : { when: "lit", who: "fail" };
-    case "skipped":
-      return /its limit/.test(r.note ?? "") ? { when: "lit", limits: "fail" } : { when: "lit", who: "fail" };
-  }
-}
-
 /** The command GitHub's look names to fix it, from the server's words ("… (gh auth login)."), and what to say beside it. */
 function ghFix(note: string): { text: string; command: string | null } {
   const m = /^(.*?)\s*\((gh [^)]+)\)\.?$/.exec(note);
@@ -800,23 +681,6 @@ function PromptField({ value, onChange, placeholder }: { value: string; onChange
         spellCheck={false}
       />
     </div>
-  );
-}
-
-function Chip({ on, onClick, children, disabled }: { on: boolean; onClick: () => void; children: ReactNode; disabled?: boolean }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        "inline-flex h-7 items-center gap-1.5 rounded-[8px] border px-2.5 text-[13px] transition-colors disabled:opacity-40",
-        on ? "border-[var(--ink-2)] bg-[var(--hover)] text-[var(--ink)]" : "border-[var(--border)] text-[var(--ink-2)] hover:bg-[var(--hover)]",
-      )}
-    >
-      {children}
-    </button>
   );
 }
 
@@ -862,582 +726,618 @@ function WherePick({ identity, tool, folder, onFolder }: { identity: Identity; t
   );
 }
 
-function Editor({
+// ── the builder: a coding-tool automation as a workflow ─────────────────
+
+/** Its own settings beside its steps, kept in the builder's draft (TeamWorkflows.tsx Draft `code`). */
+type Code = { when: Draft["when"]; preflight: DraftPreflight; copy: boolean; offline: "wait" | "skip"; team: EngineTool[]; agentId: string };
+const codeOf = (d: FlowDraft): Code => d.code as Code;
+const uid = () => Math.random().toString(36).slice(2, 10);
+const MODE_SHORT: Record<EngineMode, string> = { full: "Full access", edits: "Asks first", plan: "Plan only" };
+const toolWord = (t: string) => (t === "friday" ? "Friday" : (ENGINE_NAMES[t as EngineTool] ?? t));
+const baseName = (f: string) => f.split(/[\\/]/).filter(Boolean).at(-1) ?? f;
+
+/** An automation as the builder draws it: its steps (an old one's who, folder and instructions as its one step), its trigger and the rest kept beside. */
+function flowDraftOf(d: Draft): FlowDraft {
+  const steps: AutoStep[] = d.steps?.length ? d.steps : [{ id: ONE_STEP, mate: d.who.tool, mode: d.who.mode, ...(d.who.model ? { model: d.who.model } : {}), folder: d.folder, does: d.does, owns: [], col: 0 }];
+  return {
+    name: d.name,
+    on: d.on,
+    room: "run",
+    trigger: { kind: "manual" },
+    steps,
+    outcomes: { brief: false, notify: d.then.notify, pr: d.then.pr, then: "" },
+    limits: { perDay: d.limits.perDay, skipIfRunning: false },
+    ask: d.ask ?? "",
+    ...(d.layout ? { layout: d.layout } : {}),
+    code: { when: d.when, preflight: d.preflight, copy: d.copy, offline: d.limits.offline, team: d.who.team, agentId: d.who.agentId } satisfies Code,
+  };
+}
+
+/** What the server is sent: its steps, and its first step as the who, folder and instructions every reader of an automation knows. */
+function inputOf(fd: FlowDraft): Record<string, unknown> {
+  const c = codeOf(fd);
+  const steps = packSteps(fd.steps) as AutoStep[];
+  const first = steps.find((s) => s.kind !== "approve");
+  const tool = (first?.mate || "claude") as EngineTool | "friday";
+  return {
+    name: fd.name.trim() || "Untitled automation",
+    on: fd.on,
+    when: c.when,
+    who: { tool, team: steps.length === 1 ? c.team.filter((t) => t !== tool) : [], mode: first?.mode ?? "full", model: first?.model ?? "", agentId: tool === "friday" ? c.agentId : "" },
+    folder: first?.folder ?? "",
+    copy: c.copy,
+    does: first?.does ?? "",
+    then: { pr: fd.outcomes.pr, notify: fd.outcomes.notify },
+    limits: { perDay: fd.limits.perDay, offline: c.offline },
+    preflight: c.preflight,
+    steps,
+    layout: fd.layout ?? {},
+    ask: fd.ask ?? "",
+  };
+}
+
+const FLOW_STATUS: Record<AutomationRun["status"], WorkflowRun["status"]> = { starting: "running", running: "running", waiting: "waiting", done: "done", quiet: "done", failed: "failed", skipped: "skipped", stopped: "stopped", asking: "asking" };
+
+/** A run as the canvas lights it: a workflow's steps as its board has them; one step's, that step, as its session stands. */
+function flowRunOf(r: AutomationRun, steps: readonly WorkflowStep[]): WorkflowRun & { invite?: string } {
+  const one = steps.length === 1 ? steps[0] : undefined;
+  const status = FLOW_STATUS[r.status];
+  const single = one
+    ? [{ step: one.id, task: "s1", title: one.does.trim().split("\n")[0]!.slice(0, 90), name: toolWord(one.mate), lane: "", status: (status === "running" ? "claimed" : status === "done" ? "done" : status === "failed" || status === "stopped" ? "blocked" : "open") as BoardStatus }]
+    : [];
+  return {
+    id: r.id,
+    at: r.at,
+    trigger: r.trigger,
+    status,
+    room: "run",
+    roomName: "the run's session",
+    ...(r.sid ? { sid: r.sid } : {}),
+    ...(r.invite ? { invite: r.invite } : {}),
+    steps: r.flow?.steps ?? single,
+    ...(r.note ? { note: r.note } : {}),
+    ...(r.ended ? { ended: r.ended } : {}),
+    ...(r.flow ? { stage: r.flow.stage ?? 0, ...(r.flow.asking ? { asking: r.flow.asking } : {}), ...(r.flow.result ? { result: r.flow.result } : {}), ...(r.flow.carry ? { carry: r.flow.carry } : {}) } : {}),
+  };
+}
+
+function flowViewOf(a: View, runs = a.runs): WorkflowView & { code: Code } {
+  const fd = flowDraftOf(toDraft(a));
+  return { ...fd, code: codeOf(fd), id: a.id, created: a.created, updated: a.updated ?? a.created, says: { trigger: a.says.when }, runs: runs.map((r) => flowRunOf(r, fd.steps)), today: a.today, next: null };
+}
+
+/** Its runs waiting for your OK, as the crew's are asked (WorkflowAsks.tsx), answered at its own address. */
+function asksOf(a: Pick<View, "id" | "name" | "steps" | "who" | "folder" | "does">, runs: AutomationRun[]): WorkflowAsk[] {
+  const steps = packSteps(a.steps ?? []);
+  return runs.flatMap((r): WorkflowAsk[] => {
+    const at = r.flow?.asking;
+    if (r.status !== "asking" || !at) return [];
+    const g = steps.find((s) => s.id === at.step);
+    const back = g ? ifNotOf(g) : undefined;
+    return [{ id: a.id, name: a.name, run: r.id, step: at.step, n: steps.findIndex((s) => s.id === at.step) + 1, ask: at.ask, since: at.since, carry: r.flow?.carry ?? "", ...(r.sid ? { sid: r.sid } : {}), roomName: "", ifNot: back ? "back" : "stop", ...(back ? { backTo: steps.findIndex((s) => s.id === back) + 1 } : {}), url: `/api/automations/${a.id}/runs/${r.id}/answer` }];
+  });
+}
+
+/** What starts it, said on its card: the title, the line under it, its key detail, and its limits. */
+function whenSaid(c: Code, ask: string, perDay: number, hookUrl?: string): { title: string; sub: string; strip: string } {
+  const w = c.when;
+  if (w.kind === "schedule") {
+    const s = w.schedule;
+    const days = [...s.days].sort();
+    const when = s.every === "hourly" ? "Every hour" : s.every === "daily" || days.length === 7 ? "Every day" : days.join() === WEEKDAYS.join() ? "Every weekday" : days.map((x) => DAYS[x]).join(", ") || "On no days yet";
+    return { title: s.every === "hourly" ? when : `${when} at ${s.at}`, sub: "On a schedule", strip: `${when}${s.every === "hourly" ? "" : ` ${s.at}`} · ${s.tz.replace(/_/g, " ")}` };
+  }
+  if (w.kind === "github") return { title: GITHUB_WORD[w.event], sub: "On GitHub", strip: `${w.repo || "owner/repository"}${w.event === "issue" && w.label ? ` · labelled ${w.label}` : ""}` };
+  if (w.kind === "webhook") {
+    let path = "POST · its address once saved";
+    try {
+      if (hookUrl) path = `POST ${new URL(hookUrl).pathname}`;
+    } catch {
+      // Its address as saved is shown in its settings.
+    }
+    return { title: "When its webhook is called", sub: "From CI, GitHub or a script", strip: path };
+  }
+  if (w.kind === "session") return { title: w.on === "failed" ? "When an agent fails" : "When an agent finishes", sub: "In another session", strip: w.sessionTitle || "Pick a session" };
+  return { title: "When you run it", sub: `Up to ${perDay} a day`, strip: ask.trim() ? `Asks: ${ask.trim()}` : "Run now" };
+}
+
+/** The When choices, in the old sentence's order: each with its icon. */
+const WHEN_KINDS: [Draft["when"]["kind"], string][] = [
+  ["schedule", "On a schedule"],
+  ["github", "Something happens on GitHub"],
+  ["webhook", "A webhook is called"],
+  ["session", "An agent finishes"],
+  ["manual", "Only Run now"],
+];
+
+/**
+ * A coding-tool automation in the crew's workflow builder (Arun, 2026-12-07: "can we make the coding tool automation into a workflow
+ * thing like the crew mate automation workflow thing as well"): the same canvas, cards, checks, OKs and runs (TeamWorkflows.tsx
+ * Builder), a coding tool on each step with its folder, way of working and model, and what starts it, its preflight and limits in
+ * the trigger's settings. One made before steps opens as its one step, and saved so, runs as it always did.
+ */
+function CodeBuilder({
   identity,
   agents,
   recents,
   id,
   initial,
-  runs,
-  look,
-  mine,
+  view,
+  ask,
   onOpen,
   onSavedAgents,
   onClose,
   onSaved,
-  onDelete,
-  ask,
+  onRan,
 }: {
   identity: Identity;
   agents: AgentView[];
   recents: RecentSession[];
   id: string | null;
   initial: Draft;
-  runs: AutomationRun[];
-  look: View["look"];
-  mine: boolean;
+  view: View | null;
   ask: (c: Confirmation) => void;
   onOpen: (sid: string, invite: string) => void;
   onSavedAgents: () => void;
   onClose: () => void;
   onSaved: (v: View) => void;
-  onDelete: (name: string) => void;
+  onRan: () => void;
 }) {
-  const [d, setD] = useState<Draft>(initial);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const names = useNames(null);
+  const machine = useMachine(identity).state;
+  // The coding tools on this computer first; the rest can still be picked, for a computer that has them (not here, on your own).
+  const installed = useMemo(() => machine.tools.filter((t) => t.path).map((t) => t.tool), [machine.tools]);
+  const tools = useMemo(() => {
+    const all: EngineTool[] = (Object.keys(ENGINE_NAMES) as EngineTool[]).filter((t) => t !== "acp");
+    return [...installed.filter((t) => all.includes(t)), ...all.filter((t) => !installed.includes(t))];
+  }, [installed]);
+  const offered = isLocal() && installed.length ? tools.filter((t) => installed.includes(t)) : tools;
+  // Its runs, read often while one goes, so its cards light as it moves; its GitHub look with them.
+  const [runs, setRuns] = useState<AutomationRun[]>(view?.runs ?? []);
+  const [look, setLook] = useState<View["look"]>(view?.look ?? null);
+  const going = runs.some((r) => ["starting", "running", "waiting", "asking"].includes(r.status));
+  const read = useCallback(async () => {
+    if (!id) return [];
+    const r = await api<{ runs: AutomationRun[]; look?: View["look"] }>(identity, `/api/automations/${id}/runs`);
+    setRuns(r.runs);
+    if (r.look !== undefined) setLook(r.look);
+    return r.runs;
+  }, [id, identity]);
+  useEffect(() => {
+    if (!id) return;
+    void read().catch(() => {});
+    const t = setInterval(() => document.visibilityState === "visible" && void read().catch(() => {}), going ? 1500 : 10_000);
+    return () => clearInterval(t);
+  }, [id, read, going]);
+  const flowView = useMemo(() => (view ? flowViewOf(view, runs) : null), [view, runs]);
+  const hookUrl = view?.when.kind === "webhook" && "url" in view.when ? view.when.url : undefined;
+
+  const kit = useMemo((): FlowKit => {
+    const stepsOfView = () => (view ? flowDraftOf(toDraft(view)).steps : []);
+    const doers: Doer[] = [
+      ...offered.map((t) => ({ id: t, name: ENGINE_NAMES[t], mark: <EngineMark tool={t} size={16} />, ...(installed.length && !installed.includes(t) ? { sub: "Not on this computer" } : {}) })),
+      ...(!isLocal() ? [{ id: "friday", name: "Friday", mark: <FridayMark size={16} />, sub: "In the cloud, alone" }] : []),
+    ];
+    return {
+      noun: "automation",
+      checker: offered.find((t) => t !== offered[0]) ?? offered[0] ?? "claude",
+      canvas: {
+        doers,
+        doersTitle: "Coding tools",
+        stepSub: "A coding tool does part of the work",
+        triggers: [
+          { k: "manual", icon: PlayIcon, name: "Run now" },
+          { k: "schedule", icon: ClockIcon, name: "Schedule" },
+          { k: "github", icon: GitPullRequestIcon, name: "GitHub" },
+          { k: "webhook", icon: WebhookIcon, name: "Webhook" },
+          { k: "session", icon: BotIcon, name: "An agent finishes" },
+        ],
+        outcomes: [...(!isLocal() ? [{ k: "notify" as const, icon: BellRingIcon, name: "Tell me" }] : []), { k: "pr" as const, icon: GitPullRequestIcon, name: "One pull request" }],
+      },
+      doer: (s) => {
+        if (!s.mate) return null;
+        const a = s as AutoStep;
+        return { name: toolWord(s.mate), mark: (size) => <WhoMark tool={s.mate as EngineTool | "friday"} size={size} />, line: s.mate === "friday" ? "In the cloud" : `${MODE_SHORT[a.mode ?? "full"]} · ${a.folder ? baseName(a.folder) : "its own folder"}` };
+      },
+      trigger: (d) => {
+        const c = codeOf(d);
+        const said = whenSaid(c, d.ask ?? "", d.limits.perDay, hookUrl);
+        return {
+          kind: c.when.kind,
+          icon: whenIcon(c.when.kind, 16),
+          ...said,
+          chips: [`Up to ${d.limits.perDay} a day`, ...(c.preflight ? ["Preflight first"] : []), c.offline === "skip" ? "Skips if the computer's off" : "Waits for the computer"],
+        };
+      },
+      pickTrigger: (k, d) => ({ code: { ...codeOf(d), when: whenOf(k as Draft["when"]["kind"], recents, runs) } }),
+      outcomes: (d) => [...(d.outcomes.notify && !isLocal() ? [[BellRingIcon, "Tells you"] as [LucideIcon, string]] : []), ...(d.outcomes.pr ? [[GitPullRequestIcon, "One pull request"] as [LucideIcon, string]] : [])],
+      triggerForm: (d, set) => <CodeTriggerForm identity={identity} id={id} d={d} set={set} recents={recents} runs={runs} look={look} onLook={setLook} hookUrl={hookUrl} />,
+      outcomesForm: (d, set) => (
+        <>
+          <label className="wf-switch-row">
+            <span>
+              <span className="wf-switch-title">Open one pull request</span>
+              <span className="wf-field-hint">{d.steps.length > 1 ? "Once the last step is done, the first tool commits the work on a new branch and opens one pull request for you to review." : "When it's done and the change works, it commits on a new branch and opens a pull request for you to review."}</span>
+            </span>
+            <Switch checked={d.outcomes.pr} onCheckedChange={(pr) => set({ outcomes: { ...d.outcomes, pr } })} aria-label="Open a pull request" />
+          </label>
+          {/* Told through the product's own channels: the open-source edition has none, and its runs show on the page. */}
+          {!isLocal() && (
+            <label className="wf-switch-row">
+              <span>
+                <span className="wf-switch-title">Tell me when a run ends</span>
+                <span className="wf-field-hint">Where your notifications go, done or not.</span>
+              </span>
+              <Switch checked={d.outcomes.notify} onCheckedChange={(notify) => set({ outcomes: { ...d.outcomes, notify } })} aria-label="Tell me" />
+            </label>
+          )}
+        </>
+      ),
+      stepWho: (s, setStep, check, d, set) => <ToolFields identity={identity} s={s as AutoStep} check={check} d={d} set={set} setStep={setStep} tools={tools} installed={installed} agents={agents} onSavedAgents={onSavedAgents} />,
+      stepDoes: (s, setStep) => <PromptField value={s.does} onChange={(does) => setStep(s.id, { does })} placeholder={s.kind === "check" ? "The tests pass and the change does what was asked." : "Fix whatever made the build fail, and run the tests again."} />,
+      checks: (d) => {
+        const c = codeOf(d);
+        const when = c.when.kind === "github" ? { kind: "github" as const, repo: c.when.repo } : c.when.kind === "schedule" ? { kind: "schedule" as const, schedule: c.when.schedule } : { kind: c.when.kind };
+        const out = autoChecks({ name: d.name, when, steps: d.steps as AutoStep[] }, { installed, local: isLocal() });
+        if (c.when.kind === "session" && !c.when.sessionId) out.unshift({ level: "fix", text: "Pick the session whose agent starts it", on: "trigger" });
+        if (c.preflight && !(c.preflight.kind === "words" ? c.preflight.text : c.preflight.script).trim()) out.unshift({ level: "fix", text: c.preflight.kind === "words" ? "Say when the preflight lets a run start, or turn it off" : "Write the preflight script, or turn it off", on: "trigger" });
+        if (d.steps.some((s) => s.mate === "friday" && s.kind !== "approve") && !d.steps.some((s) => (s as AutoStep).does.trim()) && !c.agentId) out.push({ level: "fix", text: "Say what Friday does", on: d.steps[0]!.id });
+        return out.sort((a, b) => (a.level === b.level ? 0 : a.level === "fix" ? -1 : 1));
+      },
+      templates: [
+        ...AUTO_FLOW_TEMPLATES.map((t) => ({ id: t.id, name: t.name, blurb: t.blurb, steps: autoFromTemplate(t, installed, uid), draft: (): Partial<FlowDraft> => ({ steps: autoFromTemplate(t, installed, uid), outcomes: { brief: false, notify: true, pr: t.pr, then: "" }, ask: t.ask ?? "", layout: {} }) })),
+        ...CODING_TEMPLATES.map((t) => {
+          const made = flowDraftOf({ ...blank(), ...fromTemplate(t) });
+          return { id: t.id, name: t.title, blurb: t.lines.does, steps: made.steps, draft: (): Partial<FlowDraft> => ({ ...made, name: t.name, layout: {} }) };
+        }),
+      ],
+      save: async (d, at) => {
+        // Said here, as the server would say it: a GitHub trigger watches nothing without its repository.
+        const w = codeOf(d).when;
+        if (w.kind === "github" && !w.repo.trim()) throw new Error("Say which GitHub repository it watches, as owner/name (or paste its link).");
+        const body = JSON.stringify(inputOf(d));
+        const got = at ? await api<{ automation: View }>(identity, `/api/automations/${at}`, { method: "PATCH", body }) : await api<{ automation: View }>(identity, "/api/automations", { method: "POST", body });
+        onSaved(got.automation);
+        return flowViewOf(got.automation);
+      },
+      run: async (at, input) => {
+        const { run } = await api<{ run: AutomationRun }>(identity, `/api/automations/${at}/run`, { method: "POST", body: JSON.stringify(input ? { event: input } : {}) });
+        setRuns((l) => [run, ...l.filter((x) => x.id !== run.id)]);
+        onRan();
+        return flowRunOf(run, stepsOfView());
+      },
+      remove: async (at) => void (await api(identity, `/api/automations/${at}`, { method: "DELETE" })),
+      runs: async () => (await read()).map((r) => flowRunOf(r, stepsOfView())),
+      // Tried again from the stage it stopped at: the automation's own run, as the engine left it, read back.
+      retry: async (at, run) => {
+        const { run: w } = await api<{ run: WorkflowRun }>(identity, `/api/automations/${at}/runs/${run}/retry`, { method: "POST", body: "{}" });
+        const mine = (await read()).find((r) => r.id === run);
+        return mine ? flowRunOf(mine, stepsOfView()) : w;
+      },
+      openRun: (r) => {
+        const invite = (r as { invite?: string }).invite;
+        if (r.sid && invite) onOpen(r.sid, invite);
+      },
+      asks: () => (view ? asksOf(view, runs) : []),
+      runsPanel: (close) => (
+        <RunsList
+          runs={runs}
+          mine={view?.mine ?? true}
+          onOpen={(sid, invite) => (close(), onOpen(sid, invite))}
+          onRetry={async (r) => {
+            if (!id) return;
+            await api(identity, `/api/automations/${id}/runs/${r.id}/retry`, { method: "POST", body: "{}" });
+            await read();
+          }}
+        />
+      ),
+    };
+  }, [identity, id, view, runs, look, installed, tools, offered, agents, recents, hookUrl, onOpen, onSaved, onRan, onSavedAgents, read]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return <Builder key={id ?? "new"} kit={kit} identity={identity} team={null} names={names} id={id} initial={flowDraftOf(initial)} view={flowView} fresh={!id} others={[]} ask={ask} onBack={onClose} onSaved={() => {}} onRan={() => void read().then(onRan, onRan)} onDeleted={onClose} />;
+}
+
+/** A trigger of a kind, as it starts out: weekday mornings, a new issue, a session of yours that isn't one of its own runs. */
+function whenOf(k: Draft["when"]["kind"], recents: RecentSession[], runs: AutomationRun[]): Draft["when"] {
+  if (k === "schedule") return { kind: "schedule", schedule: { every: "weekly", at: "09:00", days: WEEKDAYS, tz: TZ } };
+  if (k === "webhook") return { kind: "webhook" };
+  if (k === "github") return github("issue");
+  if (k === "session") {
+    // Not one of its own runs' sessions: its end would start the next run, and that one the next, to the day's limit (2026-10-27 audit).
+    const r = recents.find((x) => !runs.some((h) => h.sid === x.sid));
+    return { kind: "session", sessionId: r?.sid ?? "", sessionTitle: r?.alias || r?.title || "", on: "finished" };
+  }
+  return { kind: "manual" };
+}
+
+/** Who does a step (or checks it), with what access and model, and where: the trigger's settings' neighbours in the step's. */
+function ToolFields({ identity, s, check, d, set, setStep, tools, installed, agents, onSavedAgents }: { identity: Identity; s: AutoStep; check: boolean; d: FlowDraft; set: (c: Partial<FlowDraft>) => void; setStep: (id: string, c: Partial<AutoStep>) => void; tools: EngineTool[]; installed: EngineTool[]; agents: AgentView[]; onSavedAgents: () => void }) {
+  const c = codeOf(d);
+  const friday = s.mate === "friday";
+  const alone = d.steps.length === 1;
+  return (
+    <>
+      <Field label={check ? "Who checks" : "Who does it"} hint={check ? "Often another tool, in Plan so it changes nothing. It only says PASS or FAIL." : friday ? "Friday's own agent runs an automation on its own, as its one step." : undefined}>
+        <Select value={s.mate || undefined} onValueChange={(v) => setStep(s.id, { mate: v, ...(v === "friday" ? { mode: undefined, model: undefined, folder: undefined } : {}) })}>
+          <SelectTrigger size="sm" aria-label="Coding tool" className="h-9 w-full text-[13px]">
+            <SelectValue placeholder="Pick a coding tool" />
+          </SelectTrigger>
+          <SelectContent position="popper" align="start" collisionPadding={8} className="max-w-[calc(100vw-16px)]">
+            {tools.map((t) => (
+              // The open-source edition runs on this computer only: a tool it doesn't have can't be picked (2026-10-28 QA).
+              <SelectItem key={t} value={t} disabled={isLocal() && installed.length > 0 && !installed.includes(t) && t !== s.mate}>
+                <EngineMark tool={t} size={14} /> {ENGINE_NAMES[t]}
+                {installed.length > 0 && !installed.includes(t) ? <span className="wf-pick-role">· not on this computer</span> : null}
+              </SelectItem>
+            ))}
+            {!isLocal() && !check && (
+              <SelectItem value="friday" disabled={!alone && !friday}>
+                <FridayMark size={14} /> Friday, in the cloud{!alone ? <span className="wf-pick-role">· only as the one step</span> : null}
+              </SelectItem>
+            )}
+          </SelectContent>
+        </Select>
+      </Field>
+      {friday ? (
+        <Field label="Saved agent" hint={<button type="button" className="underline-offset-2 hover:underline" onClick={onSavedAgents}>Manage saved agents</button>}>
+          <Select value={c.agentId || "none"} onValueChange={(v) => set({ code: { ...c, agentId: v === "none" ? "" : v } })}>
+            <SelectTrigger size="sm" aria-label="Saved agent" className="h-9 w-full text-[13px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">No saved agent</SelectItem>
+              {agents.map((a) => (
+                <SelectItem key={a.id} value={a.id}>
+                  {a.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      ) : (
+        <>
+          <Field label="What it may do">
+            <Select value={s.mode ?? "full"} onValueChange={(v) => setStep(s.id, { mode: v as EngineMode })}>
+              <SelectTrigger size="sm" aria-label="What it may do" className="h-9 w-full text-[13px]">
+                {/* The icon and the value together at the start: the trigger spreads its children, which put the value in the middle. */}
+                <span className="flex min-w-0 flex-1 items-center gap-2">
+                  <ShieldIcon className="size-3.5 shrink-0 text-[var(--ink-3)]" />
+                  <SelectValue />
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                {(["full", "edits", "plan"] as const).map((m) => (
+                  <SelectItem key={m} value={m}>
+                    {MODE_WORD[m]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="Model" hint="Empty is the tool's own.">
+            <Input value={s.model ?? ""} onChange={(e) => setStep(s.id, { model: e.target.value.trim() || undefined })} placeholder="Its own default" aria-label="Model" spellCheck={false} maxLength={80} className="h-9 text-[13px] md:text-[13px]" />
+          </Field>
+          <Field label="Where" hint={s.folder ? "Every step in this folder works in one copy of it, so each picks up where the one before left it." : "No folder: one of its own, kept between runs."}>
+            <WherePick identity={identity} tool={(s.mate || "claude") as EngineTool} folder={s.folder ?? ""} onFolder={(folder) => setStep(s.id, { folder })} />
+            {s.folder && (
+              <label className="wf-switch-row">
+                <span>
+                  <span className="wf-switch-title">Work on a copy</span>
+                  <span className="wf-field-hint">Your own work in the folder is left alone.</span>
+                </span>
+                <Switch checked={c.copy} onCheckedChange={(copy) => set({ code: { ...c, copy } })} aria-label="Work on its own copy" />
+              </label>
+            )}
+          </Field>
+        </>
+      )}
+    </>
+  );
+}
+
+/** What starts it, its preflight and its limits: the trigger card's settings. */
+function CodeTriggerForm({ identity, id, d, set, recents, runs, look, onLook, hookUrl }: { identity: Identity; id: string | null; d: FlowDraft; set: (c: Partial<FlowDraft>) => void; recents: RecentSession[]; runs: AutomationRun[]; look: View["look"]; onLook: (l: View["look"]) => void; hookUrl?: string }) {
+  const c = codeOf(d);
+  const w = c.when;
+  const setCode = (x: Partial<Code>) => set({ code: { ...c, ...x } });
+  const setWhen = (when: Draft["when"]) => setCode({ when });
+  const sched = w.kind === "schedule" ? w.schedule : null;
+  const setSched = (x: Partial<AgentSchedule>) => sched && setWhen({ kind: "schedule", schedule: { ...sched, ...x } });
   const [copied, setCopied] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [checking, setChecking] = useState(false);
-  // A test run: Run now for this automation (POST /run), lit down the steps as its run goes.
-  const [test, setTest] = useState<{ id: string | null } | null>(null);
-  const machine = useMachine(identity).state;
-  useEffect(() => setD(initial), [initial]);
-  // Every run it has kept, not only the latest few the list has, and kept current while a run goes.
-  const [history, setHistory] = useState(runs);
-  // Watching GitHub: how its last look went, kept current with its runs (a look every two minutes).
-  const [seen, setSeen] = useState(look);
-  useEffect(() => setSeen(look), [look]);
-  useEffect(() => {
-    if (!id) return;
-    const read = () => void api<{ runs: AutomationRun[]; look?: View["look"] }>(identity, `/api/automations/${id}/runs`).then((r) => (setHistory(r.runs), r.look !== undefined && setSeen(r.look)), () => {});
-    read();
-    // Every second and a half while a test run goes, so its steps light as it moves; every ten otherwise.
-    const t = setInterval(() => document.visibilityState === "visible" && read(), test ? 1500 : 10_000);
-    return () => clearInterval(t);
-  }, [id, identity, test]);
-  const testRun = test?.id ? history.find((r) => r.id === test.id) : undefined;
-  const testGoing = !!test && (!testRun || ["starting", "running", "waiting"].includes(testRun.status));
-  const lit = test ? stepsFor(testRun, !test.id) : {};
-  const runTest = async () => {
-    if (!id) return;
-    setTest({ id: null });
-    try {
-      const { run } = await api<{ run: AutomationRun }>(identity, `/api/automations/${id}/run`, { method: "POST", body: "{}" });
-      setHistory((h) => [run, ...h.filter((x) => x.id !== run.id)]);
-      setTest({ id: run.id });
-    } catch (e) {
-      setTest(null);
-      setError((e as Error).message);
-    }
-  };
+  const [error, setError] = useState("");
   // Check again: the look GitHub's loop makes every two minutes, now (app.ts POST /look), so a fix shows at once.
   const checkAgain = async () => {
     if (!id) return;
     setChecking(true);
     try {
-      setSeen((await api<{ look: View["look"] }>(identity, `/api/automations/${id}/look`, { method: "POST", body: "{}" })).look);
+      onLook((await api<{ look: View["look"] }>(identity, `/api/automations/${id}/look`, { method: "POST", body: "{}" })).look);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setChecking(false);
     }
   };
-  const set = (change: Partial<Draft>) => setD((x) => ({ ...x, ...change }));
-  const who = (change: Partial<Draft["who"]>) => setD((x) => ({ ...x, who: { ...x.who, ...change } }));
-
-  // The coding tools on this computer first; the rest can still be picked, for a computer that has them.
-  const installed = useMemo(() => machine.tools.filter((t) => t.path).map((t) => t.tool), [machine.tools]);
-  const tools = useMemo(() => {
-    const all: EngineTool[] = (Object.keys(ENGINE_NAMES) as EngineTool[]).filter((t) => t !== "acp");
-    return [...installed.filter((t) => all.includes(t)), ...all.filter((t) => !installed.includes(t))];
-  }, [installed]);
-  const friday = d.who.tool === "friday";
-  const sched = d.when.kind === "schedule" ? d.when.schedule : null;
-  const setSched = (s: Partial<AgentSchedule>) => sched && set({ when: { kind: "schedule", schedule: { ...sched, ...s } } });
-
-  const save = async () => {
-    // Nothing to do is no automation: one saved with an empty "Does" ran its tool on nothing, its placeholder reading like
-    // instructions it didn't have (2026-10-27 audit). A saved agent brings its own instructions.
-    if (!d.does.trim() && !d.who.agentId) {
-      setError("Say what it does: the instructions it runs with each time.");
-      document.querySelector<HTMLElement>(".automations-page textarea")?.focus();
-      return;
-    }
-    // On these days with none ticked was saved as Monday to Friday without a word (2026-10-28 QA; Arun: "TEST EVERYTHING… EVERY
-    // INTERACTION, EVERY VISUAL"): it asks for the days instead.
-    if (sched?.every === "weekly" && !sched.days.length) {
-      setError("Pick the days it runs on, or choose Every day.");
-      document.querySelector<HTMLElement>('.automations-page [role="group"][aria-label="Days"] button')?.focus();
-      return;
-    }
-    // Watching GitHub with no repository, or one that isn't owner/name (a link is fine: the server takes it apart).
-    if (d.when.kind === "github" && !/^(https:\/\/github\.com\/)?[\w.-]+\/[\w.-]+?(\.git)?\/?$/.test(d.when.repo.trim())) {
-      setError("Say which GitHub repository it watches, as owner/name (or paste its link).");
-      document.querySelector<HTMLElement>('.automations-page input[aria-label="Which GitHub repository"]')?.focus();
-      return;
-    }
-    setSaving(true);
-    setError("");
-    try {
-      const body = JSON.stringify({ ...d, name: d.name.trim() || "Untitled automation" });
-      const got = id
-        ? await api<{ automation: View }>(identity, `/api/automations/${id}`, { method: "PATCH", body })
-        : await api<{ automation: View }>(identity, "/api/automations", { method: "POST", body });
-      onSaved(got.automation);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  };
-  const hookUrl = d.when.kind === "webhook" ? d.when.url : undefined;
-  // Saved and not changed since: Save has nothing to do, and says so by being off (2026-10-28 QA: it looked ready on an
-  // automation just opened).
-  const unchanged = !!id && JSON.stringify(d) === JSON.stringify(initial);
-  const NAME_MAX = 80;
-  // What leaving would lose, asked by the arrow and by every other way out, as a workflow's builder asks (leave-guard.ts): an
-  // automation's instructions went without a word (2026-11-02 review).
-  const unsaved = mine && JSON.stringify(d) !== JSON.stringify(initial);
-  const askLeave = (go: () => void) =>
-    ask(id ? { title: "Leave without saving?", body: "Your changes to this automation are lost.", action: "Leave", onConfirm: go } : { title: "Leave this new automation?", body: "It hasn't been created, so it's lost.", action: "Leave", onConfirm: go });
-  const askRef = useRef(askLeave);
-  askRef.current = askLeave;
-  useEffect(() => (unsaved ? holdLeave((go) => askRef.current(go)) : undefined), [unsaved]);
-
+  const first = (packSteps(d.steps) as AutoStep[]).find((s) => s.kind !== "approve");
+  const who = { tool: (first?.mate || "claude") as EngineTool | "friday", team: [] as EngineTool[], mode: first?.mode ?? "full", model: first?.model ?? "", agentId: c.agentId };
   return (
-    <div className="page conns-page automations-page px-6! max-[640px]:px-4!">
-      <div className="page-inner"><div className="mx-auto w-full max-w-[820px]">
-        <div className="mb-4 flex items-center gap-2">
-          <KitButton variant="ghost" size="sm" icon={<ArrowLeftIcon />} onClick={() => (unsaved ? askLeave(onClose) : onClose())}>
-            Automations
-          </KitButton>
-          <div className="ml-auto flex items-center gap-2">
-            {id && mine && (
-              <KitButton variant="ghost" size="sm" icon={<Trash2Icon />} onClick={() => onDelete(d.name)}>
-                Delete
-              </KitButton>
-            )}
-            {/* Saved is a state, so a chip; Save is the button only when there is something to save, and it ends the row. */}
-            {mine && unchanged && !saving && (
-              <Badge tone="success" dot size="md">
-                Saved
-              </Badge>
-            )}
-            {/* Test run: the list's Run now, from here, on what's saved, lighting the steps as it goes. */}
-            {id && mine && (
-              <KitButton
-                variant="secondary"
-                size="sm"
-                disabled={unsaved}
-                aria-busy={testGoing || undefined}
-                title={unsaved ? "Save first: a test run runs what's saved" : undefined}
-                // Running reads in full ink with its spinner, as the mock has it; the kit's loading look greys the label out.
-                icon={testGoing ? <Spinner size={13} /> : testRun?.status === "done" || testRun?.status === "quiet" ? <CheckIcon /> : testRun?.status === "failed" || testRun?.status === "skipped" ? <CircleAlertIcon /> : <PlayIcon />}
-                onClick={() => !testGoing && void runTest()}
-              >
-                {!test ? "Test run" : testGoing ? (testRun?.status === "waiting" ? "Waiting for your computer" : "Running") : `${RUN_WORD[testRun!.status]} · run again`}
-              </KitButton>
-            )}
-            {mine && !unchanged && (
-              <KitButton variant="primary" size="sm" loading={saving} onClick={() => void save()}>
-                {saving ? "Saving…" : id ? "Save" : "Create automation"}
-              </KitButton>
-            )}
-          </div>
-        </div>
-        <h1 className="sr-only">{id ? d.name : "New automation"}</h1>
-        {/* How much of the 80 a name has left, once it nears them: a long name was cut at 80 without a word (2026-10-28 QA). */}
-        <div className="relative">
-        {mine && d.name.length >= NAME_MAX - 16 && (
-          <span className={`pointer-events-none absolute top-[11px] right-3 text-[12px] tabular-nums ${d.name.length >= NAME_MAX ? "text-[var(--amber)]" : "text-[var(--text-muted)]"}`} aria-live="polite">
-            {NAME_MAX - d.name.length} left
-          </span>
-        )}
-        <Input
-          value={d.name}
-          onChange={(e) => set({ name: e.target.value })}
-          placeholder="Name it, like “Fix failing CI”"
-          aria-label="Name"
-          maxLength={NAME_MAX}
-          disabled={!mine}
-          // A name box that shows it is one, alike in both themes: its outline at rest, not only under the pointer (Arun,
-          // 2026-10-28: "make sure the box outline is visible", of the workflow name; "a look for like the little details").
-          className={`mb-3 h-10 border-[var(--border-strong)] bg-transparent px-3 text-[18px] font-semibold shadow-none hover:border-[color-mix(in_srgb,var(--ink)_28%,transparent)] focus-visible:ring-0 md:text-[18px] dark:bg-transparent disabled:hover:border-[var(--border-strong)] ${mine && d.name.length >= NAME_MAX - 16 ? "pr-[72px]" : ""}`}
-        />
-        </div>
-        {error && (
-          <p role="alert" className="mb-3 text-[13px] text-[var(--red)]">
-            {error}
-          </p>
-        )}
-
-        <fieldset disabled={!mine} className="af-flow">
-          <Step icon={whenIcon(d.when.kind, 14)} label="When" hint="what starts a run" state={lit.when}>
-            {/* The kit's segmented control, each choice with its icon, the same one the step's node takes once chosen. */}
-            <SegmentedControl<Draft["when"]["kind"]>
-              aria-label="When"
-              variant="tray"
-              size="sm"
-              value={d.when.kind}
-              onChange={(k) =>
-                set({
-                  when:
-                    k === "schedule"
-                      ? { kind: "schedule", schedule: { every: "weekly", at: "09:00", days: WEEKDAYS, tz: TZ } }
-                      : k === "webhook"
-                        ? { kind: "webhook" }
-                        : k === "session"
-                          ? (() => {
-                              // Not one of its own runs' sessions: its end would start the next run, and that one the next, to the
-                              // day's limit (2026-10-27 audit).
-                              const r = recents.find((x) => !history.some((h) => h.sid === x.sid));
-                              return { kind: "session" as const, sessionId: r?.sid ?? "", sessionTitle: r?.alias || r?.title || "", on: "finished" as const };
-                            })()
-                          : k === "github"
-                            ? github("issue")
-                            : { kind: "manual" },
-                })
-              }
-              options={(
-                [
-                  ["schedule", "Schedule"],
-                  ["github", "GitHub"],
-                  ["webhook", "Webhook"],
-                  ["session", "Agent finishes"],
-                  ["manual", "Only Run now"],
-                ] as const
-              ).map(([value, label]) => ({ value, label, icon: whenIcon(value, 14) }))}
+    <>
+      <Field label="What starts it">
+        <Select value={w.kind} onValueChange={(v) => setWhen(whenOf(v as Draft["when"]["kind"], recents, runs))}>
+          <SelectTrigger size="sm" aria-label="What starts it" className="h-9 w-full text-[13px]">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {WHEN_KINDS.map(([k, label]) => (
+              <SelectItem key={k} value={k}>
+                {whenIcon(k, 14)} {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+      {sched && (
+        <>
+          <Field label="How often">
+            <PageTabs<AgentSchedule["every"]>
+              label="How often"
+              value={sched.every}
+              onChange={(v) => setSched({ every: v, ...(v === "weekly" && !sched.days.length ? { days: WEEKDAYS } : {}) })}
+              options={[
+                { value: "hourly", label: "Hourly" },
+                { value: "daily", label: "Daily" },
+                { value: "weekly", label: "On these days" },
+              ]}
             />
-            {sched && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Select value={sched.every} onValueChange={(v) => setSched({ every: v as AgentSchedule["every"], ...(v === "weekly" && !sched.days.length ? { days: WEEKDAYS } : {}) })}>
-                  <SelectTrigger size="sm" aria-label="How often" className="h-8 w-[150px] text-[13px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="hourly">Every hour</SelectItem>
-                    <SelectItem value="daily">Every day</SelectItem>
-                    <SelectItem value="weekly">On these days</SelectItem>
-                  </SelectContent>
-                </Select>
-                {sched.every !== "hourly" && (
-                  <>
-                    <span className="text-[13px] text-[var(--text-muted)]">at</span>
-                    <Input type="time" value={sched.at} onChange={(e) => setSched({ at: e.target.value })} aria-label="At" className="h-8 w-[120px] text-[13px] md:text-[13px]" />
-                  </>
-                )}
-                <span className="text-[12px] text-[var(--text-muted)]">{sched.tz}</span>
-              </div>
-            )}
-            {sched?.every === "weekly" && (
-              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Days">
-                {DAYS.map((day, i) => (
-                  <Chip key={day} on={sched.days.includes(i)} onClick={() => setSched({ days: sched.days.includes(i) ? sched.days.filter((x) => x !== i) : [...sched.days, i].sort() })}>
-                    {day}
-                  </Chip>
-                ))}
-              </div>
-            )}
-            {d.when.kind === "webhook" &&
-              (hookUrl ? (
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-center gap-1.5">
-                    <code className="min-w-0 flex-1 truncate rounded-md bg-[var(--hover)] px-2 py-1.5 text-[12px]">{hookUrl}</code>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Copy the webhook address"
-                      onClick={() => void navigator.clipboard.writeText(hookUrl).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)))}
-                    >
-                      {copied ? <CheckIcon /> : <CopyIcon />}
-                    </Button>
-                  </div>
-                  <span className="text-[12px] text-[var(--text-muted)]">POST anything to it, from CI, GitHub or a script: what is posted is what the run is told about. Keep it secret: it is the key.</span>
-                </div>
-              ) : (
-                <span className="text-[13px] text-[var(--text-muted)]">Its address shows here once it's created.</span>
+          </Field>
+          {sched.every === "weekly" && (
+            <div className="wf-days" role="group" aria-label="Days">
+              {DAYS.map((day, i) => (
+                <DayChip key={day} on={sched.days.includes(i)} onClick={() => setSched({ days: sched.days.includes(i) ? sched.days.filter((x) => x !== i) : [...sched.days, i].sort() })}>
+                  {day}
+                </DayChip>
               ))}
-            {d.when.kind === "github" && (
-              <div className="flex flex-col gap-2">
-                {/* One line, as it reads: a new issue in acme/site labelled friday. */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <Select value={d.when.event} onValueChange={(v) => d.when.kind === "github" && set({ when: { ...d.when, event: v as GithubEvent, label: v === "issue" ? d.when.label : "" } })}>
-                    <SelectTrigger size="sm" aria-label="What happens" className="h-8 w-auto min-w-[150px] text-[13px]">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {(Object.keys(GITHUB_WORD) as GithubEvent[]).map((k) => (
-                        <SelectItem key={k} value={k}>
-                          {GITHUB_WORD[k]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <span className="text-[13px] text-[var(--text-muted)]">in</span>
-                  <span className="af-repo">
-                    <GitHubMark size={13} />
-                    <Input
-                      value={d.when.repo}
-                      onChange={(e) => d.when.kind === "github" && set({ when: { ...d.when, repo: e.target.value.trim() } })}
-                      placeholder="owner/repository"
-                      aria-label="Which GitHub repository"
-                      spellCheck={false}
-                      className="h-8 w-[200px] pl-7 text-[13px] md:text-[13px]"
-                    />
-                  </span>
-                  {d.when.event === "issue" && (
-                    <>
-                      <span className="text-[13px] text-[var(--text-muted)]">labelled</span>
-                      {/* The label as a tag you take off (the kit's tag input); one label, so a new one takes the old one's place. */}
-                      <TagInput
-                        className="af-label"
-                        aria-label="Only issues with this label"
-                        placeholder="any label"
-                        value={d.when.label ? [d.when.label] : []}
-                        onChange={(tags) => d.when.kind === "github" && set({ when: { ...d.when, label: tags.at(-1) ?? "" } })}
-                      />
-                    </>
-                  )}
-                </div>
-                {/* What went wrong on the last look is a fix to make, in amber, with the command to copy when GitHub gave one, and
-                    Check again to look now rather than in two minutes; not a red line. */}
-                {seen?.note &&
-                  ((fix) => (
-                    <div className="af-call" role="status">
-                      <CircleAlertIcon aria-hidden />
-                      <span>{fix.text}</span>
-                      {fix.command && (
-                        <code>
-                          {fix.command}
-                          <button
-                            type="button"
-                            aria-label="Copy the command"
-                            onClick={() => void navigator.clipboard.writeText(fix.command!).then(() => (setCopiedCmd(true), setTimeout(() => setCopiedCmd(false), 1500)))}
-                          >
-                            {copiedCmd ? <CheckIcon /> : <CopyIcon />}
-                          </button>
-                        </code>
-                      )}
-                      {id && (
-                        <KitButton variant="secondary" size="sm" className="af-call-again" loading={checking} onClick={() => void checkAgain()}>
-                          Check again
-                        </KitButton>
-                      )}
-                    </div>
-                  ))(ghFix(seen.note))}
-                <span className="text-[12px] text-[var(--text-muted)]">
-                  {seen && !seen.note ? `Looked ${relTime(seen.at)}. ` : ""}Checks every 2 minutes while Friday runs. Only new {GITHUB_NEW[d.when.event]} start a run.
-                </span>
-              </div>
-            )}
-            {d.when.kind === "session" && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Select value={d.when.on} onValueChange={(v) => d.when.kind === "session" && set({ when: { ...d.when, on: v as "finished" | "failed" } })}>
-                  <SelectTrigger size="sm" aria-label="When the agent" className="h-8 w-[150px] text-[13px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="finished">When it finishes</SelectItem>
-                    <SelectItem value="failed">When it fails</SelectItem>
-                  </SelectContent>
-                </Select>
-                <span className="text-[13px] text-[var(--text-muted)]">in</span>
-                <Select
-                  value={d.when.sessionId}
-                  onValueChange={(sid) => {
-                    const r = recents.find((x) => x.sid === sid);
-                    if (d.when.kind === "session") set({ when: { ...d.when, sessionId: sid, sessionTitle: r?.alias || r?.title || d.when.sessionTitle } });
-                  }}
-                >
-                  <SelectTrigger size="sm" aria-label="Which session" className="h-8 min-w-[200px] max-w-[320px] text-[13px]">
-                    <SelectValue placeholder="Pick a session" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {d.when.sessionId && !recents.some((r) => r.sid === (d.when as { sessionId: string }).sessionId) && <SelectItem value={d.when.sessionId}>{d.when.sessionTitle || "That session"}</SelectItem>}
-                    {recents.slice(0, 30).map((r) => (
-                      <SelectItem key={r.sid} value={r.sid}>
-                        {r.alias || r.title || "Untitled session"}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-          </Step>
-
-          <Step icon={<WhoMark tool={d.who.tool} size={14} />} label="Who" hint="which tool, and with what access" state={lit.who}>
-            <div className="flex flex-wrap items-center gap-2">
-              <Select value={d.who.tool} onValueChange={(v) => who({ tool: v as Draft["who"]["tool"], team: d.who.team.filter((t) => t !== v) })}>
-                <SelectTrigger size="sm" aria-label="Coding tool" className="h-8 min-w-[170px] text-[13px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {tools.map((t) => (
-                    // The open-source edition runs on this computer only: a tool it doesn't have can't be picked (2026-10-28 QA).
-                    <SelectItem key={t} value={t} disabled={isLocal() && installed.length > 0 && !installed.includes(t) && t !== d.who.tool}>
-                      <EngineMark tool={t} size={14} /> {ENGINE_NAMES[t]}
-                      {installed.length > 0 && !installed.includes(t) ? " (not on this computer)" : ""}
-                    </SelectItem>
-                  ))}
-                  {!isLocal() && (
-                    <SelectItem value="friday">
-                      <FridayMark size={14} /> Friday, in the cloud
-                    </SelectItem>
-                  )}
-                </SelectContent>
-              </Select>
-              {!friday && (
-                <Select value={d.who.mode} onValueChange={(v) => who({ mode: v as EngineMode })}>
-                  <SelectTrigger size="sm" aria-label="What it may do" className="h-8 min-w-[150px] text-[13px]">
-                    <ShieldIcon className="size-3.5 text-[var(--ink-3)]" />
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(["full", "edits", "plan"] as const).map((m) => (
-                      <SelectItem key={m} value={m}>
-                        {MODE_WORD[m]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
             </div>
-            {friday ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <Select value={d.who.agentId || "none"} onValueChange={(v) => who({ agentId: v === "none" ? "" : v })}>
-                  <SelectTrigger size="sm" aria-label="Saved agent" className="h-8 min-w-[200px] text-[13px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">No saved agent</SelectItem>
-                    {agents.map((a) => (
-                      <SelectItem key={a.id} value={a.id}>
-                        {a.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <button type="button" className="text-[13px] text-[var(--text-muted)] underline-offset-2 hover:underline" onClick={onSavedAgents}>
-                  Manage saved agents
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] text-[var(--text-muted)]">Helpers, led by {ENGINE_NAMES[d.who.tool as EngineTool]}: it splits the work between them.</span>
-                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Helpers">
-                  {(installed.length ? installed : tools.slice(0, 4))
-                    .filter((t) => t !== d.who.tool)
-                    .map((t) => {
-                      const on = d.who.team.includes(t);
-                      return (
-                        <Chip key={t} on={on} disabled={!on && d.who.team.length >= 4} onClick={() => who({ team: on ? d.who.team.filter((x) => x !== t) : [...d.who.team, t] })}>
-                          <EngineMark tool={t} size={13} /> {ENGINE_NAMES[t]}
-                        </Chip>
-                      );
-                    })}
-                </div>
-              </div>
-            )}
-          </Step>
-
-          {!friday && (
-            <Step icon={<FolderOpenIcon />} label="Where" hint="the folder it works in" state={lit.where}>
-              <WherePick identity={identity} tool={d.who.tool as EngineTool} folder={d.folder} onFolder={(folder) => set({ folder })} />
-              {d.folder && (
-                <label className="flex items-center gap-2 text-[13px]">
-                  <Switch checked={d.copy} onCheckedChange={(copy) => set({ copy })} aria-label="Work on its own copy" />
-                  Work on its own copy of the folder, so your own work there is left alone
-                </label>
-              )}
-              {!d.folder && d.who.team.length > 0 && <span className="text-[12px] text-[var(--text-muted)]">Helpers need a folder to share: without one, the lead works alone.</span>}
-            </Step>
           )}
-
-          <Step icon={<MessageSquareTextIcon />} label="Does" hint="what it's told" state={lit.does}>
-            <PromptField value={d.does} onChange={(does) => set({ does })} placeholder="Fix whatever made the build fail, and run the tests again." />
-          </Step>
-
-          <Step icon={<GitPullRequestIcon />} label="Then" hint="when it's done" state={lit.then}>
-            {!friday && (
-              <label className="flex items-center gap-2 text-[13px]">
-                <Switch checked={d.then.pr} onCheckedChange={(pr) => set({ then: { ...d.then, pr } })} aria-label="Open a pull request" />
-                Open a pull request with the change
-              </label>
-            )}
-            {/* Told through the product's own channels: the open-source edition has none, and its runs show here. */}
-            {!isLocal() && (
-              <label className="flex items-center gap-2 text-[13px]">
-                <Switch checked={d.then.notify} onCheckedChange={(notify) => set({ then: { ...d.then, notify } })} aria-label="Tell me" />
-                Tell me when a run ends, where my notifications go
-              </label>
-            )}
-          </Step>
-
-          <Step icon={<ShieldIcon />} label="Limits" hint="so it can't run away" state={lit.limits}>
-            <div className="flex flex-wrap items-center gap-2 text-[13px]">
-              At most
-              {/* The kit's number input: a step either side, typing still works, kept between 1 and 200. */}
-              <NumberInput
-                className="af-perday"
-                size="sm"
-                min={1}
-                max={200}
-                value={d.limits.perDay}
-                onValueChange={(n) => set({ limits: { ...d.limits, perDay: Math.max(1, Math.min(200, n ?? 1)) } })}
-                aria-label="Runs a day"
-              />
-              runs a day
-            </div>
-            {!friday && (
-              <div className="flex flex-wrap items-center gap-2 text-[13px]">
-                If this computer is off
-                <Select value={d.limits.offline} onValueChange={(v) => set({ limits: { ...d.limits, offline: v as "wait" | "skip" } })}>
-                  <SelectTrigger size="sm" aria-label="If this computer is off" className="h-8 w-auto min-w-[170px] text-[13px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="wait">Wait up to 12 hours</SelectItem>
-                    <SelectItem value="skip">Skip that run</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-          </Step>
-        </fieldset>
-
-        {id && (
-          <section className="mt-6" aria-labelledby="auto-runs">
-            <h2 id="auto-runs" className="mb-2 text-[13px] font-medium text-[var(--ink-2)]">
-              Runs
-            </h2>
-            {history.length === 0 ? (
-              <p className="text-[13px] text-[var(--text-muted)]">No runs yet. {mine ? "Press Run now on the list to try it." : ""}</p>
-            ) : (
-              <ul className="grid gap-1">
-                {history.map((r) => (
-                  <li key={r.id}>
-                    <button
-                      type="button"
-                      disabled={!r.sid || !r.invite}
-                      onClick={() => r.sid && r.invite && onOpen(r.sid, r.invite)}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[13px] hover:bg-[var(--hover)] disabled:hover:bg-transparent"
-                    >
-                      <TaskMark state={runMark(r.status)} />
-                      <span className="font-medium">{RUN_WORD[r.status]}</span>
-                      <span className="min-w-0 flex-1 truncate text-[var(--text-muted)]">
-                        {r.trigger}
-                        {r.note ? ` · ${r.note}` : ""}
-                      </span>
-                      <span className="shrink-0 text-[var(--text-muted)]">{relTime(r.at)}</span>
-                    </button>
-                  </li>
+          {sched.every !== "hourly" && (
+            <Field label="At" hint={`In ${sched.tz}`}>
+              <Input type="time" value={sched.at} onChange={(e) => e.target.value && setSched({ at: e.target.value })} aria-label="At" className="h-9 w-[140px] text-[13px] md:text-[13px]" />
+            </Field>
+          )}
+        </>
+      )}
+      {w.kind === "github" && (
+        <>
+          <Field label="What happens">
+            <Select value={w.event} onValueChange={(v) => setWhen({ ...w, event: v as GithubEvent, label: v === "issue" ? w.label : "" })}>
+              <SelectTrigger size="sm" aria-label="What happens" className="h-9 w-full text-[13px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(Object.keys(GITHUB_WORD) as GithubEvent[]).map((k) => (
+                  <SelectItem key={k} value={k}>
+                    {GITHUB_WORD[k]}
+                  </SelectItem>
                 ))}
-              </ul>
-            )}
-          </section>
-        )}
-      </div></div>
-    </div>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="In" hint={`${look && !look.note ? `Looked ${relTime(look.at)}. ` : ""}Checks every 2 minutes while Friday runs. Only new ${GITHUB_NEW[w.event]} start a run.`}>
+            <span className="af-repo">
+              <GitHubMark size={13} />
+              <Input value={w.repo} onChange={(e) => setWhen({ ...w, repo: e.target.value.trim() })} placeholder="owner/repository" aria-label="Which GitHub repository" spellCheck={false} className="h-9 w-full pl-7 text-[13px] md:text-[13px]" />
+            </span>
+          </Field>
+          {w.event === "issue" && (
+            <Field label="Labelled">
+              {/* The label as a tag you take off (the kit's tag input); one label, so a new one takes the old one's place. */}
+              <TagInput className="af-label" aria-label="Only issues with this label" placeholder="any label" value={w.label ? [w.label] : []} onChange={(tags) => setWhen({ ...w, label: tags.at(-1) ?? "" })} />
+            </Field>
+          )}
+          {/* What went wrong on the last look is a fix to make, in amber, with the command to copy when GitHub gave one, and Check
+              again to look now rather than in two minutes; not a red line. */}
+          {look?.note &&
+            ((fix) => (
+              <div className="af-call" role="status">
+                <CircleAlertIcon aria-hidden />
+                <span>{fix.text}</span>
+                {fix.command && (
+                  <code>
+                    {fix.command}
+                    <button type="button" aria-label="Copy the command" onClick={() => void navigator.clipboard.writeText(fix.command!).then(() => (setCopiedCmd(true), setTimeout(() => setCopiedCmd(false), 1500)))}>
+                      {copiedCmd ? <CheckIcon /> : <CopyIcon />}
+                    </button>
+                  </code>
+                )}
+                {id && (
+                  <KitButton variant="secondary" size="sm" className="af-call-again" loading={checking} onClick={() => void checkAgain()}>
+                    Check again
+                  </KitButton>
+                )}
+              </div>
+            ))(ghFix(look.note))}
+          {error && (
+            <p role="alert" className="wf-tool-err">
+              {error}
+            </p>
+          )}
+        </>
+      )}
+      {w.kind === "webhook" && (
+        <Field label="Its address" hint="POST anything to it, from CI, GitHub or a script: what is posted is what the first steps are told. Keep it secret: it is the key.">
+          {hookUrl ? (
+            <span className="flex items-center gap-1.5">
+              <code className="min-w-0 flex-1 truncate rounded-md bg-[var(--hover)] px-2 py-1.5 text-[12px]">{hookUrl}</code>
+              <Button variant="ghost" size="icon-sm" aria-label="Copy the webhook address" onClick={() => void navigator.clipboard.writeText(hookUrl).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)))}>
+                {copied ? <CheckIcon /> : <CopyIcon />}
+              </Button>
+            </span>
+          ) : (
+            <span className="text-[13px] text-[var(--text-muted)]">It shows here once it's created.</span>
+          )}
+        </Field>
+      )}
+      {w.kind === "session" && (
+        <>
+          <Field label="When the agent">
+            <Select value={w.on} onValueChange={(v) => setWhen({ ...w, on: v as "finished" | "failed" })}>
+              <SelectTrigger size="sm" aria-label="When the agent" className="h-9 w-full text-[13px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="finished">Finishes</SelectItem>
+                <SelectItem value="failed">Fails</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="In">
+            <Select
+              value={w.sessionId}
+              onValueChange={(sid) => {
+                const r = recents.find((x) => x.sid === sid);
+                setWhen({ ...w, sessionId: sid, sessionTitle: r?.alias || r?.title || w.sessionTitle });
+              }}
+            >
+              <SelectTrigger size="sm" aria-label="Which session" className="h-9 w-full text-[13px]">
+                <SelectValue placeholder="Pick a session" />
+              </SelectTrigger>
+              <SelectContent position="popper" align="start" collisionPadding={8} className="max-w-[calc(100vw-16px)]">
+                {w.sessionId && !recents.some((r) => r.sid === w.sessionId) && <SelectItem value={w.sessionId}>{w.sessionTitle || "That session"}</SelectItem>}
+                {recents.slice(0, 30).map((r) => (
+                  <SelectItem key={r.sid} value={r.sid}>
+                    {r.alias || r.title || "Untitled session"}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        </>
+      )}
+      <Field label="Ask when you run it" hint="Optional. Run now asks you this, and the first steps get your answer.">
+        <Input value={d.ask ?? ""} onChange={(e) => set({ ask: e.target.value })} placeholder="Which bug should it fix?" aria-label="Ask when you run it" maxLength={200} className="h-9 text-[13px] md:text-[13px]" />
+      </Field>
+      <div className="wf-insp-rule" />
+      {/* A cheap check between what starts it and the session it starts (AutoPreflight.tsx): runs it skips are listed with why. */}
+      <Field label="Preflight" hint="Whether a run starts a session at all.">
+        <PreflightEditor identity={identity} id={id} value={c.preflight} onChange={(preflight) => setCode({ preflight })} draft={{ when: w, who, folder: first?.folder ?? "" }} />
+      </Field>
+      <div className="wf-insp-rule" />
+      <Field label="Runs a day, at most">
+        {/* The kit's number input: a step either side, typing still works, kept between 1 and 200. */}
+        <NumberInput className="af-perday" size="sm" min={1} max={200} value={d.limits.perDay} onValueChange={(n) => set({ limits: { ...d.limits, perDay: Math.max(1, Math.min(200, n ?? 1)) } })} aria-label="Runs a day" />
+      </Field>
+      <Field label="If the computer is off">
+        <Select value={c.offline} onValueChange={(v) => setCode({ offline: v as "wait" | "skip" })}>
+          <SelectTrigger size="sm" aria-label="If this computer is off" className="h-9 w-full text-[13px]">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="wait">Wait up to 12 hours</SelectItem>
+            <SelectItem value="skip">Skip that run</SelectItem>
+          </SelectContent>
+        </Select>
+      </Field>
+    </>
   );
 }

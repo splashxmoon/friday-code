@@ -183,9 +183,11 @@ export function MateScreenPane({ sid, invite, lane, events, headSlot, shown }: {
   const view: ScreenView = lanes[lane] ?? {};
   const [hold, setHold] = useState<ScreenView["hold"]>(undefined);
   const [busy, setBusy] = useState(false);
+  const pressing = useRef(false);
   const [said, setSaid] = useState("");
-  // What the server says, unless a press of the person's is on its way.
-  useEffect(() => void (!busy && setHold(view.hold)), [view.hold, busy]);
+  // What the server says when it changes, unless a press of the person's is on its way. Not on the press's own end: the poll
+  // from before it still held the old word, so Resume turned back into Pause for a moment and a click then paused again.
+  useEffect(() => void (!pressing.current && setHold(view.hold)), [view.hold]);
   useEffect(() => screenHeld(key, hold), [key, hold]);
   const m = mateOn(lane);
   const name = m?.name ?? "It";
@@ -193,9 +195,10 @@ export function MateScreenPane({ sid, invite, lane, events, headSlot, shown }: {
   const yours = hold === "person";
   const press = async (act: "pause" | "resume" | "take" | "give") => {
     setBusy(true);
+    pressing.current = true;
     setSaid("");
     setHold(act === "take" ? "person" : act === "pause" ? "paused" : undefined);
-    const r = await screenAct(sid, invite, lane, act);
+    const r = await screenAct(sid, invite, lane, act).finally(() => void (pressing.current = false));
     setBusy(false);
     if (!r.ok) return (setSaid(r.error), reload());
     setHold(r.lanes[lane]?.hold);

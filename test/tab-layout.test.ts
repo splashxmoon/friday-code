@@ -244,7 +244,7 @@ test("what is read back is never trusted: junk, unknown kinds, a second chat and
   }), initial(SID));
 });
 
-test("another thread dropped on a group's edge opens as a chat in a new group there; a second one takes its place", () => {
+test("another thread dropped on a group's edge opens as a chat in a new group there; up to three others, a fourth takes a place", () => {
   let l = openAt(initial(SID), { sid: "s2", invite: "i2" }, "g1", { side: "right" });
   assert.deepEqual(groupOrder(l.root), ["g1", "g2"]);
   assert.deepEqual(ids(l, "g2"), ["chat:s2"]);
@@ -254,16 +254,27 @@ test("another thread dropped on a group's edge opens as a chat in a new group th
   const again = openAt(l, { sid: "s2", invite: "i2" }, "g1", { index: 1 });
   assert.deepEqual(groupOrder(again.root), ["g1"]);
   assert.deepEqual(ids(again, "g1"), ["thread:s1", "chat:s2"]);
-  // A third thread: it takes the place of the chat open, never a second live one.
-  l = openAt(l, { sid: "s3", invite: "i3" }, "g2", { index: 0 });
-  assert.deepEqual(groupOrder(l.root), ["g1", "g2"]);
-  assert.deepEqual(ids(l, "g2"), ["chat:s3"]);
-  assert.equal(allTabs(l).filter(({ tab }) => tab.kind === "chat").length, 1);
+  // A third and a fourth thread: live chats of their own beside the first, four threads in view (Arun, 2026-12-06).
+  l = openAt(l, { sid: "s3", invite: "i3" }, "g2", { side: "down" });
+  l = openAt(l, { sid: "s4", invite: "i4" }, "g1", { side: "down" });
+  assert.equal(allTabs(l).filter(({ tab }) => tab.kind === "chat").length, 3);
+  // A fifth: it takes the place of the chat in the group it is dropped on, never a fourth other live one.
+  const g3 = groupOf(l, "chat:s3")!.id;
+  l = openAt(l, { sid: "s5", invite: "i5" }, g3, { index: 0 });
+  assert.equal(allTabs(l).filter(({ tab }) => tab.kind === "chat").length, 3);
+  assert.deepEqual(ids(l, g3), ["chat:s5"]);
+  assert.equal(findTab(l, "chat:s3"), null);
+  // Dropped elsewhere, the first one open gives its place.
+  const first = allTabs(l).find(({ tab }) => tab.kind === "chat")!.tab.id;
+  l = openAt(l, { sid: "s6", invite: "i6" }, "g1", { side: "right" });
+  assert.equal(findTab(l, first), null, "the first one open gave its place");
+  assert.equal(allTabs(l).filter(({ tab }) => tab.kind === "chat").length, 3);
   // This thread dropped on itself is its own tab: nothing opens twice.
-  const self = openAt(l, { sid: SID, invite: "x" }, "g2", { index: 1 });
-  assert.deepEqual(ids(self, "g2"), ["chat:s3", "thread:s1"]);
+  const g5 = groupOf(l, "chat:s5")!.id;
+  const self = openAt(l, { sid: SID, invite: "x" }, g5, { index: 1 });
+  assert.deepEqual(ids(self, g5), ["chat:s5", "thread:s1"]);
   // Closable, unlike this thread's chat.
-  assert.deepEqual(groupOrder(close(l, "chat:s3").root), ["g1"]);
+  assert.equal(findTab(close(l, "chat:s5"), "chat:s5"), null);
 });
 
 test("a chat is kept with its link; one without a link, or of this thread, is dropped", () => {
@@ -272,8 +283,9 @@ test("a chat is kept with its link; one without a link, or of this thread, is dr
   save(SID, l, (_k, v) => void (v && kept.push(v)));
   const back = parse(kept[0]!, SID)!;
   assert.equal(findTab(back, "chat:s2")!.invite, "i2");
-  const bad = JSON.stringify({ v: 1, seq: 2, focus: "g1", groups: { g1: { tabs: [{ kind: "thread", key: SID }, { kind: "chat", key: "s9" }, { kind: "chat", key: SID, invite: "x" }, { kind: "chat", key: "s4", invite: "i4" }, { kind: "chat", key: "s5", invite: "i5" }] } }, root: { g: "g1" } });
-  assert.deepEqual(ids(parse(bad, SID)!, "g1"), ["thread:s1", "chat:s4"]);
+  const bad = JSON.stringify({ v: 1, seq: 2, focus: "g1", groups: { g1: { tabs: [{ kind: "thread", key: SID }, { kind: "chat", key: "s9" }, { kind: "chat", key: SID, invite: "x" }, { kind: "chat", key: "s4", invite: "i4" }, { kind: "chat", key: "s5", invite: "i5" }, { kind: "chat", key: "s6", invite: "i6" }, { kind: "chat", key: "s7", invite: "i7" }] } }, root: { g: "g1" } });
+  // Three other threads at most: the fourth is dropped.
+  assert.deepEqual(ids(parse(bad, SID)!, "g1"), ["thread:s1", "chat:s4", "chat:s5", "chat:s6"]);
 });
 
 // ── the side panel's views as tabs, pinned seams and the panel's layout carried over (Arun, 2026-12-05: "layout stuff ... like orca") ──

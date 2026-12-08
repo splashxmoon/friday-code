@@ -406,7 +406,7 @@ const css = /* css */ `
   --ui-segc-fill: rgba(0, 0, 0, 0.06);
   --ui-segc-track: var(--aui-subtle, rgba(0, 0, 0, 0.04));
   --ui-segc-card: var(--aui-surface, #ffffff);
-  --ui-segc-card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-segc-card-shadow: 0 0 0 var(--hair) rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   --ui-segc-accent: rgba(0, 96, 226, 0.765);
   --ui-segc-accent-soft: rgba(0, 96, 226, 0.08);
   --ui-segc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
@@ -524,7 +524,7 @@ const css = /* css */ `
   color: var(--ui-segc-text);
   animation: ui-segc-in 200ms var(--ui-segc-ease) both;
 }
-.ui-segc__opt[data-active] .ui-segc__count { background: var(--ui-segc-card); box-shadow: 0 0 0 0.5px var(--ui-segc-line); color: var(--ui-segc-ink); }
+.ui-segc__opt[data-active] .ui-segc__count { background: var(--ui-segc-card); box-shadow: 0 0 0 var(--hair) var(--ui-segc-line); color: var(--ui-segc-ink); }
 .ui-segc[data-size="sm"] .ui-segc__count { min-width: 14px; height: 14px; padding: 0 3px; border-radius: calc(var(--aui-radius-sm, 5px) - 1px); font-size: 10px; line-height: 14px; }
 .ui-segc__badge {
   display: inline-flex;
@@ -564,7 +564,7 @@ const css = /* css */ `
 .ui-segc[data-variant="buttons"] { --ui-segc-pad: var(--ui-segc-ring); margin: calc(var(--ui-segc-ring) * -1); max-width: calc(100% + var(--ui-segc-ring) * 2); }
 .ui-segc[data-variant="buttons"][data-full] { width: calc(100% + var(--ui-segc-ring) * 2); }
 .ui-segc[data-variant="buttons"] .ui-segc__track { gap: var(--ui-segc-gap); }
-.ui-segc[data-variant="buttons"] .ui-segc__opt { box-shadow: inset 0 0 0 0.5px var(--ui-segc-line); }
+.ui-segc[data-variant="buttons"] .ui-segc__opt { box-shadow: inset 0 0 0 var(--hair) var(--ui-segc-line); }
 .ui-segc[data-variant="buttons"] .ui-segc__opt:focus-visible { outline-offset: 2px; }
 
 /* Tray: a compact light-gray track with a white raised pill */
@@ -607,7 +607,7 @@ const css = /* css */ `
   --ui-segc-fill: rgba(255, 255, 255, 0.08);
   --ui-segc-track: var(--aui-subtle, rgba(255, 255, 255, 0.05));
   --ui-segc-card: var(--aui-surface, #2c2c2f);
-  --ui-segc-card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --ui-segc-card-shadow: 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4);
   --ui-segc-accent: var(--aui-blue, #4fb0fe);
   --ui-segc-accent-soft: rgba(77, 141, 255, 0.14);
   --ui-segc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));

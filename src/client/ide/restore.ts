@@ -101,7 +101,11 @@ export function useChatScroll(box: RefObject<HTMLElement | null>, sid: string | 
     const write = () => {
       if (latest !== undefined) rememberPlace(sid, latest);
     };
-    const mine = () => (restoring = false);
+    // Whether the person has scrolled this chat since it was drawn: until they have, the only place worth keeping is its end. The
+    // feed's own scrolling as it draws and glides down to its end passed through rows part way, and one of those kept as the place
+    // brought the chat back 2,000px short of its end after a restart (release check, 2026-12-07, local-ide-restore).
+    let theirs = false;
+    const mine = () => ((restoring = false), (theirs = true));
     const adopt = (found: HTMLElement) => {
       if (found === el) return;
       el = found;
@@ -115,7 +119,9 @@ export function useChatScroll(box: RefObject<HTMLElement | null>, sid: string | 
       adopt(t);
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        if (el?.isConnected) latest = readPlace(el);
+        if (!el?.isConnected) return;
+        const p = readPlace(el);
+        if (p === null || theirs) latest = p;
       });
       clearTimeout(timer);
       timer = setTimeout(write, 200);

@@ -224,7 +224,6 @@ function Switch({ state, me, identity, sid, invite, lane, events = [], notify, o
     const fromName = current ? ENGINE_NAMES[current] : "Friday Code";
     carryInto(sid, fresh.id, lane, fromName);
     window.dispatchEvent(new CustomEvent("friday:focus-lane", { detail: { lane: fresh.id } }));
-    notify(`Writing to ${ENGINE_NAMES[joining.tool]} now. Your next message goes to it with everything ${fromName} did.`);
   });
 
   const wait = () => notify("Let the current run finish, or pause it, before changing this.");

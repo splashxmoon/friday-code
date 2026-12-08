@@ -90,7 +90,7 @@ export default function LimitBar({ identity, sid }: { identity: Identity | null;
     const h = row.handed;
     return (
       <div className="rb rt-bar" role="status">
-        <i className="rb-dot rt-bar-dot" aria-hidden />
+        <i className="rb-dot rt-bar-dot is-on" aria-hidden />
         <span className="rb-text">{h.text}</span>
         <span className="rb-acts">
           <button type="button" className="rb-btn" onClick={() => (markSeen(sid, h.seq), setGone(h.seq))}>Got it</button>
@@ -101,7 +101,7 @@ export default function LimitBar({ identity, sid }: { identity: Identity | null;
   if (handed)
     return (
       <div className="rb rt-bar" role="status" aria-label="Usage limit">
-        <i className="rb-dot rt-bar-dot" aria-hidden />
+        <i className="rb-dot rt-bar-dot is-on" aria-hidden />
         <span className="rb-text">{`Handed on to ${handed}.`}</span>
       </div>
     );

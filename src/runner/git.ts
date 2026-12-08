@@ -178,6 +178,11 @@ export async function inWorktreeLine<T>(root: string, fn: () => Promise<T>): Pro
 
 export interface RepoInfo {
   root: string;
+  /**
+   * The repository's own folder, its main checkout: `root` itself, except in a git worktree, where it is the checkout the worktree
+   * was made from. Said to the server so a thread in a worktree of edge called "host" is filed under edge (Arun, 2026-12-06).
+   */
+  home: string;
   /** What diffs are taken against: the commit checked out when the runner attached. */
   head: string;
   branch: string;
@@ -194,14 +199,17 @@ export async function repoInfo(cwd: string): Promise<RepoInfo | null> {
   }
   // Three independent questions: asked together, since each is a process
   // spawn and on Windows that is most of what a session start waits for.
-  const [head, branch, status] = await Promise.all([
+  const [head, branch, status, common] = await Promise.all([
     git(cwd, ["rev-parse", "HEAD"]).then((s) => s.trim(), () => EMPTY_TREE),
     git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]).then((s) => s.trim(), () => ""),
     // Tracked changes only: an untracked build output is not somebody's work in
     // progress, and treating it as one would refuse half the repos that exist.
     git(cwd, ["status", "--porcelain", "--untracked-files=no"]).then((s) => s.trim(), () => ""),
+    git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).then((s) => path.resolve(cwd, s.trim()), () => ""),
   ]);
-  return { root, head, branch, dirty: status.length > 0 };
+  // A worktree's common dir is the main checkout's .git; a bare repository's is itself, which has no checkout to name it by.
+  const home = common && path.basename(common) === ".git" ? path.dirname(common) : root;
+  return { root, home, head, branch, dirty: status.length > 0 };
 }
 
 /**
@@ -638,10 +646,12 @@ export async function addWorktree(cwd: string, name?: string, carry = false, on?
   // is on `branch` with nothing changed. Carried work can make it dirty, which only a status says, so that one asks in full.
   const [sub, top] = await Promise.all([
     git(cwd, ["rev-parse", "--show-prefix"]).then((s) => s.trim().replace(/\/$/, "")),
-    carry ? null : git(dir, ["rev-parse", "--show-toplevel", "HEAD"]).then((s) => s.trim().split("\n"), () => null),
+    carry ? null : git(dir, ["rev-parse", "--show-toplevel", "HEAD", "--path-format=absolute", "--git-common-dir"]).then((s) => s.trim().split("\n"), () => null),
   ]);
   const at = sub ? path.join(dir, sub) : dir;
-  const repo = top?.length === 2 ? { root: top[0]!, head: top[1]!, branch, dirty: false } : await repoInfo(at);
+  // The copy is a worktree: its repository's own folder is the checkout its common .git is in (RepoInfo.home).
+  const home = top?.length === 3 && path.basename(top[2]!) === ".git" ? path.dirname(top[2]!) : top?.[0];
+  const repo = top?.length === 3 ? { root: top[0]!, home: home!, head: top[1]!, branch, dirty: false } : await repoInfo(at);
   // The next spare, once this copy is made: never beside the carry, which is what this attach is waiting on.
   if (own) void topUpSpares(root);
   return { path: at, branch, repo, ...(listed ? { include: async () => {
@@ -1674,6 +1684,9 @@ function snapshotTree(root: string): Promise<{ tree: string; head: string | null
   return p;
 }
 
+/** The working tree as a tree object, untracked files included, the folder and its index untouched (move.ts packs it). */
+export const workingTree = (root: string): Promise<{ tree: string; head: string | null }> => snapshotTree(root);
+
 async function buildSnapshot(root: string): Promise<{ tree: string; head: string | null }> {
   const kept = keptIndex(root);
   await mkdir(path.dirname(kept), { recursive: true });
@@ -2482,6 +2495,19 @@ export async function statusOf(cwd: string): Promise<RepoStatus> {
     behind = Number(b) || 0;
   }
   return { branch, upstream, ahead, behind, ...parseStatus(raw) };
+}
+
+/**
+ * Commits on the folder's branch that nowhere else has: ahead of its upstream, or with none, on no other branch and no remote (a
+ * branch a session made and never pushed). On the default branch with no upstream, none: that is the folder's own history, not
+ * work a thread would leave behind (folder-move.ts).
+ */
+export async function unpushedOf(cwd: string, st: Pick<RepoStatus, "branch" | "upstream" | "ahead">): Promise<number> {
+  if (st.upstream) return st.ahead;
+  if (!st.branch || st.branch === "HEAD" || /^(main|master|trunk|develop)$/.test(st.branch)) return 0;
+  const root = await toplevel(cwd);
+  const n = await git(root, ["rev-list", "--count", "HEAD", "--not", `--exclude=${st.branch}`, "--branches", "--remotes"]).catch(() => "0");
+  return Number(n.trim()) || 0;
 }
 
 export interface LogEntry {

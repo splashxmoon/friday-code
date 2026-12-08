@@ -169,8 +169,8 @@ const css = /* css */ `
   --ui-dic-solid-hover: rgba(0, 0, 0, 0.8);
   --ui-dic-on-solid: var(--aui-on-primary, #fcfcfc);
   /* Strokes are shadows: a 0.5px hairline plus a soft lift */
-  --ui-dic-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --ui-dic-shadow-hover: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 3px 0 rgba(0, 0, 0, 0.07);
+  --ui-dic-shadow: 0 0 0 var(--hair) rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-dic-shadow-hover: 0 0 0 var(--hair) rgba(0, 0, 0, 0.1), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 3px 0 rgba(0, 0, 0, 0.07);
   --ui-dic-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   --ui-dic-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
   box-sizing: border-box;
@@ -381,8 +381,8 @@ const css = /* css */ `
   --ui-dic-solid: var(--aui-primary, rgba(255, 255, 255, 0.9));
   --ui-dic-solid-hover: rgba(255, 255, 255, 0.82);
   --ui-dic-on-solid: var(--aui-on-primary, #161618);
-  --ui-dic-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --ui-dic-shadow-hover: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-dic-shadow: 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-dic-shadow-hover: 0 0 0 var(--hair) rgba(255, 255, 255, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
   --ui-dic-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
 }
 `;

@@ -205,6 +205,27 @@ export function goalsOf(m: Cap): GoalRef[] {
   const rank: Record<GoalState, number> = { running: 0, working: 0, plan: 1, done: 2, stopped: 3 };
   return out.sort((a, b) => rank[a.state] - rank[b.state] || b.at - a.at);
 }
+/**
+ * A task's state, in the five words every screen uses (Arun, 2026-12-07, the simpler Captain): Working, Needs you, Ready, Done,
+ * Didn't finish. Needs you: a plan waiting for Start, or a question of its open. Ready: finished work waiting for the person, held
+ * to be put in the folder or not looked at yet. A task stopped, or finished with its end check failed, didn't finish.
+ */
+export type TaskState = "working" | "needs" | "ready" | "done" | "failed";
+export const TASK_WORD: Record<TaskState, string> = { working: "Working", needs: "Needs you", ready: "Ready", done: "Done", failed: "Didn't finish" };
+export const TASK_TONE: Record<TaskState, "info" | "warning" | "success" | "danger" | "neutral"> = { working: "neutral", needs: "warning", ready: "info", done: "success", failed: "danger" };
+export function taskStateOf(g: Pick<GoalRef, "state" | "plan">, asks = 0): TaskState {
+  if (g.state === "plan" || (asks > 0 && g.state !== "done" && g.state !== "stopped")) return "needs";
+  if (g.plan?.hold) return "ready";
+  if (g.state === "stopped") return "failed";
+  if (g.state === "done") {
+    if (g.plan?.final?.status === "failed") return "failed";
+    return g.plan && !g.plan.seen && !g.plan.shipped?.prUrl ? "ready" : "done";
+  }
+  return "working";
+}
+/** Open tasks first by what they ask of the person (Needs you, Ready, Working), then finished ones newest first. */
+export const TASK_RANK: Record<TaskState, number> = { needs: 0, ready: 1, working: 2, failed: 3, done: 4 };
+
 /** The goal a Captain's row shows: one at work, else a plan waiting for Start, else the newest. */
 export const mainGoal = (m: Cap) => goalsOf(m)[0];
 
@@ -378,7 +399,7 @@ export function nowOf(m: Cap, now: number): NowLine {
     return { dot: "live", text: `${toolName(lead.tool)} ${step.replace(/^./, (c) => c.toLowerCase())}`, sub: [count, t && t.tries > 1 ? `try ${t.tries}` : ""].filter(Boolean).join(" · "), faces };
   }
   if (m.captain?.state === "running") return { dot: "live", text: m.captain.activity ? clipText(m.captain.activity, 90) : "Planning", sub: "the Captain", faces: [m.look] };
-  if (p?.final?.status === "checking") return { dot: "live", text: "Checking the whole goal", sub: "the Captain's end check", faces: [m.look] };
+  if (p?.final?.status === "checking") return { dot: "live", text: "Checking the whole task", sub: "the Captain's end check", faces: [m.look] };
   if (p?.status === "draft") return { dot: "need", text: "Waits for your Start", sub: plural(tasks.length, "task"), faces: [] };
   const working = (m.threads ?? []).filter((t) => t.state === "working");
   if (working.length) return { dot: "live", text: clipText(working[0]!.title || "A thread", 90), sub: `${plural(working.length, "thread")} running`, faces: [] };

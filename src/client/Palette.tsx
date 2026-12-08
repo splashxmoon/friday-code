@@ -140,6 +140,7 @@ export function baseActions(p: {
   return [
     { id: "new", label: isLocal() ? "New thread" : "New session", hint: "↵", icon: "plus", group: "Session", run: p.newSession },
     ...(p.search ? [{ id: "search", label: "Search sessions and what was said", hint: shortcut("⌘⇧F"), icon: "search" as const, group: "Session", run: p.search }] : []),
+    ...(p.local ? [{ id: "from-ticket", label: "From a ticket", hint: "Issue → PR", icon: "flag" as const, group: "Session", run: () => void dispatchEvent(new Event("friday:from-ticket")) }] : []),
     ...(p.newAgent ? [{ id: "new-agent", label: "New agent", icon: "agent" as const, group: "Create", run: p.newAgent }] : []),
     { id: "board", label: isLocal() ? "Captains" : "Agent Board", icon: isLocal() ? "rocket" : "board", group: "Go to", run: () => p.goto("board") },
     { id: "review", label: "Code Review", icon: "gitPullRequest", group: "Go to", run: () => p.goto("review") },

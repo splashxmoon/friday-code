@@ -33,14 +33,15 @@ export interface Pick {
 /**
  * Runs inside the previewed page: outlines what the pointer is over, resolves
  * with a description of what gets clicked, or with null on Escape or cancel.
- * Plain ES2015 and self-contained, because it is sent over as text.
+ * Plain ES2015 and self-contained, because it is sent over as text. Its outline and tag are the accent, Cobalt (style.css --acc),
+ * written out: the previewed page has none of Friday's variables.
  */
 export const POINT_SCRIPT = `(() => new Promise((resolve) => {
   if (window.__fridayPointCancel) window.__fridayPointCancel();
   const box = document.createElement("div");
-  box.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #17171a;background:rgba(23,23,26,.12);border-radius:4px;left:0;top:0;width:0;height:0";
+  box.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #2563eb;background:rgba(37,99,235,.1);border-radius:4px;left:0;top:0;width:0;height:0";
   const tip = document.createElement("div");
-  tip.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;padding:2px 6px;border-radius:5px;background:#17171a;color:#fff;font:600 11px/1.4 ui-monospace,monospace;white-space:nowrap";
+  tip.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;padding:2px 6px;border-radius:5px;background:#2563eb;color:#fff;font:600 11px/1.4 ui-monospace,monospace;white-space:nowrap";
   document.documentElement.append(box, tip);
   const prevCursor = document.documentElement.style.cursor;
   document.documentElement.style.cursor = "crosshair";
@@ -96,6 +97,16 @@ export const POINT_SCRIPT = `(() => new Promise((resolve) => {
     const text = (el.innerText || el.getAttribute("aria-label") || el.getAttribute("alt") || "").replace(/\\s+/g, " ").trim().slice(0, 120);
     const shell = el.cloneNode(false);
     const c = componentsOf(el);
+    // No React development build to say (React 19 has no _debugSource): a dev plugin's own mark, where the project has one
+    // (code-inspector / vite-plugin-react-inspector's data-insp-path, babel-plugin-jsx-source's data-source-file and -line, locator's data-locator).
+    if (!c.source) {
+      for (let n = el; n && n.nodeType === 1 && !c.source; n = n.parentElement) {
+        const insp = n.getAttribute("data-insp-path") || n.getAttribute("data-locator");
+        const file = n.getAttribute("data-source-file");
+        if (insp) c.source = String(insp).replace(new RegExp("^.*?/(src|app|pages|components|lib)/"), "$1/").split(":").slice(0, 2).join(":");
+        else if (file) c.source = String(file).replace(new RegExp("^.*?/(src|app|pages|components|lib)/"), "$1/") + (n.getAttribute("data-source-line") ? ":" + n.getAttribute("data-source-line") : "");
+      }
+    }
     return { selector: selectorOf(el), tag: el.tagName.toLowerCase(), text, html: shell.outerHTML.slice(0, 300), component: c.names[0], parents: c.names.slice(1), source: c.source, styles: stylesOf(el), url: location.href, width: Math.round(r.width), height: Math.round(r.height), x: Math.round(r.left), y: Math.round(r.top) };
   };
   const move = (e) => {
@@ -137,15 +148,72 @@ export function pointBridge(parentOrigin: string): string {
   const to = JSON.stringify(parentOrigin);
   return `(() => {
   document.currentScript && document.currentScript.remove();
+  ${consoleShim(to)}
   addEventListener("message", (e) => {
     const d = e.data;
-    if (e.source !== parent || e.origin !== ${to} || !d || d.type !== "friday-point") return;
+    if (e.source !== parent || e.origin !== ${to} || !d) return;
+    // The browser panel asking for one of the page's own files, for a console error's source map (source-map.ts): only this
+    // page's own address, and only Friday's window asking.
+    if (d.type === "friday-fetch" && typeof d.url === "string") {
+      let same = false;
+      try { same = new URL(d.url, location.href).origin === location.origin; } catch (x) {}
+      if (!same) return void parent.postMessage({ type: "friday-fetch", id: d.id, text: null }, ${to});
+      fetch(d.url).then((r) => (r.ok ? r.text() : null)).then((text) => parent.postMessage({ type: "friday-fetch", id: d.id, text: text && text.length < 8e6 ? text : null }, ${to}), () => parent.postMessage({ type: "friday-fetch", id: d.id, text: null }, ${to}));
+      return;
+    }
+    if (d.type === "friday-overflow") return void parent.postMessage({ type: "friday-overflow", id: d.id, over: ${OVERFLOW_SCRIPT} }, ${to});
+    if (d.type !== "friday-point") return;
     if (d.cancel) return void (window.__fridayPointCancel && window.__fridayPointCancel());
     parent.postMessage({ type: "friday-point", id: d.id, ready: true }, ${to});
     ${POINT_SCRIPT}.then((pick) => parent.postMessage({ type: "friday-point", id: d.id, pick: pick }, ${to}));
   });
 })();`;
 }
+
+/**
+ * The page's console, told to the browser panel (its Console drawer and error count) where Friday can't listen to it itself: a
+ * preview on a site of its own (the hosted product, a linked machine). Errors with their stacks, warnings, and the dev server's
+ * reload lines; each line cut short; at most 300 a page, so a page logging in a loop can't flood the window. Masking secrets is
+ * the panel's (page-console.ts), before anything is kept or shown.
+ */
+function consoleShim(to: string): string {
+  return `(() => {
+    let sent = 0;
+    // A new document: what the last one said is gone, as a browser's console starts again.
+    try { parent.postMessage({ type: "friday-console", reset: true }, ${to}); } catch (x) {}
+    const say = (level, text, stack, source, line, col) => {
+      if (sent++ > 300) return;
+      try { parent.postMessage({ type: "friday-console", level, text: String(text).slice(0, 2000), stack: stack ? String(stack).slice(0, 4000) : undefined, source, line, col }, ${to}); } catch (x) {}
+    };
+    const show = (a) => a.map((v) => (v instanceof Error ? v.message : typeof v === "string" ? v : (() => { try { return JSON.stringify(v); } catch (x) { return String(v); } })())).join(" ");
+    const stackOf = (a) => { const e = a.find((v) => v instanceof Error); return e ? e.stack : undefined; };
+    for (const [m, level] of [["error", "error"], ["warn", "warn"], ["info", "info"], ["log", "info"], ["debug", "debug"]]) {
+      const was = console[m];
+      console[m] = function () { const a = Array.from(arguments); if (level !== "debug" || /\\[(vite|HMR|Fast Refresh)\\]/.test(show(a))) say(level, show(a), stackOf(a)); return was.apply(this, arguments); };
+    }
+    addEventListener("error", (e) => { if (e.error || e.message) say("error", "Uncaught " + (e.error && e.error.name ? e.error.name + ": " : "") + (e.error ? e.error.message : e.message), e.error && e.error.stack, e.filename, e.lineno, e.colno); });
+    addEventListener("unhandledrejection", (e) => { const r = e.reason; say("error", "Uncaught (in promise) " + (r && r.message ? r.message : String(r)), r && r.stack); });
+  })();`;
+}
+
+/**
+ * Whether the page runs past its own right edge (the responsive check, frame 6): by how many pixels, and the widest thing that does,
+ * as a selector. Run in the page (the desktop's webview, or the bridge above); plain ES2015 and self-contained.
+ */
+export const OVERFLOW_SCRIPT = `(() => {
+  const w = document.documentElement.clientWidth;
+  const over = Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0) - w;
+  if (over <= 1) return null;
+  let worst = null; let most = 0;
+  const all = document.body ? document.body.getElementsByTagName("*") : [];
+  for (let i = 0; i < all.length && i < 5000; i++) {
+    const r = all[i].getBoundingClientRect();
+    if (r.width > 0 && r.right - w > most && getComputedStyle(all[i]).position !== "fixed") { most = r.right - w; worst = all[i]; }
+  }
+  const name = (el) => { if (!el) return ""; if (el.id) return "#" + el.id; const c = Array.from(el.classList).slice(0, 2).join("."); return el.tagName.toLowerCase() + (c ? "." + c : ""); };
+  const label = worst ? (worst.getAttribute("aria-label") || (worst.closest("table") ? "table" : "") || name(worst)) : "";
+  return { px: Math.round(over), selector: name(worst), label: String(label).slice(0, 60) };
+})()`;
 
 /** What goes in the message box: where it is, what it says, and where it came from. */
 export function describePick(p: Pick): string {

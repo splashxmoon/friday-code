@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { claudePictures } from "../src/runner/adapters.js";
+import { claudePictures, pdfPages } from "../src/runner/adapters.js";
 import { WarmClaude } from "../src/runner/spawn-cli.js";
 
 // Pictures attached in Friday reach Claude Code as pictures, as one pasted at its own prompt does (Arun, 2026-10-25: "allow
@@ -60,4 +60,17 @@ test("the kept Claude Code is handed a turn's pictures beside its words", { skip
   assert.equal(await run("hello", []), "text:hello", "no pictures: the words alone, as before");
   const data = Buffer.from("not really a png").toString("base64");
   assert.equal(await run("what's wrong here?", claudePictures({ files: [png] } as never)), `text:what's wrong here?|image:image/png:${data}`);
+});
+
+test("PDFs become document blocks, within what the API takes; a big or long one is only named, and other tools keep the path", async (t) => {
+  const { dir } = await setup(t);
+  const small = path.join(dir, "spec.pdf");
+  const body = Buffer.from("%PDF-1.4\n1 0 obj << /Type /Pages /Count 2 >> endobj\n2 0 obj << /Type /Page >> endobj\n3 0 obj << /Type /Page >> endobj\n%%EOF");
+  await writeFile(small, body);
+  const long = path.join(dir, "long.pdf");
+  await writeFile(long, Buffer.from(`%PDF-1.4\n${"<< /Type /Page >>\n".repeat(101)}%%EOF`));
+  const fake = path.join(dir, "fake.pdf");
+  await writeFile(fake, "not a pdf at all");
+  assert.equal(pdfPages(body), 2, "page objects, not the page tree");
+  assert.deepEqual(claudePictures({ files: [small, long, fake] } as never), [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: body.toString("base64") }, title: "spec.pdf" }]);
 });

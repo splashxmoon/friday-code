@@ -334,11 +334,11 @@ const css = `
   --ts-wash: var(--aui-subtle, rgba(0, 0, 0, 0.03));
   --ts-accent: var(--aui-blue, rgba(0, 96, 226, 0.765));
   --ts-chip: var(--aui-surface, #ffffff);
-  --ts-chip-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --ts-more-ring: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06);
-  --ts-fav-ring: 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+  --ts-chip-shadow: 0 0 0 var(--hair) rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ts-more-ring: inset 0 0 0 var(--hair) rgba(0, 0, 0, 0.06);
+  --ts-fav-ring: 0 0 0 var(--hair) rgba(0, 0, 0, 0.1);
   --ts-tip: var(--aui-overlay, #ffffff);
-  --ts-tip-shadow: var(--aui-shadow-popover, 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 12px 28px -10px rgba(0, 0, 0, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
+  --ts-tip-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) rgba(0, 0, 0, 0.08), 0 12px 28px -10px rgba(0, 0, 0, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
   --ts-shine: rgba(255, 255, 255, 0.82);
   --ts-focus: var(--aui-focus, rgba(0, 96, 226, 0.6));
   --ts-ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -634,11 +634,11 @@ const css = `
   --ts-wash: var(--aui-subtle, rgba(255, 255, 255, 0.04));
   --ts-accent: var(--aui-blue, #4fb0fe);
   --ts-chip: var(--aui-surface, #1c1c1e);
-  --ts-chip-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --ts-more-ring: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
-  --ts-fav-ring: 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  --ts-chip-shadow: 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ts-more-ring: inset 0 0 0 var(--hair) rgba(255, 255, 255, 0.08);
+  --ts-fav-ring: 0 0 0 var(--hair) rgba(255, 255, 255, 0.14);
   --ts-tip: var(--aui-overlay, #232326);
-  --ts-tip-shadow: var(--aui-shadow-popover, 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 12px 28px -10px rgba(0, 0, 0, 0.6));
+  --ts-tip-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) rgba(255, 255, 255, 0.12), 0 12px 28px -10px rgba(0, 0, 0, 0.6));
   --ts-shine: #ffffff;
   --ts-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
 }

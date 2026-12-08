@@ -325,8 +325,7 @@ export function WorkShelf({ sid, invite, state, events, lane, files, filesFirst 
       {all !== null && !mine.length && !making.length && (
         <div className="work-empty">
           <Icon name="star" size={18} />
-          <p>What the crew makes shows here: docs, tables, canvases and apps, worked on together.</p>
-          <span>Ask for a brief, a tracker or a page and it lands here, not as a file. Or start one yourself.</span>
+          <p>Nothing made yet</p>
           <button type="button" className="btn small" onClick={() => setView("new")}>
             <Icon name="plus" size={13} />
             New in Work

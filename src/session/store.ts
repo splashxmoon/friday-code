@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { tolerateVerdict } from "../verdict-read.js";
 import { slowly } from "../slow.js";
 import type { Redis } from "ioredis";
 import { MAIN_LANE, type ActorRef, type EventBody, type Member, type SessionEvent, type SessionOptionsPatch } from "../types.js";
@@ -366,6 +367,8 @@ export class SessionStore {
           parsed.forEach((ev, i) => {
             // A change set's references filled in from the lane's last one, before it becomes the last one (patches.ts).
             fillPatches(ev, hit.state, (q) => hit.events?.[q - 1]);
+            // A verdict an older Friday kept, made whole before anything reads it (verdict-read.ts).
+            tolerateVerdict(ev);
             hit.events?.push(ev);
             apply(hit.state, ev);
             added += rest[i]!.length;
@@ -423,7 +426,7 @@ export class SessionStore {
         const raw = await this.redis.lrange(key, i, i + READ_BATCH - 1);
         for (let k = 0; k < raw.length; k++) {
           const j = i + k;
-          const e = JSON.parse(raw[k]!) as SessionEvent;
+          const e = tolerateVerdict(JSON.parse(raw[k]!) as SessionEvent);
           const hidden = j >= from ? hideSecretsIn(e) : e;
           if (hidden !== e) cleaned.push([j, hidden]);
           const held = j < keepFrom ? trimmedEvent(hidden) : hidden;

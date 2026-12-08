@@ -397,7 +397,7 @@ const css = /* css */ `
   --ui-bcrc-surface: var(--aui-overlay, var(--aui-surface, #ffffff));
   --ui-bcrc-text: rgba(0, 0, 0, 0.61);
   --ui-bcrc-glow: rgba(0, 0, 0, 0.035);
-  --ui-bcrc-shadow: var(--aui-shadow-popover, 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 12px 32px -8px rgba(0, 0, 0, 0.16));
+  --ui-bcrc-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 12px 32px -8px rgba(0, 0, 0, 0.16));
   --ui-bcrc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   --ui-bcrc-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
   --ui-bcrc-radius: calc(var(--aui-radius-sm, 5px) - 1px);
@@ -580,7 +580,7 @@ const css = /* css */ `
   --ui-bcrc-surface: var(--aui-overlay, var(--aui-surface, #1b1b1e));
   --ui-bcrc-text: rgba(255, 255, 255, 0.62);
   --ui-bcrc-glow: rgba(255, 255, 255, 0.06);
-  --ui-bcrc-shadow: var(--aui-shadow-popover, 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.14)), 0 12px 32px -8px rgba(0, 0, 0, 0.6));
+  --ui-bcrc-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.14)), 0 12px 32px -8px rgba(0, 0, 0, 0.6));
   --ui-bcrc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
 }
 `;

@@ -70,7 +70,7 @@ export function PrProof({ sid, invite, merged }: { sid: string; invite: string; 
         </div>
       )}
       {err && (
-        <p role="alert" className="m-0 text-[12.5px] text-[var(--red)]">
+        <p role="alert" className="m-0 text-[13px] text-[var(--red)]">
           {err}
         </p>
       )}

@@ -36,7 +36,7 @@ function fromVerdict(v: VerdictBody): CheckState {
     return { phase: "passed", ...(counted.length ? { tests: counted.reduce((n, c) => n + (c.passed ?? 0), 0) } : {}), command: v.checks.map((c) => c.command).join("\n"), v };
   }
   const bad = v.checks.find((c) => c.ran && !c.ok);
-  if (bad) return { phase: "failed", failing: bad.failed ?? (bad.failing?.length || 1), ...(bad.failing?.[0] ? { first: bad.failing[0] } : {}), command: bad.command, tail: bad.tail, v };
+  if (bad) return { phase: "failed", failing: bad.failed || bad.failing?.length || 0, ...(bad.failing?.[0] ? { first: bad.failing[0] } : {}), command: bad.command, tail: bad.tail, v };
   // A walk that failed (spec 19): Fix it sends its moment, as the check sent it back.
   const walk = (v.walks ?? []).find((w) => w.ok === false);
   if (walk) {
@@ -63,7 +63,7 @@ export function checkStateOf(events: readonly SessionEvent[], lane: string, endS
       return { phase: "passed", ...(counted.length ? { tests: counted.reduce((n, r) => n + (r.passed ?? 0), 0) } : {}), command: tests.runs.map((r) => r.command).join("\n") };
     }
     const b = bad[0]!;
-    return { phase: "failed", failing: bad.reduce((n, r) => n + (r.failed ?? (r.failing?.length || 1)), 0), ...(b.failing?.[0] ? { first: b.failing[0] } : {}), command: b.command, tail: b.tail };
+    return { phase: "failed", failing: bad.reduce((n, r) => n + (r.failed || r.failing?.length || 0), 0), ...(b.failing?.[0] ? { first: b.failing[0] } : {}), command: b.command, tail: b.tail };
   }
   const last = mine.at(-1)?.body as ProofEv | undefined;
   if (!last) return { phase: "none" };

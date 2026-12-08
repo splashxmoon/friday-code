@@ -272,7 +272,7 @@ const css = /* css */ `
   --ui-popc-strong: var(--aui-ink, #000000);
   --ui-popc-ink: var(--aui-ink, rgba(0, 0, 0, 0.88));
   --ui-popc-muted: var(--aui-muted, rgba(0, 0, 0, 0.45));
-  --ui-popc-shadow: var(--aui-shadow-popover, 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 12px 32px -8px rgba(0, 0, 0, 0.16));
+  --ui-popc-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 12px 32px -8px rgba(0, 0, 0, 0.16));
   --ui-popc-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
 
   /* A white card in the top layer: a 0.5px edge and a soft drop */
@@ -351,7 +351,7 @@ const css = /* css */ `
   --ui-popc-strong: var(--aui-ink, #ffffff);
   --ui-popc-ink: var(--aui-ink, rgba(255, 255, 255, 0.9));
   --ui-popc-muted: var(--aui-muted, rgba(255, 255, 255, 0.46));
-  --ui-popc-shadow: var(--aui-shadow-popover, 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.14)), 0 12px 32px -8px rgba(0, 0, 0, 0.6));
+  --ui-popc-shadow: var(--aui-shadow-popover, 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.14)), 0 12px 32px -8px rgba(0, 0, 0, 0.6));
   color-scheme: dark;
 }
 `;

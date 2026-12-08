@@ -211,6 +211,12 @@ export interface Manager {
   look: string;
   on: boolean;
   level: ManagerLevel;
+  /**
+   * false: it leaves the person's own threads alone (no answering, nudging, retrying or queue there) and works only through its
+   * tasks' plans. New Captains start this way (Arun, 2026-12-07, Captains phase 1: "one task card and four words"); older ones keep
+   * minding until it's turned off.
+   */
+  mind?: false;
   /** On Run: may start new threads by itself (parts of a big task). */
   startThreads: boolean;
   /** On Run: may start the next queued task when the project's threads are done. */
@@ -567,6 +573,8 @@ export function cleanManager(body: unknown, had: Manager | null, key: (folder: s
     look: words(b.look, 80) || had?.look || `mgr:${project.name}`,
     on: bool("on", had?.on ?? true),
     level: level as ManagerLevel,
+    // A new Captain made with a task autonomy and no level doesn't mind your threads; true/false in the body changes it.
+    ...((mind) => (mind ? {} : { mind: false as const }))(b.mind === undefined ? (had ? had.mind !== false : !(b.autonomy !== undefined && b.level === undefined)) : b.mind === true),
     startThreads: bool("startThreads", had?.startThreads ?? MANAGER_DEFAULTS.startThreads),
     startQueued: bool("startQueued", had?.startQueued ?? MANAGER_DEFAULTS.startQueued),
     checkWork: bool("checkWork", had?.checkWork ?? true),
@@ -819,7 +827,9 @@ export function notesText(m: Pick<Manager, "notes">, max = 6): string {
 
 export function managerBrief(m: Manager): string {
   const may =
-    m.level === "watch"
+    m.mind === false
+      ? "You work through the tasks the person hands you: you plan each, and Friday runs it. Leave the person's own threads in this project alone unless they ask you about one."
+      : m.level === "watch"
       ? "You are on Watch: you don't act. Say in one line what you see when asked."
       : [
           "You may answer an agent's code question with message_session (to the session, agent the lane's name), from what the code, the project's notes and its past threads say.",

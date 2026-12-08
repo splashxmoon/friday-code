@@ -15,7 +15,7 @@ import "./crew-teams.css";
 import { dragEnds } from "./drag-end.js";
 import { leftFor, markDragging, springCancel, springHover } from "./sidebar-drag.js";
 import { SessionPrBadge } from "./SessionPrs.js";
-import { lazy, Suspense, useEffect, useId, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
+import { lazy, memo, Suspense, useEffect, useId, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
 import { Collapsible, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
@@ -67,11 +67,13 @@ import { ALL as ALL_AGENTS, useFocusedAgent } from "./agentFocus.js";
 import { byState, DoneRing, LiveClock, reducedMotion, StateRing, useFlip, useNow, type Presence } from "./presence.js";
 import { Shine } from "./shine.js";
 import { api } from "./api.js";
+import { continueOnItems, hasOtherComputers } from "./continue-on.js";
 import { markUnread, useUnread } from "./unread.js";
 import { noticeDue, UsageNotice, useUsageSharing } from "./UsageSharing.js";
 import { folderName } from "./Workspace.js";
 import { NEW_THREAD, NEW_THREAD_ON_OPEN } from "./threads-data.js";
 import { threadDrag } from "./tab-open.js";
+import { askFolderMove, carriedThread, lightTarget, litTarget as lit, movePatch, pinnedAtFor, startThreadDrag } from "./thread-drag.js";
 import { isCodeChat } from "./ide/code-chats.js";
 
 /** A count of lines as a row says it: exact under ten thousand, then "16k", "1.2M". */
@@ -197,7 +199,7 @@ export function activates(e: { key: string; target: unknown; currentTarget: unkn
 /**
  * The sidebar's width, the person's own: dragged at its edge, between enough for a session's name and half a laptop's screen,
  * double-clicked back to where it starts (Arun, 2026-10-30: "redesign this so we can have a lot space for the side bar").
- * Everything laid out beside it follows --panel-w.
+ * Everything laid out beside it follows --panel-w (drawPanelWidth).
  */
 const PANEL_KEY = "friday.panelWidth";
 /** The open-source build's rail (OssRail), part of the sidebar's width: its list keeps the room it had before the rail came. */
@@ -206,8 +208,27 @@ const PANEL_MIN = 240 + RAIL_W;
 const PANEL_MAX = 480 + RAIL_W;
 const PANEL_START = 300 + RAIL_W;
 const clampPanel = (w: number) => Math.round(Math.min(PANEL_MAX, Math.max(PANEL_MIN, w)));
+/**
+ * The width is drawn in a rule of its own, on the few elements laid out by it (style.css --panel-w, not inherited), not on the page:
+ * set on the page, each frame of a drag restyled every element in the window, a long session's thousands (Arun, 2026-12-06: "the
+ * whole app is laggy when i close and open the side bar"). A rule, not each element's own style, so an element drawn again later
+ * has it too.
+ */
+const PANEL_DRAWN = ".shell, .shell::after, #band-left, .sb-panel, .sb-panel-inner";
+let panelRule: CSSStyleRule | null = null;
+let panelNow = PANEL_START;
+function drawPanelWidth(px: number): void {
+  panelNow = px;
+  if (!panelRule) {
+    const el = document.createElement("style");
+    el.id = "panel-width";
+    document.head.append(el);
+    el.sheet!.insertRule(`${PANEL_DRAWN} { --panel-w: ${px}px; }`);
+    panelRule = el.sheet!.cssRules[0] as CSSStyleRule;
+  } else panelRule.style.setProperty("--panel-w", `${px}px`);
+}
 function setPanelWidth(w: number, keep = true): void {
-  document.documentElement.style.setProperty("--panel-w", `${clampPanel(w)}px`);
+  drawPanelWidth(clampPanel(w));
   if (!keep) return;
   try {
     localStorage.setItem(PANEL_KEY, String(clampPanel(w)));
@@ -231,10 +252,11 @@ if (typeof document !== "undefined") {
   setPanelWidth(kept, false);
 }
 
-function PanelResize() {
+function PanelResize({ hidden }: { hidden: boolean }) {
   return (
     <div
       className="sb-resize"
+      hidden={hidden}
       role="separator"
       aria-orientation="vertical"
       aria-label="Resize the sidebar"
@@ -249,8 +271,7 @@ function PanelResize() {
       onKeyDown={(e) => {
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
         e.preventDefault();
-        const now = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--panel-w")) || PANEL_START;
-        setPanelWidth(now + (e.key === "ArrowRight" ? 16 : -16));
+        setPanelWidth(panelNow + (e.key === "ArrowRight" ? 16 : -16));
       }}
       onPointerDown={(e) => {
         e.preventDefault();
@@ -267,7 +288,9 @@ function PanelResize() {
           if (!held.live(ev)) return;
           x = ev.clientX;
           if (!dragging && Math.abs(x - from) < 3) return;
-          if (!dragging) document.body.classList.add("resizing", "resizing-x", "resizing-panel");
+          // Not the seams' "resizing": its messages skipping layout (style.css body.resizing .feed-item) restyled a long session's
+          // every message, and all inside them, as the drag began and again as it ended, more than all its frames between.
+          if (!dragging) document.body.classList.add("resizing-x", "resizing-panel");
           dragging = true;
           frame ||= requestAnimationFrame(() => {
             frame = 0;
@@ -277,7 +300,7 @@ function PanelResize() {
         const up = () => {
           if (frame) cancelAnimationFrame(frame);
           if (dragging) setPanelWidth(x - left);
-          document.body.classList.remove("resizing", "resizing-x", "resizing-panel");
+          document.body.classList.remove("resizing-x", "resizing-panel");
           removeEventListener("pointermove", move);
           removeEventListener("pointerup", held.stop);
           removeEventListener("pointercancel", held.stop);
@@ -307,12 +330,34 @@ function GroupState({ working, needs = 0, words }: { working: number; /** On a p
 }
 
 
+// The same on every draw: a fresh function here made shadcn's sidebar context new each time, and every piece reading it (each row's
+// menu button) was drawn again with the sidebar, on each fold and open of the list too.
+const heldOpen = () => {};
+const noStyle = {};
 export function Sidebar(p: SidebarProps) {
   // On a place's own page (Needs you, the Board, Automations, Code review, Usage, Settings) the open-source build shows the rail
   // alone, and the page takes the list's room (Arun, 2026-11-11: "make sure the side bar isnt there when you click on like the
   // other pages"). style.css html.rail-only narrows the panel to the rail.
   // The list folded with the sidebar's button leaves the rail too, the same way (App.tsx keepRail).
   const railOnly = isLocal() && (RAIL_PAGES.includes(p.view ?? "") || p.listOpen === false);
+  // The rail is drawn again only when what it shows changes, not on every session opened (it was some 600 components a switch;
+  // Arun, 2026-12-06: "Yes make switching sessions faster"): it reads the sidebar's props of now through one object that never
+  // changes, so its clicks act on today's session and handlers.
+  const liveP = useRef(p);
+  liveP.current = p;
+  const [railP] = useState(() => {
+    const calls = new Map<PropertyKey, (...a: unknown[]) => unknown>();
+    return new Proxy({} as SidebarProps, {
+      get: (_, k) => {
+        const v = liveP.current[k as keyof SidebarProps];
+        if (typeof v !== "function") return v;
+        // A handler taken while drawing (`go: p.onOpenUsage`) calls the one of the moment it is used.
+        let call = calls.get(k);
+        if (!call) calls.set(k, (call = (...a: unknown[]) => (liveP.current[k as keyof SidebarProps] as ((...a: unknown[]) => unknown) | undefined)?.(...a)));
+        return call;
+      },
+    });
+  });
   useEffect(() => {
     document.documentElement.classList.toggle("rail-only", railOnly);
     return () => document.documentElement.classList.remove("rail-only");
@@ -328,15 +373,25 @@ export function Sidebar(p: SidebarProps) {
   }, [pagePanel]);
   return (
     <aside className={`sb-panel ${p.panelOpen ? "open" : ""}`} aria-label="Sidebar" aria-hidden={!p.panelOpen} inert={!p.panelOpen}>
-      {p.panelOpen && !railOnly && <PanelResize />}
+      {/* Hidden while the list is folded, not taken out: an element leaving the panel restyled all of it (its `* + *` rules). */}
+      {p.panelOpen && <PanelResize hidden={railOnly} />}
       {/* shadcn's menu pieces read their sidebar's state; held open here, since the app decides when the column shows. */}
-      <SidebarProvider open onOpenChange={() => {}} className="contents" style={{}}>
+      <SidebarProvider open onOpenChange={heldOpen} className="contents" style={noStyle}>
         {isLocal() ? (
           // The open-source build: the places as a rail down the left, then the list (Arun, 2026-11-11: the production build's
           // sidebar), with your agents above your sessions.
-          <div className="sb-panel-inner dass-panel sb-rail-on flex">
-            <OssRail p={p} />
-            {!railOnly && <OssList p={p} />}
+          // The list stays drawn while folded to the rail, only hidden: drawing every row again on each open was the hitch the
+          // whole window felt when the sidebar opened (Arun, 2026-12-06: "the whole app is laggyg when i close and open the side bar").
+          <div className="sb-panel-inner dass-panel sb-rail-on flex" data-folded={railOnly || undefined}>
+            <OssRail
+              p={railP}
+              view={p.view}
+              waits={railWaits(p.attention)}
+              identity={p.identityForApi}
+              reviewsWaiting={p.reviewsWaiting}
+              offers={`${!!p.onOpenDeepDive}${!!p.onOpenCustomize}`}
+            />
+            <OssList p={p} folded={railOnly} />
           </div>
         ) : (
           <div className="sb-panel-inner dass-panel flex flex-col gap-2">
@@ -643,7 +698,14 @@ function PlaceIcons({ p }: { p: SidebarProps }) {
  * and to a screen reader, what waits on you as a count, the place you're on lit. It takes the Code and Crew switch's place and
  * the dock's at the foot.
  */
-function OssRail({ p }: { p: SidebarProps }) {
+const sessionsWaiting = (a: SidebarProps["attention"]) => [...a.needSids].filter((sid) => !isTeamSid(sid) && !isCodeChat(sid)).length;
+const boardWaitsOf = (a: SidebarProps["attention"]) => a.needs.filter((n) => !n.sid || isTeamSid(n.sid) || isCodeChat(n.sid)).length;
+/** The counts the rail shows of what waits on you: a new `attention` with the same counts doesn't draw it again. */
+const railWaits = (a: SidebarProps["attention"]) => `${sessionsWaiting(a)}/${boardWaitsOf(a)}`;
+/** What the rail shows, besides `p` (which reads the sidebar's props of now): it is drawn again when one of these changes. */
+type RailShows = { view: SidebarProps["view"]; waits: string; identity: SidebarProps["identityForApi"]; reviewsWaiting: SidebarProps["reviewsWaiting"]; offers: string };
+const OssRail = memo(OssRailView);
+function OssRailView({ p }: { p: SidebarProps } & RailShows) {
   const [crew] = useTeamTab();
   const [usageCard, setUsageCard] = useState(false);
   const t = useTeam(p.identityForApi);
@@ -819,13 +881,13 @@ function OssRail({ p }: { p: SidebarProps }) {
   type Place = { id: RailPlace; icon: IconName; label: string; go: () => void; on: boolean; render: () => React.ReactNode };
   const all: Place[] = [];
   const add = (o: Omit<Place, "render" | "on"> & { on?: boolean; render?: () => React.ReactNode }) => all.push({ on: p.view === o.id, render: () => item({ id: o.id, icon: o.icon, label: o.label, on: p.view === o.id, go: o.go, warm: o.id as SidebarProps["view"] }), ...o } as Place);
-  add({ id: "sessions", icon: "chat", label: "Sessions", go: () => go("code"), on: !crew && !onPage, render: () => item({ id: "sessions", icon: "chat", label: "Sessions", on: !crew && !onPage, go: () => go("code"), n: [...p.attention.needSids].filter((sid) => !isTeamSid(sid) && !isCodeChat(sid)).length || undefined, needs: true }) });
+  add({ id: "sessions", icon: "chat", label: "Sessions", go: () => go("code"), on: !crew && !onPage, render: () => item({ id: "sessions", icon: "chat", label: "Sessions", on: !crew && !onPage, go: () => go("code"), n: sessionsWaiting(p.attention) || undefined, needs: true }) });
   add({ id: "agents", icon: "agent", label: "Agents", go: () => go("team"), on: crew && !onPage, render: () => item({ id: "agents", icon: "agent", label: "Agents", tour: "Crew", on: crew && !onPage, go: () => go("team"), n: mateNeeds || undefined, needs: true, dot: agentsDot }) });
   add({ id: "automations", icon: "zap", label: "Automations", go: p.onOpenAutomations, on: p.view === "automations" || p.view === "agents", render: () => item({ id: "automations", icon: "zap", label: "Automations", on: p.view === "automations" || p.view === "agents", go: p.onOpenAutomations, warm: "automations" }) });
   add({ id: "review", icon: "gitPullRequest", label: "Code Review", go: p.onOpenReview, render: () => item({ id: "review", icon: "gitPullRequest", label: "Code Review", on: p.view === "review", go: p.onOpenReview, warm: "review", n: p.reviewsWaiting || undefined, needs: true }) });
   // What waits on you that no session row counts (a workflow at its Your OK, a crew mate's ask): on the Agent Board, where it is
   // answered, now there is no Needs you button to count it (Arun, 2026-11-20). Not a coding session's ask: Sessions counts those.
-  const boardWaits = p.attention.needs.filter((n) => !n.sid || isTeamSid(n.sid) || isCodeChat(n.sid)).length;
+  const boardWaits = boardWaitsOf(p.attention);
   // Captains: goals, Captains and the board in one page (Arun, 2026-12-04; CaptainsPage.tsx), in the board's slot on the rail.
   add({ id: "board", icon: "rocket", label: "Captains", go: p.onOpenBoard, render: () => item({ id: "board", icon: "rocket", label: "Captains", on: p.view === "board", go: p.onOpenBoard, warm: "board", n: boardWaits || undefined, needs: true }) });
   if (p.onOpenDeepDive) add({ id: "deepdive", icon: "puzzle", label: "Deep Dive", go: p.onOpenDeepDive });
@@ -932,7 +994,9 @@ const RAIL_PAGES = ["needs", "board", "deepdive", "mcp", "skills", "review", "au
  * The list beside the rail: the crew's own on the Agents side (CrewList), New session and your sessions on the other, with no
  * agents in it (Arun, 2026-11-11: "also no agents in the coding session side bar too").
  */
-function OssList({ p }: { p: SidebarProps }) {
+// Not drawn again while folded to the rail, where it is hidden: folding the sidebar drew the whole list again to put it away, and a
+// place's own page (Settings, the Board) drew it on every change there. Opened, it is drawn once with everything as it is then.
+const OssList = memo(function OssList({ p }: { p: SidebarProps; folded: boolean }) {
   const [crew] = useTeamTab();
   if (crew && !RAIL_PAGES.includes(p.view ?? "")) return <CrewList p={p} />;
   return (
@@ -942,7 +1006,7 @@ function OssList({ p }: { p: SidebarProps }) {
       <ListNotices p={p} />
     </div>
   );
-}
+}, (_, now) => now.folded);
 
 /**
  * The Agents side's list, as OpenBot and Oh My Hermes keep theirs (Arun, 2026-11-11: "for the crew side bar.... there should be no
@@ -1728,7 +1792,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
     setCapAdding(key);
     const faces = ["cap:ada", "cap:bo", "cap:cy", "cap:dee", "cap:eli", "cap:fay", "cap:gus", "cap:hal", "cap:ivy", "cap:jo"];
     const look = faces[[...name].reduce((n, c) => n + c.charCodeAt(0), 0) % faces.length]!;
-    const ok = await mgr.create({ folder, name, look, level: "run", autonomy: "merge", startThreads: true, startQueued: true, checkWork: true, splitWork: true, tidyIdle: true, dailyWakes: 40, quiet: null, tool: "claude", model: "haiku", stepUp: "sonnet", ...(projectId ? { projectId } : {}) });
+    const ok = await mgr.create({ folder, name, look, level: "run", autonomy: "merge", mind: false, startThreads: true, startQueued: true, checkWork: true, splitWork: true, tidyIdle: true, dailyWakes: 40, quiet: null, tool: "claude", model: "haiku", stepUp: "sonnet", ...(projectId ? { projectId } : {}) });
     if (!ok) sayNotice(mgr.lastError() || `Couldn't add a Captain to ${name}.`);
     const got = ok ? await api<{ managers?: ManagerView[] }>(p.identityForApi, "/api/managers").catch(() => null) : null;
     setCapAdding(null);
@@ -1741,7 +1805,6 @@ function SessionsList({ p }: { p: SidebarProps }) {
   const liveIds = new Set(p.projects.map((x) => x.id));
   // Deleting a project is the one thing in this list that is not undoable, so it asks first.
   const [ask, confirmUI] = useConfirm();
-  const [drop, setDrop] = useState<string | null>(null);
   // Show only what needs you, what works or what finished unseen (Arun, 2026-11-19: "Filter and keys"), set from the filter button
   // beside New thread (Head).
   const filter = useSbFilter();
@@ -1802,16 +1865,8 @@ function SessionsList({ p }: { p: SidebarProps }) {
     }
   }, [showKeys]);
   // A session being dragged, from anywhere in the list: Recent stays out while that drag lasts, so a session can be dragged out
-  // of a project onto it. It showed only while the pointer was over the project, and left again on the way to it (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
-  const [dragging, setDragging] = useState(false);
-  useEffect(() => {
-    const start = (e: globalThis.DragEvent) => e.dataTransfer?.types.includes(DRAG_TYPE) && setDragging(true);
-    const end = () => setDragging(false);
-    addEventListener("dragstart", start);
-    addEventListener("dragend", end);
-    addEventListener("drop", end);
-    return () => (removeEventListener("dragstart", start), removeEventListener("dragend", end), removeEventListener("drop", end));
-  }, []);
+  // of a project onto it (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL"). Shown by the stylesheet from the
+  // page's data-thread-drag (thread-drag.ts), so picking a thread up redraws nothing here.
   /** The order the sections were dragged into, the one being dragged, and where it would land. */
   const [order, setOrder] = useState<string[]>(loadSectionOrder);
   const [dragSec, setDragSec] = useState<string | null>(null);
@@ -1906,28 +1961,40 @@ function SessionsList({ p }: { p: SidebarProps }) {
 
   // Drag a session onto a project (or onto Recent to unfile it). A session row's own drag (DRAG_TYPE), not the crew list's
   // (CREW_DRAG): with the crew's, no session could be dropped in a project (Arun, 2026-11-17: "i cant drag and drop the tabs into
-  // say a folder").
-  // A folded project opens once the drag rests on it (sidebar-drag.ts; Arun, 2026-11-19: "much more smoother and easier").
+  // say a folder"). A folded project opens once the drag rests on it (sidebar-drag.ts; Arun, 2026-11-19: "much more smoother and
+  // easier"). The target is lit on the element itself (thread-drag.ts), never through state, so the list isn't redrawn as the
+  // pointer moves; one the thread is already in isn't lit and takes nothing.
+  const moveThread = (sid: string, to: string | undefined) => {
+    const r = p.recents.find((x) => x.sid === sid);
+    const patch = r && movePatch(r, to, projectIds);
+    if (!patch) return false;
+    p.updateRecent(sid, patch);
+    if (to && p.projects.find((x) => x.id === to)?.collapsed) p.updateProject(to, { collapsed: false });
+    return true;
+  };
+  const takes = (target: string | null) => {
+    const c = carriedThread();
+    const r = c && p.recents.find((x) => x.sid === c.sid);
+    return !!r && !!movePatch(r, target ?? undefined, projectIds);
+  };
   const dropZone = (target: string | null, folded = false) => ({
     onDragOver: (e: DragEvent) => {
-      if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+      if (!e.dataTransfer.types.includes(DRAG_TYPE) || !takes(target)) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
-      const at = target ?? "__recent";
-      if (drop !== at) setDrop(at);
+      lightTarget(e.currentTarget);
       if (target) springHover(`project:${target}`, folded, () => p.updateProject(target, { collapsed: false }));
     },
     onDragLeave: (e: DragEvent) => {
-      if (leftFor(e)) (setDrop(null), target && springCancel(`project:${target}`));
+      if (leftFor(e)) (lit() === e.currentTarget && lightTarget(null), target && springCancel(`project:${target}`));
     },
     onDrop: (e: DragEvent) => {
       const sid = e.dataTransfer.getData(DRAG_TYPE);
-      setDrop(null);
+      lightTarget(null);
       springCancel();
       if (!sid) return;
       e.preventDefault();
-      p.updateRecent(sid, { projectId: target ?? undefined });
-      if (target) p.updateProject(target, { collapsed: false });
+      moveThread(sid, target ?? undefined);
     },
   });
   // Dropped on New project: a project made with the session in it, its name ready to type (newProject).
@@ -1936,17 +2003,69 @@ function SessionsList({ p }: { p: SidebarProps }) {
       if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
-      if (drop !== "__newProject") setDrop("__newProject");
+      lightTarget(e.currentTarget);
     },
-    onDragLeave: (e: DragEvent) => leftFor(e) && setDrop(null),
+    onDragLeave: (e: DragEvent) => leftFor(e) && lit() === e.currentTarget && lightTarget(null),
     onDrop: (e: DragEvent) => {
       const sid = e.dataTransfer.getData(DRAG_TYPE);
-      setDrop(null);
+      lightTarget(null);
       if (!sid) return;
       e.preventDefault();
       const id = p.createProject("New project");
-      p.updateRecent(sid, { projectId: id });
+      p.updateRecent(sid, { projectId: id, pinnedAt: undefined });
       setRenaming({ kind: "project", id, fresh: true });
+    },
+  };
+  // Pinned is the one group with an order of its own: a pinned row dropped on another lands above or below it, as the line drawn
+  // there says.
+  const pinRowAt = (e: DragEvent) => {
+    const row = (e.target as Element).closest<HTMLElement>(".dass-row[data-sid]");
+    const c = carriedThread();
+    if (!row || !c?.pinned || row.dataset.sid === c.sid) return null;
+    const b = row.getBoundingClientRect();
+    return { row, onto: row.dataset.sid!, after: e.clientY > b.top + b.height / 2 };
+  };
+  // A folder's card takes a thread too, asked first: the thread's agent starts again in that folder (thread-drag.ts askFolderMove,
+  // folder-move.ts), and it is filed there, out of a project or Pinned as a move into a project is. Not a thread already there,
+  // nor one at work now (its card isn't lit for it, its menu's folders greyed); on this computer only.
+  const moveToFolder = (r: RecentSession, to: string) =>
+    void askFolderMove({ get: (u, init) => api(p.identityForApi, u, init), sid: r.sid, invite: r.invite, title: label(r), to, ask, say: sayNotice, done: (repos) => repos?.length && p.updateRecent(r.sid, { repos, projectId: undefined, pinnedAt: undefined }) });
+  const folderTakes = (key: string, to: string | undefined, r: RecentSession | undefined) => !!to && !!r && isLocal() && r.role === "owner" && homeKey(r) !== key && !p.attention.working.has(r.sid);
+  const folderZone = (key: string, to: string | undefined) => ({
+    onDragOver: (e: DragEvent) => {
+      const c = carriedThread();
+      if (!e.dataTransfer.types.includes(DRAG_TYPE) || !folderTakes(key, to, c ? p.recents.find((x) => x.sid === c.sid) : undefined)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      lightTarget(e.currentTarget);
+    },
+    onDragLeave: (e: DragEvent) => leftFor(e) && lit() === e.currentTarget && lightTarget(null),
+    onDrop: (e: DragEvent) => {
+      const r = p.recents.find((x) => x.sid === e.dataTransfer.getData(DRAG_TYPE));
+      lightTarget(null);
+      if (!folderTakes(key, to, r)) return;
+      e.preventDefault();
+      moveToFolder(r!, to!);
+    },
+  });
+  const pinZone = {
+    onDragOver: (e: DragEvent) => {
+      const at = e.dataTransfer.types.includes(DRAG_TYPE) ? pinRowAt(e) : null;
+      if (!at || pinnedAtFor(pinned, carriedThread()!.sid, at.onto, at.after) === null) return void (lit()?.closest(".sb-pin-zone") && lightTarget(null));
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      lightTarget(at.row, at.after ? "after" : "before");
+    },
+    onDragLeave: (e: DragEvent) => leftFor(e) && lit()?.closest(".sb-pin-zone") && lightTarget(null),
+    onDrop: (e: DragEvent) => {
+      const at = pinRowAt(e);
+      const sid = carriedThread()?.sid;
+      lightTarget(null);
+      if (!at || !sid) return;
+      const t = pinnedAtFor(pinned, sid, at.onto, at.after);
+      if (t === null) return;
+      e.preventDefault();
+      p.updateRecent(sid, { pinnedAt: t });
     },
   };
 
@@ -1997,12 +2116,17 @@ function SessionsList({ p }: { p: SidebarProps }) {
         const where = m ? `${m[1]} #${m[2]}` : url;
         const isMerged = !!pr && (!!pr.mergedAt || (github?.merged ?? []).some((x) => x.url === url));
         const ready = !!pr && !isMerged && !pr.draft && pr.mergeable !== false;
+        // A pull request as GitHub draws it (Arun, 2026-12-06: "design this better please"): its mark in its state's colour, the
+        // title on one line, then number, repo and state; one ready to merge says Merge in words at its end.
+        const state = isMerged ? "merged" : pr?.draft ? "draft" : "open";
+        const repo = m ? m[1]!.split("/")[1] : "";
         return {
           label: pr?.title ?? where,
-          icon: isMerged ? "gitMerge" : "gitPullRequest",
-          sub: `${isMerged ? "Merged" : pr?.draft ? "Draft" : "Open"}${pr ? ` · ${where}` : ""}`,
+          title: pr?.title ?? url,
+          mark: <Icon name={isMerged ? "gitMerge" : "gitPullRequest"} size={16} className={`menu-pr-mark ${state}`} />,
+          sub: [m ? `#${m[2]}` : "", repo, isMerged ? "Merged" : pr?.draft ? "Draft" : "Open"].filter(Boolean).join(" · "),
           onSelect: () => openOutside(url),
-          ...(ready ? { action: { icon: "check" as const, label: `Squash and merge #${pr!.number}`, onSelect: () => merge(pr!) } } : {}),
+          ...(ready ? { action: { icon: "gitMerge" as const, text: "Merge", label: `Squash and merge #${pr!.number}`, onSelect: () => merge(pr!) } } : {}),
         };
       }),
       { heading: "Session" },
@@ -2016,11 +2140,47 @@ function SessionsList({ p }: { p: SidebarProps }) {
     canFork(p.attention.crews.get(r.sid), isLocal()) ? { label: "Fork session", icon: "gitFork", onSelect: () => void forkSession(r.sid, r.invite).then((e) => e && sayNotice(e)) } : null,
     // The rest handed on, to your crew or a crew room (Code and Crew, connected, 2026-11-13).
     isLocal() && r.role !== "viewer" ? { label: "Keep this going", icon: "handoff" as const, onSelect: () => openKeepGoing({ sid: r.sid, invite: r.invite }) } : null,
+    // Its coding agent moved to another of your computers, its work carried (continue-on.ts, spec 21).
+    isLocal() && r.role !== "viewer" && hasOtherComputers() ? { label: "Continue on…", icon: "monitor" as const, onSelect: () => {}, submenu: () => continueOnItems(r.sid) } : null,
     { label: "Rename session", icon: "pencil", onSelect: () => setRenaming({ kind: "session", id: r.sid }) },
     // New again on every device, as a mail list's "Mark as unread" (Herdr's most-asked-for, 2026-11-01): its last finished turn unread.
     r.sid !== p.activeSid && !unreadNow.has(r.sid) ? { label: "Mark as unread", icon: "mail", onSelect: () => (markUnread([r.sid]), void api(p.identityForApi, `/api/sessions/${encodeURIComponent(r.sid)}/unread`, { method: "POST" }).catch(() => {})) } : null,
     { label: r.pinnedAt ? "Unpin" : "Pin to top", icon: "pin", onSelect: () => pin(r) },
     r.alias ? { label: "Use the original title", icon: "refresh", onSelect: () => p.updateRecent(r.sid, { alias: undefined }) } : null,
+    // Its projects one level in, the keyboard's way to what a drag does (thread-drag.ts): → or Enter opens them, ← comes back.
+    {
+      label: "Move to project",
+      icon: "folder",
+      onSelect: () => {},
+      submenu: () => [
+        ...p.projects.map((proj): MenuItem => ({ label: proj.name, icon: "folder", checked: r.projectId === proj.id, onSelect: () => void moveThread(r.sid, proj.id) })),
+        {
+          label: "New project",
+          icon: "plus",
+          onSelect: () => {
+            const id = p.createProject("New project");
+            p.updateRecent(r.sid, { projectId: id, pinnedAt: undefined });
+            setRenaming({ kind: "project", id, fresh: true });
+          },
+        },
+        r.projectId && projectIds.has(r.projectId) ? { label: "Remove from project", icon: "x", onSelect: () => void moveThread(r.sid, undefined) } : null,
+      ],
+    },
+    // The folders' cards, the keyboard's way to a drop on one: asked first, the same as a drop (folder-move.ts).
+    isLocal() && r.role === "owner"
+      ? {
+          label: "Move to folder",
+          icon: "folderOpen" as const,
+          onSelect: () => {},
+          submenu: () => {
+            const cards = repoGroups.map((g) => ({ g, to: capFolder(g.chats) })).filter((x) => x.to && x.g.key !== homeKey(r));
+            const busy = p.attention.working.has(r.sid);
+            return cards.length
+              ? cards.map(({ g, to }): MenuItem => ({ label: folderName({ name: g.name, path: "" }), icon: "folder", ...(busy ? { disabled: true, sub: "Working now: move it once it finishes" } : { sub: to }), onSelect: () => moveToFolder(r, to!) }))
+              : [{ label: "No other folders yet", icon: "folder", disabled: true, onSelect: () => {} }];
+          },
+        }
+      : null,
     // Up with the session's own actions, in sight without scrolling (Arun, 2026-11-11: "make it easy to delete the session like it
     // needs to be visible and not have to scroll"); it still asks before it deletes.
     { heading: "" },
@@ -2039,18 +2199,6 @@ function SessionsList({ p }: { p: SidebarProps }) {
             }),
         }
       : { label: "Remove from recents", icon: "x", onSelect: () => p.removeRecent(r.sid) },
-    { heading: "Move to project" },
-    ...p.projects.map((proj) => ({ label: proj.name, icon: "folder" as const, checked: r.projectId === proj.id, onSelect: () => p.updateRecent(r.sid, { projectId: proj.id }) })),
-    {
-      label: "New project",
-      icon: "plus",
-      onSelect: () => {
-        const id = p.createProject("New project");
-        p.updateRecent(r.sid, { projectId: id });
-        setRenaming({ kind: "project", id, fresh: true });
-      },
-    },
-    r.projectId ? { label: "Remove from project", icon: "x", onSelect: () => p.updateRecent(r.sid, { projectId: undefined }) } : null,
   ];
 
   const projectMenu = (proj: Project, count: number): MenuItem[] => [
@@ -2128,6 +2276,9 @@ function SessionsList({ p }: { p: SidebarProps }) {
     ];
   };
 
+  // What a row's clicks do, now: a row drawn again only when what it shows changes (ChatRow's memo) still acts on today's list.
+  const act = useRef({ open: p.onOpen, rename: renameSession, pickWith, pin, chatMenu });
+  act.current = { open: p.onOpen, rename: renameSession, pickWith, pin, chatMenu };
   const row = (r: RecentSession, compact = false, quiet?: string, group?: string, linkedFrom?: string) => (
     <ChatRow
       key={linkedFrom ? `linked:${r.sid}` : r.sid}
@@ -2139,10 +2290,10 @@ function SessionsList({ p }: { p: SidebarProps }) {
       renaming={renaming?.kind === "session" && renaming.id === r.sid}
       label={label(r)}
       compact={compact}
-      onOpen={() => p.onOpen(r)}
+      onOpen={() => act.current.open(r)}
       onRename={(name) => {
         setRenaming(null);
-        void renameSession(r, name);
+        void act.current.rename(r, name);
       }}
       onCancelRename={() => setRenaming(null)}
       working={p.attention.working.get(r.sid) ?? null}
@@ -2152,13 +2303,13 @@ function SessionsList({ p }: { p: SidebarProps }) {
       summary={p.attention.summaries.get(r.sid) ?? null}
       crew={p.attention.crews.get(r.sid) ?? null}
       since={p.attention.since.get(r.sid)}
-      prs={p.attention.prs.get(r.sid)?.urls ?? []}
+      prs={p.attention.prs.get(r.sid)?.urls ?? NO_PRS}
       pr={p.attention.prs.get(r.sid) ?? null}
       facts={p.attention.facts.get(r.sid) ?? null}
       picked={picked.has(r.sid)}
-      onPick={(e) => pickWith(e, r.sid)}
-      onPin={() => pin(r)}
-      menu={() => chatMenu(r)}
+      onPick={(e) => act.current.pickWith(e, r.sid)}
+      onPin={() => act.current.pin(r)}
+      menu={() => act.current.chatMenu(r)}
       inCard={!!group}
     />
   );
@@ -2204,7 +2355,8 @@ function SessionsList({ p }: { p: SidebarProps }) {
   const linkedBy = new Map<string, RecentSession[]>();
   for (const r of sorted) {
     const home = r.repos?.[0];
-    if (!home || inNeeds.has(r.sid)) continue;
+    // A thread an agent opened is its opener's project's: its own folders are its detail, not rows on other cards.
+    if (!home || inNeeds.has(r.sid) || r.openedFrom) continue;
     for (const u of r.repos!.slice(1)) {
       if (u.made || cardOf(u) === cardOf(home)) continue;
       const l = linkedBy.get(cardOf(u)) ?? [];
@@ -2276,7 +2428,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
           const capProject: ManagedProject | undefined = cap ? { name: proj.name, folder: cap.project.folder, running: items.filter((c) => p.attention.working.has(c.sid)).length, needs: sorted.filter((r) => r.projectId === proj.id && needSet.has(r.sid)).length } : undefined;
           const word = dupWord({ name: proj.name, folder: projFolder(proj) });
           return (
-            <div key={proj.id} className={`sb-card sb-proj-card${drop === proj.id ? " sb-card-drop" : ""}`} data-folded={!open || undefined} {...dropZone(proj.id, !open)}>
+            <div key={proj.id} className="sb-card sb-proj-card" data-folded={!open || undefined} {...dropZone(proj.id, !open)}>
               {cap && (
                 <Fold open={open}>
                   <ManagerPopover m={cap} p={capProject} api={mgr} open={mgrOpen === `line:${cap.id}`} onOpenChange={(v) => setMgrOpen(v ? `line:${cap.id}` : null)}>
@@ -2404,6 +2556,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
     const word = dupWord({ name: shown, folder: mp?.folder ?? capFolder(g.chats) });
     blocks.set(
       id,
+      <div className="sb-folder-drop" {...folderZone(g.key, capFolder(g.chats))}>
       <Group
         label={
           <>
@@ -2468,7 +2621,8 @@ function SessionsList({ p }: { p: SidebarProps }) {
       >
         <CardRows rows={g.chats} row={(x) => row(x, false, undefined, g.key)} active={p.activeSid} />
         {(linkedBy.get(g.key) ?? []).map((x) => row(x, false, undefined, g.key, folderName({ name: x.repos![0]!.name, path: "" })))}
-      </Group>,
+      </Group>
+      </div>,
     );
   }
   // Sessions there are, in a folder's group or waiting in Needs you: an empty Recent is then left out, never "Sessions you start or
@@ -2476,14 +2630,14 @@ function SessionsList({ p }: { p: SidebarProps }) {
   const elsewhere = repoGroups.length > 0 || inNeeds.size > 0;
   blocks.set(
     "recent",
-    <div className={`rounded-lg ${drop === "__recent" ? "bg-sidebar-accent ring-1 ring-sidebar-ring" : ""}`} hidden={unfiled.length === 0 && elsewhere && !drop && !dragging} {...dropZone(null)}>
+    <div className="sb-recent-drop rounded-lg" data-idle-hidden={(unfiled.length === 0 && elsewhere) || undefined} {...dropZone(null)}>
       <Group label="Recent" fold="recent" count={unfiled.length || undefined} status={<GroupState working={unfiled.filter((c) => p.attention.working.has(c.sid)).length} />} drag={dragSection("recent")}>
         {unfiled.length === 0 && !elsewhere ? <p className="px-2 py-1 text-xs text-[var(--text-muted)]">Sessions you start or join appear here.</p> : unfiled.map((x) => row(x))}
       </Group>
     </div>,
   );
   const newProjectTarget = (
-    <div className="sb-drop-new" data-drop={drop === "__newProject" || undefined} {...newProjectZone}>
+    <div className="sb-drop-new" {...newProjectZone}>
       <PlusIcon aria-hidden="true" />
       <span>New project</span>
     </div>
@@ -2506,7 +2660,10 @@ function SessionsList({ p }: { p: SidebarProps }) {
       ref={flip}
       className="sb-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1"
       onPointerEnter={() => setPointerIn(true)}
-      onPointerLeave={() => setPointerIn(false)}
+      // Not as a drag starts: Chromium ends the pointer then (pointercancel, then leave), and the list re-sorted under the thread being
+      // carried. Picked up, its button is still down; let go outside the list, the order is let go then.
+      onPointerLeave={(e) => !e.buttons && setPointerIn(false)}
+      onDragEnd={(e) => !e.currentTarget.contains(document.elementFromPoint(e.clientX, e.clientY)) && setPointerIn(false)}
       onFocus={() => setFocusIn(true)}
       onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setFocusIn(false)}
       onContextMenu={(e) => {
@@ -2590,11 +2747,13 @@ function SessionsList({ p }: { p: SidebarProps }) {
           count={pinnedShown.length}
           status={<GroupState working={pinnedShown.filter((c) => p.attention.working.has(c.sid)).length} />}
         >
-          {pinnedShown.map((r) => row(r))}
+          <div className="sb-pin-zone flex flex-col gap-px" {...pinZone}>
+            {pinnedShown.map((r) => row(r))}
+          </div>
         </Group>
       )}
       {/* While a session is carried, a New project target: under Projects, or at the top when there are none yet. */}
-      {dragging && !ids.includes("projects") && newProjectTarget}
+      {!ids.includes("projects") && newProjectTarget}
       {ids.map((id) => (
         <div
           key={id}
@@ -2618,7 +2777,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
           }}
         >
           {blocks.get(id)}
-          {id === "projects" && dragging && newProjectTarget}
+          {id === "projects" && newProjectTarget}
         </div>
       ))}
       </>
@@ -2770,7 +2929,21 @@ const stateFor = (st: "needs" | "working" | "done", t: string, ended = "Finished
   // Out of usage still is: "since just now", "for 4m", as a wait is said.
   st === "done" && ended !== "Out of usage" ? `${ended} ${t === "now" ? "just now" : `${t} ago`}` : `${st === "needs" ? "Waiting on you" : st === "working" ? "Working" : ended} ${t === "now" ? "since just now" : `for ${t}`}`;
 
-function ChatRow({
+const NO_PRS: string[] = [];
+
+/**
+ * A row drawn again only when what it shows changes, not on every change of the sidebar (opening another session redrew every
+ * row, about 1,300 components a switch; Arun, 2026-12-06: "Yes make switching sessions faster"). Its clicks reach the sidebar's
+ * handlers of now through `act`, so the ones a row kept from its last draw are as good as new ones.
+ */
+const ChatRow = memo(ChatRowView, (a, b) => {
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof typeof a>) {
+    if (a[k] !== b[k] && !(typeof a[k] === "function" && typeof b[k] === "function")) return false;
+  }
+  return true;
+});
+
+function ChatRowView({
   r,
   me,
   active,
@@ -2892,6 +3065,8 @@ function ChatRow({
       draggable={!renaming && !linkedFrom}
       onDragStart={(e) => {
         e.dataTransfer.setData(DRAG_TYPE, r.sid);
+        // A small image of its name, not the whole row; remembered while it is carried (thread-drag.ts).
+        startThreadDrag(e.dataTransfer, r, label);
         // And as a thread, for a coding thread's tab groups to open beside its own chat (TabGroups.tsx, mock o3).
         threadDrag(e.dataTransfer, r.sid, r.invite);
         e.dataTransfer.effectAllowed = "move";

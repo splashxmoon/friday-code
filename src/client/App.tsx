@@ -1,4 +1,5 @@
 import "./awake.js";
+import { homeFirst } from "./recent-merge.js";
 import { soloWindow } from "./session-window.js";
 /** A session's own window (session-window.ts): the session alone, no sidebar. Read once: the address doesn't change it after. */
 const SOLO = soloWindow();
@@ -11,7 +12,7 @@ import { Tooltips } from "./Tooltips.js";
 import { TextMenu } from "./TextMenu.js";
 import { BuildWatch } from "./BuildWatch.js";
 import type { Role } from "../types.js";
-import { lazy, Suspense, type ComponentProps, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, memo, Suspense, type ComponentProps, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { isNarrow } from "./narrow.js";
 import { readTabNow, setTeamTab, TeamHome, TeammateForm, useTeamNow, useTeamTab } from "./Teammates.js";
 import { choosePlace, usePlaceFollows, usePlaceLeaves, useWorkSessions } from "./WorkMode.js";
@@ -55,12 +56,17 @@ let sessionCode: typeof import("./SessionView.js") | undefined;
 const LazySessionView = lazy(() => pages.session().then((m) => ({ default: m.SessionView })));
 // React.lazy suspends on its first render even when the code has long arrived, which put the skeleton up for a few hundred
 // milliseconds on the first session opened after the warm-up. Once the code is here, the screen is drawn straight from it.
-function SessionView(p: ComponentProps<typeof LazySessionView>) {
+// Drawn again only when what it is given changes: the app redrawing for something of its own (the sidebar folded or opened, a list
+// arriving) drew the whole session again, its feed's every row (Arun, 2026-12-06: "the whole app is laggy when i close and open the
+// side bar when im working in a thread"). What App hands it is kept steady for that (sessionCalls below).
+const SessionView = memo(function SessionView(p: ComponentProps<typeof LazySessionView>) {
   const Screen = sessionCode?.SessionView ?? LazySessionView;
   return <Screen {...p} />;
-}
+});
 // Only for someone opening a recording link, who has no account and needs nothing else here.
 const Board = lazy(() => pages.board().then((m) => ({ default: m.Board })));
+/** "From a ticket" (Tickets.tsx): opened from ⌘K or the Captains page's Tickets list; loaded the first time it's asked for. */
+const FromTicketDialog = lazy(() => import("./Tickets.js").then((m) => ({ default: m.FromTicketDialog })));
 const ProjectOverview = lazy(() => pages.overview());
 const LandPage = lazy(() => pages.land());
 const ReleasePage = lazy(() => pages.release());
@@ -140,6 +146,7 @@ import { clearUnread, markUnread, useUnread, workingChanges } from "./unread.js"
 import { DoneToasts } from "./DoneToasts.js";
 import { ScreenHostGate, screensOn } from "./screen-store.js";
 import { NEW_THREAD, ThreadsCtx } from "./threads-data.js";
+import { useShellSlide } from "./shell-slide.js";
 
 /**
  * The desktop app linking this computer to the hosted Friday, and why signing out of it didn't work (desktop-link.ts). The local
@@ -327,7 +334,8 @@ export function App() {
   // Another window or tab of Friday saved the list (a rename, a snooze, a session settled): take its copy, rather than writing this
   // window's older one over it at the next change (2026-10-27 audit: renames and snoozes were lost between two windows).
   useEffect(() => {
-    const heard = (e: StorageEvent) => e.key === "mpa.sessions" && setRecents(loadRecents().filter((r) => !isCodeChat(r.sid)));
+    // The projects too (a thread dragged into a folded one opens it, a project made or renamed): read again, not written over.
+    const heard = (e: StorageEvent) => (e.key === "mpa.sessions" ? setRecents(loadRecents().filter((r) => !isCodeChat(r.sid))) : e.key === "mpa.projects" && setProjects(loadProjects()));
     addEventListener("storage", heard);
     return () => removeEventListener("storage", heard);
   }, []);
@@ -1274,7 +1282,7 @@ export function App() {
             // auto updates for the side bar too"). It had gone on showing the sidebar's name over it.
             alias: old?.title && entry.title && entry.title !== old.title ? undefined : old?.alias,
             // A chat with no coding agent attached reports no repos, which must not wipe the ones it was filed under (a fork has none until one connects).
-            repos: entry.repos?.length ? entry.repos : old?.repos,
+            repos: homeFirst(old, entry),
           },
           ...prev.filter((x) => x.sid !== entry.sid),
         ];
@@ -1809,6 +1817,25 @@ export function App() {
   const listOpen = !layout.sidebarCollapsed && !yielded;
   const keepRail = useSyncExternalStore(wideSub, wideNow, () => false) && isLocal();
   const panelOpen = listOpen || keepRail;
+  useShellSlide();
+  // The session screen's handlers, the same functions on every draw and calling the ones of the moment, and its document column
+  // as an object that changes only with it: SessionView is drawn again only when what it is given changes (memo above), and fresh
+  // functions and objects here drew the whole session on every toggle of the sidebar.
+  const sessionNow = useRef({ removeRecent, recents, navigate, setLayout });
+  sessionNow.current = { removeRecent, recents, navigate, setLayout };
+  const [sessionCalls] = useState(() => ({
+    onRemove: (sid: string) => sessionNow.current.removeRecent(sid),
+    onOpenSession: (sid: string, path?: string) => {
+      const r = sessionNow.current.recents.find((x) => x.sid === sid);
+      if (!r) return;
+      // To the file, not just the session: the Diff panel opens on it once that session has drawn.
+      if (path) askToShowDiff(sid, path);
+      sessionNow.current.navigate({ kind: "session", sid, invite: r.invite });
+    },
+    onDocChange: (d: { open?: boolean; width?: number }) =>
+      sessionNow.current.setLayout({ ...(d.open !== undefined ? { docOpen: d.open } : {}), ...(d.width !== undefined ? { docWidth: d.width } : {}) }),
+  }));
+  const docLayout = useMemo(() => ({ open: layout.docOpen, width: layout.docWidth }), [layout.docOpen, layout.docWidth]);
   // The Chat button's own rule, shared with the Mac window's toolbar: on a chat page it folds the list, anywhere else it goes to the chats.
   const toggleChats = () => {
     if (inChat) {
@@ -1833,7 +1860,11 @@ export function App() {
     // and took the first Escape (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
     const t = setTimeout(() => {
       const p = panel();
-      if (p && !p.contains(document.activeElement)) (p.querySelector<HTMLElement>(".dass-row[data-sid][aria-current='page']") ?? p.querySelector<HTMLElement>(".sb-new") ?? p.querySelector<HTMLElement>("button, a[href], [tabindex='0']"))?.focus();
+      if (p && !p.contains(document.activeElement)) {
+        // Only what is shown: the list stays in the page while folded to the rail, hidden, and focus() on it does nothing.
+        const shown = (sel: string) => [...p.querySelectorAll<HTMLElement>(sel)].find((el) => el.getClientRects().length > 0);
+        (shown(".dass-row[data-sid][aria-current='page']") ?? shown(".sb-new") ?? shown("button, a[href], [tabindex='0']"))?.focus();
+      }
     }, 0);
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("[role='menu'], [role='dialog']")) return;
@@ -2008,6 +2039,7 @@ export function App() {
         {identity.id && isLocal() && <HandoffHost identity={identity} />}
         {/* Another of your computers asking to link this one (local/nearby.ts): Allow or not, with its check number. */}
         {identity.id && isLocal() && <LinkOffers />}
+        {identity.id && isLocal() && <FromTicketHost identity={identity} />}
         {/* A new account's workspace on no paid plan: the plans, in front of everything but a shared session, which stays free to watch. */}
 
         {/* A page opened before its code has arrived shows its shape, not a blank. */}
@@ -2060,7 +2092,7 @@ export function App() {
           <ThreadsCtx.Provider value={threadsData}>
           <SessionView
             key={route.sid}
-            onRemove={removeRecent}
+            onRemove={sessionCalls.onRemove}
             onActions={setSessionActions}
             sid={route.sid}
             invite={route.invite}
@@ -2068,18 +2100,12 @@ export function App() {
             agents={agents}
             onSeen={remember}
             overlaps={attention.overlaps.get(route.sid)}
-            onOpenSession={(sid, path) => {
-              const r = recents.find((x) => x.sid === sid);
-              if (!r) return;
-              // To the file, not just the session: the Diff panel opens on it once that session has drawn.
-              if (path) askToShowDiff(sid, path);
-              navigate({ kind: "session", sid, invite: r.invite });
-            }}
+            onOpenSession={sessionCalls.onOpenSession}
             onInvites={setSessionInvites}
             plan={planNow(workspace)}
             connections={connections}
-            doc={{ open: layout.docOpen, width: layout.docWidth }}
-            onDocChange={(d) => setLayout({ ...(d.open !== undefined ? { docOpen: d.open } : {}), ...(d.width !== undefined ? { docWidth: d.width } : {}) })}
+            doc={docLayout}
+            onDocChange={sessionCalls.onDocChange}
           />
           </ThreadsCtx.Provider>
         ) : route.kind === "automations" ? (
@@ -2313,3 +2339,19 @@ function LibraryGate({ state, what, retry, children }: { state: string; what: st
   );
 }
 
+
+/** Ticket → PR's "From a ticket" dialog, loaded on its first ask (⌘K, the Tickets list), then kept, so the same event opens it again. */
+function FromTicketHost({ identity }: { identity: Identity }) {
+  const [asked, setAsked] = useState<string | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => setAsked((had) => had ?? ((e as CustomEvent<{ ref?: string } | null>).detail?.ref ?? ""));
+    addEventListener("friday:from-ticket", on);
+    return () => removeEventListener("friday:from-ticket", on);
+  }, []);
+  if (asked === null) return null;
+  return (
+    <Suspense fallback={null}>
+      <FromTicketDialog identity={identity} first={asked} />
+    </Suspense>
+  );
+}

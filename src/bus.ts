@@ -82,6 +82,8 @@ export type BusMessage =
    * logged. `state: null` when its screen is handed back.
    */
   | { kind: "live"; state: "working" | "waiting" | "ready" | null; step?: string; at: number; /** Absent for the main lane. */ lane?: string }
+  /** The end of what a check Friday is running prints, as it runs (app.ts runStepped): live only, never logged; `key` is its kind. */
+  | { kind: "check.out"; run: number; key: string; text: string; at: number; /** Absent for the main lane. */ lane?: string }
   /** `anonymous`: how many watch live without an account (live-watch.ts), a count and nothing more. */
   | { kind: "presence"; members: PresenceMember[]; anonymous?: number }
   /** Where somebody is looking. Ephemeral: never logged, and gone when they are. `at: null` means they left. */

@@ -64,6 +64,24 @@ export function SettingsPage({
   // Where focus lands: Settings opened as a whole puts it in the search; a page asked for by name (a link, the palette, an
   // upgrade prompt) puts it on that page's title; a click in the list leaves it where it is.
   const search = useRef<HTMLInputElement>(null);
+  // Narrow, the pages are one row of pills that scrolls sideways: the page showing is kept in view (it was cut at the edge).
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = tabs.current;
+    if (!list) return;
+    const show = () => {
+      const on = list.querySelector<HTMLElement>(".set-nav-item[data-active]");
+      if (!on || list.scrollWidth <= list.clientWidth) return;
+      const l = on.getBoundingClientRect().left - list.getBoundingClientRect().left + list.scrollLeft, r = l + on.offsetWidth;
+      if (l < list.scrollLeft + 24) list.scrollTo({ left: Math.max(0, l - 24) });
+      else if (r > list.scrollLeft + list.clientWidth - 24) list.scrollTo({ left: r - list.clientWidth + 24 });
+    };
+    show();
+    // And when the window narrows into the row of pills.
+    const ro = new ResizeObserver(show);
+    ro.observe(list);
+    return () => ro.disconnect();
+  }, [section]); // eslint-disable-line react-hooks/exhaustive-deps
   const head = useRef<HTMLHeadingElement>(null);
   const took = useRef(false);
   useIntent("settings-search", () => ((took.current = true), requestAnimationFrame(() => search.current?.focus())));
@@ -127,7 +145,8 @@ export function SettingsPage({
     let flash = 0;
     const look = () => {
       const el = page.current;
-      const row = el?.querySelector<HTMLElement>(target.setting ? `.set-main [data-setting="${target.setting}"]` : `#set-${target.anchor}`);
+      // A setting's own row, else the section it is (This computer: id set-this-computer).
+      const row = el?.querySelector<HTMLElement>(target.setting ? `.set-main [data-setting="${target.setting}"], .set-main #set-${target.setting}` : `#set-${target.anchor}`);
       if (!row) {
         if (++tries < 30) timer = window.setTimeout(look, 100);
         else setTarget(null);
@@ -184,7 +203,7 @@ export function SettingsPage({
               </kbd>
             )}
           </div>
-          <div className="set-nav-list">
+          <div className="set-nav-list" ref={tabs}>
             {groups.map((items, gi) => (
               <div key={items[0]!.group} className="set-nav-group" role="group" aria-label={items[0]!.group} data-first={gi === 0 || undefined}>
                 {items.map((s) => {

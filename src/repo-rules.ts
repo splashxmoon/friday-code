@@ -101,13 +101,20 @@ export function addRule(text: string, r: Partial<Rule> & { text: string }): stri
  * What a tool is told: the rules that are on and are for it, short and labelled. Nothing when there are none.
  */
 export function rulesNote(text: string, tool?: string): string {
-  const mine = parseRules(text).filter((r) => {
-    if (!r.on) return false;
-    const t = r.tools.toLowerCase();
-    return !tool || t === "all" || t.split(",").map((x) => x.trim()).includes(tool);
-  });
+  const mine = rulesFor(text, tool);
   if (!mine.length) return "";
-  return `Rules for this repo (the people here asked for these; follow them in everything you do, and say so if one stops you):\n${mine.map((r) => `- ${r.text}`).join("\n")}`;
+  return `Rules for this repo (the people here asked for these; follow them in everything you do, and say so if one stops you):\n${mine.map((r) => `- ${r}`).join("\n")}`;
+}
+
+/** The rules that are on and are for this tool, as the people wrote them. */
+export function rulesFor(text: string, tool?: string): string[] {
+  return parseRules(text)
+    .filter((r) => {
+      if (!r.on) return false;
+      const t = r.tools.toLowerCase();
+      return !tool || t === "all" || t.split(",").map((x) => x.trim()).includes(tool);
+    })
+    .map((r) => r.text);
 }
 
 const LEAD = /^(?:(?:actually|ok|okay|hey|so|and|also|please|note that|remember(?: that)?|from now on|in this repo|for future reference|no(?=,))[,:]?\s+)+/i;

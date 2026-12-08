@@ -47,7 +47,7 @@ interface Known {
 }
 
 const same = sameFolder;
-const VERDICT: Record<string, { text: string; tone: "success" | "warning" | "danger" | "info" }> = { verified: { text: "Verified", tone: "success" }, unproven: { text: "Not proven", tone: "warning" }, failed: { text: "Failed", tone: "danger" }, checking: { text: "Checking", tone: "info" }, needs: { text: "Needs you", tone: "warning" } };
+const VERDICT: Record<string, { text: string; tone: "success" | "warning" | "danger" | "info" | "neutral" }> = { verified: { text: "Verified", tone: "success" }, unproven: { text: "Not proven", tone: "neutral" }, failed: { text: "Failed", tone: "danger" }, checking: { text: "Checking", tone: "info" }, needs: { text: "Needs you", tone: "warning" } };
 const markOf = (s: LandStep["state"]): MarkState => (s === "ask" ? "ask" : s);
 
 export default function LandPage({ identity, root: asked, recents, onPick }: { identity: Identity; root?: string; recents: readonly RecentSession[]; /** Another project folder picked: the page's address follows. */ onPick?: (root: string) => void }) {
@@ -178,7 +178,7 @@ export default function LandPage({ identity, root: asked, recents, onPick }: { i
       <div className="page lr-page">
         <div className="page-inner lr-inner">
           <h1 className="sr-only">Land it</h1>
-          <EmptyState title="No project yet" text="Start a session in a folder and its finished branches show here, ready to land." tall />
+          <EmptyState title="No project yet" tall />
         </div>
       </div>
     );
@@ -241,7 +241,7 @@ export default function LandPage({ identity, root: asked, recents, onPick }: { i
                 ))}
               </ul>
             )}
-            {data && !rows.length && <EmptyState title="Nothing to land" text={`Every branch here is already in ${target}.`} />}
+            {data && !rows.length && <EmptyState title="Nothing to land" />}
             {rows.length > 0 && (
               <ul className="lr-rows" aria-label="Branches">
                 {rows.map(({ b, k }) => {
@@ -259,7 +259,9 @@ export default function LandPage({ identity, root: asked, recents, onPick }: { i
                         description={
                           <span className="lr-facts">
                             {k?.tool && <EngineMark tool={k.tool} size={12} />}
-                            {facts}
+                            <span className="lr-facts-text" title={facts}>
+                              {facts}
+                            </span>
                           </span>
                         }
                       />
@@ -336,7 +338,7 @@ export default function LandPage({ identity, root: asked, recents, onPick }: { i
                         <Button size="sm" loading={busy === "land.budget"} onClick={() => void act("land.budget")}>
                           Raise the budget to the measured size
                         </Button>
-                        <Button size="sm" variant="ghost" onClick={() => void act("land.stop")}>
+                        <Button size="sm" variant="secondary" onClick={() => void act("land.stop")}>
                           Leave it
                         </Button>
                       </div>
@@ -381,7 +383,7 @@ export default function LandPage({ identity, root: asked, recents, onPick }: { i
                   <Button size="sm" variant="secondary" loading={busy === "agent"} onClick={() => void toAgent()}>
                     Open in an agent
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => void act("land.carry")} title="Once it's settled in the landing's folder">
+                  <Button size="sm" variant="secondary" onClick={() => void act("land.carry")} title="Once it's settled in the landing's folder">
                     Carry on
                   </Button>
                 </div>
@@ -391,23 +393,23 @@ export default function LandPage({ identity, root: asked, recents, onPick }: { i
             {job && (
               <div className="lr-acts lr-job-acts">
                 {going && (
-                  <Button size="sm" variant="ghost" onClick={() => void act("land.stop")}>
+                  <Button size="sm" variant="secondary" onClick={() => void act("land.stop")}>
                     Stop
                   </Button>
                 )}
                 {job.done && (!job.ok || job.mode === "merge") && (
-                  <Button size="sm" variant="ghost" onClick={() => void call("discard", "land.discard", { id: job.id }).then((r) => r && (setJob(null), void list()))}>
+                  <Button size="sm" variant="secondary" onClick={() => void call("discard", "land.discard", { id: job.id }).then((r) => r && (setJob(null), void list()))}>
                     Discard the landing
                   </Button>
                 )}
                 {job.done && (
-                  <Button size="sm" variant="ghost" onClick={() => (setJob(null), setPicked(null), void list())}>
+                  <Button size="sm" variant="secondary" onClick={() => (setJob(null), setPicked(null), void list())}>
                     Done
                   </Button>
                 )}
               </div>
             )}
-            {!job && <p className="lr-hint">{chosen.length ? "Merged in a copy of its own, checked there, then your build moves. Nothing is pushed." : "Pick what to land."}</p>}
+            {!job && !chosen.length && <p className="lr-hint">Pick what to land.</p>}
           </aside>
         </section>
         {error && (

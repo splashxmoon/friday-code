@@ -17,7 +17,9 @@ import { bootPage, bootPageUrl } from "./boot-page.js";
 import { CrashGuard, errorPage, errorPageUrl, goneWords } from "./crash-recovery.js";
 import { registerBrowser } from "./desktop-browser.js";
 import { registerTray } from "./desktop-tray.js";
+import { registerQuickStart } from "./desktop-quick.js";
 import { registerPointCapture } from "./desktop-point.js";
+import { registerPageTools } from "./desktop-devtools.js";
 import { registerHosts } from "./desktop-hosts.js";
 import { registerScreen } from "../desktop-screen.js";
 import { registerTerminal, stopTerminals } from "../desktop-terminal.js";
@@ -565,10 +567,8 @@ else {
     },
     trusted: fromApp,
   });
-  // Point at it's pictures (desktop-point.ts).
-  registerPointCapture(fromApp);
-  // A thread asked for from outside the window (window-opener.ts: Slack's Open in Friday): the window comes forward on it.
-  setWindowOpener((sid, invite) => {
+  // A thread in the main window, asked for from outside it (the quick start, Slack's Open in Friday): the window comes forward on it.
+  const openThread = (sid: string, invite?: string) => {
     if (!friday) return false;
     open(friday.url);
     if (!win || win.isDestroyed()) return false;
@@ -577,7 +577,15 @@ else {
     if (main.webContents.isLoading()) main.webContents.once("did-finish-load", go);
     else go();
     return true;
-  });
+  };
+  // The quick start (desktop-quick.ts): ⌘⇧Space from anywhere, a line, and the work starts.
+  registerQuickStart({ origin: () => friday?.url ?? null, preload: path.join(here, "preload.cjs"), openSession: openThread, trusted: fromApp });
+  // Point at it's pictures (desktop-point.ts).
+  registerPointCapture(fromApp);
+  // The browser side panel's page look, slow network, cache, site data and network list (desktop-devtools.ts).
+  registerPageTools(fromApp);
+  // A thread asked for from outside the window (window-opener.ts: Slack's Open in Friday): the window comes forward on it.
+  setWindowOpener(openThread);
   // The page's light or dark choice (preload.ts setTheme): the window buttons and background follow it where the OS draws them.
   ipcMain.on("friday:theme", (e, theme: unknown, choice: unknown) => {
     if (!win || e.sender !== win.webContents) return;

@@ -22,7 +22,8 @@ const WIDTH: Record<Device, string> = { desktop: "100%", tablet: "768px", phone:
 const PICKER = `<script>(function(){var o=document.createElement('div');o.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #3b6fd8;border-radius:6px;background:rgba(59,111,216,.08);transition:all .08s';document.documentElement.appendChild(o);function n(e){var s=e.tagName.toLowerCase();if(e.id)s+='#'+e.id;else if(e.classList.length)s+='.'+[].slice.call(e.classList,0,2).join('.');return s}document.addEventListener('mouseover',function(e){var r=e.target.getBoundingClientRect();o.style.left=r.left+'px';o.style.top=r.top+'px';o.style.width=r.width+'px';o.style.height=r.height+'px'},true);document.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();var t=e.target;var r=t.getBoundingClientRect();parent.postMessage({friday:'pick',name:n(t),html:t.outerHTML.slice(0,600),text:(t.innerText||'').slice(0,200),x:r.left,y:r.bottom},'*')},true)})();</script>`;
 
 export function AppKind(p: KindProps) {
-  const [mode, setMode] = useState<Mode>("split");
+  // The page first: the side panel is too narrow for code beside it, and the page is what was made (2026-12-07).
+  const [mode, setMode] = useState<Mode>("preview");
   const [device, setDevice] = useState<Device>("desktop");
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<{ name: string; html: string; text: string; x: number; y: number } | null>(null);

@@ -20,7 +20,7 @@ export class NoLinks {
   async machineToken(_userId: string, _id: string): Promise<{ token: string; label: string } | null> {
     return null;
   }
-  call<T = unknown>(_token: string, _method: string, _params: Record<string, unknown>, _ms?: number, _onProgress?: (v: unknown) => void): Promise<T> {
+  call<T = unknown>(_token: string, _method: string, _params: Record<string, unknown>, _ms?: number, _onProgress?: (v: unknown) => void, _signal?: AbortSignal): Promise<T> {
     return Promise.reject(new Error("No other computer is linked: Friday runs on this one."));
   }
 }

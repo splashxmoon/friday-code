@@ -7,7 +7,7 @@
 .rpj-lead { position: absolute; top: 50%; left: 11px; width: 14px; height: 14px; color: var(--text-muted); transform: translateY(-50%); pointer-events: none; }
 .rpj-trigger:disabled { cursor: default; opacity: 0.5; }
 .rpj-trigger:disabled:hover { background: transparent; }
-.rpj-trigger { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px 0 31px; border: 1px solid var(--input, var(--border)); border-radius: 8px; background: transparent; color: var(--text-muted); font: 13px/18px var(--font); text-align: left; cursor: pointer; transition: border-color var(--t-hover) var(--ease-out), background-color var(--t-hover) var(--ease-out); }
+.rpj-trigger { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px 0 31px; border: 1px solid var(--input, var(--border)); border-radius: var(--r-md); background: transparent; color: var(--text-muted); font: 13px/18px var(--font); text-align: left; cursor: pointer; transition: border-color var(--t-hover) var(--ease-out), background-color var(--t-hover) var(--ease-out); }
 .rpj-trigger:hover { background: var(--hover); }
 .rpj-trigger:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 1px; }
 .rpj-trigger[aria-invalid="true"] { border-color: var(--red); }

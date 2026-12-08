@@ -207,7 +207,7 @@ const css = /* css */ `
   --ui-tlc-text: var(--aui-muted, rgba(0, 0, 0, 0.61));
   --ui-tlc-accent: rgba(0, 96, 226, 0.765);
   --ui-tlc-bg: var(--aui-surface, #ffffff);
-  --ui-tlc-shadow: var(--aui-shadow-card, 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
+  --ui-tlc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
   --ui-tlc-shine: rgba(255, 255, 255, 0.82);
   --ui-tlc-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
   --ui-tlc-h: 32px;
@@ -383,7 +383,7 @@ const css = /* css */ `
   --ui-tlc-text: var(--aui-muted, rgba(255, 255, 255, 0.62));
   --ui-tlc-accent: var(--aui-blue, #4fb0fe);
   --ui-tlc-bg: var(--aui-surface, #1c1c1e);
-  --ui-tlc-shadow: var(--aui-shadow-card, 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4));
+  --ui-tlc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4));
   --ui-tlc-shine: #ffffff;
 }
 `;

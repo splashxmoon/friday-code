@@ -9,6 +9,7 @@ import { previewCommand, previewStatusLive, startPreview } from "./preview.js";
 import { iosCommand, iosRun, iosStatus } from "./ios.js";
 import { describeEnvironment, folderVars } from "./environment.js";
 import { killTree, NON_INTERACTIVE, readBackground, shellLine, startBackground, stopBackground } from "./background.js";
+import { withFridayTrailer } from "../coauthor.js";
 import { applyPatch, baseCopy, toplevel, treeOf, branchesOf, checkpoint, commitAll, compareOf, diffTrees, discardFiles, gitDiffOf, logOf, prDetailJson, prFailures, prFeedback, prStatusJson, publish, pullOf, renameBranchOf, remoteOf, restore, showOf, stageFiles, switchTo, unstageFiles, dropBaseCopy } from "./git.js";
 import { templatedBody } from "./pr-template-read.js";
 import { abortOf, commitFailure, commitStaged, continueOf, fetchOf, flowStatusOf, GitFlowError, pushOf, syncOf } from "./git-flow.js";
@@ -280,10 +281,10 @@ export async function readRepo(root: string, req: RepoRequest): Promise<string> 
       if (req.op === "restore") return JSON.stringify(await restore(base, req.ref ?? "", req.until));
       if (req.op === "switch") return JSON.stringify(await switchTo(base, req.branch ?? "", !!req.create));
       // What is staged, as it is staged, when the Changes tab asks for that (Arun, 2026-12-05: "commit what's staged").
-      if (req.op === "commit" && req.staged) return JSON.stringify(await commitStaged(base, req.message ?? ""));
+      if (req.op === "commit" && req.staged) return JSON.stringify(await commitStaged(base, withFridayTrailer(req.message ?? "")));
       if (req.op === "commit") {
         try {
-          return JSON.stringify(await commitAll(base, req.message ?? "", req.branch || undefined, req.only));
+          return JSON.stringify(await commitAll(base, withFridayTrailer(req.message ?? ""), req.branch || undefined, req.only));
         } catch (e) {
           const out = (e as Error & { output?: string }).output;
           if (!out) return JSON.stringify({ error: (e as Error).message });

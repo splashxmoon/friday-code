@@ -1,4 +1,5 @@
 import { iosFolders } from "./ios-folders.js";
+import { panelAgents, panelProof } from "./browser/panel-agents.js";
 import { dragEnds } from "./drag-end.js";
 import { useFullFiles, WithPatches } from "./patchSource.js";
 import { Activity as Keep, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
@@ -50,7 +51,18 @@ import { showDiffSoon } from "./focusDiff.js";
 import { Icon, type IconName } from "./icons.js";
 import { AgentsHub } from "./AgentsHub.js";
 import { hostApi } from "./local.js";
-import { PreviewPanel, useBackgroundTasks, usePreviewInfo } from "./Preview.js";
+import { useBackgroundTasks, usePreviewInfo } from "./preview-hooks.js";
+import type { PreviewPanel as PreviewPanelType } from "./Preview.js";
+/**
+ * The browser, loaded with the first one shown (the browser side panel rework, 2026-12-06, grew it past the session screen's budget,
+ * client-bundle.test.ts): most sessions never open it.
+ */
+const PreviewLazy = lazy(() => import("./Preview.js").then((m) => ({ default: m.PreviewPanel })));
+const PreviewPanel: typeof PreviewPanelType = (props) => (
+  <Suspense fallback={null}>
+    <PreviewLazy {...props} />
+  </Suspense>
+);
 import { TasksPanel } from "./Tasks.js";
 import { UsagePanel } from "./UsagePanel.js";
 import { isLocal } from "./edition.js";
@@ -65,7 +77,7 @@ import { listYield, rowLeftWithList } from "./list-yield.js";
 import { isWorkSid } from "./WorkMode.js";
 import { openArtifact } from "./artifact-open.js";
 import { closeCanvas, useCanvas } from "./canvas-open.js";
-import { closeVerify, useVerify } from "./verify-open.js";
+import { closeVerify, showVerify, useVerify } from "./verify-open.js";
 import { hideScreen, onScreenNow, onShowScreen, screenHidden, screensOn, useScreens } from "./screen-store.js";
 
 /**
@@ -98,7 +110,7 @@ export type Tab =
   ;
 
 export const TAB_LABEL: Record<Tab, string> = {
-  agents: "Agents", mate: "Profile", room: "Profile", thread: "Thread", screen: "Screen", canvas: "Canvas", verify: "Check", overview: "Tasks", tree: "Files", files: "Changes", git: "Git", pr: "Pull request", terminal: "Terminal", preview: "Preview", usage: "Usage", rules: "Rules",
+  agents: "Agents", mate: "Profile", room: "Profile", thread: "Thread", screen: "Screen", canvas: "Canvas", verify: "Checks", overview: "Tasks", tree: "Files", files: "Changes", git: "Git", pr: "Pull request", terminal: "Terminal", preview: "Preview", usage: "Usage", rules: "Rules",
   ...(isLocal() ? { preview: "Browser" } : {}), // the agents browse in it too (local/desktop-browser.ts)
 };
 /** The panels in the side panel's card, in the order people reach for them. */
@@ -132,7 +144,7 @@ const PANEL_SAYS: Record<Tab, string> = {
   thread: "A side thread with one crew mate",
   screen: "The page a crew mate is browsing, live",
   canvas: "What an agent showed, full size",
-  verify: "A run's check, as it runs",
+  verify: "Every check in this session, and each one's proof",
   rules: "Instructions every agent follows",
   ...(isLocal() ? { preview: "Your pages and the web, where the agents browse too" } : {}),
 };
@@ -498,8 +510,12 @@ export function Workbench({
   useEffect(() => onShowScreen((s2, l) => s2 === sid && setScreenPick(l)), [sid]);
   const screenLane = (screenPick && screenRecs.some((r) => r.lane === screenPick) ? screenPick : null) ?? (mateHere ? (lane ?? null) : (screenRecs[0]?.lane ?? null));
   // What an agent showed, open full size (canvas-pane.tsx): a tab while it is open.
-  const canvasHere = !!useCanvas(sid);
+  const canvasEntry = useCanvas(sid);
+  const canvasHere = !!canvasEntry;
   const verifyHere = !!useVerify(sid);
+  // The session's Checks (check-panel v2, 2026-12-06): offered in the panel menus once a run has been checked; it opens the list.
+  const hasChecks = useMemo(() => events.some((e) => e.body.type === "proof.verdict"), [events.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const checksItem = hasChecks && !work ? { label: "Checks", icon: "check" as const, checked: tab === "verify", onSelect: () => showVerify(sid, { lane: MAIN_LANE, run: 0, view: "list" }) } : null;
   if (mateHere) (order = ["mate"]), (tabs = ["mate", ...crewExtra, ...(canvasHere ? (["canvas"] as Tab[]) : [])]);
   // The room's open thread, a tab of its own while it is open.
   const openTh = useOpenThread();
@@ -902,6 +918,7 @@ export function Workbench({
                         // Names only, no line under each (Arun, 2026-11-05: "get rid of the secondary text").
                         { heading: "Show here instead" },
                         ...order.map((p) => ({ label: TAB_LABEL[p], icon: TAB_ICON[p], checked: p === tab, onSelect: () => swapTab(p) })),
+                        checksItem,
                         onHistory && { label: "History", icon: "clock" as const, onSelect: onHistory },
                       ]}
                     >
@@ -933,6 +950,7 @@ export function Workbench({
                 items={() => [
                   { heading: "Open in a new tab" },
                   ...order.map((p) => ({ label: TAB_LABEL[p], icon: TAB_ICON[p], checked: tabs.includes(p), onSelect: () => addTab(p) })),
+                  checksItem && { ...checksItem, checked: tabs.includes("verify") },
                   onHistory && { label: "History", icon: "clock" as const, onSelect: onHistory },
                 ]}
               />
@@ -963,7 +981,7 @@ export function Workbench({
                 <span className={`bench-tab${tab === "canvas" ? " on" : ""}`}>
                   <button type="button" role="tab" aria-selected={tab === "canvas"} className="bench-tab-btn" onClick={() => onPick?.("canvas")}>
                     <Icon name={TAB_ICON.canvas} size={13} />
-                    <span className="bench-tab-name">Canvas</span>
+                    <span className="bench-tab-name">{canvasEntry?.kind === "ade" ? canvasEntry.label : "Canvas"}</span>
                   </button>
                   <button type="button" className="bench-tab-x" aria-label="Close the canvas" title="Close the canvas" onClick={() => (closeCanvas(sid), onPick?.(roomHere ? "room" : "mate"))}>
                     <Icon name="x" size={11} />
@@ -1039,7 +1057,6 @@ export function Workbench({
                 </span>
                 <span className="bench-picker-text">
                   <span className="bench-picker-name">{TAB_LABEL[t]}</span>
-                  <span className="bench-picker-sub">{PANEL_SAYS[t]}</span>
                 </span>
                 {t === "files" && !!badges?.files && <i className="bench-switch-n">{badges.files > 999 ? "999+" : badges.files}</i>}
                 {t === "overview" && badges?.working && <i className="bench-switch-dot" aria-label="running" />}
@@ -1053,7 +1070,6 @@ export function Workbench({
                 </span>
                 <span className="bench-picker-text">
                   <span className="bench-picker-name">History</span>
-                  <span className="bench-picker-sub">Wind the session back to any point</span>
                 </span>
               </button>
             )}
@@ -1164,6 +1180,8 @@ export function Workbench({
             steer={(l) => ((via) => (via ? (text: string) => void send({ type: via, text, ...(l !== MAIN_LANE ? { lane: l } : {}) }) : null))(reviewVia(state, me, l))}
             // Who reviews (ReviewWith.tsx): Settings' choice at the top, and this run's, for the owner on this computer.
             pick={isLocal() && me.role === "owner" && invite ? { invite, identity } : undefined}
+            // Next's Open the changes, on a check that's proven.
+            onTab={(t) => onTab(t as Tab)}
           />
         </Suspense>
       );
@@ -1228,9 +1246,10 @@ export function Workbench({
     // session" as a cwd is what used to happen, and it previewed nothing.
     // Its last page's × closes the Browser panel, not the whole side panel (Arun, 2026-11-22: "be able to close this browser without
     // having to open another tab"): in Work, as the Browser tab's own × does; else as closing its tab.
+    const browserAgents = panelAgents(state);
     const closeBrowser = () => (work ? (setBrowserOpen(false), onPick?.(tabs.includes("tree") ? "tree" : roomHere ? "room" : "mate")) : tabs.includes("preview") ? closeTab("preview") : onClose());
     if (which === "preview" && work) return <PreviewPanel headSlot={which === tab ? headSlot : which === second ? secondSlot : null} shown={on} identity={identity} cwd={null} sid={sid} invite={invite} send={send} onClose={closeBrowser} bare asNote={me.role === "viewer" || !canDrive} work suggest={sourcesIn(events, state).flatMap((x) => (x.url ? [{ url: x.url, title: x.title ?? "" }] : []))} />;
-    if (which === "preview") return <PreviewPanel headSlot={which === tab ? headSlot : which === second ? secondSlot : null} shown={on} identity={identity} cwd={facts.uploaded ? null : (facts.repo?.path ?? null)} iosElsewhere={iosElsewhere} sid={sid} invite={invite} send={send} onClose={closeBrowser} bare onOutput={() => onTab("overview")} asNote={me.role === "viewer" || !canDrive} />;
+    if (which === "preview") return <PreviewPanel headSlot={which === tab ? headSlot : which === second ? secondSlot : null} shown={on} identity={identity} cwd={facts.uploaded ? null : (facts.repo?.path ?? null)} iosElsewhere={iosElsewhere} sid={sid} invite={invite} send={send} onClose={closeBrowser} bare onOutput={() => onTab("overview")} asNote={me.role === "viewer" || !canDrive} agents={browserAgents} proof={panelProof(browserAgents, events)} />;
     return (
       <TerminalPanel
         events={laneEvents}

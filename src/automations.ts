@@ -1,9 +1,12 @@
 import { randomBytes } from "node:crypto";
 import type { Redis } from "ioredis";
-import { describeSchedule, dueSlotSince, validateSchedule, type AgentSchedule } from "./agents.js";
+import { describeSchedule, dueSlot, dueSlotSince, validateSchedule, type AgentSchedule } from "./agents.js";
 import { ENGINE_NAMES, ENGINE_TOOLS, type EngineMode, type EngineTool } from "./types.js";
 import { untrusted, UNTRUSTED_NOTE } from "./untrusted.js";
 import { NO_UPDATE } from "./teammate-checkins.js";
+import { cleanPreflight, type Preflight, type PreflightResult } from "./preflight.js";
+import { cleanWorkflow, type WorkflowLayout, type WorkflowRun } from "./team-workflow-model.js";
+import { describeSteps, ONE_STEP, type AutoStep } from "./auto-flow-model.js";
 
 /**
  * Automations: the coding tools working on their own (Arun, 2026-10-23: "get rid of the agents tab page and replace it with
@@ -82,6 +85,14 @@ function githubItems(w: Extract<AutomationWhen, { kind: "github" }>, look: Githu
     .map((r) => ({ key: `ci:${r.sha}`, trigger: `${r.name} failed on ${look.defaultBranch || "the default branch"}`, event: `“${r.name}” failed on ${w.repo}'s ${look.defaultBranch || "default branch"} at commit ${r.sha.slice(0, 12)}.\n${r.url}\nSee its log with: gh run view ${r.id} --repo ${w.repo} --log-failed` }));
 }
 
+/**
+ * What a look holds, newest first, as past trigger events: "Try it" runs a preflight over these when the automation has no runs of
+ * its own to try it on yet (the last failing checks, issues or pull requests there).
+ */
+export function githubRecent(w: Extract<AutomationWhen, { kind: "github" }>, look: GithubLook, n: number): GithubNew[] {
+  return githubItems(w, look).slice(0, n);
+}
+
 /** What in a look is new since the keys seen, oldest first (GitHub lists newest first), at most GITHUB_PER_LOOK of them. */
 export function githubNews(w: Extract<AutomationWhen, { kind: "github" }>, look: GithubLook, seen: Set<string>): GithubNew[] {
   return githubItems(w, look).filter((n) => !seen.has(n.key)).reverse().slice(0, GITHUB_PER_LOOK);
@@ -130,10 +141,26 @@ export interface Automation {
    * left), why and when. Kept until an admin hands it on or deletes it, or its owner, back in, turns it on again.
    */
   paused?: { person: { id: string; name: string }; by: { id: string; name: string }; why: "removed" | "left" | "deleted"; at: number };
+  /**
+   * A cheap check before a run starts a session (preflight.ts): plain words on the cheapest model, or a script in the project.
+   * None runs every time, as before. Run now is the person asking, so it never goes through it.
+   */
+  preflight?: Preflight | null;
+  /**
+   * Its work as steps, drawn and run as a crew workflow's (auto-flow-model.ts; Arun, 2026-12-07: "make the coding tool automation
+   * into a workflow thing like the crew mate automation workflow thing"). Missing on one made before: `who`, `folder` and `does`
+   * are its one step (stepsOf). Saved, `who`, `folder` and `does` are kept as its first step's, for what reads them.
+   */
+  steps?: AutoStep[];
+  /** Its cards moved by hand on the canvas (WorkflowLayout). */
+  layout?: WorkflowLayout;
+  /** What Run now asks first, handed to the first steps as what started the run; "" asks nothing. */
+  ask?: string;
 }
 
 /** `quiet`: it ran and had nothing new to say (NO_UPDATE): nobody is told, as OpenBot's quiet routine runs (Arun, 2026-11-11). */
-export type RunStatus = "starting" | "running" | "done" | "failed" | "waiting" | "skipped" | "quiet";
+/** A workflow's run (auto-flows.ts) also stands at "asking", waiting for your OK, or "stopped", stopped by a check or you as it was told to. */
+export type RunStatus = "starting" | "running" | "done" | "failed" | "waiting" | "skipped" | "quiet" | "stopped" | "asking";
 
 export interface AutomationRun {
   id: string;
@@ -146,6 +173,19 @@ export interface AutomationRun {
   /** Why it failed, was skipped or waits. */
   note?: string;
   ended?: number;
+  /** What its preflight said: a skipped run's reason, or the note when it went without a real answer. */
+  preflight?: PreflightResult;
+  /** Its session's check verdict, once one landed (verdict.ts phase), read from the session's own records. */
+  verdict?: { phase: "checking" | "verified" | "unproven" | "failed" | "needs"; word: string };
+  /** A workflow's run (more than one step, auto-flows.ts): each step as it stands, what you're asked, what it came to. */
+  flow?: Pick<WorkflowRun, "steps" | "stage" | "asking" | "result" | "tries" | "carry">;
+}
+
+/** One thing that started a run, kept so "Try it" has real events to run a preflight over. */
+export interface AutomationEvent {
+  at: number;
+  trigger: string;
+  event: string;
 }
 
 export interface AutomationInput {
@@ -158,6 +198,10 @@ export interface AutomationInput {
   does?: unknown;
   then?: unknown;
   limits?: unknown;
+  preflight?: unknown;
+  steps?: unknown;
+  layout?: unknown;
+  ask?: unknown;
 }
 
 const MODES: EngineMode[] = ["plan", "edits", "full"];
@@ -185,18 +229,75 @@ export function cleanAutomation(input: AutomationInput, prev?: Automation): Omit
   const t = (input.then ?? prev?.then ?? {}) as Record<string, any>;
   const l = (input.limits ?? prev?.limits ?? {}) as Record<string, any>;
   const perDay = Number(l.perDay);
+  let folder = input.folder === undefined ? (prev?.folder ?? "") : str(input.folder, 600);
+  let does = input.does === undefined ? (prev?.does ?? "") : str(input.does, 8000);
+  // Its steps (auto-flow-model.ts), when the page sent them; else the ones it had, its first changed by a who, folder or does sent
+  // alone (the phone changes what it does).
+  const sent = Array.isArray(input.steps) ? cleanSteps(input.steps) : undefined;
+  let steps = sent?.length ? sent : input.steps === undefined ? prev?.steps : undefined;
+  const first = steps?.find((s) => s.kind !== "approve");
+  if (sent?.length && first) {
+    // Its first step is what reads `who`, `folder` and `does` see: the list's line, the preflight's folder and model, the week.
+    who.tool = first.mate === "friday" ? "friday" : isTool(first.mate) ? first.mate : who.tool;
+    who.mode = first.mode ?? "full";
+    who.model = first.model ?? "";
+    if (steps!.length > 1) who.team = [];
+    folder = first.folder ?? "";
+    does = first.does;
+  } else if (!sent && steps?.length && first && (input.who !== undefined || input.does !== undefined || input.folder !== undefined)) {
+    steps = steps.map((s) => (s.id !== first.id ? s : { ...s, mate: who.tool, mode: who.mode, ...(who.model ? { model: who.model } : { model: undefined }), folder, does }));
+  }
+  const layout = input.layout === undefined ? prev?.layout : cleanLayout(input.layout, steps);
+  const ask = input.ask === undefined ? (prev?.ask ?? "") : str(input.ask, 200);
   return {
     name: str(input.name, 80) || prev?.name || "New automation",
     on: typeof input.on === "boolean" ? input.on : (prev?.on ?? true),
     when,
     who,
-    folder: input.folder === undefined ? (prev?.folder ?? "") : str(input.folder, 600),
+    folder,
     copy: typeof input.copy === "boolean" ? input.copy : (prev?.copy ?? true),
-    does: input.does === undefined ? (prev?.does ?? "") : str(input.does, 8000),
+    does,
     then: { pr: t.pr === true, notify: t.notify !== false },
     limits: { perDay: Number.isFinite(perDay) && perDay > 0 ? Math.min(200, Math.max(1, Math.round(perDay))) : 10, offline: l.offline === "skip" ? "skip" : "wait" },
+    preflight: input.preflight === undefined ? (prev?.preflight ?? null) : cleanPreflight(input.preflight),
+    ...(steps?.length ? { steps } : {}),
+    ...(layout && Object.keys(layout).length ? { layout } : {}),
+    ...(ask ? { ask } : {}),
     ...(prev?.from ? { from: prev.from } : {}),
   };
+}
+
+/**
+ * Steps as the page sent them, made safe: a crew workflow's rules for the steps and their wires (cleanWorkflow), and each one's
+ * coding tool, way of working, model and folder. A tool that isn't one is left empty, for the ready check to ask for.
+ */
+function cleanSteps(raw: unknown[]): AutoStep[] {
+  const seen = new Set<string>();
+  const given = raw.filter((x): x is Record<string, any> => !!x && typeof x === "object").map((x) => {
+    let id = str(x.id, 24).replace(/[^\w-]/g, "") || randomBytes(4).toString("hex");
+    while (seen.has(id)) id = randomBytes(4).toString("hex");
+    seen.add(id);
+    return { ...x, id } as Record<string, any>;
+  });
+  const clean = cleanWorkflow({ steps: given }, null, { secret: () => "", schedule: () => undefined }).steps;
+  return clean.map((s): AutoStep => {
+    if (s.kind === "approve") return s;
+    const r = given.find((x) => x.id === s.id)!;
+    const model = str(r.model, 80);
+    return { ...s, mate: r.mate === "friday" ? "friday" : isTool(r.mate) ? r.mate : "", mode: MODES.includes(r.mode) ? r.mode : "full", ...(model ? { model } : {}), folder: str(r.folder, 600) };
+  });
+}
+
+/** Cards moved by hand: only those there are, each a finite offset within reason. */
+function cleanLayout(v: unknown, steps: AutoStep[] | undefined): WorkflowLayout {
+  const cards = new Set(["trigger", "outcomes", ...(steps ?? [{ id: ONE_STEP }]).map((s) => s.id)]);
+  const out: WorkflowLayout = {};
+  for (const [k, p] of v && typeof v === "object" ? Object.entries(v as Record<string, { x?: unknown; y?: unknown } | null>) : []) {
+    const x = Number(p?.x);
+    const y = Number(p?.y);
+    if (cards.has(k) && Number.isFinite(x) && Number.isFinite(y)) out[k] = { x: Math.round(Math.max(-20000, Math.min(20000, x))), y: Math.round(Math.max(-20000, Math.min(20000, y))) };
+  }
+  return out;
 }
 
 /** "every weekday at 09:00 (Europe/London)", "when a webhook is called", …: the "when" of the sentence. */
@@ -213,8 +314,9 @@ export function describeWhen(w: AutomationWhen): string {
   return "when you press Run now";
 }
 
-/** "Claude Code, with Codex and Cursor", "Friday": the "who" of the sentence. */
-export function describeWho(h: AutomationWho): string {
+/** "Claude Code, with Codex and Cursor", "Friday", "Claude Code, then Codex": the "who" of the sentence. */
+export function describeWho(h: AutomationWho, steps?: AutoStep[]): string {
+  if (steps && steps.length > 1) return describeSteps(steps);
   const name = h.tool === "friday" ? "Friday" : ENGINE_NAMES[h.tool];
   return h.team.length ? `${name} leading ${h.team.map((t) => ENGINE_NAMES[t]).join(" and ")}` : name;
 }
@@ -245,6 +347,22 @@ export function promptFor(a: Automation, event: string): string {
   return parts.join("\n\n");
 }
 
+/**
+ * What a workflow's run (more than one step, auto-flows.ts) is handed to start with: which automation it is and what started it,
+ * fenced when it came from outside (a webhook, GitHub, another session), the steps' own instructions being the board's tasks.
+ */
+export function flowInput(a: Automation, event: string): string {
+  const outside = !!event && (a.when.kind === "webhook" || a.when.kind === "session" || a.when.kind === "github");
+  return [
+    `[Friday] This is a step of the automation “${a.name}”, running ${describeWhen(a.when)}. Nobody is watching it start: do your step, then report.`,
+    event ? (outside ? untrusted("what started this run", event) : event) : "",
+    outside ? UNTRUSTED_NOTE : "",
+    a.when.kind === "github" && a.when.event === "pr" ? "Write any review in your report. Don't comment on the pull request, approve it or request changes: that would speak for the person, who reads the review and sends it themselves." : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 const BASELINE = "·first-look";
 
 /** Where automations are kept in Redis: per workspace, beside the workspace's other things. */
@@ -265,6 +383,8 @@ export class AutomationStore {
   /** What a GitHub automation has seen (githubNews), and how its last look went. */
   seenKey = (ws: string, id: string) => `${this.prefix}automation-seen:${ws}:${id}`;
   lookKey = (ws: string, id: string) => `${this.prefix}automation-look:${ws}:${id}`;
+  /** What started its last runs (AutomationEvent), for Try it. */
+  eventsKey = (ws: string, id: string) => `${this.prefix}automation-events:${ws}:${id}`;
   /** Runs waiting for their owner's computer, as "<workspace> <id> <run>", by when they began to wait. */
   readonly waitingKey = () => `${this.prefix}automation-waiting`;
 
@@ -302,7 +422,7 @@ export class AutomationStore {
 
   async remove(ws: string, id: string): Promise<void> {
     const a = await this.get(ws, id);
-    const m = this.redis.multi().hdel(this.key(ws), id).del(this.runsKey(ws, id), this.seenKey(ws, id), this.lookKey(ws, id));
+    const m = this.redis.multi().hdel(this.key(ws), id).del(this.runsKey(ws, id), this.seenKey(ws, id), this.lookKey(ws, id), this.eventsKey(ws, id));
     if (a?.when.kind === "session") m.srem(this.watchKey(a.when.sessionId), `${ws} ${id}`);
     await m.exec();
   }
@@ -355,6 +475,21 @@ export class AutomationStore {
     await this.redis.multi().lpush(this.runsKey(ws, id), JSON.stringify(run)).ltrim(this.runsKey(ws, id), 0, 49).exec();
   }
 
+  /** What started a run, kept (its last ten), so Try it runs a preflight over real events. */
+  async addEvent(ws: string, id: string, e: AutomationEvent): Promise<void> {
+    await this.redis.multi().lpush(this.eventsKey(ws, id), JSON.stringify({ ...e, trigger: e.trigger.slice(0, 300), event: e.event.slice(0, 8000) })).ltrim(this.eventsKey(ws, id), 0, 9).expire(this.eventsKey(ws, id), 90 * 24 * 3600).exec();
+  }
+
+  async events(ws: string, id: string, n = 5): Promise<AutomationEvent[]> {
+    return (await this.redis.lrange(this.eventsKey(ws, id), 0, n - 1)).flatMap((r) => {
+      try {
+        return [JSON.parse(r) as AutomationEvent];
+      } catch {
+        return [];
+      }
+    });
+  }
+
   /** A run changed where it stands, by its id. */
   async updateRun(ws: string, id: string, runId: string, change: Partial<AutomationRun>): Promise<AutomationRun | null> {
     const key = this.runsKey(ws, id);
@@ -393,6 +528,20 @@ export class AutomationStore {
 
 /** Whether a scheduled automation is due, in the minute `now` is in or one missed since it was saved (dueSlotSince), as its slot's name. */
 export const dueAutomation = (a: Automation, now: Date): string | null => (a.on && a.when.kind === "schedule" ? dueSlotSince(a.when.schedule, now, a.updated ?? a.created) : null);
+
+/**
+ * A schedule's last few slots before `now`, as the events its runs were given ("It's … UTC."): what Try it runs a preflight over
+ * for a scheduled automation with no runs kept yet. Looks back 40 days at most.
+ */
+export function pastSlots(s: AgentSchedule, now: Date, n: number): AutomationEvent[] {
+  const out: AutomationEvent[] = [];
+  const stop = now.getTime() - 40 * 24 * 3600_000;
+  for (let t = Math.floor(now.getTime() / 60_000) * 60_000 - 60_000; t > stop && out.length < n; t -= 60_000) {
+    const at = new Date(t);
+    if (dueSlot(s, at)) out.push({ at: t, trigger: describeSchedule(s), event: `It's ${at.toISOString().slice(0, 16).replace("T", " ")} UTC.` });
+  }
+  return out;
+}
 
 /** How long a run waits for its owner's computer before it is skipped. */
 export const WAIT_FOR_COMPUTER_MS = 12 * 60 * 60_000;

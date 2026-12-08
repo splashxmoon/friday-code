@@ -38,7 +38,13 @@ export interface SubTask {
 /** Every subagent in the log, where it stands now. */
 export function subTasksOf(events: SessionEvent[]): SubTask[] {
   const all = new Map<string, SubTask>();
+  // When each lane's current turn began: background work its tool said nothing of for a whole later turn is gone.
+  const turnFrom = new Map<string, number>();
   for (const e of events) {
+    if (e.body.type === "run.started") {
+      turnFrom.set(e.lane ?? MAIN_LANE, e.ts);
+      continue;
+    }
     // Stopping a turn stops what it sent off, unless it was sent to work on in the background: a subagent no tool reports on again
     // read "2 subagents working" after Stop (2026-10-28 QA; Arun: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
     if (e.body.type === "run.pause" || e.body.type === "run.cancel") {
@@ -56,6 +62,9 @@ export function subTasksOf(events: SessionEvent[]): SubTask[] {
         if (t.lane !== lane || t.status !== "running") continue;
         if (failed) all.set(k, { ...t, status: "stopped", end: e.ts });
         else if (!t.background) all.set(k, { ...t, status: "done", end: e.ts });
+        // Background work the tool never mentioned in a whole turn since (a crashed or restarted tool drops it without a word)
+        // stops there, at the last time it was heard of: one counted "3h 48m" beside its agent's next turns (Arun, 2026-12-07).
+        else if (t.heard < (turnFrom.get(lane) ?? 0)) all.set(k, { ...t, status: "stopped", end: t.heard });
       }
       continue;
     }

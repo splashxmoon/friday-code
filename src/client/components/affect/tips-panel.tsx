@@ -135,8 +135,8 @@ const css = /* css */ `
   --ui-tpc-primary-hover: rgba(0, 0, 0, 0.8);
   --ui-tpc-on-primary: var(--aui-on-primary, #fcfcfc);
   /* Strokes are shadows: a 0.5px hairline plus a soft lift */
-  --ui-tpc-shadow: var(--aui-shadow-card, 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
-  --ui-tpc-shadow-hover: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 3px 0 rgba(0, 0, 0, 0.07);
+  --ui-tpc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05));
+  --ui-tpc-shadow-hover: 0 0 0 var(--hair) rgba(0, 0, 0, 0.1), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 3px 0 rgba(0, 0, 0, 0.07);
   --ui-tpc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   /* Height of the tip list before it scrolls */
   --ui-tpc-max-height: 420px;
@@ -215,7 +215,7 @@ const css = /* css */ `
   align-items: flex-start;
   padding: 12px;
   border-radius: calc(var(--aui-radius-lg, 10px) - 2px);
-  box-shadow: inset 0 0 0 0.5px var(--ui-tpc-line);
+  box-shadow: inset 0 0 0 var(--hair) var(--ui-tpc-line);
   animation: ui-tpc-in 480ms var(--ui-tpc-ease) both;
   transition: background-color 260ms ease;
 }
@@ -339,8 +339,8 @@ const css = /* css */ `
   --ui-tpc-primary: var(--aui-primary, rgba(255, 255, 255, 0.9));
   --ui-tpc-primary-hover: rgba(255, 255, 255, 0.8);
   --ui-tpc-on-primary: var(--aui-on-primary, #1c1c1e);
-  --ui-tpc-shadow: var(--aui-shadow-card, 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4));
-  --ui-tpc-shadow-hover: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-tpc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.4));
+  --ui-tpc-shadow-hover: 0 0 0 var(--hair) rgba(255, 255, 255, 0.16), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
   --ui-tpc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
   color-scheme: dark;
 }

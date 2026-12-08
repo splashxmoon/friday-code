@@ -123,6 +123,16 @@ export class Nearby {
       port?: number;
       /** The ports it asks on when it looks: FRIDAY_NEARBY_PORTS, else the one port. */
       ask?: number[];
+      /**
+       * Addresses asked one by one as well as the broadcast: your machines on Tailscale (tailnet.ts), which a broadcast on the Wi-Fi
+       * never reaches. Their Friday answers as one on the Wi-Fi does, and an offer to it still needs the code typed there.
+       */
+      targets?: () => string[];
+      /**
+       * Where a datagram to a tailnet address really goes: a loopback UDP port Friday's own Tailscale carries (tailnet-builtin.ts
+       * builtinUdpRoute), when that is what runs here. Null: sent as it is.
+       */
+      route?: (address: string, port: number) => Promise<number | null>;
       log?: (line: string) => void;
     },
   ) {}
@@ -223,19 +233,34 @@ export class Nearby {
       const s = dgram.createSocket("udp4");
       const found = new Map<string, NearbyFound>();
       const nonce = randomBytes(12).toString("base64url");
+      /** Replies through Friday's own Tailscale come from its loopback port: by that port, the tailnet address they're from. */
+      const via = new Map<number, string>();
       s.on("error", () => (s.close(), resolve([...found.values()])));
       s.on("message", (buf, from) => {
         try {
           const m = JSON.parse(String(buf)) as { t?: string; id?: string; name?: unknown; platform?: unknown; paired?: unknown };
           if (m.t !== "here" || typeof m.id !== "string" || !/^[0-9a-f]{8,64}$/.test(m.id) || m.id === this.o.id) return;
           const paired = typeof m.paired === "string" && m.paired ? (mine && m.paired === pairedTag(nonce, mine) ? mine : "another") : null;
-          if (found.size < 50 || found.has(m.id)) found.set(m.id, { id: m.id, name: String(m.name ?? "A computer").replace(/\s+/g, " ").slice(0, 60), platform: String(m.platform ?? "").slice(0, 20), version: "", address: from.address, pairedWith: paired });
+          const address = (from.address === "127.0.0.1" && via.get(from.port)) || from.address;
+          if (found.size < 50 || found.has(m.id)) found.set(m.id, { id: m.id, name: String(m.name ?? "A computer").replace(/\s+/g, " ").slice(0, 60), platform: String(m.platform ?? "").slice(0, 20), version: "", address, pairedWith: paired });
         } catch {}
       });
       s.bind(0, () => {
         s.setBroadcast(true);
         const msg = JSON.stringify({ t: "who", v: 2, id: this.o.id, n: nonce });
-        for (const port of this.o.ask ?? [this.port]) for (const to of broadcasts()) s.send(msg, port, to);
+        const to = [...broadcasts(), ...(this.o.targets?.() ?? []).filter((a) => /^\d{1,3}(\.\d{1,3}){3}$/.test(a)).slice(0, 100)];
+        for (const port of this.o.ask ?? [this.port])
+          for (const t of to)
+            void (this.o.route?.(t, port) ?? Promise.resolve(null))
+              .catch(() => null)
+              .then((local) => {
+                if (local) via.set(local, t);
+                try {
+                  s.send(msg, local ?? port, local ? "127.0.0.1" : t, () => {});
+                } catch {
+                  // Closed already: it took longer than the look.
+                }
+              });
         setTimeout(() => (s.close(), resolve([...found.values()])), ms);
       });
     });
@@ -252,7 +277,10 @@ export class Nearby {
     const s = dgram.createSocket("udp4");
     const msg = JSON.stringify({ t: "offer", v: 2, id: this.o.id, to: to.id, name: this.o.name(), link: withCode(link, null), proof });
     await new Promise<void>((resolve) => s.bind(0, () => resolve()));
-    for (const port of new Set([this.port, ...(this.o.ask ?? [])])) await new Promise<void>((resolve) => s.send(msg, port, to.address, () => resolve()));
+    for (const port of new Set([this.port, ...(this.o.ask ?? [])])) {
+      const local = await (this.o.route?.(to.address, port) ?? Promise.resolve(null)).catch(() => null);
+      await new Promise<void>((resolve) => s.send(msg, local ?? port, local ? "127.0.0.1" : to.address, () => resolve()));
+    }
     s.close();
   }
 

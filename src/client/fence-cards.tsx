@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { SelfReviewCard } from "./SelfReviewCard.js";
 import { BisectCard } from "./BisectCard.js";
 import { BISECT_FENCE, readBisect } from "./bisect.js";
@@ -13,6 +13,9 @@ import { parseStack, STACK_FENCE } from "../stack-plan.js";
  * line, the split of a big change into a stack of pull requests. Loaded only when an answer has one of these blocks (AnswerParts.tsx), so a session screen's first load doesn't carry
  * them (test/client-bundle.test.ts). A block that doesn't read as its card is shown as it is (`plain`).
  */
+// A code diagram (ade/GraphCard.tsx; ADE frame 4), with the ADE cards' chunk.
+const GraphCard = lazy(() => import("./ade/GraphCard.js").then((m) => ({ default: m.GraphCard })));
+
 export default function FenceCard({ fence, code, plain }: { fence: string; code: string; plain: ReactNode }) {
   if (fence === REVIEW_FENCE) {
     const review = readReview(code);
@@ -30,6 +33,12 @@ export default function FenceCard({ fence, code, plain }: { fence: string; code:
     const done = parseDone(code);
     return done ? <RefactorDoneLine done={done} /> : plain;
   }
+  if (fence === "friday-graph")
+    return (
+      <Suspense fallback={plain}>
+        <GraphCard code={code} />
+      </Suspense>
+    );
   if (fence === STACK_FENCE) {
     const stack = parseStack(code);
     return stack ? <StackCard plan={stack} /> : plain;

@@ -1,4 +1,5 @@
 import { MAIN_LANE, type SessionEvent } from "./types.js";
+import { cardTextFor } from "./ade.js";
 
 /**
  * What the phone is sent of a session's log on joining (`/ws?…&view=phone`), instead of all of it.
@@ -21,6 +22,7 @@ const OUTPUT_CHARS = 400;
 const GIST_CHARS = 120;
 
 export function phoneLog(events: SessionEvent[], perLane = PHONE_PER_LANE): SessionEvent[] {
+  const calls = callsById(events);
   const counts = new Map<string, number>();
   const kept: SessionEvent[] = [];
   for (let i = events.length - 1; i >= 0; i--) {
@@ -30,7 +32,7 @@ export function phoneLog(events: SessionEvent[], perLane = PHONE_PER_LANE): Sess
     const n = counts.get(lane) ?? 0;
     if (n >= (SIDE_TYPES.has(e.body.type) ? SIDE_PER_LANE : perLane)) continue;
     counts.set(lane, n + 1);
-    kept.push(slim(e));
+    kept.push(slim(e, calls));
   }
   return kept.reverse();
 }
@@ -41,6 +43,7 @@ export function phoneLog(events: SessionEvent[], perLane = PHONE_PER_LANE): Sess
  * again when the page before arrives.
  */
 export function phonePage(events: SessionEvent[], lane: string, before: number, limit = PHONE_PAGE): { events: SessionEvent[]; more: boolean } {
+  const calls = callsById(events);
   const kept: SessionEvent[] = [];
   let more = false;
   for (let i = events.length - 1; i >= 0; i--) {
@@ -50,13 +53,33 @@ export function phonePage(events: SessionEvent[], lane: string, before: number, 
       more = true;
       break;
     }
-    kept.push(slim(e));
+    kept.push(slim(e, calls));
   }
   return { events: kept.reverse(), more };
 }
 
-function slim(e: SessionEvent): SessionEvent {
+/** Each tool call's name and arguments, by its id: what a result's card is read with. */
+function callsById(events: readonly SessionEvent[]): Map<string, { name: string; arguments: string; ts: number }> {
+  const m = new Map<string, { name: string; arguments: string; ts: number }>();
+  for (const e of events) if (e.body.type === "agent.message") for (const c of e.body.toolCalls) m.set(c.id, { name: c.name, arguments: c.arguments, ts: e.ts });
+  return m;
+}
+
+function slim(e: SessionEvent, calls?: Map<string, { name: string; arguments: string; ts: number }>): SessionEvent {
   const b = e.body;
+  // A test run, a long output, a query or a dev server, said as its ADE card in text (ade.ts cardTextFor; phase 3): the phone draws
+  // a step's output as text, and the first 400 characters of a test run were its runner's banner, never what failed.
+  if (b.type === "tool.result" && calls) {
+    const c = calls.get(b.callId);
+    let args: Record<string, unknown> = {};
+    try {
+      args = c ? (JSON.parse(c.arguments || "{}") as Record<string, unknown>) : {};
+    } catch {
+      // Cut short in the log: no card.
+    }
+    const card = c ? cardTextFor({ id: b.callId, name: c.name, args, output: b.output, failed: b.isError, ms: Math.max(0, e.ts - c.ts), ...(b.full ? { full: b.full } : {}) }) : null;
+    if (card) return { ...e, body: { ...b, output: card.slice(0, OUTPUT_CHARS) } };
+  }
   if (b.type === "tool.result" && b.output.length > OUTPUT_CHARS) return { ...e, body: { ...b, output: b.output.slice(0, OUTPUT_CHARS) } };
   if (b.type === "agent.message") {
     // The provider's reasoning blocks are replayed to the model, never read by a person.

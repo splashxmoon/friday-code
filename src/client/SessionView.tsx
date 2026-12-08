@@ -83,9 +83,11 @@ import { clearDiffRequest, readDiffRequest, showDiffSoon } from "./focusDiff.js"
 import { HandoverDialog } from "./Handover.js";
 import { StatusBar, useSessionLayout } from "./StatusBar.js";
 import { EnvironmentButton } from "./Environment.js";
-import { cardShown, setCardWide, useThreadCard } from "./thread-card-store.js";
+import { setCardWide, useCardDocked } from "./thread-card-store.js";
 // The thread card, only in a coding thread of the open-source edition: loaded on its own.
 const ThreadCard = lazy(() => import("./ThreadCard.js").then((m) => ({ default: m.ThreadCard })));
+/** A ticket's session (Ticket → PR, Tickets.tsx): where it stands, above the chat. */
+const TicketStrip = lazy(() => import("./Tickets.js").then((m) => ({ default: m.TicketStrip })));
 const ThreadCardToggle = lazy(() => import("./ThreadCard.js").then((m) => ({ default: m.ThreadCardToggle })));
 import { folderName } from "./Workspace.js";
 import { onScreenOpened, onShowScreen } from "./screen-store.js";
@@ -100,6 +102,8 @@ const TabGroups = lazy(() => tabGroupsChunk().then((m) => ({ default: m.TabGroup
 const ViewsMenu = lazy(() => tabGroupsChunk().then((m) => ({ default: m.ViewsMenu })));
 if (isLocal()) void tabGroupsChunk();
 import { openTab, VIEW_KIND } from "./tab-open.js";
+import { usePaneLink } from "./pane-link.js";
+// The split's Layout control in the band (split-layout.tsx), from its own chunk, which the tab groups load too.
 
 const noop = () => {};
 
@@ -897,7 +901,7 @@ export function SessionView({
   const [mainEl, setMainEl] = useState<HTMLDivElement | null>(null);
   /** Where the header's buttons go in a browser, where there is no window band: the end of the top right tab bar (TabGroups.tsx). */
   const [tabEnd, setTabEnd] = useState<HTMLElement | null>(null);
-  const threadCard = useThreadCard();
+  const cardBeside = useCardDocked();
   useEffect(() => {
     // The card's room is the chat's own (its group's, with groups beside it): measured by the thread in view, never by another
     // thread's chat drawn beside it, which has no card.
@@ -959,6 +963,8 @@ export function SessionView({
   // says so, with the way to try again (Arun, 2026-10-24: UX gaps).
   // The subagents every agent here has sent off, for the status bar's tray.
   const subTasks = useMemo(() => subTasksIn(s.events), [s.events]);
+  // How this thread stands, for its pane's header in a split, and drawn beside another, what its side views need (pane-link.ts).
+  usePaneLink(sid, invite, s.state, s.events, s.me, s.send, !!beside);
   const loading = !s.state || !s.me;
   const [stalled, setStalled] = useState(false);
   useEffect(() => {
@@ -980,6 +986,29 @@ export function SessionView({
     </>
   );
 
+  // Kept the same object while what it says stays, as is everything the feed is given (Activity is drawn again only when they change).
+  // Above the early returns below, as hooks must be: the state the screen draws, live or replayed, may not be here yet.
+  const splitCan = wide && replayAt === null && ((replayState ?? s.state)?.lanes.length ?? 0) > 0;
+  const splitView = useMemo(
+    () => ({
+      on: !!split,
+      can: splitCan,
+      toggle: (lane?: string) => {
+        if (split) return setColumns(sid, null, activeLane);
+        const left = focused !== ALL && everyoneHere.includes(focused) ? focused : MAIN_LANE;
+        const other = lane && lane !== left && everyoneHere.includes(lane) ? lane : everyoneHere.find((id) => id !== left)!;
+        setColumns(sid, dropAgent(null, { lane: other, current: left, everyone: everyoneHere, max: room }), left);
+      },
+    }),
+    [split?.join(","), splitCan, sid, activeLane, focused, everyoneHere, room], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  // The session as a story, from the start: the History panel opens and plays.
+  const onPlayBack = useCallback(() => {
+    setReplayAt(null);
+    setBenchState(false);
+    setHistory(true);
+    setPlayback((n) => n + 1);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Its history went before it was kept anywhere that lasts (Redis evicted it, 2026-10-19): said plainly, with the way to tidy up.
   // What is still there, in the session's own terms (w3 P2-6).
   let goneBody = "The server lost it before Friday kept a lasting copy of every session. Your code changes are still in your folder and on their branches, and a Claude Code or Codex conversation can be carried on in a new session.";
@@ -1037,32 +1066,16 @@ export function SessionView({
   // Only the thread in view has the card: another thread's chat drawn beside it in a group (mock o3) has none.
   const cardHere = isLocal() && !state.options.team && !state.options.work && !beside;
   // Where the views are tabs, the card is the Thread tab (TabGroups.tsx), never over the chat.
-  const cardDocked = cardHere && !viewsTabs && !split && replayAt === null && threadCard.wide && cardShown(threadCard);
+  const cardDocked = cardHere && !viewsTabs && !split && replayAt === null && cardBeside;
   // A coding thread on this computer has tab groups in its work area (TabGroups.tsx); not Code's chat column, which is one chat.
   const tabsOn = isLocal() && !state.options.team && !state.options.work && !inCodeColumn && !beside;
 
   // Two agents' chats side by side: from an agent tab's menu now (Activity), the header's button gone (Arun, 2026-10-24). With a
   // lane, that agent opens beside the one in view; without, the next agent here does.
-  const splitView = {
-    on: !!split,
-    can: wide && !replaying && state.lanes.length > 0,
-    toggle: (lane?: string) => {
-      if (split) return setColumns(sid, null, activeLane);
-      const left = focused !== ALL && everyoneHere.includes(focused) ? focused : MAIN_LANE;
-      const other = lane && lane !== left && everyoneHere.includes(lane) ? lane : everyoneHere.find((id) => id !== left)!;
-      setColumns(sid, dropAgent(null, { lane: other, current: left, everyone: everyoneHere, max: room }), left);
-    },
-  };
   const activityProps = {
     split: splitView,
     merged,
-    // The session as a story, from the start: the History panel opens and plays.
-    onPlayBack: () => {
-      setReplayAt(null);
-      setBenchState(false);
-      setHistory(true);
-      setPlayback((n) => n + 1);
-    },
+    onPlayBack,
     seenSeq: s.seenSeq,
     presence: s.presence,
     live: s.live,
@@ -1227,6 +1240,7 @@ export function SessionView({
               {/* In Code's column: the chat's checkpoints and rewind, for the column's bar and history menu (Arun, 2026-11-19, wave 4). */}
               {inCodeColumn && !replaying && <Suspense fallback={null}><ColumnRewind sid={sid} invite={invite} events={s.events} state={state} me={me} send={send} notify={s.notify} identity={identity} /></Suspense>}
               {!replaying && <HandoverBanner state={state} me={me} />}
+              {!replaying && isLocal() && !state.options.team && <Suspense fallback={null}><TicketStrip sid={sid} identity={identity} /></Suspense>}
               {/* "Remember these for Kit?": a crew mate's decisions offered to its memory once its run is over (Code and Crew, connected,
                   2026-11-13). Loaded only when something here was marked as decided. */}
               {!replaying && me.role !== "viewer" && state.memory.some((m) => m.key.startsWith("decision:") && !!m.text) && <Suspense fallback={null}><RememberOffer state={state} events={s.events} /></Suspense>}
@@ -2006,6 +2020,7 @@ function TopBar({
         {/* Not in a crew's chat: its one button opens the panel from the room's menu (TeamControls.tsx RoomMore). */}
         {/* With the side panel's views as tabs (TabGroups.tsx; Arun, 2026-12-05): the same button, a menu of the views, each with what
             its panel said on it (the files changed, a dot while the agents work); the one picked opens as a tab beside the chat. */}
+        {/* The Layout button went (Arun, 2026-12-07): its presets are in the chat group's ··· (split-layout.tsx layoutItems). */}
         {!state.options.team && view.views && (
           <Suspense
             fallback={

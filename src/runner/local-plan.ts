@@ -150,6 +150,8 @@ export function failureReason(log: string, code: number | null): string {
   const t = log.slice(-6000);
   if (/address already in use|couldn't bind|bind.*failed/i.test(t)) return "Its port was taken by something else. Start it again: Friday picks another.";
   if (/unknown (model )?architecture[: ]+'?([\w.-]+)/i.test(t)) return `This llama.cpp doesn't know the model's architecture (${/unknown (?:model )?architecture[: ]+'?([\w.-]+)/i.exec(t)![1]}). Update llama.cpp, then start it again.`;
+  // A newer model than this llama.cpp knows: its tokenizer (Qwen4's 'qwen4' on llama.cpp 1.1.0; Arun, 2026-12-06: "i donwload this too but wont start").
+  if (/unknown pre-tokenizer type[: ]+'?([\w.-]+)/i.test(t)) return `This llama.cpp doesn't know the model's tokenizer (${/unknown pre-tokenizer type[: ]+'?([\w.-]+)/i.exec(t)![1]}) yet: it needs a newer llama.cpp than the one installed.`;
   if (/failed to allocate|out of memory|cudaMalloc failed|insufficient memory|ggml_metal.*(?:error|failed).*buffer|unable to allocate/i.test(t)) return "Not enough memory for it at this context size. Start it with a smaller context, or fewer GPU layers.";
   if (/invalid magic|not a gguf|failed to read magic|gguf_init.*failed/i.test(t)) return "The model file isn't a complete GGUF. It may still be downloading, or be damaged.";
   if (/error: invalid argument|unknown argument|error while handling argument/i.test(t)) return `llama-server didn't take one of its flags: ${(/(?:invalid|unknown) argument:?\s*(\S+)/i.exec(t)?.[1] ?? "check the extra flags")}.`;

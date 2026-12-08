@@ -189,8 +189,8 @@ const css = /* css */ `
   --ui-btnc-solid-hover: rgba(0, 0, 0, 0.8);
   --ui-btnc-on-solid: var(--aui-on-primary, #fcfcfc);
   --ui-btnc-surface: var(--aui-surface, #ffffff);
-  --ui-btnc-shadow: 0 0 0 0.5px var(--aui-border, rgba(0, 0, 0, 0.06)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-  --ui-btnc-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 3px 0 rgba(0, 0, 0, 0.07);
+  --ui-btnc-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(0, 0, 0, 0.06)), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --ui-btnc-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(0, 0, 0, 0.1)), 0 1px 1px -1px rgba(0, 0, 0, 0.12), 0 1px 3px 0 rgba(0, 0, 0, 0.07);
   --ui-btnc-wash: rgba(0, 0, 0, 0.03);
   --ui-btnc-danger: var(--aui-danger, #c4320a);
   --ui-btnc-danger-bg: color-mix(in srgb, var(--aui-red, #f04438) 8%, transparent);
@@ -315,13 +315,15 @@ const css = /* css */ `
   color: var(--ui-btnc-ink);
 }
 
-/* destructive: red label on a minimal red fill, no stroke */
+/* destructive: Friday draws it as the secondary button with a red label, never a red fill (Cobalt: red means failed; a
+   destructive confirm is outlined at most) */
 .ui-buttonc[data-variant="destructive"] {
-  background: var(--ui-btnc-danger-bg);
+  background: var(--ui-btnc-surface);
   color: var(--ui-btnc-danger);
+  box-shadow: var(--ui-btnc-shadow);
 }
 .ui-buttonc[data-variant="destructive"]:hover:not(:disabled) {
-  background: var(--ui-btnc-danger-bg-hover);
+  box-shadow: var(--ui-btnc-shadow-hover);
 }
 
 .ui-buttonc .ui-buttonc__icon {
@@ -466,8 +468,8 @@ const css = /* css */ `
   --ui-btnc-muted: var(--aui-muted, rgba(255, 255, 255, 0.62));
   --ui-btnc-icon: var(--aui-muted, rgba(255, 255, 255, 0.5));
   --ui-btnc-surface: var(--aui-surface, #1c1c1e);
-  --ui-btnc-shadow: 0 0 0 0.5px var(--aui-border, rgba(255, 255, 255, 0.1)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --ui-btnc-shadow-hover: 0 0 0 0.5px var(--aui-border-strong, rgba(255, 255, 255, 0.16)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-btnc-shadow: 0 0 0 var(--hair) var(--aui-border, rgba(255, 255, 255, 0.1)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
+  --ui-btnc-shadow-hover: 0 0 0 var(--hair) var(--aui-border-strong, rgba(255, 255, 255, 0.16)), 0 1px 2px 0 rgba(0, 0, 0, 0.4);
   --ui-btnc-wash: rgba(255, 255, 255, 0.06);
   --ui-btnc-danger: var(--aui-danger, #ff8a7a);
   --ui-btnc-danger-bg: color-mix(in srgb, var(--aui-red, #ff6b5f) 14%, transparent);

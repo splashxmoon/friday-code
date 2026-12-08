@@ -1,3 +1,5 @@
+import { packConversation, placeConversation } from "./carry-conversation.js";
+import { packWork, unpackWork } from "./move.js";
 import { computerAllow, computerStatus, setComputerUse } from "./computer.js";
 import { cleanCrewRules, type CrewRules } from "../captain-prefs.js";
 import { accountEmail, readLimits } from "./limits.js";
@@ -22,6 +24,9 @@ import { autoUpdates, checkUpdates, setAutoUpdates, updateTool } from "./tool-up
 import { builtInKeys } from "./builtin-apps.js";
 import { addConnection, claudeCodeServers, fillDraft, nameFrom, parseConnection, readStore, removeConnection, retestConnection, setClaudeCodeShared, startSignin, updateConnection, viewOf, type Draft } from "./connections.js";
 import { askCli } from "./ask.js";
+import { preflightStatePath, runPreflightScript, tryPreflightScript } from "./preflight-script.js";
+import { prAct as prCommentAct, prComments, type PrAct as PrCommentAct } from "./pr-comments.js";
+import { shipGh, type ShipGh } from "./ship-gh.js";
 import { appCall, appScreen } from "./mcp-apps.js";
 import { findWork, shownFile, workKind, workType } from "../work-files.js";
 import { installSkill } from "./tool-commands.js";
@@ -35,7 +40,7 @@ import { listServers, stopServer } from "./ports.js";
 import { clipBefore, clipPage, lookAtPage, planCheck } from "./preview-check.js";
 import { walkContext, walkWeb } from "./walk.js";
 import { prProof } from "./pr-proof.js";
-import { fetchPreview, NOT_LISTENING, previewOptions, previewStatusLive, startPreview, stopPreview } from "./preview.js";
+import { fetchPreview, NOT_LISTENING, previewEnded, previewOptions, previewStatusLive, startPreview, stopPreview } from "./preview.js";
 import { iosInput, iosRun, iosScreen, iosStatus, iosStop, type IosInput } from "./ios.js";
 import { iosLiveUrl } from "./ios-live.js";
 import { readRules, writeRules, type RulesOp } from "./repo-rules.js";
@@ -45,7 +50,7 @@ import { accountDir, accountEnv, addAccount, afterRemoving, DEFAULT_ACCOUNT, get
 import { browse, cloneRepo, defaultCloneRoot, describe, findByName, ghBin, githubRepos, issues, pullRequests, recentReposCached, teamPullRequests } from "./workspace.js";
 import { githubCancel, githubConnect, githubDisconnect, githubStatus } from "./github.js";
 import { prOpen } from "./pr-ide.js";
-import { githubItem, localRepo, prAct, prFiles, prReview, type DraftComment, type PrAction } from "./pr-actions.js";
+import { githubItem, localRepo, prAct, prDetail, prFiles, prReview, type DraftComment, type PrAction } from "./pr-actions.js";
 import { savedDirs, startDirs } from "./extra-dirs.js";
 import { readRepo } from "./repo-read.js";
 import { stopVscode, vscodeCancel, vscodeCommand, vscodeInstall, vscodeMarketplace, vscodeOpen, vscodeRemove, vscodeSetMarketplace, vscodeStart, vscodeStatus, vscodeTheme } from "./vscode.js";
@@ -110,6 +115,9 @@ export interface HostContext {
 
 export const HOST_METHODS = [
   "tools",
+  // A session's work packed here and unpacked on another of your computers (Continue on…, move.ts).
+  "move.pack",
+  "move.unpack",
   "folders",
   "browse",
   // A folder's files, for "#" in the new-session box before there is a session to ask (audit CODE-9).
@@ -125,8 +133,10 @@ export const HOST_METHODS = [
   "pr.act",
   "pr.ide",
   "pr.review",
-  // A pull request's files with their diffs, for Code Review's guided tour.
+  // A pull request's files with their diffs, for Code Review's guided tour and its Changes tab.
   "pr.files",
+  // A pull request's description and commits, for Code Review's Summary and Commits tabs.
+  "pr.detail",
   "github.status",
   "github.connect",
   "github.cancel",
@@ -135,6 +145,14 @@ export const HOST_METHODS = [
   // A folder's GitHub repository's open issues and pull requests, for a new thread to start from (threads.tsx).
   "repo.items",
   "repo.local",
+  // An automation's script preflight, run in its project (preflight-script.ts), and the same over past events for Try it.
+  "preflight.script",
+  "preflight.try",
+  // /friday in pull request comments (pr-commands.ts): the comments since a time, and one GitHub call for a job, as the person.
+  "gh.prComments",
+  "gh.prAct",
+  // Ticket → PR and the CI fixer (ship-loop.ts): an issue, a comment, a pull request's checks and logs, a re-run, Merge on a press.
+  "gh.ship",
   "models.own.list",
   "models.own.save",
   "models.own.addMany",
@@ -598,6 +616,8 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       });
     case "pr.files":
       return prFiles({ url: str(params.url, 300) });
+    case "pr.detail":
+      return prDetail({ url: str(params.url, 300) });
     // Review in the IDE (pr-ide.ts): the pull request's head in a copy of its own, for Code to open.
     case "pr.ide":
       return prOpen({ url: str(params.url, 300), folder: str(params.folder, 600), tool: str(params.tool, 20), title: str(params.title, 300) });
@@ -619,6 +639,23 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     // An automation watching a GitHub repository (automations.ts): one look, read-only, through this computer's gh.
     case "gh.watch":
       return repoWatch(str(params.repo, 201), str(params.event, 10));
+    case "gh.prComments":
+      return prComments(str(params.repo, 201), Number(params.since) || Date.now());
+    case "gh.prAct":
+      return prCommentAct(params as unknown as PrCommentAct);
+    case "gh.ship":
+      return shipGh(params as unknown as ShipGh);
+    // An automation's script preflight (preflight.ts): exit 0 starts the run, anything else skips it with its first line.
+    case "preflight.script":
+    case "preflight.try": {
+      const script = typeof params.script === "string" ? params.script.slice(0, 8000) : "";
+      if (!script.trim()) throw new Error("There's no preflight script.");
+      const cwd = str(params.cwd, 600) ? at(params.cwd) : home;
+      const statePath = preflightStatePath(str(params.id, 64));
+      if (method === "preflight.script") return runPreflightScript({ script, cwd, statePath, trigger: str(params.trigger, 500), event: typeof params.event === "string" ? params.event.slice(0, 8000) : "" });
+      const events = (Array.isArray(params.events) ? params.events : []).slice(0, 5).map((e) => ({ trigger: str((e as { trigger?: unknown })?.trigger, 500), event: typeof (e as { event?: unknown })?.event === "string" ? ((e as { event: string }).event).slice(0, 8000) : "" }));
+      return { results: await tryPreflightScript({ script, cwd, statePath }, events) };
+    }
     case "repo.items": {
       const p = at(params.path);
       if (!(await isDir(p))) throw new Error(`There's no folder at ${p}.`);
@@ -962,18 +999,24 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       const id = str(params.id, 40);
       if (!hasAccounts(tool) || !(await getAccount(tool, id))) throw new Error("There's no such account.");
       if (id === DEFAULT_ACCOUNT) throw new Error("That's the tool's own sign-in. Sign out of it instead.");
-      const using = [...ctx.runners.values()].find((r) => r.opts.tool === tool && (r.opts.account ?? r.accountId) === id);
-      if (using) throw new Error(`An agent in a session is running on that account. Stop it first.`);
+      // Only an agent in a turn on it holds it up (Arun, 2026-12-07: a duplicate of Team 1 couldn't be removed for an agent on standby).
+      const on = [...ctx.runners.values()].filter((r) => r.opts.tool === tool && (r.accountId ?? r.opts.account) === id);
+      if (on.some((r) => r.inTurn)) throw new Error(`An agent is in the middle of a turn on this account. Stop it, or let it finish, then remove it.`);
       const bin = await findBin(tool);
-      if (bin) await runCli(bin, ADAPTERS[tool].logout, 20_000, accountEnv(tool, id)).catch(() => null);
-      // The one new sessions used: they go on to the tool's own sign-in while it is signed in, else another that is (afterRemoving).
-      let then: string | undefined;
-      if ((await preferredAccount(tool)) === id && bin) {
-        const all = await listAccounts(tool);
+      const all = await listAccounts(tool);
+      // Where its agents and new sessions go: the same login under another name if there is one (one account, one limit, so
+      // nothing changes for them), else the tool's own sign-in while it is signed in, else another that is (afterRemoving).
+      const emails = await Promise.all(all.map(async (a) => ({ id: a.id, email: await accountEmail(tool, a.id === DEFAULT_ACCOUNT ? null : accountDir(tool, a.id)).catch(() => null) })));
+      let to = sameLoginAs(emails, id)?.id;
+      if (!to) {
         const signedIn: Record<string, boolean | null> = {};
-        for (const a of all) if (a.id !== id) signedIn[a.id] = await loginStatusQuick(tool, bin, 3_000, a.id === DEFAULT_ACCOUNT ? undefined : a.id).catch(() => null);
-        then = afterRemoving(all, id, signedIn);
+        for (const a of all) if (a.id !== id) signedIn[a.id] = bin ? await loginStatusQuick(tool, bin, 3_000, a.id === DEFAULT_ACCOUNT ? undefined : a.id).catch(() => null) : null;
+        to = afterRemoving(all, id, signedIn);
       }
+      // Its agents on standby move with their conversations before its folder goes; one that started a turn meanwhile holds it up.
+      for (const r of on) if (!(await r.leaveAccount(id, to))) throw new Error(`An agent is in the middle of a turn on this account. Stop it, or let it finish, then remove it.`);
+      if (bin) await runCli(bin, ADAPTERS[tool].logout, 20_000, accountEnv(tool, id)).catch(() => null);
+      const then = (await preferredAccount(tool)) === id ? to : undefined;
       cancelLogin(loginKey(tool, id));
       await removeAccount(tool, id, then ? { then } : {});
       forgetLoginStatus();
@@ -1051,6 +1094,20 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       if (!gh) throw new Error("The GitHub CLI (gh) isn't installed. Install it from cli.github.com, then try again.");
       return openInTerminal([gh, "auth", "login"]);
     }
+    case "move.pack": {
+      // The work, and the lane's own conversation with it when its tool keeps one this can carry (carry-conversation.ts).
+      const cwd = at(str(params.cwd, 600));
+      const tool = str(params.tool, 20) as EngineTool;
+      const [work, talk] = await Promise.all([packWork(cwd), params.session && params.lane && tool ? packConversation({ session: str(params.session, 64), lane: str(params.lane, 40), tool, cwd: str(params.cwd, 600) }).catch((e: Error) => ({ carried: null, why: e.message })) : Promise.resolve({ carried: null, why: "" })]);
+      return { ...work, ...(talk.carried ? { conversation: talk.carried } : {}), ...(talk.why ? { conversationWhy: talk.why } : {}) };
+    }
+    case "move.unpack": {
+      const pk = (params.packed ?? {}) as Record<string, unknown>;
+      const made = await unpackWork(at(str(params.cwd, 600)), { bundle: typeof pk.bundle === "string" ? pk.bundle : "", ref: str(pk.ref, 80), head: str(pk.head, 64), snapshot: str(pk.snapshot, 64), branch: str(pk.branch, 200), remote: str(pk.remote, 400) }, str(params.name, 40) || "moved");
+      const c = pk.conversation && typeof pk.conversation === "object" ? (pk.conversation as Record<string, unknown>) : null;
+      const resume = c ? await placeConversation({ tool: c.tool === "codex" ? "codex" : "claude", id: str(c.id, 100), rel: str(c.rel, 300), cwd: str(c.cwd, 600), gz: typeof c.gz === "string" ? c.gz : "" }, made.path).catch(() => null) : null;
+      return { ...made, ...(resume ? { resume } : {}) };
+    }
     case "clone": {
       const parent = str(params.parent, 600);
       return { folder: await cloneRepo(str(params.repo, 400), parent ? at(parent) : undefined) };
@@ -1125,6 +1182,8 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         const on = aside && ref(aside.branch, 108) ? { branch: ref(aside.branch, 108), ...(ref(aside.base, 108) ? { base: ref(aside.base, 108) } : {}) } : undefined;
         // A pull request's branch, started on from New thread: fetched from origin first, so a branch only pushed is here too.
         if (on && !on.base && aside?.fetch === true) await fetchBranch(cwd, on.branch);
+        // A new branch from origin's copy of one (an agent another of your computers sent here, machine-dispatch.ts): fetched first.
+        if (on?.base?.startsWith("origin/") && aside?.fetch === true) await fetchBranch(cwd, on.base.slice("origin/".length));
         const w = await addWorktree(cwd, params.worktree === "lane" ? str(params.newLane, 40) || str(params.copyName, 40) || "agent" : undefined, params.carry === true, on).catch((e: Error) => {
           throw new Error(on ? `Couldn't make a separate copy on ${on.branch}: ${e.message}` : `Couldn't make a separate copy to race in: ${e.message}`);
         });
@@ -1173,7 +1232,9 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
           const had = params.sandbox === undefined ? ctx.runners.get(`${sid}|${str(params.lane, 40) || "main"}`)?.sandbox : undefined;
           return had ? { sandbox: had } : {};
         })(),
-        lane: str(params.lane, 40) || undefined,
+// Sent here by another of your computers' pool (machine-pool.ts): its turn outlives that computer sleeping, up to 12 hours.
+        ...(typeof params.keepTurnMs === "number" && params.keepTurnMs > 0 ? { keepTurnMs: Math.min(12 * 3_600_000, Math.round(params.keepTurnMs)) } : {}),
+                lane: str(params.lane, 40) || undefined,
         newLane: str(params.newLane, 40) || undefined,
         branch: raceBranch || str(params.branch, 100) || undefined,
         // Where a branch that has to be made starts: the one picked on the new-session page (runner.ts branchFrom).
@@ -1187,6 +1248,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         resumeId: str(params.resumeId, 100) || undefined,
         // A hand-off's: resumed only if this machine has it (Runner.start).
         ...(params.resumeIfHere === true ? { resumeIfHere: true } : {}),
+        ...(params.resumeCarried === true ? { resumeCarried: true } : {}),
         // Picked from a shared link: the conversation is still open where it was shared, so carry on from a copy of it.
         ...(params.resumeFork === true ? { resumeFork: true } : {}),
         resumeTitle: str(params.resumeTitle, 120) || undefined,
@@ -1328,7 +1390,8 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     case "preview.start":
       return { preview: await startPreview(at(params.cwd), str(params.script, 40) || undefined) };
     case "preview.status":
-      return { preview: await previewStatusLive(at(params.cwd)) };
+      // And one that stopped by itself (previewEnded), for the browser panel's crash card: an older panel reads only `preview`.
+      return { preview: await previewStatusLive(at(params.cwd)), ended: previewEnded(at(params.cwd)) };
     case "preview.stop":
       return { stopped: stopPreview(at(params.cwd)) };
     // What the agent left running, for the Tasks panel: what each has printed lately, and a way to stop it.

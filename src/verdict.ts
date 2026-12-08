@@ -15,10 +15,10 @@
 import { failingTests } from "./baseline.js";
 import { checks, claimWords, type ClaimKind } from "./claims.js";
 import { commandFailed } from "./receipt.js";
-import { countsLine, keyOf, neverRan, tailOf, testCounts, testPart } from "./test-proof.js";
+import { backgrounded, countsLine, keyOf, neverRan, readRun, tailOf, testCounts, testPart } from "./test-proof.js";
 import { testFailures, type TestFailure } from "./test-failures.js";
 import { MAIN_LANE, type SessionEvent } from "./types.js";
-import { verdictIndex, verdictOf, verdictWords } from "./verdict-read.js";
+import { settled, verdictIndex, verdictOf, verdictWords } from "./verdict-read.js";
 import { walkLabel, walkWhy } from "./walk-read.js";
 import type { WalkResult } from "./walk.js";
 import type { WalkSource } from "./walk-plan.js";
@@ -56,8 +56,20 @@ export interface VerifyStage {
 export interface VerifyCheck {
   kind: ClaimKind;
   command: string;
+  /** The whole command line as it was run, when the check is one piece of it (`rsync … && npm test && docker compose restart`). */
+  line?: string;
   /** Who ran it: the agent in its turn, or Friday after it. */
   by: "agent" | "friday";
+  /**
+   * Each step of a chained command with its own exit code and time (check-steps.ts), when Friday ran it stepped: its own check, or
+   * Run it here on the agent's (then `stepsBy`, who asked, and `stepsAt`). An agent's own run has none: one exit for the line.
+   */
+  steps?: import("./check-steps.js").CheckStep[];
+  stepsAt?: number;
+  stepsBy?: string;
+  /** Run it here under way: when it started and who asked (cleared once its steps are kept). */
+  steppingAt?: number;
+  steppingBy?: string;
   ok: boolean;
   /** It never ran (not installed, Manual mode, timed out): proves nothing either way. */
   ran: boolean;
@@ -71,8 +83,13 @@ export interface VerifyCheck {
   tail: string;
   /** Each failing test read from the whole output (test-failures.ts): its name, file, expected and got, and its lines. At most six. */
   failures?: TestFailure[];
-  /** Why it couldn't run, when it didn't. */
+  /** Why it couldn't run, when it didn't; or, with `unsure`, why what it came to can't be told. */
   why?: string;
+  /** It ran, but its result can't be told (its exit status was another command's, or it contradicts its own summary): it proves
+   *  nothing either way, as one that never ran, and Friday runs the project's own in its place. */
+  unsure?: true;
+  /** Beside a pass: what exited non-zero in the same command line, and that it wasn't the check ("`grep …` exited 1 after the tests passed"). */
+  note?: string;
 }
 export interface VerifyFile {
   path: string;
@@ -123,7 +140,7 @@ export function claimsIn(text: string, claimOf: (t: string) => { kind: ClaimKind
 }
 
 /** A shell call's command, whatever the tool named it. */
-function commandOf(name: string, raw: string): string {
+export function commandOf(name: string, raw: string): string {
   if (!/^(run_command|shell|bash|exec_command|local_shell)$/i.test(name)) return "";
   try {
     const a = JSON.parse(raw || "{}") as { command?: unknown; cmd?: unknown };
@@ -150,21 +167,25 @@ export function agentChecks(events: readonly SessionEvent[], lane: string, start
       const said = commandFailed({ ...r, name: r.name || c.name });
       if (said === null) continue;
       const counts = kind === "tests" ? testCounts(r.output) : {};
-      if (neverRan(r.output) && !Object.keys(counts).length) continue;
-      const exit = Number(/\(exited (\d+)\)/.exec(r.output)?.[1] ?? NaN);
-      const failed = said || (Number.isFinite(exit) && exit !== 0) || !!(counts as { failed?: number }).failed;
+      if ((neverRan(r.output) && !Object.keys(counts).length) || backgrounded(r.output)) continue;
+      // Its exit status read against what it printed: a status that was another piece's (a `grep` after the tests) isn't the check's.
+      const read = readRun({ command, output: r.output, said, tests: kind === "tests", isCheck: (p) => checks(kind, p) });
+      const failed = read.state === "fail";
       const names = failed && kind === "tests" ? (failingTests(r.output) ?? []).slice(0, 8) : [];
       const between = r.ts - e.ts;
       last.set(kind, {
         kind,
         command: kind === "tests" ? testPart(keyOf(command)) : keyOf(command),
+        ...((kind === "tests" ? testPart(keyOf(command)) : keyOf(command)) !== command.trim() ? { line: command.trim() } : {}),
         by: "agent",
-        ok: !failed,
-        ran: true,
-        ...(Number.isFinite(exit) ? { exit } : {}),
+        ok: read.state === "pass",
+        ran: read.state !== "unsure",
+        ...(read.exit !== undefined ? { exit: read.exit } : {}),
         ...counts,
         ...(names.length ? { failing: names } : {}),
         ...(between >= 100 ? { ms: between } : {}),
+        ...(read.state === "unsure" ? { unsure: true as const, why: read.why! } : {}),
+        ...(read.note ? { note: read.note } : {}),
         tail: failed && kind === "tests" ? tailOf(r.output, 60, 5000) : tailOf(r.output),
         ...failuresOf(failed && kind === "tests", r.output),
       });
@@ -185,7 +206,11 @@ export function fridayCheck(kind: ClaimKind, command: string, out: string | null
   const exit = Number(status[2]);
   const counts = kind === "tests" ? testCounts(body) : {};
   if (exit !== 0 && neverRan(body) && !Object.keys(counts).length) return { kind, command, by: "friday", ok: false, ran: false, exit, tail: tailOf(body), why: "it isn't installed here", ms };
-  const ok = exit === 0 && !(counts as { failed?: number }).failed;
+  // Its own command, so its status is its own: a non-zero one beside a summary that says none failed (a coverage threshold, an
+  // unhandled error after the tests) can't be told a pass or a failure, and isn't called either.
+  const read = readRun({ command, output: text, said: exit !== 0, tests: kind === "tests", isCheck: () => true });
+  if (read.state === "unsure") return { kind, command, by: "friday", ok: false, ran: false, unsure: true, exit, ...counts, tail: tailOf(body), why: read.why!, ms };
+  const ok = read.state === "pass";
   const names = !ok && kind === "tests" ? (failingTests(body) ?? []).slice(0, 8) : [];
   return { kind, command, by: "friday", ok, ran: true, exit, ...counts, ...(names.length ? { failing: names } : {}), ms, tail: !ok && kind === "tests" ? tailOf(body, 60, 5000) : tailOf(body), ...failuresOf(!ok && kind === "tests", body) };
 }
@@ -217,14 +242,16 @@ export function decide(o: { claims: { kind: ClaimKind; words: string }[]; agent:
   if (all.some((c) => c.ran && c.ok) || walks.some((w) => w.ok === true)) return { phase: "verified", send: false };
   const couldnt = all.find((c) => !c.ran);
   const unwalked = walks.find((w) => w.ok === null);
-  return { phase: "unproven", why: couldnt ? `${couldnt.command} couldn't run: ${couldnt.why ?? "it didn't start"}` : unwalked ? `the page couldn't be walked: ${unwalked.why ?? "it didn't start"}` : "this project has no tests Friday knows", send: false };
+  return { phase: "unproven", why: couldnt ? (couldnt.unsure ? `${couldnt.command}: ${couldnt.why ?? "its result can't be told"}` : `${couldnt.command} couldn't run: ${couldnt.why ?? "it didn't start"}`) : unwalked ? `the page couldn't be walked: ${unwalked.why ?? "it didn't start"}` : "this project has no tests Friday knows", send: false };
 }
 const NOUN: Record<ClaimKind, string> = { tests: "test", build: "build", lint: "linter", types: "type check" };
 
 function failedWhy(c: VerifyCheck): string {
   if (c.kind === "tests") {
-    const n = c.failed ?? (c.failing?.length || 1);
-    return `${n} ${n === 1 ? "test" : "tests"} failed`;
+    // Counted only from what the runner printed: a run whose failures weren't printed failed, but never "1 test failed" (Arun's
+    // check, 2026-12-06: said of a run whose summary said 0 failed).
+    const n = c.failed || c.failing?.length || 0;
+    return n ? `${n} ${n === 1 ? "test" : "tests"} failed` : `the tests failed${c.exit ? ` (exit ${c.exit})` : ""}`;
   }
   return c.kind === "build" ? "the build failed" : c.kind === "lint" ? "the linter failed" : "the types don't check";
 }
@@ -378,7 +405,6 @@ export function verdictFacts(v: VerdictBody): string {
   const walked = (v.walks ?? []).find((w) => w.ok === true);
   if (walked) parts.push(`Walked ${v.walk?.label ?? walkLabel({ start: v.walk?.start ?? "/" })}`);
   if (tests) parts.push(tests.ok ? (tests.passed !== undefined ? `${tests.passed} ${tests.passed === 1 ? "test passes" : "tests pass"}` : "tests pass") : failedWhy(tests));
-  else if (v.phase !== "checking" && !walked) parts.push("0 tests run");
   const build = v.checks.find((c) => c.kind === "build" && c.ran);
   if (build) parts.push(build.ok ? "builds" : "build fails");
   const n = v.files.length + (v.more ?? 0);
@@ -410,7 +436,7 @@ export function stageLabel(s: Pick<VerifyStage, "key" | "state">): string {
 }
 
 /** A check's counts and time, for a line under its command. */
-export const checkCounts = (c: VerifyCheck): string => (c.ran ? countsLine(c) || (c.ok ? "passed" : `exit ${c.exit ?? "?"}`) : `couldn't run: ${c.why ?? "it didn't start"}`);
+export const checkCounts = (c: VerifyCheck): string => (c.ran ? countsLine(c) || (c.ok ? "passed" : `exit ${c.exit ?? "?"}`) : c.unsure ? `not proven: ${c.why ?? "its result can't be told"}` : `couldn't run: ${c.why ?? "it didn't start"}`);
 
 /** The time a check took, short: "1.8s", "212ms", "1m 4s". */
 export const took = (ms?: number): string => (ms === undefined ? "" : ms < 1000 ? `${ms}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);
@@ -445,6 +471,8 @@ export interface AuditRow {
   files: number;
   /** Put back afterwards (Undo, a rewind to before it), and when. */
   undoneAt?: number;
+  /** A person took its tests as the proof (the Check panel's Count the tests, proof.accepted): who, and when. */
+  accepted?: { by: string; at: number };
   /** Who reviewed it and what it said, or why nobody did. */
   review?: { tool?: import("./types.js").EngineTool; name?: string; verdict?: "right" | "issues"; summary?: string; issues: string[]; skipped?: string };
 }
@@ -452,7 +480,7 @@ export interface AuditRow {
 /** A session's runs, each with its latest verdict, newest first, for the audit log. */
 export function auditRows(sid: string, title: string, events: readonly SessionEvent[]): AuditRow[] {
   const latest = new Map<string, { v: VerdictBody; at: number; lane: string }>();
-  for (const e of events) if (e.body.type === "proof.verdict") latest.set(`${e.lane ?? MAIN_LANE}:${e.body.run}`, { v: e.body, at: e.ts, lane: e.lane ?? MAIN_LANE });
+  for (const e of events) if (e.body.type === "proof.verdict") latest.set(`${e.lane ?? MAIN_LANE}:${e.body.run}`, { v: settled(e.body, e.ts), at: e.ts, lane: e.lane ?? MAIN_LANE });
   const rows: AuditRow[] = [];
   for (const { v, at, lane } of latest.values()) {
     const on = (e: SessionEvent) => (e.lane ?? MAIN_LANE) === lane;
@@ -482,6 +510,7 @@ export function auditRows(sid: string, title: string, events: readonly SessionEv
       checks: v.checks.map((c) => ({ kind: c.kind, command: c.command, by: c.by, ok: c.ok, ran: c.ran, ...(c.exit !== undefined ? { exit: c.exit } : {}), ...(c.passed !== undefined ? { passed: c.passed } : {}), ...(c.failed !== undefined ? { failed: c.failed } : {}) })),
       files: v.files.length + (v.more ?? 0),
       ...(undo ? { undoneAt: undo.ts } : {}),
+      ...((acc) => (acc ? { accepted: { by: acc.actor.name, at: acc.ts } } : {}))(events.find((e) => on(e) && e.body.type === "proof.accepted" && e.body.run === v.run)),
       ...(v.review ? { review: { ...(v.review.tool ? { tool: v.review.tool } : {}), ...(v.review.name ? { name: v.review.name } : {}), ...(v.review.verdict ? { verdict: v.review.verdict } : {}), ...(v.review.summary ? { summary: v.review.summary } : {}), issues: (v.review.issues ?? []).map(issueLine), ...(v.review.skipped ? { skipped: v.review.skipped } : {}) } } : {}),
     });
   }

@@ -8,12 +8,12 @@
   margin: 0 0 8px;
   padding: 0 !important;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   background: var(--card);
-  box-shadow: 0 0 0 .5px var(--border-strong), 0 1px 2px rgb(0 0 0 / .05);
+  box-shadow: 0 0 0 var(--hair) var(--border-strong);
   overflow: clip;
 }
-html.dark :is(.sb-tray.sb-card, .sb-card.sb-proj-card) { box-shadow: 0 0 0 .5px var(--border-strong), 0 1px 2px rgb(0 0 0 / .4); }
+html.dark :is(.sb-tray.sb-card, .sb-card.sb-proj-card) { box-shadow: 0 0 0 var(--hair) var(--border-strong); }
 .sb-card.sb-card-drop { box-shadow: 0 0 0 2px color-mix(in srgb, var(--live) 55%, transparent); }
 
 /* The head: a 20px tile, the name 13/500 with its chevron just after it, the count faint at the right; 38px, the whole of a folded
@@ -25,17 +25,17 @@ html.dark :is(.sb-tray.sb-card, .sb-card.sb-proj-card) { box-shadow: 0 0 0 .5px 
 .sb-tray.sb-card [data-sidebar="group-label"] > span:first-child { flex: 0 1 auto; gap: 9px; }
 .sb-tray.sb-card [data-sidebar="group-label"] .sb-fold-chev { margin-left: 4px; color: var(--faint); }
 .sb-tray.sb-card [data-sidebar="group-label"] .sb-group-count { color: var(--faint); font-size: 12px; font-weight: 400; }
-.sb-tray.sb-card .sb-tile, .sb-proj-card .sb-proj-mark { width: 20px; height: 20px; border-radius: 6px; font-size: 11px; font-weight: 600; }
+.sb-tray.sb-card .sb-tile, .sb-proj-card .sb-proj-mark { width: 20px; height: 20px; border-radius: var(--r-sm); font-size: 12px; font-weight: 600; }
 .sb-tray.sb-card { container: sb-card / inline-size; }
 .sb-tray.sb-card [data-sidebar="group-label"] { min-width: 0; }
 /* Its controls on hover, in the count's place: New thread, 22px. */
-.sb-tray.sb-card .sb-thr-add { top: 8px !important; right: 8px; width: 22px; height: 22px; border-radius: 6px; color: var(--faint); }
+.sb-tray.sb-card .sb-thr-add { top: 8px !important; right: 8px; width: 22px; height: 22px; border-radius: var(--r-sm); color: var(--faint); }
 .sb-tray.sb-card .sb-thr-add:hover { background: var(--hover); color: var(--ink); }
 
 /* Open, the count; folded, the most pressing state as a chip (asking over working), else the count. */
 .sb-card:not([data-folded]) .sb-gstate, .sb-card .sb-gstate.needs ~ .sb-gstate.live { display: none; }
 .sb-card[data-folded] :has(> .sb-gstate) > .sb-group-count { display: none; }
-html .sb-panel-inner .sb-card .sb-gstate { gap: 4px; height: 18px; padding: 0 6px; border-radius: 5px; font-size: 11px; font-weight: 500; line-height: 18px; }
+html .sb-panel-inner .sb-card .sb-gstate { gap: 4px; height: 18px; padding: 0 6px; border-radius: var(--r-sm); font-size: 12px; font-weight: 500; line-height: 18px; }
 .sb-card .sb-gstate::before { content: ""; width: 6px; height: 6px; border-radius: 2px; background: currentColor; }
 .sb-card .sb-gstate .sb-gspin { display: none; }
 html .sb-panel-inner .sb-card .sb-gstate.live { background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--live); }
@@ -51,28 +51,29 @@ html .sb-panel-inner .sb-card .sb-gstate.needs { background: color-mix(in srgb, 
 .sb-card-facts .sb-changes { gap: 5px; }
 .sb-card-facts > .sb-changes::before { margin-right: 1px; }
 /* Lines changed in the card's own face, figures in columns, as the mock has them. */
-.sb-card .sb-changes { font: 500 11.5px/16px var(--font); font-variant-numeric: tabular-nums; }
+.sb-card .sb-changes { font: 500 12px/16px var(--font); font-variant-numeric: tabular-nums; }
 .sb-card-facts .sb-changes .add { color: var(--green); }
 .sb-card-facts .sb-changes .del { color: var(--red); }
 .sb-card-facts svg { width: 12px; height: 12px; }
 
 /* A project you made: the same head, its folder in the tile's place, its New thread and ⋯ on hover in its count's place. */
-.sb-card.sb-proj-card > .dass-row { min-height: 38px; gap: 0; padding: 0 6px 0 10px !important; border-radius: 10px; background: none !important; box-shadow: none !important; }
+.sb-card.sb-proj-card > .dass-row { min-height: 38px; gap: 0; padding: 0 6px 0 10px !important; border-radius: var(--r-lg); background: none !important; box-shadow: none !important; }
 .sb-proj-card .sb-proj-mark { display: inline-grid; flex: none; place-items: center; margin-right: 9px; background: var(--hover); color: var(--text-muted); }
 .sb-card.sb-proj-card > .dass-row .dass-row-title { color: var(--ink); font-size: 13px; font-weight: 500; }
 .sb-proj-card > .dass-row .sb-fold-chev { margin-left: 4px; color: var(--faint); }
 .sb-proj-card > .dass-row .sb-proj-end { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding-left: 8px; }
 .sb-proj-card > .dass-row .sb-group-count { color: var(--faint); font-size: 12px; }
 .sb-proj-card > .dass-row .dass-row-act { display: none; gap: 2px; }
-.sb-proj-card > .dass-row .dass-row-act :is(button, .icon-btn) { width: 22px; height: 22px; border-radius: 6px; color: var(--faint); }
+.sb-proj-card > .dass-row .dass-row-act :is(button, .icon-btn) { width: 24px; height: 24px; border-radius: var(--r-sm); color: var(--faint); }
 .sb-proj-card > .dass-row .dass-row-act :is(button, .icon-btn):hover { background: var(--hover); color: var(--ink); }
 .sb-proj-card > .dass-row:is(:hover, :focus-within) .dass-row-act { display: inline-flex; }
-.sb-proj-card > .dass-row:is(:hover, :focus-within) .sb-proj-end > :not(.dass-row-act) { display: none; }
+/* Its state and count by name: a hover rule ending in :not() restyled everything under any element the pointer entered (globals.css). */
+.sb-proj-card > .dass-row:is(:hover, :focus-within) .sb-proj-end > :is(.sb-gstate, .sb-group-count) { display: none; }
 
 /* The threads: the kit's two-line row, 44px, its state in a 14px slot, the title 13 in ink, the time faint; the line under it in the
    title's column. Under the pointer the hover tint, the open one a step stronger, an asking one a faint amber wash. */
 .sb-card .sb-tree { position: relative; width: auto !important; margin: 0; padding: 0 4px 4px !important; border: 0; gap: 1px; }
-html .sb-panel-inner .sb-scroll .sb-card .sb-tree .dass-row.sb-row { min-height: 44px; row-gap: 0; padding: 4px 8px !important; border-radius: 7px; }
+html .sb-panel-inner .sb-scroll .sb-card .sb-tree .dass-row.sb-row { min-height: 44px; row-gap: 0; padding: 4px 8px !important; border-radius: var(--r-md); }
 .sb-card .sb-tree .sb-row > .flex { line-height: 20px; }
 .sb-card .sb-tree .sb-row + .sb-row { margin-top: 0; }
 .sb-card .sb-tree .sb-row .sb-lead { width: 14px; margin: 0 1px 0 0; }
@@ -86,15 +87,15 @@ html .sb-scroll .sb-card .sb-tree .sb-row:not([data-active="true"]):hover { back
 html .sb-scroll .sb-card .sb-tree .sb-row[data-active="true"]:not(:focus-visible) { background: var(--hover-strong) !important; box-shadow: none !important; }
 
 /* Many threads: five, then "Show N more", which opens the rest in place. */
-.sb-more { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px 0 31px; border-radius: 7px; color: var(--text-muted); font-size: 12px; text-align: left; }
+.sb-more { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px 0 31px; border-radius: var(--r-md); color: var(--text-muted); font-size: 12px; text-align: left; }
 .sb-more:hover { background: var(--hover); color: var(--ink); }
 .sb-more:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 .sb-more .sb-fold-chev { width: 12px; height: 12px; margin-left: -18px; color: var(--faint); }
 .sb-more-rows { display: grid; gap: 1px; }
 
 /* A project with nothing in it: one dashed slot and New thread. */
-.sb-card-empty { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 4px 4px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: 7px; color: var(--text-muted); font-size: 12px; }
-.sb-card-empty button { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--card); box-shadow: 0 0 0 .5px var(--border-strong), 0 1px 2px rgb(0 0 0 / .05); color: var(--ink); font: 500 12px var(--font); }
+.sb-card-empty { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 4px 4px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: var(--r-md); color: var(--text-muted); font-size: 12px; }
+.sb-card-empty button { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: var(--r-sm); background: var(--card); box-shadow: 0 0 0 var(--hair) var(--border-strong); color: var(--ink); font: 500 12px var(--font); }
 .sb-card-empty button:hover { background: var(--hover); }
 .sb-card-empty button svg { width: 12px; height: 12px; }
 
@@ -161,9 +162,25 @@ html .sb-panel-inner .sb-scroll .dass-row.sb-row { min-height: 30px; padding: 2p
 .sb-tray.sb-card [data-sidebar="group-label"] > span:first-child > .sb-dup-word { margin-left: -3px; }
 /* Its rocket and + stay while "Where does it live?" is open from them. */
 .sb-proj-card > .dass-row[data-menu] .dass-row-act { display: inline-flex; }
-.sb-proj-card > .dass-row[data-menu] .sb-proj-end > :not(.dass-row-act) { display: none; }
+.sb-proj-card > .dass-row[data-menu] .sb-proj-end > :is(.sb-gstate, .sb-group-count) { display: none; }
 /* The menu's ~/Friday/Projects beside "Make a new one", and a recent folder's tile in an icon's place. */
 .menu .sb-where-at { margin-left: auto; padding-left: 10px; color: var(--faint); font-size: 12px; font-weight: 400; }
 .menu-label-line:has(> .sb-where-at) { display: flex; }
 .menu .menu-mark:has(> .sb-tile) { width: 16px; height: 16px; }
 .menu .menu-mark > .sb-tile { width: 16px; height: 16px; border-radius: 4px; font-size: 9.5px; }
+
+/* Threads dragged into a project, out to Recent, or into another place in Pinned (thread-drag.ts; Arun, 2026-12-06: "be able to drag
+   threads into projects or around as well please"). The target under the pointer is marked on the element (data-drop-on), never by
+   a redraw; while a thread is carried the page says so (data-thread-drag), and Recent and New project show as places to drop. */
+:root .sb-card.sb-proj-card[data-drop-on], :root .sb-folder-drop[data-drop-on] > .sb-tray.sb-card { box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 5px var(--accent-soft); }
+.sb-card.sb-proj-card[data-drop-on] .sb-card-empty { border-color: var(--accent); color: var(--ink); }
+.sb-recent-drop[data-idle-hidden] { display: none; }
+html[data-thread-drag] .sb-recent-drop[data-idle-hidden] { display: block; }
+.sb-recent-drop[data-drop-on] { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.sb-scroll .sb-drop-new { display: none; }
+html[data-thread-drag] .sb-scroll .sb-drop-new { display: flex; }
+.sb-drop-new[data-drop-on] { border-style: solid; border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+.sb-pin-zone .dass-row[data-drop-on="before"] { box-shadow: inset 0 2px 0 var(--accent); }
+.sb-pin-zone .dass-row[data-drop-on="after"] { box-shadow: inset 0 -2px 0 var(--accent); }
+/* The small image carried under the pointer: the thread's name on a pill, drawn off screen for the moment it is taken. */
+.sb-drag-ghost { position: fixed; top: -100px; left: 0; max-width: 220px; padding: 5px 10px; border-radius: 8px; background: var(--card); box-shadow: 0 0 0 var(--hair) var(--border-strong), 0 4px 12px rgb(0 0 0 / .14); color: var(--ink); font: 500 12px/18px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }

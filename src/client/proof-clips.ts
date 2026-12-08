@@ -27,10 +27,12 @@ export interface ProofClips {
   walks: boolean;
   /** And at a phone's width once a laptop's passes: on until turned off. */
   walkPhone: boolean;
+  /** Recording (proof-offer.ts): "offer" after green checks (the default), "auto" without asking, or "never". */
+  record: import("../proof-offer.js").RecordMode;
 }
 
 /** Off until turned on (Arun, 2026-11-25: "make the proofs off by default"), and only ever in the IDE's chats. */
-export const PROOF_CLIPS_DEFAULT: ProofClips = { on: false, auto: false, before: false, phone: false, pr: true, verify: true, review: "off", walks: true, walkPhone: true };
+export const PROOF_CLIPS_DEFAULT: ProofClips = { on: false, auto: false, before: false, phone: false, pr: true, verify: true, review: "off", walks: true, walkPhone: true, record: "offer" };
 
 let current: ProofClips | null = null;
 const listeners = new Set<(p: ProofClips) => void>();
@@ -84,6 +86,8 @@ export interface SessionClips {
   own: boolean;
   /** One of the IDE's own chats: proof is only ever here; anywhere else it's off and not offered. */
   ide?: boolean;
+  /** Proof applies in this session: every coding session, not Crew or Work (spec 22). */
+  here?: boolean;
 }
 const sessionUrl = (sid: string, invite: string, tail = "proof-clips") => `/api/sessions/${encodeURIComponent(sid)}/${tail}?${new URLSearchParams({ invite })}`;
 async function ask<T>(url: string, init?: RequestInit): Promise<T> {

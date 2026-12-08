@@ -1,3 +1,4 @@
+import { BuiltinTailnet, builtinAddresses, builtinRoute, builtinUdpRoute, keepBuiltin, useBuiltin } from "./tailnet-builtin.js";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
@@ -11,9 +12,10 @@ import { NO_MODELS } from "./no-models.js";
 import { outsideToken, writeOutsideShim } from "./outside-mcp.js";
 import { keptKey, localKey } from "./local-key.js";
 import { keyServer } from "../runner/dial.js";
-import { PhoneAccess } from "./phone.js";
+import { PhoneAccess, reachable } from "./phone.js";
 import { relayBase } from "./reach.js";
 import { JoinHub } from "./join.js";
+import { systemTailscale, tailnetTargets } from "./tailnet.js";
 import { Nearby } from "./nearby.js";
 import { Hosts } from "./hosts.js";
 import { keepWhatsNew } from "./whats-new-keep.js";
@@ -291,15 +293,19 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
   const url = `http://127.0.0.1:${port}`;
   // Your phone (phone.ts): its own listener, off until turned on in Settings, handing what it may ask to this server.
   const version = fridayVersion();
-  const phone = new PhoneAccess({ kv: kv.redis, home, appPort: port, key, computer: thisComputer, names: networkNames, version, relay: relayBase(process.env) });
+  // Friday's own Tailscale's address too, when no installed one gives this computer one (tailnet-builtin.ts): a link names it, and the
+  // helper hands what comes to it to the listener on 127.0.0.1.
+  const own = () => builtinAddresses().filter((a) => !reachable().some((r) => r.address === a));
+  const phone = new PhoneAccess({ kv: kv.redis, home, appPort: port, key, computer: thisComputer, names: networkNames, version, relay: relayBase(process.env), addresses: () => [...reachable(), ...own().map((address) => ({ address, via: "tailscale" as const }))], viaHelper: (a) => own().includes(a) });
   // This computer used from another one's Friday (join.ts): a link it holds there, once paired from Settings › Your computers.
   // Known there by this install's own id (from its secret, so the same each time and nobody else's): pairing it again replaces its row.
   const machineId = createHash("sha256").update(`friday-machine:${secret}`).digest("hex").slice(0, 32);
-  const join = new JoinHub({ kv: kv.redis, name: thisComputer, log: (l) => console.log(`[computers] ${l}`), machineId, version, ...(o.onGone ? { onGone: o.onGone } : {}) });
+  // A tailnet address with no Tailscale installed here goes through Friday's own (tailnet-builtin.ts builtinRoute).
+  const join = new JoinHub({ kv: kv.redis, name: thisComputer, log: (l) => console.log(`[computers] ${l}`), machineId, version, route: builtinRoute, ...(o.onGone ? { onGone: o.onGone } : {}) });
   // Your other Fridays on this network, found and offered a link in two clicks (nearby.ts). FRIDAY_NEARBY_PORT(S): two on one computer.
   const nearbyPorts = (process.env.FRIDAY_NEARBY_PORTS ?? "").split(",").map(Number).filter((n) => n > 0 && n < 65536);
   const myName = thisComputer;
-  const nearby = new Nearby({ id: machineId, name: () => process.env.FRIDAY_MACHINE_NAME || myName, version, pairedWith: () => join.hubCertificate(), ...(Number(process.env.FRIDAY_NEARBY_PORT) > 0 ? { port: Number(process.env.FRIDAY_NEARBY_PORT) } : {}), ...(nearbyPorts.length ? { ask: nearbyPorts } : {}), log: (l) => console.log(`[computers] ${l}`) });
+  const nearby = new Nearby({ id: machineId, name: () => process.env.FRIDAY_MACHINE_NAME || myName, version, pairedWith: () => join.hubCertificate(), ...(Number(process.env.FRIDAY_NEARBY_PORT) > 0 ? { port: Number(process.env.FRIDAY_NEARBY_PORT) } : {}), ...(nearbyPorts.length ? { ask: nearbyPorts } : {}), targets: tailnetTargets, route: builtinUdpRoute, log: (l) => console.log(`[computers] ${l}`) });
   // It listens only while this computer's page is open (nearby.ts need): a Friday nobody is at is found by nobody.
   // Your Fridays on other machines (hosts.ts): kept and opened here over SSH. Not on a host itself, nor a joined extra machine.
   const hosts = process.env.FRIDAY_HOST === "1" || o.join ? null : new Hosts({ home, log: (l) => console.log(l) });
@@ -340,12 +346,25 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
   });
   // Turned on before, so on again: the phone stays connected through a restart.
   void phone.resume();
+  // Tailscale built into Friday (tailnet-builtin.ts, spec 21): where none is installed, Friday's own starts by itself and lets the
+  // tailnet in to the device listener once signed in; Settings › Devices signs it in (the person's own Tailscale login) or turns it off.
+  const builtin = new BuiltinTailnet({ dir: path.join(home, "tailnet"), log: (l) => console.log(`[tailnet] ${l}`) });
+  useBuiltin(builtin);
+  const stopBuiltin = keepBuiltin(builtin, {
+    kv: kv.redis,
+    installed: () => systemTailscale(),
+    devicePort: async () => ((await phone.state().catch(() => null)) as { computers?: { port: number | null } } | null)?.computers?.port ?? null,
+    udpPort: () => nearby.port,
+    log: (l) => console.log(`[tailnet] ${l}`),
+  });
   // Every host's tunnel opened, so the switcher and Settings say how each is, and opening one is instant.
   void hosts?.start();
   // Started to be another computer's extra machine (`--join`): paired with that link the first time, and the pairing it keeps
   // held after that (a service restarting). A link it wasn't paired with (added again by SSH or a command, after a removal
   // there) pairs anew, replacing the pairing kept: it used to be skipped for the old one, which was refused, so the service
   // stopped for good while setup said it was done (2026-11-04 linking test).
+  // Friday's own Tailscale started first when the link may need it (a tailnet address, with no Tailscale installed): up to 25 seconds.
+  if (o.join && !(await join.pairedWith(o.join))) await Promise.race([stopBuiltin.first, new Promise((r) => setTimeout(r, 25_000).unref?.())]);
   if (o.join && !(await join.pairedWith(o.join))) {
     const got = await join.join(o.join);
     console.log(!got.error && got.hub ? `[computers] paired with ${got.hub.name}` : `[computers] couldn't pair: ${got.error ?? "no answer"}`);
@@ -367,6 +386,8 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
         rmSync(runningFile, { force: true });
         keyServer(url, "");
         await phone.stop().catch(() => {});
+        stopBuiltin();
+        useBuiltin(null);
         nearby.stop();
         join.stop();
         hosts?.stop();

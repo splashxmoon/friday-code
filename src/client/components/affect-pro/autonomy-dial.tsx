@@ -361,7 +361,7 @@ const css = `
   --ui-adlc-text: var(--aui-muted, rgba(0, 0, 0, 0.61));
   --ui-adlc-faint: var(--aui-placeholder, rgba(0, 0, 0, 0.45));
   --ui-adlc-line: var(--aui-border, rgba(0, 0, 0, 0.06));
-  --ui-adlc-shadow: var(--aui-shadow-card, 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.05));
+  --ui-adlc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.05));
   --ui-adlc-blue: var(--aui-blue, rgba(0, 96, 226, 0.765));
   --ui-adlc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
   --ui-adlc-amber: var(--aui-amber, #b25e00);
@@ -385,7 +385,7 @@ const css = `
   --ui-adlc-text: var(--aui-muted, rgba(255, 255, 255, 0.62));
   --ui-adlc-faint: var(--aui-placeholder, rgba(255, 255, 255, 0.45));
   --ui-adlc-line: var(--aui-border, rgba(255, 255, 255, 0.08));
-  --ui-adlc-shadow: var(--aui-shadow-card, 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4));
+  --ui-adlc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4));
   --ui-adlc-blue: var(--aui-blue, #4fb0fe);
   --ui-adlc-amber: var(--aui-amber, #ffb35c);
   --ui-adlc-amber-soft: var(--aui-warning-soft, rgba(251, 106, 0, 0.145));

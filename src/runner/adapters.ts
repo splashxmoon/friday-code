@@ -21,6 +21,9 @@ import { ampConfig, claudeConfig, codexConfig, type FridayMcp } from "./friday-m
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { headTail } from "./output-keep.js";
+import { codexAnswers, codexQuestions, NOBODY_ANSWERED } from "../live-question.js";
+import type { Ask } from "../ask-parse.js";
 
 /**
  * Adapters for the coding CLIs people already have: Claude Code, Codex and
@@ -49,13 +52,18 @@ export function artDelta(d: { tool: string; json: string; said: string; typed?: 
   return said ? [{ kind: "delta", channel: "tool", text: said, ...(art ? { art } : {}) }] : [];
 }
 
+/** A coding tool compacting its conversation, on its live line (Claude Code's status "compacting", Codex's contextCompaction). */
+export const COMPACTING_WORDS = "Compacting its context";
+
 export type AdapterOut =
   | { kind: "session"; id: string }
+  /** Its conversation compacted, by itself or by /compact (Claude Code's compact_boundary, Codex's contextCompaction): a line in the room. */
+  | { kind: "compacted"; before?: number; auto?: boolean }
   /** "tool": a step it is still writing out, said in words (step-words.ts draftingWords); each replaces the last, never joined. */
   | { kind: "delta"; text: string; channel: "text" | "reasoning" | "tool"; /** With "tool": the artifact it is writing into, for its pointer (step-words.ts artifactDraft). */ art?: ArtifactDraft }
   | { kind: "message"; text: string; toolCalls: ToolCall[]; reasoning?: string }
   /** `pictures`: the pictures its answer carried (tool-pictures.ts), kept as files by the runner, never sent as they are. */
-  | { kind: "result"; callId: string; name: string; output: string; isError: boolean; pictures?: Picture[] }
+  | { kind: "result"; callId: string; name: string; output: string; isError: boolean; pictures?: Picture[]; /** The whole output when `output` is only its head and tail (output-keep.ts): kept as a file by the runner, never sent. */ whole?: string }
   /** A non-fatal problem worth reporting if the process then fails. */
   | { kind: "note"; text: string }
   /**
@@ -67,6 +75,11 @@ export type AdapterOut =
   | { kind: "blocked"; scope: "commands" | "turn"; items: string[] }
   /** The tool is waiting, mid-turn, for a person to say whether it may use `tool` with `input` (see TurnSpec.ask). */
   | { kind: "ask"; requestId: string; tool: string; input: Record<string, unknown>; why?: string; /** How to answer, for a tool that is answered through its parser (ACP). */ reply?: (allow: boolean) => void }
+  /**
+   * The tool's own question for the person, mid-turn, waiting for the answer (Codex's requestUserInput; live-question.ts). Only
+   * when somebody is there to answer (TurnSpec.person and ask); `reply(null)` when nobody did.
+   */
+  | { kind: "question"; requestId: string; asks: Ask[]; reply: (text: string | null) => void }
   /** The `/` commands the tool answers to, as it listed them (ACP's available_commands_update): the whole list each time. */
   | { kind: "commands"; list: { name: string; description: string; hint?: string }[] }
   /** The models the tool offers, as it listed them in its `model` option (ACP): for the model picker (see Runner, `models`). */
@@ -156,6 +169,12 @@ export interface TurnSpec {
    */
   ask?: boolean;
   /**
+   * Somebody is there to answer the tool's own questions (Claude Code's AskUserQuestion, Codex's requestUserInput): with `ask`, they
+   * go to the person as a question card while the tool waits, in every mode, Full access too (live-question.ts). Unset (Away, a
+   * crew's room) the tool is told to decide for itself.
+   */
+  person?: boolean;
+  /**
    * A teammate's turn at full access, held to the go-ahead list (guardrails.ts): what Auto would let through unasked (its shell, its
    * folder's MCP servers, the browser) is asked of the runner instead, which lets it run, asks the person, or refuses it.
    */
@@ -200,6 +219,12 @@ export interface TurnSpec {
    * safety checks); Codex with live web search and the network, beside its computer use and image generation.
    */
   work?: boolean;
+  /**
+   * A conversation the tool lost (its resume failed), carried on in a fresh one (hub.ts, Freehand): what it held, as the turns it
+   * was, and `record`, the same as text at the start of `prompt`. A tool that can take earlier turns into a conversation of its own
+   * (Codex's app-server, `thread/inject_items`) is handed them so, and the prompt without the record; any other reads the record.
+   */
+  history?: { record: string; items: { role: "user" | "assistant"; text: string }[] };
 }
 
 /**
@@ -234,8 +259,26 @@ export function claudePictures(t: TurnSpec): Record<string, unknown>[] {
       // Gone or unreadable: it is still named in the prompt.
     }
   }
+  // PDFs as document blocks, so Claude Code reads them as it does one attached at its own prompt, pages and figures included
+  // (Arun, 2026-12-07, after T3 Code). Within what Anthropic's API takes in one: a bigger or longer one is only named, as before,
+  // for Claude Code's Read to open.
+  for (const f of (t.files ?? []).filter((x) => path.extname(x).toLowerCase() === ".pdf")) {
+    try {
+      if (statSync(f).size > CLAUDE_PDF_MAX) continue;
+      const bytes = readFileSync(f);
+      if (bytes.subarray(0, 5).toString("latin1") !== "%PDF-" || pdfPages(bytes) > CLAUDE_PDF_PAGES) continue;
+      out.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: bytes.toString("base64") }, title: path.basename(f) });
+    } catch {
+      // Gone or unreadable: it is still named in the prompt.
+    }
+  }
   return out;
 }
+/** What one PDF block may be: Anthropic's API takes up to 32 MB a request and 100 pages a PDF; kept well inside both. */
+const CLAUDE_PDF_MAX = 10 * 1024 * 1024;
+const CLAUDE_PDF_PAGES = 100;
+/** A PDF's pages, counted from its page objects (a /Type /Pages tree node isn't one). */
+export const pdfPages = (bytes: Buffer): number => (bytes.toString("latin1").match(/\/Type\s*\/Page(?![a-zA-Z])/g) ?? []).length;
 /** Whether a flag is still to be passed: it isn't one this tool's version said it doesn't know. */
 const offered = (t: TurnSpec, flag: string) => !t.skip?.includes(flag);
 
@@ -271,7 +314,52 @@ export function heardCodexVersion(result: unknown): void {
   if (m) codexAppVersion = [Number(m[1]), Number(m[2]), Number(m[3])];
 }
 const CODEX_INSTRUCTIONS_FROM = [0, 63, 0];
-const codexTakesInstructions = () => !!codexAppVersion && codexAppVersion.reduce((c, n, i) => c || n - CODEX_INSTRUCTIONS_FROM[i]!, 0) >= 0;
+const codexFrom = (v: number[]) => !!codexAppVersion && codexAppVersion.reduce((c, n, i) => c || n - v[i]!, 0) >= 0;
+const codexTakesInstructions = () => codexFrom(CODEX_INSTRUCTIONS_FROM);
+/**
+ * From this version (the oldest T3 Code's Codex driver was seen relying on, 2026-12-07) its app-server takes `additionalContext` on
+ * each `turn/start`, once `initialize` asked for its experimental API, and keeps it through a compaction. An older one would drop
+ * the field without a word, so it gets the note as before (developerInstructions, or ahead of the message).
+ */
+const CODEX_CONTEXT_FROM = [0, 171, 0];
+export const codexTakesContext = () => codexFrom(CODEX_CONTEXT_FROM);
+/** Each piece of context Codex is handed, at most this many bytes, as T3 Code splits its own. */
+const CONTEXT_PIECE = 4000;
+
+/**
+ * Friday's standing note as Codex's per-turn context (`turn/start` additionalContext): `friday_note_01`, `_02`… of at most 4 KB each,
+ * cut at a line where it can be. Sent whole every turn, it replaces what the last turn had, so the note as it is now (the repo's
+ * rules edited a moment ago, a folder added) is what the next turn runs under, in the same conversation; Codex records it again
+ * only when it changed. `{}` clears it: nothing of an earlier note goes on being sent. Developer instructions, by contrast, are
+ * fixed when a conversation starts.
+ */
+export function codexContext(note: string): Record<string, { kind: "application"; value: string }> {
+  const pieces: string[] = [];
+  let rest = note.trim();
+  while (rest) {
+    if (Buffer.byteLength(rest) <= CONTEXT_PIECE) {
+      pieces.push(rest);
+      break;
+    }
+    // The longest start of it that fits, in characters whose bytes fit, then back to the last line break in it, if there is one.
+    let n = Math.min(rest.length, CONTEXT_PIECE);
+    while (Buffer.byteLength(rest.slice(0, n)) > CONTEXT_PIECE) n -= Math.max(1, Math.floor((Buffer.byteLength(rest.slice(0, n)) - CONTEXT_PIECE) / 4));
+    // Never between the two halves of an emoji.
+    if (/[\uD800-\uDBFF]/.test(rest[n - 1] ?? "")) n--;
+    const nl = rest.lastIndexOf("\n", n);
+    const at = nl > n / 2 ? nl : n;
+    pieces.push(rest.slice(0, at).trimEnd());
+    rest = rest.slice(at).replace(/^\n+/, "");
+  }
+  return Object.fromEntries(pieces.map((v, i) => [`friday_note_${String(i + 1).padStart(2, "0")}`, { kind: "application" as const, value: v }]));
+}
+
+/**
+ * Whether Codex's own sandbox names the folders beside its own to it in this mode: only its write sandbox has writable roots, and
+ * on Windows (danger-full-access) or in a benchmark's container (bypass) it runs without one. Read-only (Plan, Manual before a
+ * yes) can read them but is never told they exist, so there the runner names them in its note.
+ */
+export const codexDirsByFlag = (mode: EngineMode): boolean => mode === "full" && process.platform !== "win32" && process.env.FRIDAY_CODEX_SANDBOX !== "bypass";
 
 /**
  * Where Friday's standing text ends and the message begins, in a prompt that carries both (Codex, Cursor). Reading the
@@ -338,6 +426,11 @@ export interface Adapter {
   interactive?: boolean;
   /** It takes TurnSpec.dirs as a flag or setting of its own. Without it, the runner names them in its standing note instead. */
   dirs?: boolean;
+  /**
+   * Whether that flag carries them in this mode, when it doesn't always (Codex: only its write sandbox has writable roots, and only
+   * outside Windows). Where it doesn't, the runner names them in the note as for a tool with no flag.
+   */
+  dirsIn?: (mode: EngineMode) => boolean;
   /** Which JSON-RPC it speaks when kept between turns (see AcpHow.dialect): ACP unless said. */
   dialect?: "codex";
   /**
@@ -418,7 +511,9 @@ const json = (line: string): Record<string, any> | null => {
   }
 };
 const call = (id: string, name: string, args: Record<string, unknown>): ToolCall => ({ id, name, arguments: cut(JSON.stringify(args), MAX_ARGS) });
-const result = (callId: string, name: string, output: string, isError: boolean, pictures: Picture[] = []): AdapterOut => ({ kind: "result", callId, name, output: cut(output, MAX_OUTPUT), isError, ...(pictures.length ? { pictures } : {}) });
+// The head and the tail of a long output, not its first 20,000 characters alone: the end of a test run is its summary and its failures
+// (ADE redesign, frame 9; output-keep.ts). The whole goes with it for the runner to keep as a file; the tool itself had it all already.
+const result = (callId: string, name: string, output: string, isError: boolean, pictures: Picture[] = []): AdapterOut => ({ kind: "result", callId, name, output: headTail(output, MAX_OUTPUT), isError, ...(pictures.length ? { pictures } : {}), ...(output.length > MAX_OUTPUT ? { whole: output } : {}) });
 
 /** A subagent's status in each tool's words, as the session says it. */
 const TASK_STATUS: Record<string, AgentTaskStatus> = {
@@ -693,8 +788,9 @@ export const claude: Adapter = {
     // From a file when it is too long for the command line (the runner decides): Windows caps a whole one at 32,767 characters,
     // and an imported conversation alone came close to that. Others stay inline, which every version takes.
     // Auto asks nobody, so its question tool isn't offered: asked anyway, it was refused (DECIDE_YOURSELF) and the turn spent a
-    // step on it (benchmarks, 2026-11-17). Plan and Manual keep it, for a person who is there.
-    ...(t.mode === "full" ? ["--disallowedTools", "AskUserQuestion"] : []),
+    // step on it (benchmarks, 2026-11-17). Plan and Manual keep it, for a person who is there, and so does Full access while
+    // somebody is there to answer it (TurnSpec.person, live-question.ts): its question then waits for them, as T3 Code and Orca do.
+    ...(t.mode === "full" && !(t.person && t.ask) ? ["--disallowedTools", "AskUserQuestion"] : []),
     // Kept-out paths: its file edits never reach the runner (acceptEdits lets them through), so Claude Code's own deny rules hold
     // them; a bare name matches at any depth, as the setting reads it.
     ...(t.keepOut?.length ? ["--disallowedTools", ...t.keepOut.flatMap((g) => (g.includes("/") ? [`Edit(${g})`] : [`Edit(${g})`, `Edit(**/${g})`]))] : []),
@@ -712,7 +808,8 @@ export const claude: Adapter = {
     // Lean (a one-off answered from its prompt): no tools, none of the person's MCP servers, and Friday's words as the whole system prompt.
     ...(t.lean && offered(t, "--tools") ? ["--tools", ""] : []),
     ...(t.lean && offered(t, "--strict-mcp-config") ? ["--strict-mcp-config"] : []),
-    ...(t.systemFile ? ["--append-system-prompt-file", t.systemFile] : t.lean && offered(t, "--system-prompt") ? ["--system-prompt", t.system] : ["--append-system-prompt", t.system]),
+    // None at all with no note (Freehand, freehand.ts): Claude Code's own system prompt, nothing appended.
+    ...(t.systemFile ? ["--append-system-prompt-file", t.systemFile] : !t.system ? [] : t.lean && offered(t, "--system-prompt") ? ["--system-prompt", t.system] : ["--append-system-prompt", t.system]),
     ...(t.resumeId ? ["--resume", t.resumeId, ...(t.fork ? ["--fork-session"] : [])] : []),
   ],
   stdin: (t) => t.prompt,
@@ -746,6 +843,8 @@ export const claude: Adapter = {
     /** The steps of the message under way that it is still writing out, by block, and how many subagents it has briefed in it. */
     const drafts = new Map<number, { tool: string; json: string; said: string; n: number }>();
     let briefed = 0;
+    /** Compacting its conversation now (system/status "compacting"), said once until it is over. */
+    let compacting = false;
     return (line) => {
       const m = json(line);
       if (!m) return [];
@@ -789,6 +888,28 @@ export const claude: Adapter = {
           }
           // A request that failed and will be tried again (an overloaded API, a dropped connection). Said where the room
           // can see it, or the lane sits silent for the minutes the retries take.
+          // Compacting its conversation (system/status "compacting", sent again as the summary streams): said on its live line
+          // until the next step (Arun, 2026-12-07: "a status for when a coding tool is compacting its context"); one that failed
+          // said so; compact_boundary is the line in the room, with how big it was.
+          if (m.subtype === "status") {
+            if (m.status === "compacting") {
+              if (compacting) return [];
+              compacting = true;
+              return [{ kind: "delta", channel: "tool", text: COMPACTING_WORDS }];
+            }
+            // "requesting" (a request starting) comes inside a compaction too: only its end (null, or with a result) ends it.
+            if (m.status) return [];
+            const was = compacting;
+            compacting = false;
+            if (m.compact_result === "failed") return [{ kind: "delta", channel: "tool", text: "Couldn't compact its context; carrying on" }];
+            return was && m.compact_result !== "success" ? [{ kind: "delta", channel: "tool", text: "Thinking about what to do next" }] : [];
+          }
+          if (m.subtype === "compact_boundary") {
+            compacting = false;
+            const md = (m.compact_metadata ?? {}) as { trigger?: unknown; pre_tokens?: unknown };
+            const before = Number(md.pre_tokens);
+            return [{ kind: "compacted", ...(Number.isFinite(before) && before > 0 ? { before } : {}), ...(md.trigger === "auto" ? { auto: true } : {}) }];
+          }
           if (m.subtype === "api_retry") {
             const why = m.error_status ? ` after HTTP ${m.error_status}` : " after a connection error";
             return [{ kind: "delta", channel: "reasoning", text: `\nRetrying the request (${m.attempt}/${m.max_retries})${why}, in ${Math.round((Number(m.retry_delay_ms) || 0) / 1000)}s…\n` }];
@@ -1019,6 +1140,7 @@ export const codexExec: Adapter = {
   tool: "codex",
   bins: ["codex"],
   dirs: true,
+  dirsIn: codexDirsByFlag,
   login: ["login"],
   logout: ["logout"],
   status: { args: ["login", "status"] },
@@ -1055,7 +1177,7 @@ export const codexExec: Adapter = {
   },
   // The standing note is its developer instructions on a conversation's first turn (codexNoteAsConfig); else it leads the turn it
   // is new to (see `withSystem`).
-  stdin: (t) => (codexNoteAsConfig(t) ? t.prompt : (t.withSystem ?? !t.resumeId) ? `${t.system}\n\n${PROMPT_MARK}\n${t.prompt}` : t.prompt),
+  stdin: (t) => (codexNoteAsConfig(t) ? t.prompt : (t.withSystem ?? !t.resumeId) && t.system ? `${t.system}\n\n${PROMPT_MARK}\n${t.prompt}` : t.prompt),
   prespawn: true,
   parser() {
     const started = new Set<string>();
@@ -1263,6 +1385,33 @@ function morePermissions(p: Record<string, any> | undefined): string {
 
 type Rpc = { result?: any; error?: { code?: number; message?: string } };
 
+/** How many times a turn Codex's servers failed is asked for again (see `retry` in `codex`): T3 Code's number. */
+export const CODEX_RETRIES = 5;
+/** What a plan or an account running out says: never tried again, however it is coded. */
+const OUT_OF_ROOM = /usage limit|rate limit|quota|limit reached|hit your limit|out of (?:usage|credits)|spend limit|budget/i;
+/**
+ * Whether a turn's error (its `TurnError`: `codexErrorInfo` and a message) is Codex's servers failing for a moment: overloaded, an
+ * internal error, a connection or stream that ended on a 5xx. Not a usage or rate limit, a refusal, a bad request or a sign-in.
+ * A Codex that gives no code is read by what it says.
+ */
+export function codexTransient(e: unknown): boolean {
+  const err = (e ?? {}) as { message?: unknown; codexErrorInfo?: unknown };
+  const msg = str(err.message);
+  if (OUT_OF_ROOM.test(msg)) return false;
+  const info = err.codexErrorInfo;
+  if (info === "serverOverloaded" || info === "internalServerError") return true;
+  if (typeof info === "string" && info !== "other") return false;
+  if (info && typeof info === "object") {
+    const [kind, detail] = Object.entries(info as Record<string, unknown>)[0] ?? [];
+    const status = (detail as { httpStatusCode?: unknown } | undefined)?.httpStatusCode;
+    return ["httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"].includes(kind ?? "") && typeof status === "number" && status >= 500 && status <= 599;
+  }
+  return /overloaded|at capacity|internal server error|server_error|service unavailable|bad gateway|\b(?:500|502|503|504|529)\b/i.test(msg);
+}
+
+/** One of the lost conversation's turns as Codex keeps one (a Responses API message), for `thread/inject_items`. */
+const historyItem = (h: { role: "user" | "assistant"; text: string }) => ({ type: "message", role: h.role, content: [{ type: h.role === "user" ? "input_text" : "output_text", text: h.text }] });
+
 /**
  * Codex spoken to over its app-server: one process kept for the lane (see WarmAcp, dialect "codex"), a thread started or resumed
  * in it once, and a turn per instruction. Unlike `codex exec --json`, which says a message only once it is whole, this streams it
@@ -1273,6 +1422,7 @@ export const codex: Adapter = {
   tool: "codex",
   bins: ["codex"],
   dirs: true,
+  dirsIn: codexDirsByFlag,
   login: ["login"],
   logout: ["logout"],
   status: { args: ["login", "status"] },
@@ -1282,7 +1432,9 @@ export const codex: Adapter = {
   // The keys of the servers set up in Connections, which Codex hands on to them (env_vars, env_http_headers).
   env: (t) => t.connections?.codexEnv ?? {},
   interactive: true,
-  stdin: () => `${JSON.stringify({ id: 0, method: "initialize", params: { clientInfo: { name: "friday", title: "Friday", version: "1" } } })}\n`,
+  // Its experimental API asked for, which the per-turn context needs (codexTakesContext). Always: whether that is used is only known
+  // once it has said its version, and a Codex from before the field reads past it.
+  stdin: () => `${JSON.stringify({ id: 0, method: "initialize", params: { clientInfo: { name: "friday", title: "Friday", version: "1" }, capabilities: { experimentalApi: true } } })}\n`,
   parser(t, io) {
     if (!t || !io) return () => [];
     const turn = t;
@@ -1329,6 +1481,20 @@ export const codex: Adapter = {
     let lastCall: { context: number; window: number } | null = null;
     /** Updates of its plan this turn (turn/plan/updated), each drawn as a call of its own. */
     let planMoves = 0;
+    /**
+     * Friday's note goes as this turn's context (codexContext), not in the message nor as developer instructions fixed at the
+     * conversation's start, where this Codex takes it. Not a note that carries an earlier conversation: that leads the first
+     * message as before, where imports.ts reads it back.
+     */
+    let perTurn = codexTakesContext() && !carriesConversation(turn.system);
+    /** The lost conversation's turns given back to the fresh one as its own (thread/inject_items): null until tried. */
+    let injected: boolean | null = null;
+    /** The turn as last asked for, sent again after an outage of Codex's servers (see `transient`). */
+    let lastTurn: Record<string, unknown> | null = null;
+    let retries = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Codex refused a turn with nothing new in it, so a retry sends the message again. */
+    let resendInput = false;
 
     const step = (toolCalls: ToolCall[]): AdapterOut[] => {
       if (!text && !thought && !toolCalls.length) return [];
@@ -1354,10 +1520,10 @@ export const codex: Adapter = {
     /** The instruction, as this turn: its model and effort, and what it may do, go with it. */
     const go = (): AdapterOut[] => {
       const { sandboxPolicy, approvalPolicy } = appPolicy(turn);
-      turnAsked = true;
       // Its own /review and /compact, as its terminal runs them: a review of the changes in this thread (it reads, and asks as any
       // turn does), or the conversation summarised to free up room. Each is a turn of its own, which ends as any turn does.
       if (turn.command) {
+        turnAsked = true;
         const review = turn.command.name === "review";
         ask(review ? "review/start" : "thread/compact/start", review ? { threadId: tid, target: reviewTarget(turn.command.args), delivery: "inline" } : { threadId: tid }, (r) => {
           if (r.error) return failed(review ? "The review couldn't start" : "Compacting the conversation failed", r.error);
@@ -1367,16 +1533,61 @@ export const codex: Adapter = {
         });
         return [];
       }
+      // A conversation it lost, carried on in this fresh one: what it held goes in as its own earlier turns, the people's words and
+      // its answers, before the message (T3 Code does the same), rather than as a record in front of the message. Refused (a Codex
+      // without the method), the record stays in front, as for every other tool.
+      const h = turn.history;
+      if (h?.items.length && injected === null && !turn.resumeId && turn.prompt.startsWith(h.record)) {
+        injected = false;
+        ask("thread/inject_items", { threadId: tid, items: h.items.map(historyItem) }, (r) => {
+          injected = !r.error;
+          return go();
+        });
+        return [];
+      }
+      const words = injected && h ? turn.prompt.slice(h.record.length) : turn.prompt;
       // Attached pictures as pictures (its `localImage` input), beside the text that names them.
-      // Friday's note went with the conversation as its developer instructions (openThread): the message is the person's alone.
-      const input = [{ type: "text", text: noteGiven ? turn.prompt : notedPrompt(turn) }, ...images(turn).map((p) => ({ type: "localImage", path: p }))];
-      ask("turn/start", { threadId: tid, input, cwd: wire.cwd, sandboxPolicy, approvalPolicy, ...(turn.model ? { model: turn.model } : {}), ...(turn.effort ? { effort: codexEffort(turn.effort, turn.model) } : {}) }, (r) => {
+      // Friday's note went with the conversation as its developer instructions (openThread), or goes as this turn's context: the
+      // message is the person's alone.
+      const input = [{ type: "text", text: noteGiven || perTurn ? words : notedPrompt({ ...turn, prompt: words }) }, ...images(turn).map((p) => ({ type: "localImage", path: p }))];
+      lastTurn = { threadId: tid, input, cwd: wire.cwd, sandboxPolicy, approvalPolicy, ...(turn.model ? { model: turn.model } : {}), ...(turn.effort ? { effort: codexEffort(turn.effort, turn.model) } : {}), ...(perTurn ? { additionalContext: codexContext(turn.system) } : {}) };
+      start(lastTurn);
+      return [];
+    };
+    const start = (params: Record<string, unknown>) => {
+      turnAsked = true;
+      ask("turn/start", params, (r) => {
+        // A retry with nothing new in it, refused: the same message again, this time and after.
+        if (r.error && retries && !resendInput && lastTurn) {
+          resendInput = true;
+          start(lastTurn);
+          return [];
+        }
         if (r.error) return failed("The turn failed", r.error);
         turnId ||= str(r.result?.turn?.id);
         interruptIfWanted();
         return [];
       });
-      return [];
+    };
+    /**
+     * A turn Codex's servers failed (overloaded, a 5xx): asked for again after 2, 4, 8, 16 and then 30 seconds, up to five times,
+     * with nothing added (T3 Code does the same). The message is already in the conversation, so the turn goes on from it with no
+     * new input; a Codex that refuses an empty turn is sent the same message again. Said in a line as it waits; the turn fails only
+     * once every try has. A usage limit is never one of these: it waits for its reset or is handed on (limit-handoff.ts).
+     */
+    const retry = (e: unknown): AdapterOut[] => {
+      if (!lastTurn || retries >= CODEX_RETRIES || cancelWanted || !codexTransient(e)) return [];
+      retries++;
+      const wait = Math.min(2000 * 2 ** (retries - 1), 30_000);
+      const params = lastTurn;
+      turnId = "";
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        if (!over) start(resendInput ? params : { ...params, input: [] });
+      }, wait);
+      retryTimer.unref?.();
+      const why = str((e as { message?: unknown } | undefined)?.message).split("\n")[0]!.slice(0, 160);
+      return [...step([]), { kind: "delta", channel: "reasoning", text: `\nCodex's servers couldn't take the turn${why ? ` (${why})` : ""}. Trying again in ${wait / 1000}s (${retries} of ${CODEX_RETRIES}).\n` }];
     };
     const opened = (how: "start" | "resume" | "fork") => (s: Rpc): AdapterOut[] => {
       // Open in another program as well (the ChatGPT app's Codex, a terminal): Codex lets one writer have a conversation, so it
@@ -1401,7 +1612,7 @@ export const codex: Adapter = {
         // A new conversation takes Friday's note as its developer instructions, so Codex (and the Codex app's list) names it after
         // the person's message, not "You are working inside a Friday session" (Arun, 2026-11-17); a one-off question (ask.ts) is
         // kept nowhere (`ephemeral`).
-        noteGiven = !!turn.system && (turn.withSystem ?? true) && !carriesConversation(turn.system) && codexTakesInstructions();
+        noteGiven = !perTurn && !!turn.system && (turn.withSystem ?? true) && !carriesConversation(turn.system) && codexTakesInstructions();
         ask("thread/start", { cwd: wire.cwd, serviceName: "friday", ...(noteGiven ? { developerInstructions: turn.system } : {}), ...(turn.ephemeral ? { ephemeral: true } : {}) }, opened("start"));
       }
       return [];
@@ -1409,6 +1620,8 @@ export const codex: Adapter = {
     const initialized = (r: Rpc): AdapterOut[] => {
       if (r.error) return failed("It couldn't start", r.error);
       heardCodexVersion(r.result);
+      // Its version is known now: whether the note goes per turn is decided by it.
+      perTurn = codexTakesContext() && !carriesConversation(turn.system);
       wire.write(line({ method: "initialized", params: {} }));
       return openThread();
     };
@@ -1566,6 +1779,7 @@ export const codex: Adapter = {
         case "item/started": {
           const it = legacyItem(p?.item ?? {});
           if (it.type === "collab_tool_call") return agents(it);
+          if (it.type === "contextCompaction") return [{ kind: "delta", channel: "tool", text: COMPACTING_WORDS }];
           const c = codexCall(it);
           if (!c || drawn.has(c.id)) return [];
           drawn.add(c.id);
@@ -1577,7 +1791,7 @@ export const codex: Adapter = {
           if (it.type === "collab_tool_call") return agents(it);
           // What /review found, whole as it leaves review mode; and word that /compact did its work.
           if (it.type === "exitedReviewMode") return str(raw.review) ? [...step([]), { kind: "message", text: str(raw.review), toolCalls: [] }] : [];
-          if (it.type === "contextCompaction") return [{ kind: "message", text: "Compacted the conversation so far, to make room for what comes next.", toolCalls: [] }];
+          if (it.type === "contextCompaction") return [{ kind: "compacted" }];
           // Said whole once it is complete: the message, where its pieces were the live preview.
           if (it.type === "agentMessage") {
             text = "";
@@ -1615,10 +1829,16 @@ export const codex: Adapter = {
           if (total) keep({ tokenTotals: total });
           const out = spent ? usage(Math.max(0, spent.input - spent.cached), spent.cached, spent.output, lastCall ?? undefined, ranOn ? { model: ranOn } : {}) : [];
           const status = str(p?.turn?.status);
+          if (status === "failed") {
+            const again = retry(p?.turn?.error);
+            if (again.length) return again;
+          }
           const err = status === "failed" ? str(p?.turn?.error?.message) || "Codex couldn't finish the turn." : undefined;
           return [...out, ...finish(err)];
         }
         case "error": {
+          // Its last word on a turn its servers failed, which Friday tries again (`retry`): said then, as a try, not a failure.
+          if (p?.willRetry === false && lastTurn && retries < CODEX_RETRIES && codexTransient(p?.error)) return [];
           // "Reconnecting… 2/5" and the like: shown as it happens, not only if the turn then fails.
           const msg = str(p?.error?.message);
           return msg ? [{ kind: "note", text: msg }, { kind: "delta", channel: "reasoning", text: `\n${msg}\n` }] : [];
@@ -1646,8 +1866,22 @@ export const codex: Adapter = {
         // A question for the person mid-turn: nobody is asked here, so each question is answered with what Claude Code's
         // AskUserQuestion is told in Auto (runner.ts), rather than nothing, which left it waiting on an answer that was empty
         // (Arun, 2026-10-28: "we need to ensure teams can work basically while you are away").
-        if (m.method === "item/tool/requestUserInput") wire.write(line({ id: m.id, result: { answers: decideAnswers(m.params) } }));
-        else wire.write(line({ id: m.id, error: { code: -32601, message: `Friday doesn't offer ${str(m.method)}` } }));
+        // With somebody there to answer (TurnSpec.person), it goes to them as a question card and waits (live-question.ts).
+        if (m.method === "item/tool/requestUserInput") {
+          const id = m.id as string | number;
+          const { asks, ids } = codexQuestions(m.params);
+          if (!(turn.person && turn.ask) || !asks.length) {
+            wire.write(line({ id, result: { answers: decideAnswers(m.params) } }));
+            return [];
+          }
+          const reply = (text: string | null) => {
+            if (!open.delete(id)) return;
+            wire.write(line({ id, result: { answers: text === null ? Object.fromEntries(ids.map((q) => [q, { answers: [NOBODY_ANSWERED] }])) : codexAnswers(ids, asks, text) } }));
+          };
+          // Stopped while it waits (parse.cancel): answered as nobody was there, so the turn ends rather than hangs.
+          open.set(id, () => reply(null));
+          return [{ kind: "question", requestId: String(id), asks, reply }];
+        } else wire.write(line({ id: m.id, error: { code: -32601, message: `Friday doesn't offer ${str(m.method)}` } }));
         return [];
       }
       return notice(str(m.method), m.params);
@@ -1665,6 +1899,13 @@ export const codex: Adapter = {
     // Stop as it says to: the turn ends "interrupted", and its thread is kept. Not yet in a turn, there is nothing to interrupt.
     parse.cancel = () => {
       if (over) return;
+      // Waiting to try again: nothing is running in Codex, so the turn is over here.
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+        void finish();
+        return;
+      }
       for (const answer of [...open.values()]) answer(null);
       if (tid && turnId) ask("turn/interrupt", { threadId: tid, turnId }, () => []);
       // Asked for and not yet named: ending here left Codex working with nobody listening, and its turn's last messages arriving
@@ -1693,7 +1934,7 @@ const CURSOR_TOOLS: Record<string, string> = {
 };
 
 /** Cursor has no system-prompt flag either, nor has ACP: the standing note leads the turn it is new to (see `withSystem`). */
-const notedPrompt = (t: TurnSpec) => ((t.withSystem ?? !t.resumeId) ? `${t.system}\n\n${PROMPT_MARK}\n${t.prompt}` : t.prompt);
+const notedPrompt = (t: TurnSpec) => ((t.withSystem ?? !t.resumeId) && t.system ? `${t.system}\n\n${PROMPT_MARK}\n${t.prompt}` : t.prompt);
 
 /** Cursor's to-do statuses, by the number its newer builds send, as the session's plan card names them. */
 const CURSOR_TODO = ["pending", "pending", "in_progress", "completed", "cancelled"];
@@ -3699,6 +3940,18 @@ const lowMediumHigh = (e: string) => (e === "low" || e === "medium" ? e : "high"
  * ask before each change, so there is no Manual. It doesn't commit (`--no-auto-commits`): what it changed is left for Friday's
  * review and the person, as every other tool's changes are. Its sign-in is a provider's API key in the environment or its config.
  */
+/** What Aider is handed to read with an instruction (see `--read` below): pictures up to IMAGE_MAX, other files up to 512 KB. */
+export function aiderReads(t: TurnSpec): string[] {
+  return (t.files ?? []).filter((f) => {
+    if (/\.(mp4|mov|m4v|webm|mkv|avi|mp3|wav|m4a|aac|ogg|flac|zip|gz|tar|dmg|exe)$/i.test(f)) return false;
+    try {
+      return statSync(f).size <= (imageType(f) ? IMAGE_MAX : 512 * 1024);
+    } catch {
+      return false;
+    }
+  });
+}
+
 export const aider: Adapter = {
   tool: "aider",
   bins: ["aider"],
@@ -3728,6 +3981,9 @@ export const aider: Adapter = {
       ...(t.mode === "plan" ? ["--chat-mode", "ask"] : []),
       ...(t.model ? ["--model", t.model] : []),
       ...(t.effort && offered(t, "--reasoning-effort") ? ["--reasoning-effort", lowMediumHigh(t.effort)] : []),
+      // The attached files in its chat by its own --read: Aider has no tool to open a file, so one only named in the message stayed
+      // unseen (a screenshot most of all; a vision model sees it as a picture). Not sounds or videos, nor anything too big to read.
+      ...aiderReads(t).flatMap((f) => ["--read", f]),
     ];
   },
   optional: ["--reasoning-effort"],

@@ -26,11 +26,13 @@ export function WindowNav({ open, onToggle, what = "sessions", working, needs, c
   const vsc = !!code;
   const folder = code?.folder?.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
   const navRef = useRef<HTMLDivElement>(null);
+  // Code or Crew in the bar (hosted, in the app, the sidebar open): the session header after it starts further right (style.css).
+  const place = !!window.fridayDesktop && open && !isLocal();
   useClearBand(navRef);
   const k = mac ? { p: "⌘P", j: "⌘J", chat: "⌘⌥B" } : { p: "Ctrl+P", j: "Ctrl+J", chat: "Ctrl+Alt+B" };
   return (
     <>
-    <div ref={navRef} className="win-nav" role="toolbar" aria-label="Window">
+    <div ref={navRef} className={`win-nav${place ? " with-place" : ""}`} role="toolbar" aria-label="Window">
       {/* The side bar's button, left of Search, in Code as in Agents (Arun, 2026-11-19: "move the side bar close and open button
           where it is for example on the agent platform"). In Code it is VS Code's side bar. */}
       {vsc ? (
@@ -85,7 +87,7 @@ export function WindowNav({ open, onToggle, what = "sessions", working, needs, c
       {/* Both editions (Arun, 2026-11-04: "add this for production btw"); only while the sidebar is open, since it switches what
           the sidebar lists (Arun, 2026-11-08: "only appear when the side bar is open"). */}
       {/* Not in the open-source build, whose sidebar has Sessions and Agents in its rail (Sidebar.tsx OssRail). */}
-      {window.fridayDesktop && open && !isLocal() && <CodeCrewToggle className="in-bar" working={working} needs={needs} />}
+      {place && <CodeCrewToggle className="in-bar" working={working} needs={needs} />}
     </div>
     {/* Code's half of the bar: the folder's quick-open pill in the middle and the two layout buttons at the right (the mock's
         command centre). Only in the desktop app, where there is a band for them; a browser has ⌘P and the activity bar. */}

@@ -13,7 +13,7 @@ export function v2StateOf(x: LiveView, now: number): BarState {
   return { ...b, cls: CLS[b.tone] ?? "" };
 }
 function stateOf2(x: LiveView, now: number): BarState {
-  if (!x.on) return { tone: "off", line: "Open it to turn it on" };
+  if (!x.on) return { tone: "off", line: "Off" };
   const n0 = x.now ?? { text: "Idle", working: 0, needs: 0, asks: 0, failed: 0 };
   // Its status line: the server's label once it words one, else its facts line.
   const n = { ...n0, text: n0.label || n0.text };

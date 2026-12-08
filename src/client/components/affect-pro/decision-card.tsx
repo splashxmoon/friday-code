@@ -557,8 +557,8 @@ const CSS = `
   --dcc-amber: var(--aui-amber, rgb(178, 94, 0));
   --dcc-amber-soft: var(--aui-warning-soft, rgba(255, 156, 0, 0.16));
   --dcc-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --dcc-shadow: var(--aui-shadow-card, 0 0 0 0.5px rgba(0, 0, 0, 0.07)), 0 1px 2px rgba(0, 0, 0, 0.05), 0 10px 28px -12px rgba(0, 0, 0, 0.16);
-  --dcc-raised: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.05);
+  --dcc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) rgba(0, 0, 0, 0.07)), 0 1px 2px rgba(0, 0, 0, 0.05), 0 10px 28px -12px rgba(0, 0, 0, 0.16);
+  --dcc-raised: 0 0 0 var(--hair) rgba(0, 0, 0, 0.06), 0 1px 1px -1px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.05);
   --dcc-wire-mid: color-mix(in srgb, var(--dcc-ink) 18%, transparent);
   --dcc-wire-soft: color-mix(in srgb, var(--dcc-ink) 8%, transparent);
   --dcc-wire-ink: color-mix(in srgb, var(--dcc-ink) 48%, transparent);
@@ -613,10 +613,8 @@ const CSS = `
 .ui-dcc__q { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 4px 6px 2px; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--dcc-ink); overflow-wrap: anywhere; }
 .ui-dcc__q > span:first-child { flex: 1; min-width: 0; white-space: pre-wrap; }
 .ui-dcc__risk { flex: none; margin-top: 1px; padding: 0 6px; border-radius: 5px; font-size: 12px; font-weight: 500; line-height: 18px; color: var(--dcc-faint); background: var(--dcc-tint); }
-.ui-dcc__risk[data-tone="bad"] { color: #c8322b; background: rgba(229, 72, 77, 0.12); }
-.ui-dcc__risk[data-tone="warn"] { color: #a35200; background: rgba(245, 158, 11, 0.14); }
-:where(.dark, [data-theme="dark"]) .ui-dcc__risk[data-tone="bad"] { color: #ff8a80; }
-:where(.dark, [data-theme="dark"]) .ui-dcc__risk[data-tone="warn"] { color: #f5b14c; }
+/* Friday: a risk is a heads-up, amber whether "bad" or "warn" (Cobalt: red only for failed). */
+.ui-dcc__risk:is([data-tone="bad"], [data-tone="warn"]) { color: var(--amber); background: var(--amber-soft); }
 .ui-dcc__detail { margin: 2px 6px 4px; max-height: 232px; overflow: auto; min-width: 0; }
 .ui-dcc__always { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 6px; font-size: 13px; color: var(--dcc-ink); cursor: pointer; }
 .ui-dcc__always input { margin: 0; width: 14px; height: 14px; accent-color: var(--dcc-ink); }
@@ -666,7 +664,7 @@ const CSS = `
 }
 
 /* Facts (kind "approval") */
-.ui-dcc__facts { display: grid; grid-template-columns: minmax(56px, max-content) minmax(0, 1fr); gap: 2px 12px; margin: 0; padding: 2px 6px 4px; }
+.ui-dcc__facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; padding: 2px 6px 4px; }
 .ui-dcc__facts > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .ui-dcc__facts dt { max-width: 120px; color: var(--dcc-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ui-dcc__facts dd { margin: 0; color: var(--dcc-ink); overflow-wrap: anywhere; }
@@ -706,8 +704,8 @@ const CSS = `
   --dcc-amber: var(--aui-amber, rgb(255, 179, 92));
   --dcc-amber-soft: var(--aui-warning-soft, rgba(251, 106, 0, 0.145));
   --dcc-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  --dcc-shadow: var(--aui-shadow-card, 0 0 0 0.5px rgba(255, 255, 255, 0.12)), 0 12px 28px -10px rgba(0, 0, 0, 0.6);
-  --dcc-raised: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --dcc-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) rgba(255, 255, 255, 0.12)), 0 12px 28px -10px rgba(0, 0, 0, 0.6);
+  --dcc-raised: 0 0 0 var(--hair) rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.4);
   --dcc-wire-mid: color-mix(in srgb, var(--dcc-ink) 22%, transparent);
   --dcc-wire-soft: color-mix(in srgb, var(--dcc-ink) 9%, transparent);
   --dcc-wire-ink: color-mix(in srgb, var(--dcc-ink) 55%, transparent);

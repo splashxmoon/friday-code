@@ -33,3 +33,14 @@ test("the Preview opens by itself only on a page: not on nothing listening, an e
   };
   assert.equal(await pageAppears("http://localhost:3000/", thrown, quick), false);
 });
+
+test("the live preview card's address: the page printed, else its server's root, else none; as it was with no way to look", async () => {
+  const { pageFor, setPageLooker } = await import("../src/client/previewBus.js");
+  setPageLooker(null);
+  assert.equal(await pageFor("http://localhost:1111/x"), "http://localhost:1111/x");
+  const pages = new Set(["4000 /", "5000 /app"]);
+  setPageLooker(async (port, path) => (pages.has(`${port} ${path}`) ? "page" : "none"));
+  assert.equal(await pageFor("http://localhost:5000/app"), "http://localhost:5000/app");
+  assert.equal(await pageFor("http://localhost:4000/api/health"), "http://localhost:4000/");
+  setPageLooker(null);
+});

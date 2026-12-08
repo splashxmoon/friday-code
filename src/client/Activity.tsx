@@ -4,6 +4,8 @@ import { CrewTalk, type TalkEntry } from "./crew-talk.js";
 import { WorkLine } from "./work-line.js";
 import { showDiffSoon } from "./focusDiff.js";
 import { FULL_ACCESS, MODE_ICON } from "./StartControls.js";
+import { ExperimentalTag, FREEHAND_HELP, useFreehandDefault } from "./freehand.js";
+import { freehandOf } from "../freehand-of.js";
 import { StateRing, useNow } from "./presence.js";
 import { GO_AHEAD_WORDS } from "../guardrails.js";
 import { shortTokens } from "../tool-usage.js";
@@ -64,10 +66,12 @@ import { GitMergeIcon,
   ZapIcon,
   CrownIcon,
   type LucideIcon,
+  FoldVerticalIcon,
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import { ChatFind } from "./ChatFind.js";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { rootFlagRef } from "./root-flags.js";
 import { attributionFor, byHand, handWord, type Attribution } from "../attribution.js";
 import { useNear } from "./feed-near.js";
 import { GoalPill } from "./GoalPill.js";
@@ -143,13 +147,15 @@ import { StartingLaneTab } from "./Lanes.js";
 import { tabListKeys, useRovingTabs } from "./roving.js";
 import { ToolResult, ToolResultOutput } from "@/components/agents/tool-result";
 import { cn } from "@/lib/utils";
+import { SendNowRow } from "./SendNowRow.js";
+import { sendNowBlocked, steerWaiting, type SteerWait } from "../steer-wait.js";
 import { Tip } from "@/components/dass/page-bits";
 import "./session-chat.css";
 import "./thread-polish.css";
 import "./session-polish.css";
 import { ownPlan } from "../own-plan.js";
 import { taskAllowApplies, can, canDriveLane, driverOf, laneOf, pendingFor, questionsTo, runOf, signoffStatus, type OpenQuestion, type SessionState, type Thread, givenName } from "../session/projection.js";
-import { ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, liveMachine, MAIN_LANE, modeRefusal, type Attachment, type DiffFile, type EngineMode, type EngineTool, type EventBody, type EventType, type Member, type PresenceMember, type SessionEvent, type Thinking, type ToolCall, effortNote, ENGINE_EFFORT_INFO, EFFORT_RESET_NOTE, effortLevelsOf, type EngineEffort } from "../types.js";
+import { ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, liveMachine, MAIN_LANE, modeRefusal, type EngineInfo, type Attachment, type DiffFile, type EngineMode, type EngineTool, type EventBody, type EventType, type Member, type PresenceMember, type SessionEvent, type Thinking, type ToolCall, effortNote, ENGINE_EFFORT_INFO, EFFORT_RESET_NOTE, effortLevelsOf, type EngineEffort } from "../types.js";
 import { api, fileUrl, uploadFile } from "./api.js";
 import { DropOverlay, pickable, uploadAll, useFileDragging } from "./Attach.js";
 import { AgentMark, Avatar, FridayMark, Icon, type IconName } from "./icons.js";
@@ -207,6 +213,7 @@ import { webSourcesIn, webUrl } from "../web-sources.js";
 import { Mascot, runMood } from "./Mascot.js";
 import { AgentSwitch, EngineMark, switchesAgent } from "./AgentSwitch.js";
 import type { AccountChoice, EffortChoice } from "./AgentModelPicker.js";
+import { useOwnModels } from "./ownModelStore.js";
 import { friday, handBackWhenDone, handingBack, hasShells, InTerminalNote, LaneTui, openLaneTerminal, preferFriday, TERMINAL_TOOLS, useTuiView, warmLaneTerminal } from "./Terminal.js";
 import { runnableQueue } from "../held.js";
 import { FridayTui } from "./Tui.js";
@@ -251,6 +258,9 @@ const TeamCard = lazy(() => import("./TeamCard.js").then((m) => ({ default: m.Te
 const ProofClipCard = lazy(() => import("./ProofClipCard.js").then((m) => ({ default: m.ProofClipCard })));
 const ProofStatusCard = lazy(() => import("./ProofClipCard.js").then((m) => ({ default: m.ProofStatusCard })));
 const TestProofCard = lazy(() => import("./TestProofCard.js").then((m) => ({ default: m.TestProofCard })));
+// The ADE cards a turn draws from what its agent did (ade/AdeCards.tsx): its plan, story diffs, tests, long output, preview, data, crew.
+const AdeTurn = lazy(() => import("./ade/AdeCards.js").then((m) => ({ default: m.AdeTurn })));
+const QuestionForm = lazy(() => import("./ade/AdeCards.js").then((m) => ({ default: m.QuestionForm })));
 // Where a turn's tokens went, opened from its count (CostWaterfall.tsx): loaded at the first press.
 const TurnFall = lazy(() => import("./CostWaterfall.js").then((m) => ({ default: m.TurnFall })));
 const ProposedTeam = lazy(() => import("./TeamCard.js").then((m) => ({ default: m.ProposedTeam })));
@@ -284,10 +294,11 @@ const EvidenceCard = lazy(() => import("./EvidenceCard.js").then((m) => ({ defau
 const TriesLine = lazy(() => import("./EvidenceCard.js").then((m) => ({ default: m.TriesLine })));
 import { CheckBadge, checkStateOf, fixFirstText, fixItText } from "./check-badge.js";
 import { hasUiChange } from "../preview-check.js";
+import { checkNeed } from "../check-need.js";
 import { openSettings } from "./openSettings.js";
 import { summarySections } from "../agent/compact.js";
 import { agentState, approvers, lowerWord, phaseRing, plainError, PHASE_WORD, saysItAll, steersLane, type AgentRing } from "../agent-state.js";
-import { askIosPreview, isLocalUrl, lookOf, openInPreview, pageAppears, servedUrlIn } from "./previewBus.js";
+import { askIosPreview, isLocalUrl, lookOf, openInPreview, pageAppears, servedUrlIn, setPageLooker } from "./previewBus.js";
 import { failedWords, latestTests, prefillComposer, ReviewCard, secondReviewOf, testsIn, type TestRun } from "./RunReview.js";
 import { CLASS_LABEL, headlineClass, mayApprove } from "../command-class.js";
 import { plainRisk } from "../plain-risk.js";
@@ -305,7 +316,9 @@ import { Lightbox } from "./Lightbox.js";
 import { PictureStrip } from "./ChatPictures.js";
 import { loadRecents, type Identity } from "./storage.js";
 import { useLaneStream, type Send } from "./useSession.js";
-import { EngineModelPill } from "./EngineModelPill.js";
+import { EngineModelPill, useEngineModelInfo } from "./EngineModelPill.js";
+import { AgentChip, ModelChip, type ChipAgent, type MenuModel, type MenuReach } from "./AgentChip.js";
+import { defaultLabel } from "../model-label.js";
 import { ContextGauge } from "./gauge.js";
 import { forkSession } from "./github-menu.js";
 import { untilOf } from "./team-api.js";
@@ -324,6 +337,8 @@ const SourceChips = lazy(() => import("./mate-knowledge-chat.js").then((m) => ({
 const LearnedLine = lazy(() => import("./mate-knowledge-chat.js").then((m) => ({ default: m.LearnedLine })));
 import { IdeLink } from "./ide/IdeLink.js";
 import { Guard } from "./guard.js";
+/** A session's box on the page: the corner's toasts step up over it (session-polish.css). */
+const sessionDock = rootFlagRef("session-dock", (el) => !!el.closest(".session-view"));
 /** A file input that picks a folder, as every browser understands it (not in every version of the DOM types). */
 const FOLDER_PICK = { webkitdirectory: "", directory: "" } as Record<string, string>;
 
@@ -569,6 +584,8 @@ function setupLine(ev: SessionEvent): boolean {
 const HIDDEN = new Set<string>([
   // A run's verdict (verdict.ts): said by its evidence card under the reply it is about, never a row of its own.
   "proof.verdict",
+  // A person counting a check's tests as its proof: the Check panel and its audit log say it, not the chat.
+  "proof.accepted",
   // A compaction undone: its Compacted line says so itself ("Undone"), so the undo is no row of its own (2026-11-28, the feed test).
   "context.restored",
   // Friday ending a crew mate's turn that went on with nothing to show: the run's error end that follows says why (app.ts watchQuiet).
@@ -578,6 +595,8 @@ const HIDDEN = new Set<string>([
   "brain.remembered",
   // The terminal view switched on and off: how an agent is looked at, not something that happened (Arun, 2026-10-30).
   "lane.terminal",
+  // A model picked mid-run: the model chip says "next step" until it takes over (the model menu, 2026-12-06).
+  "lane.model",
   // A second opinion on a turn is drawn under that turn (Asides), question and answer together.
   "aside.asked",
   "aside.answered",
@@ -774,7 +793,7 @@ export function group(events: SessionEvent[], streaming: boolean | ReadonlySet<s
     const lane = ev.lane ?? MAIN_LANE;
     // Auto's own picks are lines in the feed; what it would have picked elsewhere (`shadow`) is not (see HIDDEN).
     // An own model's compaction, with its summary, is a line of its own (the mock's 1A); a coding tool's is said under its run (RunMeta).
-    const shown = (t === "model.routed" ? !(ev.body as Extract<EventBody, { type: "model.routed" }>).shadow : t === "context.compacted" ? !!(ev.body as Extract<EventBody, { type: "context.compacted" }>).summary : !HIDDEN.has(t)) && !setupLine(ev);
+    const shown = (t === "model.routed" ? !(ev.body as Extract<EventBody, { type: "model.routed" }>).shadow : t === "context.compacted" ? ((b) => !!b.summary || !!b.tool)(ev.body as Extract<EventBody, { type: "context.compacted" }>) : !HIDDEN.has(t)) && !setupLine(ev);
     if (t !== "agent.diff" && shown) prevType = t;
     if (t === "run.started") {
       const sha = (ev.body as Extract<EventBody, { type: "run.started" }>).checkpoint;
@@ -1163,7 +1182,11 @@ export function jumpTo(seq: number, again = true): void {
   setTimeout(() => best!.el.classList.remove("jump-flash"), 1400);
 }
 
-export function Activity({
+// Drawn again only when what it is given changes (SessionView keeps that steady): the session screen redrawn for something of its
+// own, the thread card docking beside the chat as the sidebar folds or opens, drew every row of the feed again (Arun, 2026-12-06:
+// "the whole app is laggy when i close and open the side bar when im working in a thread").
+export const Activity = memo(ActivityFeed);
+function ActivityFeed({
   /** How far this person had read when they opened the room: the "new since you looked" line sits after it. */
   seenSeq,
   readers,
@@ -1851,6 +1874,8 @@ export function Activity({
   // Whether an address on the machine doing the work has a page to show, asked of its runner (preview.fetch): the Preview opens
   // by itself only on a page, never on a server with nothing to look at (Arun, 2026-10-20).
   const lookAt = (port: number, path: string) => hostApi<{ status: number; type: string }>(identity, "/api/runner/preview.fetch", { method: "POST", body: JSON.stringify({ port, path, probe: true }) }).then(lookOf);
+  // The live preview card looks the same way before it draws (previewBus pageFor).
+  useEffect(() => (setPageLooker(lookAt), () => setPageLooker(null)), [identity]); // eslint-disable-line react-hooks/exhaustive-deps
   const openIfPage = (url: string, tab?: "auto" | "new") =>
     void pageAppears(url, lookAt).then((page) => {
       if (!page) return;
@@ -2594,10 +2619,13 @@ export function Activity({
                 const w = st ? whyRun(ctx.events, st, ctx.me.id) : null;
                 return !!w && w.label !== "You asked";
               };
+              // A message still waiting its turn draws nothing here (it sits in the queue over the box) and is drawn once read: it is not
+              // settled until then, or a row scrolled off while it waited stayed held empty (local-git-flow: "Resolve with" sent as the
+              // turn ended never showed in the conversation).
               const cont = !!state.options.team && isLocal() && it.kind === "run" && prev?.kind === "run" && prev.lane === it.lane && !breaks[i] && !ownWhy(it) && i !== unreadAt && Math.abs((it.messages[0]?.ts ?? Date.now()) - (prev.messages.at(-1)?.ts ?? prev.ended?.ts ?? 0)) < 10 * 60_000;
               return (
                 // data-seq anchors the catch-up panel's "jump to where you left off".
-                <FeedRow key={feedKey(it)} settled={it.kind !== "run" || !!it.ended} data-seq={seq} data-lane={laneId} data-feed-sid={ctx.sid} {...(cont ? { "data-cont": "" } : {})} className={`${lane ? "feed-item agent-lane" : "feed-item"}${isSetAside(rewinds, seq, laneId) ? " set-aside" : ""}`} style={lane ? ({ "--tint": agentLook(state, lane.id).tint } as React.CSSProperties) : undefined}>
+                <FeedRow key={feedKey(it)} settled={it.kind === "run" ? !!it.ended : !(it.kind === "event" && it.ev.body.type === "instruction" && stillPending(state, laneId, ctx.delivered).includes(seq))} data-seq={seq} data-lane={laneId} data-feed-sid={ctx.sid} {...(cont ? { "data-cont": "" } : {})} className={`${lane ? "feed-item agent-lane" : "feed-item"}${isSetAside(rewinds, seq, laneId) ? " set-aside" : ""}`} style={lane ? ({ "--tint": agentLook(state, lane.id).tint } as React.CSSProperties) : undefined}>
                   {breaks[i] && <div className="tm-daybreak" role="separator">{breaks[i]}</div>}
                   {/* Where the new part starts: what arrived after this person last looked, as a line that stays where it was when they opened the room. */}
                   {i === unreadAt && <div className="feed-unread" role="separator" aria-label="New since you looked" {...(i === agentUnreadAt ? { "data-catchup": "" } : {})}><span>New since you looked</span></div>}
@@ -2686,7 +2714,7 @@ export function Activity({
           not what anybody reading it would expect. */}
       {/* Not under a teammate's Activity, Settings and the like: a box and its plans over a form (audit CREW-29). */}
       {!replaying && !tuiOn && mateTab === "chat" && (
-        <div className="composer-dock" data-slot="session.box">
+        <div ref={sessionDock} className="composer-dock" data-slot="session.box">
           {/* A race started from Code is one row per racer (ide/race-column.tsx): the three columns of Agents' card don't fit its column. */}
           {isCodeChat(sid) ? <Suspense fallback={null}><RaceColumn state={state} me={me} events={events} identity={identity} sid={sid} invite={invite} send={send} /></Suspense> : <RaceCard state={state} me={me} events={events} identity={identity} sid={sid} invite={invite} send={send} />}
           {/* Away or paused, said over every team chat's box with the one press that ends it (TeamControls.tsx). */}
@@ -2927,7 +2955,7 @@ function Reconnect({ ev, ctx }: { ev: SessionEvent; ctx: Ctx }) {
     setBusy(false);
   };
   return (
-    <button type="button" className="btn ghost small" disabled={busy} onClick={() => void start()}>
+    <button type="button" className="btn small" disabled={busy} onClick={() => void start()}>
       {busy ? "Reconnecting…" : "Reconnect"}
     </button>
   );
@@ -3652,6 +3680,17 @@ export const stillPending = (state: SessionState, lane: string, delivered: Reado
  */
 export const waitsOnPerson = (state: SessionState, lane: string): boolean => runOf(state, lane).status === "waiting_for_human" || !!state.openQuestions?.[lane] || !!state.approvals?.[lane];
 
+/** Each log's steered messages not yet come to, per lane, worked out once per log rather than once per message. */
+const steerWaitCache = new WeakMap<readonly SessionEvent[], Map<string, SteerWait[]>>();
+function steerWaitsOf(events: readonly SessionEvent[], lane: string): SteerWait[] {
+  let m = steerWaitCache.get(events);
+  if (!m) steerWaitCache.set(events, (m = new Map()));
+  let w = m.get(lane);
+  if (!w) m.set(lane, (w = steerWaiting(events, lane)));
+  return w;
+}
+const SEND_NOW_KEYS = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵";
+
 /** Whether what is queued for an agent is waiting (a step under way, a request to answer, its tool away), not being picked up now. */
 const queueHolds = (state: SessionState, lane: string): boolean =>
   runOf(state, lane).status !== "idle" || (!!state.engines[lane]?.tool && !state.engines[lane]!.online) || !!state.approvals?.[lane];
@@ -3754,7 +3793,7 @@ function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggestion">; c
         {/* Each end by the name its agent goes by everywhere (agent-name.ts): the log keeps the lane's, which read "Main" (audit B-20). */}
         <HandoffCard from={((id) => (id ? agentNameFor(state, id) : h.fromName))(laneIdByName(state, h.fromName))} to={((id) => (id ? agentNameFor(state, id) : h.toName))(laneIdByName(state, h.toName))} fromLook={agentLook(state, laneIdByName(state, h.fromName))} toLook={agentLook(state, laneIdByName(state, h.toName))} reason={h.reason} carried={h.carried} task={handoffTaskText(b.text)} by={ev.actor.kind === "human" ? (ev.actor.id === me.id ? "you" : ev.actor.name) : undefined} />
         <div className="rsp-ho-meta">
-          <span>handoff</span>
+          {/* No mono "handoff" tag: the card above already says it is one. */}
           {status && <span>{status}</span>}
           <Stamp ev={ev} />
         </div>
@@ -3844,7 +3883,11 @@ function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggestion">; c
     const status = queuedNames?.length || stillPending(state, said, delivered).includes(ev.seq) ? "queued" : delivered.has(ev.seq) || copySeen ? "seen" : state.withdrawn.includes(ev.seq) ? "withdrawn" : "dropped";
     const queuedText = waitWhy ? `Queued ${waitWhy}` : queuedNames?.length ? `Queued for ${queuedNames.length > 1 ? `${queuedNames.slice(0, -1).join(", ")} and ${queuedNames.at(-1)}` : queuedNames[0]}` : null;
     const fromName = b.fromSuggestion !== undefined ? state.suggestions.find((s) => s.seq === b.fromSuggestion)?.from.name : undefined;
-    footer = (
+    // Handed to its turn mid-step but not come to yet (steer-wait.ts): said so, with Send now, for its author or the lane's driver.
+    const stepWait = status === "seen" && (mine || driving) ? steerWaitsOf(ctx.events, said).find((w) => w.seq === ev.seq) : undefined;
+    if (stepWait) {
+      footer = <SendNowRow send={send} notify={ctx.notify} lane={said} cut={stepWait.cut} blocked={sendNowBlocked(state, said, me.id)} mine={mine} shortcut={SEND_NOW_KEYS} />;
+    } else footer = (
       <div className={cn("delivery", status, mine && "justify-end")}>
         {status === "queued" && (
           <>
@@ -3853,7 +3896,7 @@ function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggestion">; c
             {state.options.team && mine && <QueuedActions seqs={(copies ?? [{ lane: said, seq: ev.seq }]).filter((c) => stillPending(state, c.lane, delivered).includes(c.seq))} send={send} onEdit={() => sendAgain(ctx, b.text)} />}
           </>
         )}
-        {status === "seen" && receipt && (
+        {status === "seen" && receipt && !stepWait && (
           <>
             <CheckIcon className="size-3" /> Agent picked this up
           </>
@@ -3889,7 +3932,7 @@ function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggestion">; c
     <Message from="user" className={cn(!mine && "human-other ml-0 mr-auto items-start")} onContextMenu={menu.onContextMenu}>
       {confirmUI}
       {menu.menu}
-      <div className={cn("msg-meta", mine && "justify-end mine")}>
+      <div className={cn("msg-meta", mine && "justify-end mine", sentTo && "sent-to")}>
         {!mine && <Avatar name={ev.actor.name} id={ev.actor.id} size={22} />}
         <Who actor={ev.actor} mine={mine} />
         <span>{isSuggestion ? "suggested a redirect" : toWhom}</span>
@@ -4333,8 +4376,10 @@ const CHECK = /\b(test|tests|pytest|jest|vitest|mocha|tsc|lint|eslint|ruff|mypy|
  * lane's stream, so neither the run block around it, nor any other row or lane, redraws while the words arrive.
  */
 export function LiveStream({ sid, lane }: { sid: string; lane: string; /** When the turn started, for the thinking line to time; absent when the line under the reply already times it. */ since?: number }) {
-  // Ten times a second at most: the thinking's one line and the answer's last piece, not sixty Markdown passes a second.
-  const s = useLaneStream(sid, lane, 100);
+  // Every frame a word arrives in: drawn ten times a second, the words came out in bursts of three or four, a tenth of a second late
+  // (Arun, 2026-12-06: "we need to improve the streaming of the responses in the coding session chat it needs to be more smoother
+  // and faster"). Only the answer's last piece is read again (LiveAnswer); its finished pieces and code lines are drawn once.
+  const s = useLaneStream(sid, lane);
   // Its thinking doesn't stream as a second "Thinking" line under the working one (Arun, 2026-11-28: "sometimes there is another
   // like thinking streaming thing apart from the main thinking/working thing"): the working line says it, the answer streams here.
   if (!s?.text) return null;
@@ -4506,10 +4551,12 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
   const clipMode = useClipMode(ctx.sid, ctx.invite);
   // Done means proven (verdict.ts): whether Friday checks finished runs by itself, the person's setting (on unless turned off).
   const verifies = useProofClips(ctx.identity)?.verify !== false;
-  // "Checking…" waits 20 seconds for the verdict's first event (checkSoon below); drawn again once they are up, so it never stays
+  // "Checking…" waits 12 seconds for the verdict's first event (checkSoon below); drawn again once they are up, so it never stays
   // after them in a session where nothing else happens (no verdict came: the run had nothing to check).
   const [, wake] = useState(0);
-  const soonUntil = latest && item.ended ? item.ended.ts + 20_000 : 0;
+  // Only a turn the server will check (check-need.ts, spec 22): a docs, comment or config turn never shows "Checking…" at all.
+  const soonNeeded = useMemo(() => checkNeed({ files: turnFiles, claims: [], hasTests: true }).need !== "none", [turnFiles]);
+  const soonUntil = latest && item.ended && soonNeeded ? item.ended.ts + 12_000 : 0;
   useEffect(() => {
     const left = soonUntil - Date.now();
     if (!soonUntil || left <= 0) return;
@@ -5065,11 +5112,11 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
   // Offered only when there is something to send (fixItText): a run held back by its review alone had the button and sent nothing.
   const fixIt = checkedV && latest && !ctx.replaying && checkedV.phase === "needs" ? ((via, text) => (via && text ? () => void ctx.send({ type: via, text, ...(lane !== MAIN_LANE ? { lane } : {}) }) : undefined))(reviewVia(ctx.state, ctx.me, lane), fixItText(checkStateOf(ctx.events, lane, endSeq))) : undefined;
   // Just ended with changes, in a coding session that checks its runs: "Checking…" until the verdict's first event lands (a moment).
-  const checkSoon = !checkedV && verifies && latest && !active && !chatty && !ctx.state.options.team && !ctx.state.options.work && ended?.outcome === "done" && changed.length > 0 && !!item.ended && Date.now() - item.ended.ts < 20_000;
+  const checkSoon = !checkedV && verifies && latest && !active && !chatty && !ctx.state.options.team && !ctx.state.options.work && ended?.outcome === "done" && changed.length > 0 && !!item.ended && Date.now() - item.ended.ts < 12_000 && soonNeeded;
   // One way to check a run: its badge, when it changed files and ran no test ("Done · unverified", CheckBadge), else Test it here.
-  // Check it is proof's offer: only where proof is on (the IDE's chats, once turned on, Arun 2026-11-25); a Captain's own check still
-  // shows its result here.
-  const checkable = isLocal() && latest && !active && !!item.ended && ctx.me.role !== "viewer" && !ctx.replaying && !!clipMode && clipMode !== "off";
+  // Check it is proof's offer; a Captain's own check still shows its result here.
+  // Proof is in every coding session (spec 22), offered only for a turn with something to check: never for docs, comments or config.
+  const checkable = isLocal() && latest && !active && !!item.ended && ctx.me.role !== "viewer" && !ctx.replaying && !!clipMode && clipMode !== "off" && soonNeeded;
   // (In this edition a crew mate's reply is chatty, so a reply here that isn't chatty is never a teammate's result card.)
   const badgeChecks = verdict?.tone === "none" && !!finalMsg && !chatty && checkable;
   const clipable = isLocal() && latest && !active && !!item.ended && ended?.outcome === "done" && clipMode !== "off" && !!laneDiff?.files.length && !badgeChecks && !proven();
@@ -5198,6 +5245,11 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
         </MateResult>
       )) ||
     null;
+  const ade = (part: "plan" | "cards") => !chatty && !ctx.state.options.work && (
+    <Suspense fallback={null}>
+      <AdeTurn part={part} sid={ctx.sid} invite={ctx.invite} lane={lane} steps={steps} says={msgs.filter((m, i) => m !== finalMsg && (m.body.toolCalls.length > 0 || i < msgs.length - 1)).map((m) => m.body.text).filter(Boolean)} active={active} latest={latest} from={item.key} to={item.ended?.seq ?? msgs.at(-1)?.seq ?? item.key} ended={!!item.ended} state={ctx.state} events={ctx.events} results={ctx.results} send={ctx.send} notify={ctx.notify} onOpen={ctx.onOpen} viewer={ctx.me.role === "viewer"} meId={ctx.me.id} />
+    </Suspense>
+  );
   return (
     <RunFacts.Provider value={item.ended ? { files: changed.length, tests: tests?.status ?? null } : { files: null, tests: null, pending: true }}>
     <div className={`rsp ${landed ? "landed" : ""}${look ? ` ${look.className}` : ""}${chatty ? " rsp-chat" : ""}`} style={look?.style}>
@@ -5244,6 +5296,7 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
           leaf below (LiveStream), so a delta never redraws these. */}
       {/* What it said along the way stays in reading order, then and after (Friday Teams 6028ee8c): folding it away at the end shrank
           the feed under whoever was following it. Only the steps fold, into the line under it. */}
+      {ade("plan")}
       {blocks.map((x) => (x.kind === "say" ? sayBlock(x) : null))}
       {/* A crew mate's work is its one line under its name, closed until pressed (Arun, 2026-11-15: "like this should be shown by
           default not fully opened"). */}
@@ -5268,6 +5321,7 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
           {...((d) => (active && d ? { drafting: d } : {}))(drafting || (item.carryOn && !hasWork ? (doingNow(ctx.events, lane)?.text ?? LIVE_WORDS.thinking) : ""))}
         />
       )}
+      {ade("cards")}
       {/* While any of them works they are pinned at the chat's foot (SubagentsDock); here once they are back, as the record. */}
       {blocks.map((x) => (x.kind === "subs" && !x.rows.some((r) => r.state === "working") ? <Subagents key={x.key} rows={x.rows} lead={{ name: agentNameFor(ctx.state, lane), tool: ctx.state.engines[lane]?.tool, ...(subModelWords(ctx.state.engines[lane]?.model) ? { model: subModelWords(ctx.state.engines[lane]?.model) } : {}) }} /> : null))}
 
@@ -5379,7 +5433,8 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
             invite={ctx.invite}
             agent={agentNameFor(ctx.state, lane)}
             onOpenChanges={ctx.onOpen && latest ? () => ctx.onOpen!("files") : undefined}
-            startOpen={latest}
+            // A pass is one folded line, and so is a check under way (spec 22); what failed, wasn't proven or needs you opens.
+            startOpen={latest && checkedV.phase !== "verified" && checkedV.phase !== "checking"}
             onFix={changeSet ? undefined : fixIt}
             // Who reviews it, picked right on the card (ReviewWith.tsx): the owner's own tools, on this computer.
             pick={isLocal() && !ctx.replaying && ctx.me.role === "owner" ? { invite: ctx.invite, onError: (m: string) => ctx.notify(m) } : undefined}
@@ -6261,7 +6316,8 @@ function LimitNote({ ctx, lane, resetsAt, canSteer, pass = null, why = "" }: { c
       <div className="limit-card" role="status">
         <ClockIcon aria-hidden="true" />
         <div className="limit-words">
-          <span className="limit-title">Out of usage until {clockTime(until!)}</span>
+          {/* Its tool didn't say when the limit lifts: the time is Friday's next try, not the reset (agent-mesh.ts onLimit). */}
+          <span className="limit-title">{resetsAt ? `Out of usage until ${clockTime(until!)}` : `Out of usage. Trying again at ${clockTime(until!)}`}</span>
           <span className="limit-why">
             {kind ? `${kind} on ${who}. ` : ""}
             {kind ? "It carries" : "Carries"} on by itself then{due.by !== ctx.me.id ? `, as ${due.byName.split(/\s+/)[0]} set it` : ""}
@@ -7308,6 +7364,13 @@ function PermissionCard({ ev, ctx, docked = false }: { ev: Ev<"engine.approval">
       </Notice>
     );
   const said = waiting ? undefined : ctx.events.find((e): e is Ev<"instruction"> => e.body.type === "instruction" && e.body.approval?.id === b.id);
+  // The tool's own question while it waits (live-question.ts): the question card the session draws for one at the end of a turn,
+  // its answer going straight to the tool. Answered, the answer is the person's message in the feed, so the card goes.
+  if (b.questions?.length) {
+    if (!waiting) return null;
+    if (pinned && approvers(state, lane)?.ids.includes(me.id)) return <PinnedLine sid={ctx.sid} kind="approval" lane={lane} seq={ev.seq} who={who} what="something" />;
+    return <AskCard ctx={ctx} lane={lane} seq={ev.seq} asks={b.questions} live={{ id: b.id, viaInstruct }} />;
+  }
   if (said) return <ApprovalReceipt ask={ev} said={said} ctx={ctx} />;
   if (pinned && waiting && may && !hostWait && approvers(state, lane)?.ids.includes(me.id)) return <PinnedLine sid={ctx.sid} kind="approval" lane={lane} seq={ev.seq} who={who} what={b.scope === "commands" ? (b.items.length === 1 ? "to run a command" : `to run ${b.items.length} commands`) : "before it goes on"} />;
   const answer = async (approve: boolean, task = false) => {
@@ -7610,7 +7673,8 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
     case "instruction":
     case "suggestion":
       // Clicking Run it / Don't answers the agent; it is not something the person typed, so it is not shown as a message.
-      if (b.type === "instruction" && b.approval) return null;
+      // The answer to a tool's own question is the person's words, though (live-question.ts): shown as their message.
+      if (b.type === "instruction" && b.approval && !ctx.events.some((e) => e.body.type === "engine.approval" && e.body.id === b.approval!.id && !!e.body.questions?.length)) return null;
       // What Friday or the reviewer told the agent is one line, with the full text a press away: it is not a person speaking.
       // A crew mate's wake: its reply says what woke it ("Woke on · …", run-why.ts), so the ask itself isn't a line of its own.
       if (b.type === "instruction" && state.options.team && wakeOf(b.text)) return null;
@@ -7957,7 +8021,7 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
       );
     case "account.switched":
       return (
-        <Notice ev={ev} icon={UserPlusIcon} tone="warn">
+        <Notice ev={ev} icon={UserPlusIcon}>
           {b.tool ? ENGINE_NAMES[b.tool] : "This agent"}'s {b.from.label} account ran out of usage{b.until ? ` until ${clockTime(b.until)}` : ""}, so it carried on as {b.to.label}
         </Notice>
       );
@@ -8295,6 +8359,17 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
       );
     }
     case "context.compacted": {
+      // A coding tool's own compaction, by itself mid-turn or by /compact (Arun, 2026-12-07): one quiet line with how big it was;
+      // while it ran, its live line said "Compacting its context".
+      if (!b.summary && b.tool) {
+        const lane = ev.lane ?? MAIN_LANE;
+        return (
+          <Notice ev={ev} icon={FoldVerticalIcon}>
+            {agentNameFor(ctx.state, lane)} compacted its context{b.before ? ` from ${kTokens(b.before)} tokens` : ""}
+            {b.auto ? ", as it filled up" : ""}
+          </Notice>
+        );
+      }
       if (!b.summary) return null;
       return <CompactLine ctx={ctx} ev={ev} lane={ev.lane ?? MAIN_LANE} />;
     }
@@ -9113,8 +9188,16 @@ function FeedQuestion({ ctx, q }: { ctx: Ctx; q: OpenQuestion }) {
  * (ask-parse.ts) and the answer goes back as that lane's next instruction, in the agent's own shorthand with the words
  * beside it, so the agent and the room read it the same.
  */
-function AskCard({ ctx, lane, seq, asks }: { ctx: Ctx; lane: string; seq: number; asks: Ask[] }) {
+function AskCard({ ctx, lane, seq, asks, live }: { ctx: Ctx; lane: string; seq: number; asks: Ask[]; /** Asked mid-turn while the tool waits (live-question.ts): the answer goes to it there, as the permission card's does. */ live?: { id: string; viaInstruct: boolean } }) {
   const [busy, setBusy] = useState(false);
+  // Mid-turn, the words go as the answer to its question: a driver's as their message with the answer's id, anyone else's as an
+  // answer that doesn't take the wheel (approval.answer), as PermissionCard answers.
+  const send: Ctx["send"] = !live
+    ? ctx.send
+    : (cmd) =>
+        cmd.type === "instruct" && typeof cmd.text === "string"
+          ? ctx.send(live.viaInstruct ? { ...cmd, approval: { id: live.id, approve: true } } : { type: "approval.answer", lane, id: live.id, approve: true, answer: cmd.text })
+          : ctx.send(cmd);
   const ref = useRef<HTMLDivElement>(null);
   // Arrived from its toast: brought into view, its first choice ready for the keyboard.
   useEffect(() => {
@@ -9127,8 +9210,10 @@ function AskCard({ ctx, lane, seq, asks }: { ctx: Ctx; lane: string; seq: number
     ref.current?.scrollIntoView({ block: "center" });
     ref.current?.querySelector<HTMLElement>('[role="radio"]')?.focus({ preventScroll: true });
   }, [ctx.sid, seq]);
-  return (
-    <div ref={ref} data-needs={lane}>
+  // As a form (ade/AdeCards.tsx QuestionForm; ADE frame 8): option cards with the agent's pick, a segmented choice, its own words, a
+  // file when it asks for one, Decide for me; answers go as askReply says them, the same as before. The old card while it loads.
+  const said = ctx.events.find((e) => e.seq === seq);
+  const old = (
       <ApprovalCard
         className={cn("agent-question", busy && "is-busy")}
         variant="questions"
@@ -9157,9 +9242,15 @@ function AskCard({ ctx, lane, seq, asks }: { ctx: Ctx; lane: string; seq: number
           if (!text) return;
           setBusy(true);
           // To this agent's lane, as the composer sends; free again if it didn't go, or the card could never be answered.
-          void ctx.send({ type: "instruct", text, lane }).then((r) => !r.ok && setBusy(false));
+          void send({ type: "instruct", text, lane }).then((r) => !r.ok && setBusy(false));
         }}
       />
+  );
+  return (
+    <div ref={ref} data-needs={lane}>
+      <Suspense fallback={old}>
+        <QuestionForm sid={ctx.sid} invite={ctx.invite} lane={lane} state={ctx.state} asks={asks} text={said?.body.type === "agent.message" ? said.body.text : ""} send={send} viewer={ctx.me.role === "viewer"} />
+      </Suspense>
     </div>
   );
 }
@@ -9297,6 +9388,7 @@ function ReachPill({ ctx, lane }: { ctx: Ctx; lane: string }) {
   const { state, me, identity, notify } = ctx;
   const engine = state.engines[lane];
   const [busy, setBusy] = useState(false);
+  const freeDefault = useFreehandDefault(identity);
   if (!engine) return null;
   const reach = REACH.find((r) => r.id === engine.mode) ?? REACH[2]!;
   // Full access, unless the lane is a crew mate's or a Captain's own (held to the go-ahead list); an older runner that doesn't say
@@ -9304,12 +9396,15 @@ function ReachPill({ ctx, lane }: { ctx: Ctx; lane: string }) {
   const held = engine.mode === "full" && (engine.guarded || !!state.options.team);
   const bypass = engine.mode === "full" && !held;
   const now = held ? { ...reach, ...HELD_FULL } : reach;
+  // Freehand (freehand.tsx): the session's own switch, else the person's default; the chip says so while it's on.
+  const free = freehandOf(state.options, !!freeDefault);
   // Its computer away for a moment: the pill stays where it is, saying what it will run as, rather than vanishing from the row
   // (Arun, 2026-11-19: "the mode selector disappears.... as i resize the window when im chatting"). It changes once it's back.
   if (!engine.online) {
     return (
       <span className="menu-pill agent-pill reach-pill model-pill-static" title={`${now.label}: ${now.hint} It can be changed once ${engine.tool ? "the coding tool" : "this agent"} is connected again.`}>
         {now.label}
+        {free ? " · Freehand" : ""}
       </span>
     );
   }
@@ -9317,7 +9412,8 @@ function ReachPill({ ctx, lane }: { ctx: Ctx; lane: string }) {
   if (engine.hostId !== me.id) {
     return (
       <span className="menu-pill agent-pill reach-pill model-pill-static" title={`${now.label}: ${now.hint} Only ${engine.hostName} can change this: it runs on their machine.`}>
-        {now.label} · {engine.hostName.split(/\s+/)[0]}'s
+        {now.label}
+        {free ? " · Freehand" : ""} · {engine.hostName.split(/\s+/)[0]}'s
       </span>
     );
   }
@@ -9343,7 +9439,7 @@ function ReachPill({ ctx, lane }: { ctx: Ctx; lane: string }) {
       await hostApi(identity, "/api/runner/start", {
         method: "POST",
         // The rest as it was: its model (or Smart routing) and the folder its copy was cut from.
-        body: JSON.stringify({ sid: ctx.sid, invite: ctx.invite, ...(engine.tool ? { tool: engine.tool } : {}), cwd: engine.cwd, mode: m, ...(m === "full" && !engine.guarded ? { fullAccess: true } : {}), lane, ...(engine.model ? { model: engine.model } : {}), ...(engine.account ? { account: engine.account.id } : {}), ...(engine.copyOf ? { copyOf: engine.copyOf } : {}), ...(engine.shared ? { share: true } : {}) }),
+        body: restartBody(ctx, lane, engine, { mode: m }),
       });
     } catch (e) {
       notify(`Couldn't change what it may do: ${(e as Error).message}`);
@@ -9353,12 +9449,16 @@ function ReachPill({ ctx, lane }: { ctx: Ctx; lane: string }) {
   };
 
   const why = switchedWhy.get(`${ctx.sid}|${lane}`);
+  const setFree = async (on: boolean) => {
+    const r = await ctx.send({ type: "settings.update", freehand: on });
+    if (!r.ok) notify(r.error ?? "Couldn't change that.");
+  };
   return (
     <MenuButton
-      className={`reach-pill${bypass && !busy ? " mode-full" : ""}`}
-      label={why && why.startsWith(`${now.label},`) ? `What it may do in your folder: ${why}` : "What it may do in your folder"}
-      text={busy ? "…" : now.label}
-      {...(bypass && !busy ? { mark: <Icon name="shield" size={13} /> } : {})}
+      className={`reach-pill${bypass && !busy && !free ? " mode-full" : ""}${free ? " freehand-on" : ""}`}
+      label={`${why && why.startsWith(`${now.label},`) ? `What it may do in your folder: ${why}` : "What it may do in your folder"}${free ? ` (${now.label}, Freehand)` : ""}`}
+      text={busy ? "…" : free ? "Freehand" : now.label}
+      {...(free && !busy ? { mark: <Icon name="flask" size={13} /> } : bypass && !busy ? { mark: <Icon name="shield" size={13} /> } : {})}
       items={() => [
         { heading: "In your folder, it may" },
         ...REACH.map((r) => {
@@ -9374,6 +9474,8 @@ function ReachPill({ ctx, lane }: { ctx: Ctx; lane: string }) {
           if (isLocal()) return { label: r.label, icon: MODE_ICON[r.id], title: sub, checked: r.id === now.id, onSelect: () => void set(r.id) };
           return { label: r.label, sub, checked: r.id === now.id, onSelect: () => void set(r.id) };
         }),
+        // Freehand for this session (freehand.tsx): a switch of its own beside the permission, which it doesn't change.
+        ...(state.options.team || state.options.work ? [] : [{ heading: "Experimental" } as MenuItem, { label: "Freehand", icon: "flask" as IconName, title: FREEHAND_HELP, ...(isLocal() ? {} : { sub: FREEHAND_HELP }), after: <ExperimentalTag />, checked: free, multi: true, onSelect: () => void setFree(!free) }]),
         // Whose messages may run it how far on this computer (Security R2, R3): anyone else's, an app's and another person's agent
         // included, stops at Edits unless the host raises it (Arun, 2026-11-04). Said plainly, since raising it lets other people
         // run commands on this computer.
@@ -9415,7 +9517,6 @@ async function moveLaneAccount(ctx: Ctx, lane: string, to: { id: string; label: 
       const r = await ctx.send({ type: "instruct", lane, text: "Carry on with the task where you left off; don't start over." });
       if (!r.ok) ctx.notify(r.error ?? `It's on ${to.label} now. Ask it to carry on.`);
     }
-    ctx.notify(`${ENGINE_NAMES[e.tool]} runs as your ${to.label} account now${carryOn ? ", carrying on" : ""}`);
     return true;
   } catch (err) {
     ctx.notify(`Couldn't move it to ${to.label}: ${(err as Error).message}`);
@@ -9563,9 +9664,8 @@ function LaneModelPill({ ctx, lane }: { ctx: Ctx; lane: string }) {
     try {
       await hostApi(identity, "/api/runner/start", {
         method: "POST",
-        body: JSON.stringify({ sid: ctx.sid, invite: ctx.invite, tool: engine.tool, cwd: engine.cwd, mode: engine.mode, ...(engine.handMode ? { handMode: engine.handMode } : {}), lane, ...(model ? { model } : {}), ...(engine.account ? { account: engine.account.id } : {}), ...(engine.copyOf ? { copyOf: engine.copyOf } : {}), ...(engine.shared ? { share: true } : {}) }),
+        body: restartBody(ctx, lane, engine, { model }),
       });
-      notify(`${ENGINE_NAMES[engine.tool!]} now runs ${model || "its default model"}`);
     } catch (e) {
       notify(`Couldn't change the model: ${(e as Error).message}`);
     } finally {
@@ -9582,6 +9682,140 @@ function LaneModelPill({ ctx, lane }: { ctx: Ctx; lane: string }) {
       title={!mine ? `Only ${engine.hostName} can change the model: it runs on their machine` : running ? "Let the run finish, or pause it, before changing the model" : undefined}
     />
   );
+}
+
+/** Whether a lane is held short of Full access: Plan, Manual, or Full with the go-ahead list. The agent chip's shield. */
+function laneHeld(state: SessionState, lane: string): boolean {
+  const engine = state.engines[lane];
+  return !!engine && (modeOf(engine) !== "full" || !!engine.guarded || !!state.options.team);
+}
+
+/** The body that starts a lane's runner again on the same folder and lane, with what changes (a model, a mode) laid over it. */
+const restartBody = (ctx: Ctx, lane: string, e: EngineInfo, over: { model?: string; mode?: EngineMode; tool?: string }) => {
+  const mode = over.mode ?? e.mode;
+  const model = over.model ?? e.model ?? "";
+  const tool = over.tool ?? e.tool;
+  return JSON.stringify({ sid: ctx.sid, invite: ctx.invite, ...(tool ? { tool } : {}), cwd: e.cwd, mode, ...(e.handMode && !over.mode ? { handMode: e.handMode } : {}), ...(over.mode === "full" && !e.guarded ? { fullAccess: true } : {}), lane, ...(model ? { model } : {}), ...(e.account ? { account: e.account.id } : {}), ...(e.copyOf ? { copyOf: e.copyOf } : {}), ...(e.shared ? { share: true } : {}) });
+};
+
+/** A change that restarts the agent, picked while it works: kept, and made once the run ends ("after this run"). */
+function useAfterRun<T>(running: boolean, lane: string, apply: (v: T) => void): [T | undefined, (v: T | undefined) => void] {
+  const [queued, setQueued] = useState<T | undefined>(undefined);
+  useEffect(() => setQueued(undefined), [lane]);
+  useEffect(() => {
+    if (queued === undefined || running) return;
+    setQueued(undefined);
+    apply(queued);
+  }, [running, queued]); // eslint-disable-line react-hooks/exhaustive-deps
+  return [queued, setQueued];
+}
+
+/**
+ * This lane's models as the model chip's menu (AgentChip.tsx; the refined design, Arun 2026-12-06): a coding tool's own models, or
+ * for Friday Code in the open-source edition your own models, grouped by where each runs. Idle, a pick starts the runner again on
+ * the model, as LaneModelPill does. While it works, a coding tool's pick takes over from its next step (`lane.model`, which the hub
+ * hands each turn), and this window starts the runner on it once the run ends; Friday Code's waits for the run to end.
+ */
+function useLaneChipModel(ctx: Ctx, lane: string, events: SessionEvent[]): MenuModel | null {
+  const { state, me, identity, notify, send } = ctx;
+  const engine = state.engines[lane];
+  const friday = isLocal() && !engine?.tool && !state.options.team;
+  const info = useEngineModelInfo((engine?.tool || "claude") as EngineTool, identity);
+  const own = useOwnModels(friday ? identity : undefined);
+  const running = runOf(state, lane).status === "running";
+  const mine = !!engine && engine.hostId === me.id && engine.online;
+  const pin = state.nextModels?.[lane];
+  const laneModel = laneOwnModel(state, lane);
+  const restart = (model: string, tool?: string) => hostApi(identity, "/api/runner/start", { method: "POST", body: restartBody(ctx, lane, engine!, { model, ...(tool !== undefined ? { tool } : {}) }) }).catch((e) => notify(`Couldn't change the model: ${(e as Error).message}`));
+  // An agent on one of your own models moves to another on the same folder and lane; Friday Code itself changes the session's model.
+  const applyFriday = (id: string) => (laneModel ? isOwnModel(id) && id !== laneModel && void restart(id, "") : void send({ type: "settings.update", model: id }));
+  // Friday Code's pick while it works: made once the run ends.
+  const [queued, setQueued] = useAfterRun(running, lane, applyFriday);
+  // The run ended with a pick still waiting: the runner starts again on it, so the engine's own model says it from then on.
+  const healed = useRef("");
+  useEffect(() => {
+    if (!engine?.tool || running || pin === undefined || !mine) return;
+    const key = `${engine.sinceSeq}|${pin}`;
+    if (healed.current === key) return;
+    healed.current = key;
+    if (pin === (engine.model ?? "")) return void send({ type: "lane.model", lane, model: null });
+    void restart(pin);
+  }, [running, pin, mine, engine?.sinceSeq]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (friday) {
+    // Your models by name; where each runs, its group, is worked out by the menu (AgentMenu.tsx withOwn).
+    const rows = own.map((o) => ({ id: o.choice, label: o.name.split("/").pop() || o.name }));
+    const now = laneModel ?? state.options.model ?? "";
+    return {
+      tool: "",
+      rows,
+      own,
+      now,
+      ...(queued !== undefined && queued !== now ? { next: queued, nextWhen: "run" as const } : {}),
+      ...(laneModel ? { noDefault: true } : {}),
+      set: (id) => (id === now ? setQueued(undefined) : running ? setQueued(id) : applyFriday(id)),
+      ...(laneModel && !mine ? { locked: `Only ${engine?.hostName ?? "its host"} can change the model: it runs on their computer` } : {}),
+      onAdd: () => window.dispatchEvent(new CustomEvent("friday:settings", { detail: { tab: "own-models" } })),
+    };
+  }
+  if (!engine?.tool) return null;
+  const tool = engine.tool;
+  const now = engine.model ?? "";
+  // What Default runs: what the tool said it ran since it started on Default, else its usual default.
+  const seen = !now ? events.findLast((e) => e.seq > engine.sinceSeq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "agent.usage" && !!e.body.model) : undefined;
+  return {
+    tool,
+    rows: info.filter((m) => m.id).map((m) => ({ id: m.id, label: m.label, blurb: m.blurb, ...(m.group === "More models" ? { more: true } : {}) })),
+    now,
+    ...(pin !== undefined && pin !== now ? { next: pin, nextWhen: "step" as const } : {}),
+    defaultIs: defaultLabel(tool, seen?.body.type === "agent.usage" ? seen.body.model : undefined),
+    set: (model) => {
+      if (running) {
+        // The same as what it runs: the pick is taken back.
+        // Said by the chip ("next step") rather than a note.
+        void send({ type: "lane.model", lane, model: model === now ? null : model }).then((r) => !r.ok && notify(r.error ?? "Couldn't change the model."));
+        return;
+      }
+      if (model === now) return;
+      void restart(model);
+    },
+    ...(!mine ? { locked: `Only ${engine.hostName} can change the model: it runs on their machine` } : {}),
+    history: { events, lane, since: engine.sinceSeq },
+  };
+}
+
+/** What this lane may do, as the model menu's Access row: Plan, Manual or Full. Picked while it works, it waits for the run to end. */
+function useLaneChipReach(ctx: Ctx, lane: string): MenuReach | null {
+  const { state, me, identity, notify } = ctx;
+  const engine = state.engines[lane];
+  const running = runOf(state, lane).status === "running";
+  const apply = (m: EngineMode) => {
+    if (!engine || m === modeOf(engine)) return;
+    void hostApi(identity, "/api/runner/start", { method: "POST", body: restartBody(ctx, lane, engine, { mode: m }) }).catch((e) => notify(`Couldn't change what it may do: ${(e as Error).message}`));
+  };
+  // Changing it restarts the agent on the same folder, which would cut a turn off in the middle: it waits for the run to end.
+  const [queued, setQueued] = useAfterRun(running, lane, apply);
+  // Freehand (freehand.tsx): the session's own switch, else the person's default; not in a crew's room or Work.
+  const freeDefault = useFreehandDefault(identity);
+  if (!engine) return null;
+  const free = freehandOf(state.options, !!freeDefault);
+  const setFree = async (on: boolean) => {
+    const r = await ctx.send({ type: "settings.update", freehand: on });
+    if (!r.ok) notify(r.error ?? "Couldn't change that.");
+  };
+  const locked = !engine.online ? "It can be changed once it's connected again." : engine.hostId !== me.id ? `Only ${engine.hostName} can change this: it runs on their machine.` : undefined;
+  const now = modeOf(engine);
+  return {
+    rows: REACH.map((r) => {
+      const cannot = modeRefusal(engine.tool, r.id);
+      return { id: r.id, label: r.id === "full" ? "Full" : r.label, title: r.hint, ...(cannot ? { disabled: cannot } : {}) };
+    }),
+    now,
+    set: (id) => (id === now ? setQueued(undefined) : running ? setQueued(id as EngineMode) : apply(id as EngineMode)),
+    ...(queued !== undefined && queued !== now ? { queued } : {}),
+    ...(running ? { running } : {}),
+    ...(locked ? { locked } : {}),
+    ...(state.options.team || state.options.work ? {} : { freehand: { on: free, set: (on: boolean) => void setFree(on), ...(engine.hostId !== me.id ? { locked: `Only ${engine.hostName} can change this: it runs on their machine.` } : {}) } }),
+  };
 }
 
 type EffortProps = { state: SessionState; me: Member; lane: string; send: Send; notify: (m: string) => void };
@@ -9688,6 +9922,9 @@ function ContextDrops({ sid, notify }: { sid: string; notify: (m: string) => voi
   return null;
 }
 
+/** What the box draws from while it holds words that change nothing drawn (Composer's `typed`): not empty, no @name in it. */
+const TYPED = "\u2026";
+
 function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, events }: { ctx: Ctx; lane?: string; /** Fixed to this agent: no picker for another. */ locked?: boolean; onLane?: (lane: string) => void; onPin?: () => void; plan?: ReactNode; events: SessionEvent[] }) {
   const { state, me, send, sid, invite, notify } = ctx;
   useTeamVersion(); // The box's @ list, pills and routing read the team (Teammates.tsx).
@@ -9704,13 +9941,29 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
   const [interrupt, setInterrupt] = useState(false);
   // Writing to the people here instead of an agent: an aside, which no agent reads (chat events). Offered once anyone else is in.
   const [toPeople, setToPeople] = useState(false);
+  // Every agent here at once, picked in the agent chip's menu: sent as the @all the box already understood (lane-at.ts).
+  const [toAll, setToAll] = useState(false);
+  // The two chips' menus: the agent menu, and the model menu (⌘J opens it, with its keys shown).
+  const [whoOpen, setWhoOpen] = useState(false);
+  const [chipOpen, setChipOpen] = useState(false);
+  const [chipKeys, setChipKeys] = useState(false);
+  // The agent chip's "Add an agent": the rest of the old Send to menu, opened where the row was.
+  const [addAt, setAddAt] = useState<{ x: number; y: number } | null>(null);
   const others = Object.entries(state.members).filter(([id, m]) => id !== me.id && !m.removed).length;
   // Read by the submit that ⌘↵ starts. State set in the same keypress reached it only on the next render, so the submit
   // read the old false and every ⌘↵ queued instead of cutting the step short.
   const interruptNext = useRef(false);
   // What is in the box, so an empty message can't be sent — by the button or
   // by Enter, which checks the button's disabled state before submitting.
-  const [typed, setTyped] = useState("");
+  //
+  // The words themselves are in `text`; what the box draws from (`typed`) is only what changes the drawing: whether anything is
+  // typed, unless the words hold an @name (tinted in the box) or this is a crew's box (which reads who is named as it is typed).
+  // Each key used to redraw the whole box, its chips, menus and buttons (~65 components a key, measured 2026-12-06,
+  // e2e/local-perf-session.spec.ts); a key that changes none of that now redraws nothing.
+  const [typed, setShown] = useState("");
+  const text = useRef("");
+  const wordsMatter = useRef(false);
+  wordsMatter.current = !!state.options.team;
   // What was being typed, kept per session on this computer, so switching away and back, or quitting Friday, doesn't lose it
   // (Arun, 2026-11-03, after Orca's drafts: it was this tab's only, gone with the app). Not saved until it has been read back:
   // the empty box on mount used to delete it before the effect below could restore it.
@@ -9719,24 +9972,30 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
   // Kept once typing pauses rather than on every key (a synchronous storage write the key waited on), and whatever is still
   // waiting is written when the page is left or the session closes.
   const saveDraft = useRef<(() => void) | null>(null);
-  useEffect(() => {
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const setTyped = (raw: string) => {
+    text.current = raw;
+    // Blank stays "" and spaces alone stay blank-looking (" "): the box folds to one line in a small pane only when it is empty.
+    setShown(!raw ? "" : wordsMatter.current || raw.includes("@") ? raw : raw.trim() ? TYPED : " ");
     if (!draftRead.current) return;
+    const key = draftKey;
     saveDraft.current = () => {
       saveDraft.current = null;
       try {
-        if (typed) localStorage.setItem(draftKey, typed);
-        else (localStorage.removeItem(draftKey), sessionStorage.removeItem(draftKey));
+        if (raw) localStorage.setItem(key, raw);
+        else (localStorage.removeItem(key), sessionStorage.removeItem(key));
       } catch {
         /* nothing kept: the box still works */
       }
     };
-    const t = setTimeout(() => saveDraft.current?.(), 300);
-    return () => clearTimeout(t);
-  }, [typed, draftKey]);
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => saveDraft.current?.(), 300);
+  };
   useEffect(() => {
     const flush = () => saveDraft.current?.();
     addEventListener("pagehide", flush);
     return () => {
+      clearTimeout(saveTimer.current);
       removeEventListener("pagehide", flush);
       flush();
     };
@@ -9745,6 +10004,29 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
   // A key in the draft: held back, and said so under the box, until it's edited or sent without the key.
   const [keyNotice, setKeyNotice] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  // The box's width, for a placeholder that fits it (a textarea's placeholder can't end in "…"): the column's, not the window's.
+  // Not a render per width: the sidebar's slide resizes the box every frame, and a render per frame put every pane's box back in
+  // the sidebar toggle's cost (465 components a toggle in the long session, over the 400 local-perf-session allows). The
+  // placeholder is fitted on the field itself (fitPlaceholder), and the chips narrow by the box's width in CSS (agent-chip.css).
+  const boxAt = useRef({ w: 0, full: "", short: "" });
+  const fitPlaceholder = () => {
+    const el = textarea.current;
+    const { w, full, short } = boxAt.current;
+    if (!el || !full) return;
+    const want = (w > 0 ? w < full.length * 7.4 : narrowBox()) ? short : full;
+    if (el.placeholder !== want) el.placeholder = want;
+  };
+  useEffect(() => {
+    const el = textarea.current;
+    if (!el || typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(([e]) => {
+      const w = Math.round(e?.contentRect.width ?? 0);
+      boxAt.current.w = w;
+      fitPlaceholder();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // "Start with" on the morning page opens the session with the next step already in the box, once.
   useEffect(() => {
     let left = "";
@@ -9892,6 +10174,8 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
   const roomHere = isLocal() && state.options.team && inView === ALL ? (teamNow()?.rooms?.find((r) => r.sid === sid && !r.thread) ?? null) : null;
   const myTool = !!state.engines[lane]?.tool && state.engines[lane]!.hostId === me.id && !!desktopApp?.pickFolder && !(isLocal() && state.options.team);
   const laneAccounts = useLaneAccountChoice(ctx, lane);
+  const chipModel = useLaneChipModel(ctx, lane, events);
+  const chipReach = useLaneChipReach(ctx, lane);
   // The folders it has been given, shown in the box as chips you can take back (Arun, 2026-11-05: "add something to show that the
   // folder was uploaded"): a toast that went was the only sign.
   const [dirs, setDirs] = useState<string[]>([]);
@@ -10025,9 +10309,8 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
   const crewRows = useCrewAddRows(state, me, ctx.identity);
   /** Your own models, after the coding tools (model-lane-add.tsx). */
   const modelRows = useModelLaneRows(state, me, ctx.identity, ctx.invite);
-  const targetItems = (): MenuItem[] => [
-    { heading: "Send to" },
-    ...targets.map((id) => {
+  /** Where an agent stands in words, for its row's tooltip in the Send to menu and the agent chip's. */
+  const targetSub = (id: string) => {
       const d = driverOf(state, id);
       // One that can't work now says so first: the list read "Yours" beside an agent out of usage or signed out (QA, 2026-10-28).
       const run = runOf(state, id);
@@ -10038,7 +10321,12 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
       const said = stuck || (asks ? `Asks: ${asks.length > 26 ? `${asks.slice(0, 25)}…` : asks}` : run.status === "running" ? "Working" : "");
       // Your own says nothing of whose it is (Arun, 2026-11-05: "get rid of the yours secondary text"); somebody else's says who.
       const whose = d?.id === me.id ? "" : d ? `${d.name.split(/\s+/)[0]} is driving` : "Free to take";
-      const sub = said ? (run.status === "running" && !stuck && !asks && whose ? `Working · ${whose}` : said) : whose;
+      return said ? (run.status === "running" && !stuck && !asks && whose ? `Working · ${whose}` : said) : whose;
+  };
+  const targetItems = (): MenuItem[] => [
+    { heading: "Send to" },
+    ...targets.map((id) => {
+      const sub = targetSub(id);
       return {
         label: targetName(id),
         mark: <EngineMark tool={state.engines[id]?.tool ?? ""} size={15} />,
@@ -10046,7 +10334,7 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
         checked: !toPeople && id === lane,
         // The ring says where it stands; the words are its tooltip, not a second line (Arun, 2026-11-28: "get rid of the secondary text").
         ...(sub ? { title: sub } : {}),
-        onSelect: () => (setToPeople(false), onLane?.(id)),
+        onSelect: () => (setToPeople(false), setToAll(false), onLane?.(id)),
       };
     }),
     // Adding a lane is an owner's call, so only an owner is offered one.
@@ -10070,8 +10358,14 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
         ]
       : []),
     // Talking to the people here without steering anything: @name tells someone.
-    ...(others ? [{ heading: "Or" }, { label: "The people here", mark: <Icon name="users" size={15} />, checked: toPeople, title: "No agent reads it", onSelect: () => setToPeople(true) }] : []),
+    ...(others ? [{ heading: "Or" }, { label: "The people here", mark: <Icon name="users" size={15} />, checked: toPeople, title: "No agent reads it", onSelect: () => (setToPeople(true), setToAll(false)) }] : []),
   ];
+  /** The Send to menu past its agents and before "Or": Friday Code, your crew, the tools to add. The agent chip's Add an agent. */
+  const addItems = (): MenuItem[] => {
+    const rest = targetItems().slice(1 + targets.length);
+    const or = rest.findIndex((i) => !!i && typeof i === "object" && "heading" in i && i.heading === "Or");
+    return or < 0 ? rest : rest.slice(0, or);
+  };
 
   // Sending mid-run either waits for the step to end or cuts it short, and
   // which one it will be is the thing to say while a run is live.
@@ -10080,6 +10374,12 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
   const agentAndModelAreOne = switchesAgent({ state, me, lane, ...(ctx.onConnect ? { onSetup: ctx.onConnect } : {}) });
   // The only agent here, a coding tool's: the box says it as the new-session box does, in one pill (audit CODE-14 A).
   const onePill = toolPick && targets.length === 1 && !toPeople && mode !== "view" && !!state.engines[lane]?.tool;
+  // Several agents here: one chip for who it goes to and what it runs on, one menu of two columns (design A, Arun 2026-12-06:
+  // "build it so i can see on my local build"; mock https://claude.ai/artifact/3tTcczqgUYXK1Na3CiFw2i).
+  // Two chips under the box, who and what it runs on, each with its own short menu (the refined design, Arun 2026-12-06: "looks good
+  // but try to cap the height...."): with several agents here, and with one coding tool alone, whose Who menu adds a second.
+  const chipped = toolPick && !locked && !naming && mode !== "view" && (targets.length > 1 || onePill || (toPeople && targets.length === 1 && !!state.engines[lane]?.tool));
+  const chipAll = chipped && toAll && !toPeople;
   const caption = toPeople
     ? "To the people here · no agent reads this"
     : mode === "drive"
@@ -10112,13 +10412,14 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
   let they = { picks: "It picks", its: "its", it: "it" };
   // A team's agents are "they" (Arun, 2026-10-28: "really iron out bugs and feature problems and gaps").
   if (state.options.team) they = { picks: "They pick", its: "their", it: "them" };
-  // What "@" offers here, said in the box (Arun, 2026-11-18: "also add @ for agents"): the other agents in the session and your crew,
-  // as well as the people here; only what it really lists.
-  const atFor = [atLanes.length > 1 || crewAt.length ? "agents" : "", people.length ? "people" : ""].filter(Boolean).join(" and ");
   const placeholder = toPeople
     ? "Say something to the people here. @name tells them…"
+    : chipAll
+    ? atLanes.some((l) => runOf(state, l.id).status === "running")
+      ? "Message every agent here. Each picks it up at its next step…"
+      : "Message every agent here…"
     : ctx.solo && fridayHere && !noPicker && (mode === "drive" || mode === "claim")
-      ? "Pick one of your coding tools in the agent menu below…"
+      ? "Pick a coding tool below"
       : mode === "claim" && others > 0 && !state.options.team && !running
       ? // Beside "Take control", the same words (audit B-23): writing to a free agent takes it.
         `Nobody is in control of ${name}. Write to it to take control…`
@@ -10136,8 +10437,10 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
         ? (inView !== ALL ? `Ask ${name} to research, write, plan or build…` : !matesIn(sid).length ? (!teamKnown() ? "Give the crew a goal…" : sid === teamSid() ? "No teammates yet. Add one with New teammate in the sidebar." : "No teammates here now. Add some from the room's settings.") : narrowBox() ? (sid === teamSid() ? "Give the crew a goal…" : "Give this room a goal…") : `Give ${sid === teamSid() ? "the crew" : "this room"} a goal (${(sid === teamSid() && crewLeadName()) || name} leads), or @ a teammate…`)
         : state.options.work
         ? `Ask ${name} to research, write or make something… @ for people`
-        : // Only what works here (2026-10-27 audit: "# for files" with no computer connected, "@ for people" with nobody else).
-          `Tell ${name} what to do… / for commands${hasFolder ? ", # for files" : ""}${atFor ? `, @ for ${atFor}` : ""}`
+        : // Just who it goes to (Arun, 2026-12-07: "Reduce secondary text, make everything very easy and simple"): /, # and @ open
+          // their own lists as they're typed, so the box no longer lists them. A box too narrow for the whole line names the tool alone
+          // ("Claude Code", not "Claude Code on Aruns-Mac-Studio"): a textarea's placeholder can't end in "…", so it was cut mid-word.
+          `Tell ${name} what to do`
       : mode === "suggest" && state.options.team
         ? // Someone else's teammate in a shared room: what is written goes to its keeper as an ask (CrewHosted.tsx), or straight to it on a key they share.
           inView !== ALL ? `Ask ${name}${theirPlan ? `: ${theirPlan.hostName} takes it on` : ""}…` : `Give ${sid === teamSid() ? "the crew" : "this room"} a goal (${name} leads${theirPlan ? `, ${theirPlan.hostName} takes it on` : ""}), or @ a teammate…`
@@ -10147,6 +10450,11 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
           : "Suggest a redirect…"
         : "You're watching this session";
 
+  // The box too narrow for the whole line names the tool alone ("Claude Code", not "Claude Code on Aruns-Mac-Studio"), fitted on the
+  // field as it resizes (fitPlaceholder above), not by drawing the box again.
+  boxAt.current.full = placeholder === `Tell ${name} what to do` && / on .+$/.test(name) ? placeholder : "";
+  boxAt.current.short = `Tell ${name.replace(/ on .+$/, "")} what to do`;
+  useLayoutEffect(fitPlaceholder);
   let boxLabel = "Message the agent";
   // Who the box writes to, for a screen reader: the teammate whose chat it is, or the team (Arun, 2026-10-28: the critique).
   if (state.options.team) boxLabel = inView !== ALL ? `Message ${name}` : `Message the crew${sid === teamSidNow() ? "" : ` in ${state.title}`}`;
@@ -10268,7 +10576,8 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
       throw new Error("key in the draft");
     }
     // "@Rex " picked from the @ list points the box at Rex and stays in the words: Rex is told what follows, not its own name.
-    const group = atLanes.length > 1 ? groupAt(own) : null;
+    // Everyone, picked in the agent chip, is @all unless the words name one agent themselves.
+    const group = atLanes.length > 1 ? (groupAt(own) ?? (chipAll && !laneAt(own, atLanes) ? { group: "all" as const, text: own } : null)) : null;
     const at = atLanes.length > 1 && !group ? laneAt(own, atLanes) : null;
     if (group) text = held.length ? withQuotes(held, group.text) : group.text;
     // Its name stays in the box now, so the words are sent without it, to whichever agent it names.
@@ -10343,7 +10652,11 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
   };
 
   return (
-    <div className={cn("composer", `mode-${mode === "claim" ? "drive" : mode}`, toPeople && "to-people")}>
+    // team-box: the rooms' one-row box (teammates.css), said as a class rather than by `.composer:has(> .team-box-mark)`: a :has() over
+    // a selector that matches nearly anything had Chrome restyle every element of the page on each frame an answer streamed.
+    // data-blank: nothing in the box (split-layout.css folds it to one line in a small pane), said here rather than by
+    // `:has(textarea:placeholder-shown)` for the same reason.
+    <div className={cn("composer", `mode-${mode === "claim" ? "drive" : mode}`, toPeople && "to-people", state.options.team && inView === ALL && "team-box")} data-blank={typed ? undefined : ""}>
       {/* Out in a terminal (Terminal.tsx laneTerminal): what is sent waits, and this says so before it is typed, not after. */}
       {state.terminals?.[lane] && <InTerminalNote sid={sid} invite={invite} lane={lane} tool={state.engines[lane]?.tool} mine={state.engines[lane]?.hostId === me.id} />}
       <AccountDefaultNote ctx={ctx} lane={lane} />
@@ -10445,6 +10758,18 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
             onKeyDown={(e) => {
               // ⌥ Space to talk, and Esc while it listens (VoiceMic.tsx).
               if (voice.keyDown(e)) return;
+              // ⌘J opens the agent chip's menu (design A).
+              if (chipped && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "j") {
+                // The box's own: not also the session's ⌘J (jump to what needs you), which said "Nothing is waiting on you" over it.
+                e.preventDefault();
+                e.stopPropagation();
+                // The model menu, with its keys beside the labels; for everyone or the people here, who it goes to.
+                if (!toPeople && !chipAll && chipModel) {
+                  setChipKeys(true);
+                  setChipOpen((o) => !o);
+                } else setWhoOpen((o) => !o);
+                return;
+              }
               // A list of commands or files that is open takes the arrows, Enter and Escape.
               if (shortcuts.onKeyDown(e)) return;
               // ⌫ in an empty box takes the last quote off, as it would an attachment's chip.
@@ -10565,7 +10890,60 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
                     (Arun, 2026-11-03: "coding agent | model (reasoning level)", with the Send to menu). */}
                 {/* One agent here: one quiet pill, "Claude Code · Smart", opening the one picker of tool and model, as the new-session
                     box has it (audit CODE-14 A, Arun 2026-11-04: a grey two-part pill with a divider and two chevrons). */}
-                {onePill ? null : !locked && !naming && (targets.length > 1 || others > 0 || (!fridayIsHere && me.role === "owner" && !ctx.solo) || (!!ctx.onConnect && me.role !== "viewer")) ? (
+                {chipped ? (
+                  <>
+                    <AgentChip
+                      face={
+                        toPeople
+                          ? { mark: <Icon name="message" size={14} />, name: "The people here" }
+                          : chipAll
+                            ? { mark: <Icon name="users" size={14} />, name: "Everyone" }
+                            : { mark: <EngineMark tool={state.engines[lane]?.tool ?? ""} size={14} />, name: targetName(lane) }
+                      }
+                      agents={targets.map((id): ChipAgent => {
+                        return {
+                          id,
+                          name: targetName(id),
+                          mark: <EngineMark tool={state.engines[id]?.tool ?? ""} size={14} />,
+                          ring: <StateRing state={sendRing(state, id, me.id)} />,
+                          held: laneHeld(state, id),
+                          on: !toPeople && !chipAll && id === lane,
+                          now: agentState(state, id, me.id),
+                          ...(targetSub(id) ? { title: targetSub(id) } : {}),
+                          onSelect: () => (setToPeople(false), setToAll(false), onLane?.(id)),
+                        };
+                      })}
+                      everyone={targets.length > 1 ? { on: chipAll, onSelect: () => (setToAll(true), setToPeople(false)) } : null}
+                      people={others ? { on: toPeople, onSelect: () => (setToPeople(true), setToAll(false)) } : null}
+                      onAdd={addItems().length ? (r) => setAddAt({ x: r.left, y: r.top }) : null}
+                      open={whoOpen}
+                      onOpen={setWhoOpen}
+                      narrow={narrowBox()}
+                    />
+                    {/* What it runs on: none for everyone or the people here, each agent keeping its own. */}
+                    {!toPeople && !chipAll && chipModel && (
+                      <>
+                        <span className="achip-bar" aria-hidden="true" />
+                        <ModelChip
+                          agent={{ name: `${targetName(lane)}`, mark: <EngineMark tool={state.engines[lane]?.tool ?? ""} size={12} /> }}
+                          model={chipModel}
+                          effort={effortChoice({ state, me, lane, send, notify })}
+                          reach={chipReach}
+                          accounts={laneAccounts}
+                          open={chipOpen}
+                          keys={chipKeys}
+                          onOpen={(o) => {
+                            setChipOpen(o);
+                            // Opened with ⌘J from the box, closed: the box has the keyboard again.
+                            if (!o && chipKeys) setTimeout(() => textarea.current?.focus(), 0);
+                            if (!o) setChipKeys(false);
+                          }}
+                        />
+                      </>
+                    )}
+                    {addAt && <ContextMenu at={addAt} items={addItems} onClose={() => setAddAt(null)} width={targetWidth} />}
+                  </>
+                ) : !locked && !naming && (targets.length > 1 || others > 0 || (!fridayIsHere && me.role === "owner" && !ctx.solo) || (!!ctx.onConnect && me.role !== "viewer")) ? (
                   <MenuButton className="send-to" label="Who it goes to" items={targetItems} width={targetWidth} maxHeight={300} above>
                     <SendToFace state={state} lane={lane} toPeople={toPeople} name={toPeople ? "The people here" : targetName(lane)} more={targets.length - 1} meId={me.id} />
                     <Icon name="chevronDown" size={13} className="menu-pill-caret" />
@@ -10575,10 +10953,11 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
                     <SendToFace state={state} lane={lane} toPeople={toPeople} name={toPeople ? "The people here" : targetName(lane)} more={0} meId={me.id} />
                   </span>
                 )}
-                {mode !== "view" && !toPeople && !onePill && <span className="send-bar" aria-hidden="true" />}
+                {mode !== "view" && !toPeople && !chipped && <span className="send-bar" aria-hidden="true" />}
             {/* The tool and model at the box's left, never at the right by the mic (Arun, 2026-11-27: "move the model picker thing
                 to the left again"). */}
-            {mode !== "view" && !toPeople && toolPick && (
+            {/* With the agent chip, a coding tool's model is in its menu; Friday Code's keeps its own pill beside it. */}
+            {mode !== "view" && !toPeople && toolPick && !(chipped && (chipAll || chipModel)) && (
               <AgentSwitch
                 modelOnly={!onePill}
                 state={state}
@@ -10597,7 +10976,7 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
                 {...(ctx.onConnect ? { onSetup: ctx.onConnect } : {})}
               />
             )}
-            {mode !== "view" && !toPeople && !agentAndModelAreOne && !(state.options.team && mode === "suggest") && <LaneModelPill ctx={ctx} lane={lane} />}
+            {mode !== "view" && !toPeople && !chipped && !agentAndModelAreOne && !(state.options.team && mode === "suggest") && <LaneModelPill ctx={ctx} lane={lane} />}
             {/* Which of its accounts it runs as, for my own tool with more than one here (runner/accounts.ts). */}
             {/* In the picker's Account row when the picker is here (design D); its own pill otherwise. */}
             {mode !== "view" && !toPeople && !toolPick && <LaneAccountPill ctx={ctx} lane={lane} />}
@@ -10607,7 +10986,7 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
             )}
             {/* Effort is a column of the agent picker for whoever steers the lane. Everybody else still sees the room's level
                 here, read-only, so it isn't behind the view check. */}
-            {!(state.options.team && mode === "suggest") && (mode === "view" || !agentAndModelAreOne || !effortChoice({ state, me, lane, send, notify })) && <EffortPill state={state} me={me} lane={lane} send={send} notify={notify} />}
+            {!chipped && !(state.options.team && mode === "suggest") && (mode === "view" || !agentAndModelAreOne || !effortChoice({ state, me, lane, send, notify })) && <EffortPill state={state} me={me} lane={lane} send={send} notify={notify} />}
             {/* Run in a Docker sandbox (runner/sandbox.ts): said for as long as it lives, beside what it may do there. */}
             {/* Its own, on this computer: a menu with how it runs, a shell inside and Stop (SessionSandbox.tsx). */}
             {state.engines[lane]?.sandbox && (
@@ -10622,7 +11001,8 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
                 <SessionSandbox identity={ctx.identity ?? null} sid={ctx.sid} lane={lane} network={state.engines[lane]!.sandbox!.network} mine={isLocal() && state.engines[lane]!.hostId === me.id} />
               </Suspense>
             )}
-            {mode !== "view" && !toPeople && toolPick && <ReachPill ctx={ctx} lane={lane} />}
+            {/* In the agent chip's menu now; the hosted edition keeps the pill for whose messages may run it how far. */}
+            {mode !== "view" && !toPeople && toolPick && !(chipped && isLocal()) && <ReachPill ctx={ctx} lane={lane} />}
             {/* A crew works toward a goal by running on its own (TeamControls.tsx), as the open-source edition's does. */}
           </PromptInputTools>
           <div className="flex items-center gap-1 composer-send">

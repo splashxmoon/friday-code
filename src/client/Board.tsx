@@ -518,7 +518,7 @@ export function NeedCard({ need, card, busy, error, solo, onAnswer, onOpen, onDi
           </Badge>
         )}
         {risk ? (
-          <Badge tone={risk.tone === "bad" ? "danger" : risk.tone === "warn" ? "warning" : "neutral"}>{risk.label}</Badge>
+          <Badge tone={risk.tone === "bad" || risk.tone === "warn" ? "warning" : "neutral"}>{risk.label}</Badge>
         ) : holds ? (
           <Badge tone="warning">{holds[0]!.toUpperCase() + holds.slice(1)}</Badge>
         ) : null}
@@ -1158,7 +1158,7 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
         <footer className="status-bar bd-status-bar mx-[-24px]! max-[640px]:mx-[-16px]!" aria-label="Agent Board status">
           <div className="stb-start">
             <span className="stb-run" role="status">
-              <Dot state={failed ? "bad" : hidden || (ago === null && cards?.length !== 0) ? "idle" : "done"} />
+              <Dot state={failed ? "bad" : hidden || (ago === null && cards?.length !== 0) ? "idle" : "working"} />
               <span className="stb-run-text">{freshness}</span>
             </span>
             {week && (week.sessions || week.runs) ? (

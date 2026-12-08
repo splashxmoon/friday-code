@@ -17,7 +17,9 @@ import { Icon } from "./icons.js";
 import { RELEASES, connectThisComputer, hostApi, useMachine } from "./local.js";
 import { openOutside } from "./openOutside.js";
 import { refreshPrs, reviews, runReview, setAuto, useAuto, usePrs, useReviews } from "./prWatch.js";
-import { ReviewTour } from "./ReviewTour.js";
+import { ReviewTour, diffLines } from "./ReviewTour.js";
+import { MarkdownDoc } from "./MarkdownDoc.js";
+import type { PrCommit, PrFile } from "../runner/pr-actions.js";
 import { loadRecents, type Identity, type RecentSession } from "./storage.js";
 import { PrProof } from "./PrProof.js";
 import { ConfirmDialog, SkeletonRows, agoWords, isTyping, relTime, type Confirmation } from "./ui.js";
@@ -38,7 +40,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/dass";
-import { Dot, Tip, type DotState } from "@/components/dass/page-bits";
+import { Dot, PageTabs, Tip, type DotState } from "@/components/dass/page-bits";
 
 /**
  * Code Review: your pull requests, as an inbox.
@@ -251,18 +253,18 @@ export function CodeReview({
   const ready = linked && !!prs?.available;
   const empty =
     query || repo
-      ? "No pull request matches that."
+      ? "No matches"
       : filter === "review"
-        ? "Nobody is waiting on your review."
+        ? "Nothing to review"
         : filter === "mine"
-          ? "You have no open pull requests."
+          ? "No open pull requests"
           : filter === "merged"
-            ? "Nothing of yours merged this week."
+            ? "Nothing merged this week"
             : filter === "team"
               ? repos.length || prs?.account
-                ? "Nobody else has a pull request open in your repos."
-                : "Your repos show here once you have a pull request in one."
-              : "No pull requests yet. Ones you open, and ones you're asked to review, show here.";
+                ? "No team pull requests"
+                : "No team pull requests"
+              : "No pull requests yet";
 
   // The list and the pull request side by side: shown once the pull requests are read and there are some to show.
   const split = !!prs && !!prs.available && linked && !(error && !prs) && !(machine.mode === "checking" && !prs);
@@ -309,11 +311,7 @@ export function CodeReview({
         ) : !linked ? (
           <EmptyState
             title="Connect this computer"
-            body={
-              window.fridayDesktop?.link
-                ? "Your pull requests are read from GitHub by your own computer, signed in as you. Friday's desktop app connects this computer on its own; this updates once it has."
-                : "Your pull requests are read from GitHub by your own computer, signed in as you. Connect this computer with one command in a terminal, or use the desktop app."
-            }
+            body={window.fridayDesktop?.link ? "Connecting…" : "Read from GitHub as you."}
             actions={
               !window.fridayDesktop?.link && (
                 <>
@@ -373,7 +371,8 @@ export function CodeReview({
                         {repo ? repo.split("/")[1] : "All repos"}
                       </KitButton>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
+                    {/* Capped at about ten rows, the rest scrolling (Arun, 2026-12-08: "cap height"): it ran the window's height. */}
+                    <DropdownMenuContent align="end" className="max-h-[min(380px,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto">
                       <DropdownMenuRadioGroup value={repo} onValueChange={setRepo}>
                         <DropdownMenuRadioItem value="">All repos</DropdownMenuRadioItem>
                         {tabRepos.map((r) => (
@@ -613,7 +612,6 @@ function NoGitHub({ identity, recents, gh, onOpen, onConnected }: { identity: Id
             <h2 className="m-0 text-[15px] leading-6 font-medium text-[var(--ink)]">
               Ready to ship {ready.length > 0 && <span className="ml-1 font-normal text-[var(--text-muted)] tabular-nums">{ready.length}</span>}
             </h2>
-            <p className="m-0 text-[13px] leading-5 text-[var(--text-muted)]">Branches your agents finished. Push one and open its pull request: GitHub is connected on the way.</p>
           </div>
         </header>
         {said && (
@@ -696,7 +694,7 @@ function NoGitHub({ identity, recents, gh, onOpen, onConnected }: { identity: Id
           <DialogHeader>
             <DialogTitle>Connect GitHub to open the pull request</DialogTitle>
             <DialogDescription>
-              Friday pushes {pushing?.branch ? <code className="font-mono text-[12.5px]">{pushing.branch}</code> : "this branch"} and opens its pull request from this computer, signed in as you. Connect once and it carries on by itself.
+              Friday pushes {pushing?.branch ? <code className="font-mono text-[13px]">{pushing.branch}</code> : "this branch"} and opens its pull request from this computer, signed in as you. Connect once and it carries on by itself.
             </DialogDescription>
           </DialogHeader>
           <GitHubConnect identity={identity} bare onChange={() => void look()} />
@@ -784,7 +782,7 @@ function QueueItem({ pr, kind, on, working, pilot, risk, when, showKind, onPick 
   const others = kind === "review" || kind === "team";
   // Autopilot's word for it while it has the pull request (autopilot-ui.tsx), in place of where it stands on GitHub.
   const ap = pilotWords(pilot);
-  const dot: DotState = ap ? (ap.tone === "working" ? "working" : ap.tone === "stopped" ? "bad" : "idle") : dotOf(st.tone, kind, working);
+  const dot: DotState = ap ? (ap.tone === "working" ? "working" : ap.tone === "stopped" ? "needs" : "idle") : dotOf(st.tone, kind, working);
   const word = ap?.text ?? (working?.shepherd ? "Friday is on it" : st.text);
   // Two lines (Arun, 2026-11-07, code review design A): the title, then where it lives, its size and where it stands, once.
   // What makes it worth a careful look is in its tooltip and the open pull request, no longer a second pill on the row.
@@ -916,6 +914,8 @@ function Pane({ pr, kind, ctx, cmd, risk }: { pr: PullRequest; kind: Kind; ctx: 
   const pilotLive = pilot?.state === "working" || pilot?.state === "watching";
   const [busy, setBusy] = useState("");
   const [tour, setTour] = useState(false);
+  const [tab, setTab] = useState<PrTab>("changes");
+  const { detail, error: detailError } = usePrDetail(ctx.identity, pr);
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [asking, setAsking] = useState(false);
@@ -1173,53 +1173,220 @@ function Pane({ pr, kind, ctx, cmd, risk }: { pr: PullRequest; kind: Kind; ctx: 
       {/* Proof (Arun, 2026-11-22: "how do i see the proof for the merge???"): the clip from the session of yours that opened it. */}
       {isLocal() && session && proofInvite && <PrProof sid={session.sid} invite={proofInvite} merged={merged} />}
 
-      {(files.length > 0 || !merged) && (
-        <section className="flex flex-col gap-3">
-          {/* The change itself is the page's body; your agents' review is a small control over it, its findings under it. */}
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <h3 className="rv-h3">Files changed</h3>
-            {files.length > 0 && (
-              <span className="rv-h3-meta">
-                {pr.changedFiles ?? files.length}
-                {" · "}
-                <button type="button" className="link-btn" onClick={() => setTour(true)}>
-                  Guided tour
-                </button>
-              </span>
+      {/* The change in three tabs (Arun, 2026-12-08: "we need tabs within here for changes, summary, commits"): the files with their
+          diffs and your agents' review, what the author wrote, and the commits in order. */}
+      <section className="rv-tabs-sec flex flex-col gap-3" aria-label="The change">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2">
+          <PageTabs
+            value={tab}
+            onChange={setTab}
+            label="The change"
+            options={[
+              { value: "changes", label: <>Changes{(pr.changedFiles ?? files.length) > 0 && <span className="rv-tab-n">{pr.changedFiles ?? files.length}</span>}</> },
+              { value: "summary", label: "Summary" },
+              { value: "commits", label: <>Commits{detail && <span className="rv-tab-n">{detail.commits.length}</span>}</> },
+            ]}
+          />
+          <span className="flex-1" />
+          {tab === "changes" && files.length > 0 && (
+            <button type="button" className="link-btn rv-h3-meta" onClick={() => setTour(true)}>
+              Guided tour
+            </button>
+          )}
+          {tab === "changes" && !merged && <ReviewControl pr={pr} ctx={ctx} />}
+        </div>
+        {tab === "changes" && (
+          <>
+            {!merged && <AgentReview pr={pr} ctx={ctx} mine={!others} act={act} />}
+            {tour && <ReviewTour identity={ctx.identity} pr={pr} files={files} onClose={() => setTour(false)} />}
+            {/* The tour walks the files in its own place; the list is back when it ends. Each file opens into its diff. */}
+            {files.length > 0 && !tour && <ChangedFiles identity={ctx.identity} pr={pr} files={files} risky={risky} />}
+            {!files.length && <p className="rv-quiet">No files listed for it yet.</p>}
+            {!tour && (pr.changedFiles ?? files.length) > 20 && (
+              <Button variant="link" size="sm" className="h-auto self-start p-0 text-[13px]" onClick={() => openOutside(`${pr.url}/files`)}>
+                {(pr.changedFiles ?? files.length) - 20} more on GitHub
+              </Button>
             )}
-            {!merged && <ReviewControl pr={pr} ctx={ctx} />}
-          </div>
-          {!merged && <AgentReview pr={pr} ctx={ctx} mine={!others} act={act} />}
-          {tour && <ReviewTour identity={ctx.identity} pr={pr} files={files} onClose={() => setTour(false)} />}
-          {/* The tour walks the files in its own place; the list is back when it ends. */}
-          {files.length > 0 && !tour && (
-          <ul className="rv-box rv-files2">
-            {files.slice(0, 20).map((f) => (
-              <li key={f.path} className="rv-file" title={f.path}>
-                <FileIcon path={f.path} size={14} />
-                <span className="rv-file-p">
-                  {f.path.includes("/") && <span className="text-[var(--text-muted)]">{f.path.slice(0, f.path.lastIndexOf("/") + 1)}</span>}
-                  {f.path.slice(f.path.lastIndexOf("/") + 1)}
-                </span>
-                {risky.has(f.path) && (
-                  <Chip tone="warning" icon={<ShieldIcon />}>
-                    Worth a look
-                  </Chip>
-                )}
-                <Diff add={f.additions} del={f.deletions} />
-              </li>
-            ))}
-          </ul>
-          )}
-          {!tour && (pr.changedFiles ?? files.length) > 20 && (
-            <Button variant="link" size="sm" className="h-auto self-start p-0 text-[13px]" onClick={() => openOutside(`${pr.url}/files`)}>
-              {(pr.changedFiles ?? files.length) - 20} more on GitHub
-            </Button>
-          )}
-        </section>
-      )}
+          </>
+        )}
+        {tab === "summary" && <PrSummary pr={pr} detail={detail} error={detailError} looks={looks} />}
+        {tab === "commits" && <PrCommits pr={pr} detail={detail} error={detailError} />}
+      </section>
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(null)} />}
     </div>
+  );
+}
+
+type PrTab = "changes" | "summary" | "commits";
+type PrDetail = { body: string; commits: PrCommit[] };
+
+/** Asked of GitHub once per pull request and head: what its author wrote and its commits. */
+const detailCache = new Map<string, PrDetail>();
+function usePrDetail(identity: Identity, pr: PullRequest): { detail: PrDetail | null; error: string } {
+  const key = `${pr.url}@${pr.head ?? pr.updatedAt}`;
+  const [got, setGot] = useState<{ key: string; detail: PrDetail | null; error: string }>(() => ({ key, detail: detailCache.get(key) ?? null, error: "" }));
+  useEffect(() => {
+    if (detailCache.has(key)) return setGot({ key, detail: detailCache.get(key)!, error: "" });
+    let live = true;
+    setGot({ key, detail: null, error: "" });
+    hostApi<PrDetail>(identity, "/api/runner/pr.detail", { method: "POST", body: JSON.stringify({ url: pr.url }) }).then(
+      (d) => (detailCache.set(key, d), live && setGot({ key, detail: d, error: "" })),
+      (e) => live && setGot({ key, detail: null, error: machineError(e) }),
+    );
+    return () => void (live = false);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return got.key === key ? { detail: got.detail, error: got.error } : { detail: detailCache.get(key) ?? null, error: "" };
+}
+
+/** The diffs of a pull request's files, asked of GitHub the first time one is opened. */
+const diffCache = new Map<string, Map<string, PrFile>>();
+function ChangedFiles({ identity, pr, files, risky }: { identity: Identity; pr: PullRequest; files: { path: string; additions: number; deletions: number }[]; risky: Set<string> }) {
+  const key = `${pr.url}@${pr.head ?? pr.updatedAt}`;
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const [diffs, setDiffs] = useState<Map<string, PrFile> | null>(() => diffCache.get(key) ?? null);
+  const [error, setError] = useState("");
+  useEffect(() => (setOpen(new Set()), setDiffs(diffCache.get(key) ?? null), setError("")), [key]);
+  const want = open.size > 0 && !diffs && !error;
+  useEffect(() => {
+    if (!want) return;
+    let live = true;
+    hostApi<{ files: PrFile[] }>(identity, "/api/runner/pr.files", { method: "POST", body: JSON.stringify({ url: pr.url }) }).then(
+      (r) => {
+        const m = new Map(r.files.map((f) => [f.path, f]));
+        diffCache.set(key, m);
+        if (live) setDiffs(m);
+      },
+      (e) => live && setError(machineError(e)),
+    );
+    return () => void (live = false);
+  }, [want, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggle = (p: string) => setOpen((o) => ((n) => (n.has(p) ? n.delete(p) : n.add(p), n))(new Set(o)));
+  const counts = files.some((x) => x.additions || x.deletions);
+  return (
+    <ul className="rv-box rv-files2">
+      {files.slice(0, 20).map((f) => {
+        const on = open.has(f.path);
+        const d = diffs?.get(f.path);
+        return (
+          <li key={f.path} className="rv-file-wrap" data-open={on || undefined}>
+            <button type="button" className="rv-file" title={f.path} aria-expanded={on} onClick={() => toggle(f.path)}>
+              <ChevronDownIcon className="rv-file-chev" aria-hidden />
+              <FileIcon path={f.path} size={14} />
+              <span className="rv-file-p">
+                {f.path.includes("/") && <span className="text-[var(--text-muted)]">{f.path.slice(0, f.path.lastIndexOf("/") + 1)}</span>}
+                {f.path.slice(f.path.lastIndexOf("/") + 1)}
+              </span>
+              {risky.has(f.path) && (
+                <Chip tone="warning" icon={<ShieldIcon />}>
+                  Worth a look
+                </Chip>
+              )}
+              {/* Some file lists come without line counts: no "+0 −0" on every row then. */}
+              {counts && <Diff add={f.additions} del={f.deletions} />}
+            </button>
+            {on && (
+              <div className="rt-lines rv-file-diff" aria-label={`Diff of ${f.path}`}>
+                {error ? (
+                  <p className="rt-quiet rv-diff-msg">Couldn't read the diff: {error}</p>
+                ) : !diffs ? (
+                  <p className="rt-quiet rv-diff-msg">Reading the changes from GitHub…</p>
+                ) : !d?.patch ? (
+                  <p className="rt-quiet rv-diff-msg">
+                    {d?.status === "removed" ? "Deleted." : "GitHub shows no diff for this file (binary, or too big)."}{" "}
+                    <button type="button" className="link-btn" onClick={() => openOutside(`${pr.url}/files`)}>
+                      See it on GitHub
+                    </button>
+                  </p>
+                ) : (
+                  <table>
+                    <tbody>
+                      {diffLines(d.patch).map((l, i) =>
+                        l.kind === "hunk" ? (
+                          <tr key={i} className="rt-hunk">
+                            <td>⋯</td>
+                            <td className="truncate">{l.text}</td>
+                          </tr>
+                        ) : (
+                          <tr key={i} data-kind={l.kind}>
+                            <td>{l.n}</td>
+                            <td>
+                              <span className="rt-sign">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span>
+                              {l.text}
+                            </td>
+                          </tr>
+                        ),
+                      )}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** What its author wrote, as a page, with what makes it worth a careful look and who it waits on. */
+function PrSummary({ pr, detail, error, looks }: { pr: PullRequest; detail: PrDetail | null; error: string; looks: string[] }) {
+  const facts: [string, ReactNode][] = [
+    ["Opened", pr.createdAt ? `${relTime(Date.parse(pr.createdAt))}${pr.author ? ` by ${pr.author}` : ""}` : pr.author || ""],
+    ["Into", pr.base ? <span className="font-mono text-[12px]">{pr.base}</span> : ""],
+    ["Waiting on", pr.requested?.length ? pr.requested.map((r) => r.login).join(", ") : ""],
+    ["Comments", pr.comments ? `${pr.comments}${pr.unresolved ? `, ${pr.unresolved} unresolved` : ""}` : ""],
+    ["Worth a look", looks.length ? looks.join(", ") : ""],
+  ];
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="rv-box rv-sum">
+        {error ? (
+          <p className="rv-quiet">Couldn't read its description: {error}</p>
+        ) : !detail ? (
+          <SkeletonRows rows={3} />
+        ) : detail.body.trim() ? (
+          <MarkdownDoc text={detail.body} path="" />
+        ) : (
+          <p className="rv-quiet">{pr.author || "Its author"} wrote no description.</p>
+        )}
+      </div>
+      <dl className="rv-box rv-sum-facts">
+        {facts
+          .filter(([, v]) => v)
+          .map(([k, v]) => (
+            <div key={k} className="rv-sum-fact">
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+      </dl>
+    </div>
+  );
+}
+
+/** Its commits, oldest first as GitHub lists them: the first line, who and when, its short id opening it on GitHub. */
+function PrCommits({ pr, detail, error }: { pr: PullRequest; detail: PrDetail | null; error: string }) {
+  if (error) return <p className="rv-quiet">Couldn't read its commits: {error}</p>;
+  if (!detail) return <SkeletonRows rows={4} />;
+  if (!detail.commits.length) return <p className="rv-quiet">No commits yet.</p>;
+  return (
+    <ol className="rv-box rv-commits">
+      {detail.commits.map((c) => (
+        <li key={c.sha} className="rv-commit">
+          {c.avatar ? <img className="size-5 shrink-0 rounded-full" src={c.avatar} alt="" /> : <span className="rv-commit-dot" aria-hidden />}
+          <span className="min-w-0 flex-1">
+            <span className="rv-commit-t" title={c.body ? `${c.title}\n\n${c.body}` : c.title}>{c.title || "(no message)"}</span>
+            <span className="rv-commit-m">
+              {c.author}
+              {c.at && ` · ${relTime(Date.parse(c.at))}`}
+            </span>
+          </span>
+          <button type="button" className="rv-sha" title="Open this commit on GitHub" onClick={() => openOutside(`${pr.url}/commits/${c.sha}`)}>
+            {c.sha.slice(0, 7)}
+          </button>
+        </li>
+      ))}
+    </ol>
   );
 }
 

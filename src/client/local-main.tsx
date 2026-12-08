@@ -36,8 +36,11 @@ freeScrollInPopups();
 // The menu bar's panel (desktop-tray.ts): its own small page, never the whole app a second time.
 const TrayRoot = lazy(() => import("./TrayPanel.js").then((m) => ({ default: m.TrayRoot })));
 const tray = new URLSearchParams(location.search).get("view") === "tray";
+// The quick start's box (desktop-quick.ts): its own small page too.
+const QuickStartRoot = lazy(() => import("./QuickStart.js").then((m) => ({ default: m.QuickStartRoot })));
+const quickStart = new URLSearchParams(location.search).get("view") === "quickstart";
 // A small page of its own, like the menu bar's panel: no backdrop, keys or banner of the app's.
-let bare = tray;
+let bare = tray || quickStart;
 // The backdrop behind the app (backdrop.tsx), never the menu bar's panel: loaded on its own, so the first draw doesn't wait on it.
 // A backdrop decides light or dark: the one it last had, from the first draw, not the theme's for a moment first.
 try { const t = localStorage.getItem("friday.backdrop.tone"); if (!bare && localStorage.getItem("friday.mode") !== "code" && (t === "dark" || t === "light")) document.documentElement.classList.toggle("dark", t === "dark"); } catch {}
@@ -64,7 +67,11 @@ createRoot(document.getElementById("root")!, {
   },
 }).render(
   <TooltipProvider delayDuration={300}>
-    {tray ? (
+    {quickStart ? (
+      <Suspense fallback={null}>
+        <QuickStartRoot />
+      </Suspense>
+    ) : tray ? (
       <Suspense fallback={null}>
         <TrayRoot />
       </Suspense>

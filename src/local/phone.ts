@@ -349,6 +349,8 @@ export class PhoneAccess {
       key?: string;
       computer: string;
       addresses?: () => { address: string; via: "wifi" | "tailscale" }[];
+      /** An address no interface here has, as Friday's own Tailscale's (tailnet-builtin.ts): its helper hands those connections to 127.0.0.1. */
+      viaHelper?: (address: string) => boolean;
       /** This computer's names on the network (its .local name, Tailscale's MagicDNS name): a link works when its address changes. */
       names?: () => Promise<string[]>;
       /** This Friday's version, said to another computer as it links (/phone/hello). */
@@ -633,7 +635,8 @@ export class PhoneAccess {
     const server = tls ? https.createServer({ key: tls.key, cert: tls.cert }, handler) : http.createServer(handler);
     server.on("upgrade", (req, socket, head) => void this.upgrade(req, socket as net.Socket, head).catch(() => socket.destroy()));
     const saved = Number(await this.o.kv.get(KEY("port"))) || 0;
-    const host = tls ? "0.0.0.0" : (this.addresses()[0]?.address ?? "");
+    const first = this.addresses()[0]?.address ?? "";
+    const host = tls ? "0.0.0.0" : first && this.o.viaHelper?.(first) ? "127.0.0.1" : first;
     if (!host) throw new Error("Phone access needs Tailscale on this computer, as it can't make a certificate here.");
     // With a certificate, every interface, since the addresses change as the computer moves between networks, and each request is
     // checked anyway. Without one, Tailscale's address only: plain HTTP on the Wi-Fi would show the token to anyone on it

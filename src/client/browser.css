@@ -14,7 +14,7 @@
 .preview-body .bw-tab.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .14), 0 0 0 1px var(--border-strong) inset; }
 .preview-body .bw-tab-name {
   display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: none; height: 28px; padding: 0 10px 0 9px;
-  font: 500 12.5px/1 var(--font); color: inherit;
+  font: 500 13px/1 var(--font); color: inherit;
 }
 .bw-tab-icon { flex: none; opacity: .75; }
 /* No room kept for close: it comes over the name's end on hover, and stays on the one showing. */
@@ -34,7 +34,7 @@
 .bw-url-icon { position: relative; z-index: 1; flex: none; margin-right: -28px; margin-left: 2px; color: var(--text-muted); pointer-events: none; }
 .preview-body .browser-url {
   height: 30px; padding: 0 12px 0 30px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg);
-  color: var(--ink); font: 400 12.5px/1 var(--font); transition: border-color var(--t-hover) var(--ease-out), box-shadow var(--t-hover) var(--ease-out);
+  color: var(--ink); font: 400 13px/1 var(--font); transition: border-color var(--t-hover) var(--ease-out), box-shadow var(--t-hover) var(--ease-out);
 }
 .preview-body .browser-url::placeholder { color: var(--faint); }
 .preview-body .browser-url:hover { border-color: var(--border-strong); }
@@ -44,9 +44,9 @@
 /* A new tab: what runs here, the ways to start it, what else runs on this computer. */
 .bw-start { display: flex; flex-direction: column; gap: 20px; width: 100%; max-width: 520px; margin: 0 auto; padding: 36px 20px 24px; overflow: auto; font: 400 13px/1.45 var(--font); color: var(--ink-2); }
 .bw-start-head { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
-.bw-start-mark { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 4px; border-radius: 12px; background: var(--hover); color: var(--text-muted); }
-.bw-start-head b { color: var(--ink); font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
-.bw-start-head span { max-width: 340px; color: var(--text-muted); font-size: 12.5px; line-height: 1.5; text-wrap: pretty; }
+.bw-start-mark { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 4px; border-radius: var(--r-lg); background: var(--hover); color: var(--text-muted); }
+.bw-start-head b { color: var(--ink); font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.bw-start-head span { max-width: 340px; color: var(--text-muted); font-size: 13px; line-height: 1.5; text-wrap: pretty; }
 .bw-start-sec { display: flex; flex-direction: column; gap: 4px; }
 .bw-start-sec h4 { margin: 0 0 4px; color: var(--text-muted); font-size: 12px; font-weight: 500; }
 .bw-start-row {
@@ -62,6 +62,6 @@
 .bw-start-go { flex: none; margin-left: auto; color: var(--faint); }
 .bw-start-row:hover .bw-start-go { color: var(--ink); }
 .bw-start-starts { gap: 6px; }
-.bw-start-quiet { margin: 0; padding: 12px 14px; border: 1px dashed var(--border); border-radius: var(--r-md); color: var(--text-muted); font-size: 12.5px; text-align: center; text-wrap: pretty; }
+.bw-start-quiet { margin: 0; padding: 12px 14px; border: 1px dashed var(--border); border-radius: var(--r-md); color: var(--text-muted); font-size: 13px; text-align: center; text-wrap: pretty; }
 
 @media (prefers-reduced-motion: reduce) { .preview-body .bw-tab, .preview-body .browser-url, .bw-start-row { transition: none; } }

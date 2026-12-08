@@ -1,7 +1,7 @@
 /* A crew mate at work, said after its name (work-line.tsx): "Kit · Searching the code", no bubble. */
 .wl-line { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; line-height: 20px; }
 .wl-sep { color: var(--ink-4); }
-.wl-took { flex: none; color: var(--ink-4); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.wl-took { flex: none; color: var(--ink-4); font-size: 13px; font-variant-numeric: tabular-nums; }
 .wl-wait { gap: 3px; padding-left: 4px; }
 .wl-wait > i { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-4); animation: wl-dot 1.2s ease-in-out infinite; }
 .wl-wait > i:nth-child(2) { animation-delay: .15s; }
@@ -10,7 +10,7 @@
 .wl-slot { display: grid; min-width: 0; }
 .wl-phrase { grid-area: 1 / 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; --shine-base: color-mix(in srgb, var(--ink) 42%, transparent); --shine-ink: var(--ink); animation: wl-rise 180ms var(--ease-out) backwards; }
 @keyframes wl-rise { from { opacity: 0; transform: translateY(4px); } }
-.wl-now { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 24px; margin: -2px 0 -2px -6px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.wl-now { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 24px; margin: -2px 0 -2px -6px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; cursor: pointer; }
 .wl-now:hover { background: var(--hover); }
 .wl-now:focus-visible { outline: 2px solid var(--focus, color-mix(in srgb, var(--ink) 40%, transparent)); outline-offset: 1px; }
 .wl-chev { flex: none; width: 12px; height: 12px; color: var(--ink-3); opacity: 0; transition: opacity .12s, transform .18s var(--ease-out); }

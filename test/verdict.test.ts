@@ -5,7 +5,9 @@ import { claimOf } from "../src/claims.js";
 import { agentChecks, auditRows, chipsOf, reviewersOf, claimsIn, decide, DOCS_ONLY, extraParts, issueParts, linesOf, parseReview, pickReviewer, reviewPrompt, fridayCheck, ladderOf, sendBackText, triesWords, verdictFacts, verdictOf, verdictTitle, verdictWords, type VerdictBody, type VerifyCheck } from "../src/verdict.js";
 import type { SessionEvent } from "../src/types.js";
 
-const ev = (seq: number, body: unknown, lane?: string): SessionEvent => ({ seq, ts: seq * 1000, actor: { id: "friday", name: "Friday", kind: "system" }, body, ...(lane ? { lane } : {}) }) as unknown as SessionEvent;
+// Kept a few minutes ago: a check older than STALE_MS with no word reads as stopped (verdict-read.ts settled).
+const T0 = Date.now() - 5 * 60_000;
+const ev = (seq: number, body: unknown, lane?: string): SessionEvent => ({ seq, ts: T0 + seq * 1000, actor: { id: "friday", name: "Friday", kind: "system" }, body, ...(lane ? { lane } : {}) }) as unknown as SessionEvent;
 const call = (seq: number, id: string, command: string) => ev(seq, { type: "agent.message", text: "", toolCalls: [{ id, name: "shell", arguments: JSON.stringify({ command }) }] });
 const result = (seq: number, id: string, output: string, isError = false) => ev(seq, { type: "tool.result", callId: id, name: "shell", output, isError });
 const check = (o: Partial<VerifyCheck>): VerifyCheck => ({ kind: "tests", command: "npm test", by: "friday", ok: true, ran: true, tail: "", ...o });
@@ -78,7 +80,7 @@ test("verdict words, title and facts", () => {
   assert.equal(verdictTitle(verdict({ try: 2 })), "On the second try");
   assert.equal(verdictTitle(verdict({ phase: "unproven", claim: { kind: "tests", words: "All tests pass.", backed: false } })), "“All tests pass”, but no test ran");
   assert.equal(verdictFacts(verdict({ checks: [check({ passed: 42 }), check({ kind: "build", command: "npm run build" })], files: [{ path: "a", add: 1, del: 0 }, { path: "b", add: 1, del: 0 }] })), "42 tests pass · builds · 2 files");
-  assert.equal(verdictFacts(verdict({ phase: "unproven" })), "0 tests run · 1 file");
+  assert.equal(verdictFacts(verdict({ phase: "unproven" })), "1 file");
 });
 
 test("verdictOf takes the run's latest, ladderOf its chain, and checkStateOf speaks in its words", () => {
@@ -114,7 +116,7 @@ test("auditRows: one row a run, its latest verdict, the ask, the sends in its ch
   ];
   const rows = auditRows("s1", "Login", events);
   assert.deepEqual(rows.map((r) => [r.run, r.phase, r.try, r.sentBack, r.asked]), [[7, "verified", 2, 1, "Fix the flaky login test"], [3, "failed", 1, 1, "Fix the flaky login test"]]);
-  assert.equal(rows[0]!.undoneAt, 9000);
+  assert.equal(rows[0]!.undoneAt, T0 + 9000);
   assert.equal(rows[1]!.undoneAt, undefined);
   assert.deepEqual(rows[0]!.checks[0], { kind: "tests", command: "npm test", by: "friday", ok: true, ran: true, exit: 0, passed: 12 });
 });
