@@ -103,7 +103,7 @@ const SettingsPage = lazy(() => pages.settings().then((m) => ({ default: m.Setti
 import { chooseTheme } from "./prefs.js";
 import { applyTheme, readTheme } from "./theme.js";
 const UsagePage = lazy(() => pages.usage().then((m) => ({ default: m.UsagePage })));
-import { ALL, useFocusedAgent } from "./agentFocus.js";
+import { ALL, focusAgent, useFocusedAgent } from "./agentFocus.js";
 import { isLocal, ownModel, planLimits, planNow } from "./edition.js";
 import { listYield } from "./list-yield.js";
 import type { SkillTemplate } from "../skill-catalog.js";
@@ -1326,7 +1326,9 @@ export function App() {
   // Another session, opened from a card that names it (a message between sessions): only one in this person's list, which holds the way in.
   useEffect(() => {
     const on = (e: Event) => {
-      const d = (e as CustomEvent<{ sid: string; invite?: string }>).detail;
+      const d = (e as CustomEvent<{ sid: string; invite?: string; agent?: string }>).detail;
+      // On one agent of it when named (a crew mate's thread, from Beside you's card).
+      if (d.agent) focusAgent(d.sid, d.agent);
       // Or one the card carries the way into itself (a teammates' room not opened here yet).
       // One of Code's chats (a fork just made there, a card naming one): it shows in Code's column, not as a page of Agents.
       // A linked one (an Agents session shown in Code) too, when Code is what is open: a card in its column names it.

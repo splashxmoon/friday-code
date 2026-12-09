@@ -17,13 +17,16 @@ import { bootPage, bootPageUrl } from "./boot-page.js";
 import { CrashGuard, errorPage, errorPageUrl, goneWords } from "./crash-recovery.js";
 import { registerBrowser } from "./desktop-browser.js";
 import { registerTray } from "./desktop-tray.js";
+import { registerAlwaysOn } from "./desktop-always-on.js";
+import { registerBeside } from "./desktop-beside.js";
+import { pauseUntil } from "../beside.js";
 import { registerQuickStart } from "./desktop-quick.js";
 import { registerPointCapture } from "./desktop-point.js";
 import { registerPageTools } from "./desktop-devtools.js";
 import { registerHosts } from "./desktop-hosts.js";
 import { registerScreen } from "../desktop-screen.js";
 import { registerTerminal, stopTerminals } from "../desktop-terminal.js";
-import { registerUpdates } from "../desktop-update.js";
+import { beforeInstall, registerUpdates } from "../desktop-update.js";
 import { killTools } from "../runner/spawn-cli.js";
 import { setBrowserCaches, sizeOf } from "../runner/storage.js";
 import { watchBorrowed } from "./borrowed.js";
@@ -66,6 +69,13 @@ const loginPath: Promise<void> =
 
 let friday: Started | null = null;
 let win: BrowserWindow | null = null;
+/**
+ * The crew, always on (desktop-always-on.ts, spec 24): the quit question, open at login, keep-awake while plugged in, the sleep
+ * said. Set once the app is ready. The sessions' own windows are kept here too, so closing the last of Friday's windows is known.
+ */
+let alwaysOn: ReturnType<typeof registerAlwaysOn> | null = null;
+const sessionWins = new Set<BrowserWindow>();
+let trayRef: { tell: (title: string, text: string) => void } | null = null;
 /** Quitting: the window going isn't a crash to recover from. */
 let quitting = false;
 
@@ -198,6 +208,12 @@ function sessionWindowOr(own: (u: string) => boolean) {
 /** A session's own window: the main window's rules for what its page may load and open, its chrome, and shown once drawn. */
 function dressSessionWindow(child: BrowserWindow, own: (u: string) => boolean): void {
   const wc = child.webContents;
+  sessionWins.add(child);
+  alwaysOn?.windowOpened();
+  child.on("closed", () => {
+    sessionWins.delete(child);
+    alwaysOn?.windowClosed();
+  });
   wc.on("will-attach-webview", (_e, prefs) => {
     prefs.partition = "persist:preview";
     prefs.nodeIntegration = false;
@@ -225,6 +241,8 @@ function dressSessionWindow(child: BrowserWindow, own: (u: string) => boolean): 
 }
 
 function open(url: string) {
+  // The Dock icon back with a window (it goes when the last one closes, Friday staying in the menu bar: spec 24).
+  alwaysOn?.windowOpened();
   if (win && !win.isDestroyed()) {
     if (win.isMinimized()) win.restore();
     win.show();
@@ -332,7 +350,18 @@ function open(url: string) {
   // A page stuck (a long synchronous render): said in the log, so a hang someone reports can be seen there.
   win.on("unresponsive", () => logLine("warn", "The window stopped responding"));
   win.on("responsive", () => logLine("info", "The window is responding again"));
-  win.on("closed", () => (win = null));
+  // Windows and Linux: with a crew, closing the window leaves Friday in the tray, the crew working (spec 24; Arun, 2026-12-08: "it
+  // never stops"). Said once, from the tray, where it went.
+  win.on("close", (e) => {
+    if (quitting || !alwaysOn?.closeToTray()) return;
+    e.preventDefault();
+    win?.hide();
+    if (!alwaysOn.toldTray()) trayRef?.tell("Friday is still running", "Your crew keeps working. Open Friday from here.");
+  });
+  win.on("closed", () => {
+    win = null;
+    alwaysOn?.windowClosed();
+  });
   void win.loadURL(url);
 }
 
@@ -556,30 +585,49 @@ else {
   registerNative(fromApp);
   registerScreen(); // computer use's screen, bar and permissions, for the runner in this process (desktop-screen.ts)
   registerBrowser(() => win, fromApp, () => friday?.url ?? null); // the agents' browser tool, on the session's Browser panel (desktop-browser.ts)
-  // Friday in the menu bar (desktop-tray.ts): its mark, how many work, and a panel to answer and start work without the window.
-  const tray = registerTray({
-    origin: () => friday?.url ?? null,
-    preload: path.join(here, "preload.cjs"),
-    showMain: () => {
-      if (!friday) return null;
-      open(friday.url);
-      return win && !win.isDestroyed() ? win : null;
-    },
-    trusted: fromApp,
-  });
   // A thread in the main window, asked for from outside it (the quick start, Slack's Open in Friday): the window comes forward on it.
-  const openThread = (sid: string, invite?: string) => {
+  const openThread = (sid: string, invite?: string, lane?: string) => {
     if (!friday) return false;
     open(friday.url);
     if (!win || win.isDestroyed()) return false;
     const main = win;
-    const go = () => void main.webContents.executeJavaScript(`dispatchEvent(new CustomEvent("friday:open-session", { detail: ${JSON.stringify({ sid: sid.slice(0, 80), ...(invite ? { invite: invite.slice(0, 2000) } : {}) })} }))`).catch(() => {});
+    const go = () => void main.webContents.executeJavaScript(`dispatchEvent(new CustomEvent("friday:open-session", { detail: ${JSON.stringify({ sid: sid.slice(0, 80), ...(invite ? { invite: invite.slice(0, 2000) } : {}), ...(lane ? { agent: lane.slice(0, 40) } : {}) })} }))`).catch(() => {});
     if (main.webContents.isLoading()) main.webContents.once("did-finish-load", go);
     else go();
     return true;
   };
-  // The quick start (desktop-quick.ts): ⌘⇧Space from anywhere, a line, and the work starts.
-  registerQuickStart({ origin: () => friday?.url ?? null, preload: path.join(here, "preload.cjs"), openSession: openThread, trusted: fromApp });
+  // Beside you's corner window (desktop-beside.ts): a crew mate's answer, a thread finished or waiting, a command that failed.
+  // The quick start (desktop-quick.ts): ⌘⇧Space from anywhere, a line, and the work starts. Friday in the menu bar (desktop-tray.ts):
+  // its mark and count, pressed for the box.
+  let quick: ReturnType<typeof registerQuickStart> | null = null;
+  let beside: ReturnType<typeof registerBeside> | null = null;
+  const tray = registerTray({
+    quitAll: () => {
+      alwaysOn?.allowQuit();
+      app.quit();
+    },
+    crew: () => alwaysOn?.crewNow() ?? null,
+    pausedUntil: () => beside?.pausedUntil() ?? 0,
+    pause: (how) => beside?.pause(how === "resume" ? 0 : pauseUntil(how, new Date())),
+    press: () => quick?.toggle(),
+    showMain: () => {
+      if (!friday) return null;
+      open(friday.url);
+      return win;
+    },
+  });
+  beside = registerBeside({
+    origin: () => friday?.url ?? null,
+    preload: path.join(here, "preload.cjs"),
+    trusted: fromApp,
+    main: () => (win && !win.isDestroyed() ? win : null),
+    openSession: openThread,
+    openBox: (o) => quick?.openWith(o),
+    trayState: (w, n) => tray.setState(w, n),
+    toggleBox: () => quick?.toggle(),
+  });
+  trayRef = tray;
+  quick = registerQuickStart({ origin: () => friday?.url ?? null, preload: path.join(here, "preload.cjs"), openSession: openThread, trusted: fromApp, pill: beside });
   // Point at it's pictures (desktop-point.ts).
   registerPointCapture(fromApp);
   // The browser side panel's page look, slow network, cache, site data and network list (desktop-devtools.ts).
@@ -660,14 +708,41 @@ else {
     lockPreview();
     allowMicrophone();
     keepCachesSmall();
+    alwaysOn = registerAlwaysOn({
+      crew: () => friday?.crew ?? null,
+      trusted: fromApp,
+      closeWindows: () => {
+        for (const w of sessionWins) if (!w.isDestroyed()) w.destroy();
+        if (win && !win.isDestroyed()) win.destroy();
+      },
+      windowsOpen: () => (!!win && !win.isDestroyed() && win.isVisible()) || [...sessionWins].some((w) => !w.isDestroyed() && w.isVisible()),
+      showMain: async () => {
+        if (!friday) return null;
+        open(friday.url);
+        const w = win && !win.isDestroyed() ? win : null;
+        // A window just opened shows once drawn: the sheet waits for it, five seconds at most.
+        if (w && !w.isVisible()) await new Promise<void>((r) => (w.once("ready-to-show", () => r()), setTimeout(r, 5000)));
+        return w && !w.isDestroyed() ? w : null;
+      },
+      onCrew: (n) => tray.setCrew(n),
+    });
+    // An update installing quits outright, whatever the crew has in hand: it comes straight back on the new version.
+    beforeInstall.push(() => alwaysOn?.allowQuit());
+    // Started at login (spec 24): in the background, no window and no Dock icon, the crew back after a restart. Opened from the menu bar.
+    const hidden = alwaysOn.hidden;
+    if (hidden) {
+      logLine("info", "Started at login: running in the background");
+      alwaysOn.hideDock();
+    }
     // The window at once, showing Friday starting in its own look (boot-page.ts), and the app in it the moment the server answers:
     // it opened only once the whole server had started, half a second with a long history (spec 13, Arun 2026-11-24: "Go all out
     // and fix these problems"). The server listens before it brings back what was going (start.ts restored), so that is soon.
-    open(bootPageUrl(bootPage({ theme: lastTheme(), glass: lastGlass() && GLASS_NATIVE })));
+    if (!hidden) open(bootPageUrl(bootPage({ theme: lastTheme(), glass: lastGlass() && GLASS_NATIVE })));
     await loginPath;
     if (!(await begin()) || !friday) return;
     if (win && !win.isDestroyed()) void win.loadURL(friday.url).catch(() => {});
-    else open(friday.url);
+    else if (!hidden) open(friday.url);
+    void alwaysOn.look();
     // The computer waking or unlocking: sleep doesn't hide the page, so its sockets looked open to nothing until their next ping, up
     // to half a minute of "live" over a dead link. Told at once (preload.ts onResume), each open session checks its link now
     // (client/useSession.ts).
@@ -695,6 +770,9 @@ else {
     powerMonitor.on("resume", () => resumed("woke from sleep"));
     powerMonitor.on("unlock-screen", () => resumed("was unlocked"));
     tray.start();
+    // Beside you's window from the start, hidden: its page reads Settings › Beside you and how threads stand, and Friday at the
+    // notch shows at once (it was only made when its first card came, so a place picked in Settings had no window to tell).
+    beside?.start();
     app.on("activate", () => friday && open(friday.url));
     // Updates as the product app has them (desktop-update.ts): checked in the background, downloaded, and offered once ready.
     registerUpdates(fromApp);
@@ -707,6 +785,8 @@ else {
   // under way, and that left the app running with nothing in it.
   app.on("before-quit", (e) => {
     if (quitting || !friday) return;
+    // With the crew in hand, ⌘Q asks once whether to keep it running in the background (desktop-always-on.ts, spec 24).
+    if (alwaysOn?.holdQuit(e)) return;
     quitting = true;
     e.preventDefault();
     stopTerminals();

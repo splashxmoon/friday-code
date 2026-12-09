@@ -14,7 +14,7 @@ import { applyTableOps, ARTIFACT_KINDS, mergeEdit, placeOf, canvasOf, canvasWord
  *
  * An artifact belongs to the session it was made in: the Crew room (each mate a lane) or one of its rooms, so everyone in that
  * room can read it and change it. Each change a mate makes is applied at once, so the next mate builds on it, and stays marked in
- * that mate's colour until the person keeps it or undoes it. A mate can pin a note to a passage; so can the person, or ask a mate
+ * that mate's colour for a moment (CHANGE_MARK_MS); nothing waits on the person to keep it. A mate can pin a note to a passage; so can the person, or ask a mate
  * to change one (an "edit" note). Nothing here is a file in anybody's folder; it lives in `<FRIDAY_HOME>/artifacts/<session>/<id>.json`.
  */
 
@@ -26,7 +26,7 @@ export interface ArtifactAuthor {
   name: string;
 }
 
-/** One change a mate made, applied, waiting for the person to keep it or undo it. */
+/** One change a mate made, applied at once and marked for a moment. */
 export interface ArtifactChange extends ArtifactAuthor {
   id: string;
   at: number;
@@ -147,7 +147,10 @@ export function excerptOf(a: Pick<Artifact, "kind" | "body"> & { title?: string 
   t = (a.kind === "app" ? t : t.replace(/[#*_>`|-]{1,}/g, " ")).replace(/\s+/g, " ").trim();
   const title = a.title?.trim();
   if (title && t.toLowerCase().startsWith(title.toLowerCase())) t = t.slice(title.length).replace(/^[\s:·—-]+/, "");
-  return clip(t, 160);
+  // Cut at a word, never mid-word ("Accounts and final submi…" on the chat card, 2026-12-08).
+  if (t.length <= 220) return t;
+  const cut = t.slice(0, 219);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 160)).replace(/[\s,;:·—-]+$/, "")}…`;
 }
 
 /** A body checked for its kind: an app must be HTML, a table needs its columns, a canvas its items. Null when fine. */
@@ -225,7 +228,15 @@ export function metaArgs(args: Record<string, unknown>): ArtifactMeta {
 }
 
 /** An artifact as kept, with a kind from before the four (page, sheet, deck) as one of them. */
-function current(a: Artifact): Artifact {
+/**
+ * How long a mate's change stays marked in its colour. Changes apply at once and are never waiting on the person: no Keep or Undo
+ * (Arun, 2026-12-08: "i dont want that keep or undo stuff for the artifacts"). History brings any version back.
+ */
+export const CHANGE_MARK_MS = 90_000;
+const fresh = (cs: ArtifactChange[], now = Date.now()) => cs.filter((c) => now - c.at < CHANGE_MARK_MS);
+
+function current(raw: Artifact): Artifact {
+  const a = raw.changes?.length ? { ...raw, changes: fresh(raw.changes) } : raw;
   if (ARTIFACT_KINDS.includes(a.kind)) return a;
   const k = fromOldKind(a.kind as string);
   return { ...a, kind: k.kind, ...(k.meta ? { meta: { ...k.meta, ...a.meta } } : {}) };
@@ -355,7 +366,7 @@ export class ArtifactStore {
         hands: a.hands.some((h) => h.lane === by.lane) ? a.hands : [...a.hands, by],
         version: a.version + 1,
         // A whole rewrite stands for every change before it.
-        changes: made.some((c) => c.whole) ? made : [...a.changes, ...made].slice(-60),
+        changes: made.some((c) => c.whole) ? made : [...fresh(a.changes, now), ...made].slice(-60),
         history: body === a.body ? a.history : [...a.history, { version: a.version, body: a.body, by: a.last, at: a.updated }].slice(-KEEP_HISTORY),
       };
       return { next, out: next };
@@ -528,7 +539,7 @@ export const ARTIFACT_TOOLS: MeshToolDef[] = [
   {
     name: "edit_artifact",
     description:
-      "Change an artifact in this room, yours or a crewmate's: edits, each a passage quoted exactly as it is written (find) and what replaces it, so only that passage changes and anyone else's work stays; or content to write it anew (only when most of it changes, and always for a canvas you redraw). Also its title, a doc's format or email, a table's view. For a table's cells and rows, update_table is easier. Your changes show to the person in your colour until they keep them. Read it first if someone may have changed it since you last did.",
+      "Change an artifact in this room, yours or a crewmate's: edits, each a passage quoted exactly as it is written (find) and what replaces it, so only that passage changes and anyone else's work stays; or content to write it anew (only when most of it changes, and always for a canvas you redraw). Also its title, a doc's format or email, a table's view. For a table's cells and rows, update_table is easier. Your changes apply at once, marked in your colour for a moment; every version stays in its History. Read it first if someone may have changed it since you last did.",
     inputSchema: obj(
       {
         artifact: REF,
@@ -546,7 +557,7 @@ export const ARTIFACT_TOOLS: MeshToolDef[] = [
   {
     name: "update_table",
     description:
-      "Change a table's cells and rows by name rather than by its CSV: set (each a row, by its number from 1 or its first cell, a column by name, and the value), add (rows as {column: value}), remove (rows), and columns (add, rename, remove). Your changes show in your colour until the person keeps them.",
+      "Change a table's cells and rows by name rather than by its CSV: set (each a row, by its number from 1 or its first cell, a column by name, and the value), add (rows as {column: value}), remove (rows), and columns (add, rename, remove). Your changes apply at once; every version stays in its History.",
     inputSchema: obj(
       {
         artifact: REF,
@@ -561,7 +572,7 @@ export const ARTIFACT_TOOLS: MeshToolDef[] = [
   },
   {
     name: "read_artifact",
-    description: "Read an artifact in this room as it is now: its content, the changes waiting for the person, and the notes on it.",
+    description: "Read an artifact in this room as it is now: its content, who just changed what, and the notes on it.",
     inputSchema: obj({ artifact: REF }, ["artifact"]),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
@@ -664,7 +675,7 @@ export function artifactTools(store: ArtifactStore, place: (sid: string, lane: s
       case "read_artifact": {
         const a = await target();
         if (!a) return { output: `${ref() ? `There's no artifact "${ref()}" here.` : "Say which artifact, by its id, as artifact."}\n${listed(await store.list(p.sid))}`, isError: true };
-        const changes = a.changes.length ? `\n\nWaiting for the person to keep: ${a.changes.map((c) => `${c.name} ${c.whole ? "wrote it anew" : c.after ? `wrote "${clip(c.after, 60)}"` : `took out "${clip(c.before, 60)}"`}`).join("; ")}.` : "";
+        const changes = a.changes.length ? `\n\nJust changed: ${a.changes.map((c) => `${c.name} ${c.whole ? "wrote it anew" : c.after ? `wrote "${clip(c.after, 60)}"` : `took out "${clip(c.before, 60)}"`}`).join("; ")}.` : "";
         const notes = a.notes.length ? `\n\nNotes:\n${a.notes.map((n) => `- [${n.id}] ${n.name}${n.kind === "question" ? " asks" : n.kind === "edit" ? ` asks ${n.to?.name ?? "for an edit"}` : ""}${n.quote ? ` on "${clip(n.quote, 60)}"` : ""}: ${n.text}${(n.replies ?? []).map((r) => `\n  - ${r.by.name}: ${r.text}`).join("")}`).join("\n")}` : "";
         const shown = a.meta?.email ? `\nTo: ${a.meta.email.to ?? "(nobody yet)"} · Subject: ${a.meta.email.subject ?? ""} · Channel: ${a.meta.email.channel ?? "mail"}` : "";
         return { output: `"${a.title}" (${shownAs(a)}, id ${a.id}, v${a.version}, made by ${a.by.name}${a.last.lane !== a.by.lane ? `, last changed by ${a.last.name}` : ""}):${shown}\n\n${a.body}${changes}${notes}` };
@@ -677,7 +688,7 @@ export function artifactTools(store: ArtifactStore, place: (sid: string, lane: s
         const r = await store.edit(p.sid, a.id, p.who, { ...(edits?.length ? { edits } : {}), ...(typeof args.content === "string" && !edits?.length ? { body: args.content } : {}), ...(s("title").trim() ? { title: s("title") } : {}), ...(Object.keys(meta).length ? { meta } : {}) });
         if (!r) return { output: "It's gone.", isError: true };
         if ("error" in r) return { output: r.error, isError: true };
-        return { output: `Changed "${r.title}" (v${r.version}). Your changes show to the person until they keep them.` };
+        return { output: `Changed "${r.title}" (v${r.version}).` };
       }
       case "update_table": {
         const a = await target();
@@ -693,7 +704,7 @@ export function artifactTools(store: ArtifactStore, place: (sid: string, lane: s
         if (!r) return { output: "It's gone.", isError: true };
         if ("error" in r) return { output: r.error, isError: true };
         const t = tableOf(r.body);
-        return { output: `Changed "${r.title}" (v${r.version}): ${t.rows.length} row${t.rows.length === 1 ? "" : "s"}, columns ${t.cols.join(", ")}. Your changes show to the person until they keep them.` };
+        return { output: `Changed "${r.title}" (v${r.version}): ${t.rows.length} row${t.rows.length === 1 ? "" : "s"}, columns ${t.cols.join(", ")}.` };
       }
       case "note_artifact": {
         const a = await target();

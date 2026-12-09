@@ -1,5 +1,5 @@
 import type { EngineMode, EngineTool } from "../types.js";
-import { api } from "./api.js";
+import { api, uploadFile } from "./api.js";
 import { hostApi } from "./local.js";
 import { titleFrom } from "./quick-send.js";
 import { MODE_KEY } from "./StartControls.js";
@@ -18,9 +18,9 @@ export const lastMode = (): EngineMode => {
 /**
  * A coding session started in a folder on this computer, the way the new-session page starts one (Code.tsx submit): the session,
  * its coding tool in the folder (or in a worktree of its own), then the task, when there is one. Made and then not started, it is
- * taken away again. Shared by a project's New thread (threads.tsx) and the menu bar's New task (TrayPanel.tsx).
+ * taken away again. Shared by a project's New thread (threads.tsx) and the ⌘⇧Space box (QuickStart.tsx).
  */
-export async function startSession(identity: Identity, o: { path: string; tool: EngineTool; text: string; worktree?: boolean; /** Its copy on this branch (a new one from `base`), fetched first when `fetch` (a pull request's). */ aside?: { branch: string; base?: string; fetch?: boolean }; /** Named this, rather than after its first words (an issue's "#12 Title"). */ title?: string; /** Run at this mode rather than the new-session page's last (a read-only look runs in Plan). */ mode?: EngineMode }): Promise<{ sid: string; invite: string; title: string }> {
+export async function startSession(identity: Identity, o: { path: string; tool: EngineTool; text: string; worktree?: boolean; /** Its copy on this branch (a new one from `base`), fetched first when `fetch` (a pull request's). */ aside?: { branch: string; base?: string; fetch?: boolean }; /** Named this, rather than after its first words (an issue's "#12 Title"). */ title?: string; /** Run at this mode rather than the new-session page's last (a read-only look runs in Plan). */ mode?: EngineMode; /** Sent with the task (the ⌘⇧Space box's picture of an app). */ files?: { url: string; mediaType?: string; filename?: string }[] }): Promise<{ sid: string; invite: string; title: string }> {
   const text = o.text.trim();
   const title = o.title ? titleFrom(o.title) : text ? titleFrom(text) : "New thread";
   let made = "";
@@ -30,7 +30,8 @@ export async function startSession(identity: Identity, o: { path: string; tool: 
     const invite = r.invites.owner!;
     const mode = o.mode ?? lastMode();
     await hostApi(identity, "/api/runner/start", { method: "POST", body: JSON.stringify({ sid: made, invite, tool: o.tool, cwd: o.path, mode, handMode: mode, ...(o.worktree || o.aside ? { worktree: "lane", copyName: o.tool, ...(o.aside ? { aside: o.aside } : {}) } : {}) }) });
-    if (text) await api(identity, `/api/sessions/${encodeURIComponent(made)}/instruct?invite=${encodeURIComponent(invite)}`, { method: "POST", body: JSON.stringify({ text }) });
+    const attachments = o.files?.length ? await Promise.all(o.files.map((f) => uploadFile(made, invite, identity.id, f))) : [];
+    if (text) await api(identity, `/api/sessions/${encodeURIComponent(made)}/instruct?invite=${encodeURIComponent(invite)}`, { method: "POST", body: JSON.stringify({ text, ...(attachments.length ? { attachments } : {}) }) });
     return { sid: made, invite, title };
   } catch (e) {
     if (made) void api(identity, "/api/sessions/mine/forget", { method: "POST", body: JSON.stringify({ sid: made }) }).catch(() => {});

@@ -409,6 +409,21 @@ export function routeTool(tool: EngineTool, tier: RouteTier, tierWhy: string, wi
 }
 
 /**
+ * A crew mate's model: the cheapest with room, to save the plan's limits (Arun, 2026-12-08: "defgault them to the simplest model
+ * or something to save usage limits"). It steps up only where the cheap one would cost more than it saves: after its last run
+ * missed (one model up, as routeTool does), and for heavy work, which takes the usual pick.
+ */
+export function crewPick(tool: EngineTool, tier: RouteTier, tierWhy: string, windows: ToolWindow[] = [], learned: Learned = {}, o: { repo?: string; kind?: string | null; missedOn?: string | null } = {}): { model: string; effort?: Effort; why: string; fit: ModelFit } | null {
+  const ro: RouteOpts = { ...(o.repo ? { repo: o.repo } : {}), ...(o.kind ? { kind: o.kind } : {}), ...(o.missedOn ? { missedOn: o.missedOn } : {}) };
+  if (o.missedOn || tier === "heavy") return routeTool(tool, tier, tierWhy, windows, learned, ro);
+  const open = fitModels(tool, tier, windows, learned, { ...(o.repo ? { repo: o.repo } : {}), ...(o.kind ? { kind: o.kind } : {}) }).filter((f) => !f.out);
+  if (!open.length) return null;
+  const low = open.reduce((a, b) => (b.cost < a.cost ? b : a));
+  const effort = EFFORT_TOOLS.has(tool) ? ({ effort: "low" } as const) : {};
+  return { model: low.model, ...effort, why: `${tierWhy} · a crew mate: the cheapest, ${nameOf(tool, low.model)}, to save limits`, fit: { ...low, ...effort } };
+}
+
+/**
  * The model an Auto lane runs its next message on (Phase 3): the pick for the task (routeTool), unless the lane is on another model
  * already and moving would cost more than it saves. A switch leaves the conversation's cache behind, so the new model reads it all
  * again at the price of a cache write, where staying reads it back at a tenth; a kept Claude Code is started again too. Moving up

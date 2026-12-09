@@ -7,6 +7,8 @@ import type { Identity } from "./storage.js";
 import { AutoUpdateRow, KeepAwakeSetRow } from "./settings/rows.js";
 import { SetRow, SetSection, Status } from "./settings/kit.js";
 import { toolsReady } from "./tool-meters.js";
+import { Switch } from "./settings-kit.js";
+import { AlwaysOnRows } from "./always-on.js";
 
 // ── Coding tools, Devices › This computer, Connections › GitHub, Agents › Permissions ──
 // The pieces of Settings that read the computer Friday's agents run on (useMachine), placed on their pages since the redesign
@@ -57,6 +59,8 @@ export function ThisComputerSection({ identity }: { identity: Identity }) {
       <SetSection id="this-computer" title="This computer">
         <MachineBadge identity={identity} machine={machine} refresh={refresh} inline part="computer" />
         <KeepAwakeSetRow />
+        {/* The crew, always on (spec 24): open at login, quitting with the crew working, plugged in, and where the crew runs. */}
+        {isLocal() && <AlwaysOnRows identity={identity} Row={(p) => <SetRow {...p} />} Switch={(p) => <Switch {...p} />} />}
       </SetSection>
       {/* Where new sessions start: this computer, or a machine of yours that stays on, so agents keep running when this one shuts. */}
     </>

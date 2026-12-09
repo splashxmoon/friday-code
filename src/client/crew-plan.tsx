@@ -92,13 +92,13 @@ export function RoomPlanStrip({ sid, invite, state, events }: { sid: string; inv
             return m ? <Face key={l} seed={m.look ?? m.name} size={18} /> : null;
           })}
         </span>
-        {all && (
-          <button type="button" className="rplan-clear" onClick={() => act({ act: "clear" })}>
-            Clear
-          </button>
-        )}
         <button type="button" className="icon-btn tiny" aria-label={open ? "Fold the plan" : "Show the plan"} onClick={toggle}>
           <Icon name={open ? "chevronUp" : "chevronDown"} size={14} />
+        </button>
+        {/* Taken off the room whenever you like, done or not (Arun, 2026-12-08: "be able to remove this in the header"). The mates'
+            work goes on; only the plan goes, until one of them sets a new one. */}
+        <button type="button" className="icon-btn tiny" aria-label="Remove the plan" title="Remove the plan" onClick={() => act({ act: "clear" })}>
+          <Icon name="x" size={14} />
         </button>
       </div>
       {open && (

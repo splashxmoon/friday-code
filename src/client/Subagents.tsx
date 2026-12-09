@@ -212,11 +212,16 @@ export function Subagents({ rows, lead, dock = false }: { rows: SubagentRow[]; /
         <span className="subs-icon" aria-hidden="true">
           <Icon name="gitFork" size={14} />
         </span>
-        <span className="subs-title">{rows.length === 1 ? (rows[0]!.agentType === "workflow" ? "Workflow" : "Subagent") : `${rows.length} subagents`}</span>
-        {/* One at work with its step on the line: the step says it; "1 working" beside "3 working" said it twice. */}
-        {!(live && rows.length === 1) && <span className="subs-state">{t.text}</span>}
-        {live && <span className="subs-live" title={live}>{live}</span>}
-        {rows.length > 1 && <TallyBar rows={rows} />}
+        {/* Title over its state in a crew's chat, one row like an artifact's card (crew-talk.css); one line elsewhere (display: contents). */}
+        <span className="subs-tt">
+          <span className="subs-title">{rows.length === 1 ? (rows[0]!.agentType === "workflow" ? "Workflow" : "Subagent") : `${rows.length} subagents`}</span>
+          <span className="subs-line">
+            {/* One at work with its step on the line: the step says it; "1 working" beside "3 working" said it twice. */}
+            {!(live && rows.length === 1) && <span className="subs-state">{t.text}</span>}
+            {live && <span className="subs-live" title={live}>{live}</span>}
+            {rows.length > 1 && <TallyBar rows={rows} />}
+          </span>
+        </span>
         <ChevronDownIcon className="subs-chev size-3.5" aria-hidden="true" />
       </button>
       {expanded && lead && (

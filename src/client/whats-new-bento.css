@@ -185,3 +185,18 @@
 @media (max-width: 600px) {
   .wnb-flow > .wnb-issue, .wnb-flow > .wnb-arrow:first-of-type { display: none; }
 }
+
+/* 0.4.14's tiles. */
+.wnb-box { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
+.wnb-ctx { display: inline-flex; align-self: flex-start; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: var(--r-sm); background: var(--hover); color: var(--ink-2); font-size: 10.5px; white-space: nowrap; }
+.wnb-ctx code { font: 10px var(--font-mono, ui-monospace, monospace); color: var(--ink); }
+.wnb-ctx b { color: var(--red, #c0392b); font-weight: 600; }
+.wnb-typed { margin: 0; color: var(--ink); font-size: 13px; }
+.wnb-to { height: 24px; padding-top: 6px; border-top: 1px solid var(--border); color: var(--text-muted); }
+.wnb-to kbd { margin-left: auto; padding: 1px 5px; border-radius: 4px; box-shadow: 0 0 0 1px var(--border); color: var(--text-muted); font: 10px var(--font); }
+.wnb-keep { display: flex; flex-direction: column; gap: 3px; padding: 11px 12px; }
+.wnb-keep > b { color: var(--ink); font-size: 12.5px; font-weight: 600; }
+.wnb-keep > span { color: var(--text-muted); font-size: 11px; }
+.wnb-btns { display: flex; gap: 6px; margin-top: 7px; }
+.wnb-btns i { height: 22px; padding: 0 8px; border-radius: var(--r-sm); box-shadow: 0 0 0 1px var(--border-strong); color: var(--ink-2); font: 500 11px/22px var(--font); font-style: normal; white-space: nowrap; }
+.wnb-btns i.p { background: var(--accent, #2f5fd6); box-shadow: none; color: #fff; }

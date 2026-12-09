@@ -22,8 +22,9 @@ const WIDTH: Record<Device, string> = { desktop: "100%", tablet: "768px", phone:
 const PICKER = `<script>(function(){var o=document.createElement('div');o.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #3b6fd8;border-radius:6px;background:rgba(59,111,216,.08);transition:all .08s';document.documentElement.appendChild(o);function n(e){var s=e.tagName.toLowerCase();if(e.id)s+='#'+e.id;else if(e.classList.length)s+='.'+[].slice.call(e.classList,0,2).join('.');return s}document.addEventListener('mouseover',function(e){var r=e.target.getBoundingClientRect();o.style.left=r.left+'px';o.style.top=r.top+'px';o.style.width=r.width+'px';o.style.height=r.height+'px'},true);document.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();var t=e.target;var r=t.getBoundingClientRect();parent.postMessage({friday:'pick',name:n(t),html:t.outerHTML.slice(0,600),text:(t.innerText||'').slice(0,200),x:r.left,y:r.bottom},'*')},true)})();</script>`;
 
 export function AppKind(p: KindProps) {
-  // The page first: the side panel is too narrow for code beside it, and the page is what was made (2026-12-07).
-  const [mode, setMode] = useState<Mode>("preview");
+  // Only the page: the code is the mate's to write, and stays a Copy or Download away in More (Arun, 2026-12-08, a dashboard:
+  // "get rid of the code/split thing it should only be the preview").
+  const mode = "preview" as Mode;
   const [device, setDevice] = useState<Device>("desktop");
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<{ name: string; html: string; text: string; x: number; y: number } | null>(null);
@@ -82,8 +83,6 @@ export function AppKind(p: KindProps) {
   return (
     <div className={`art-app is-${mode}`}>
       <div className="art-tbar">
-        <Seg label="Show" value={mode} onChange={setMode} options={[{ id: "preview", label: "Preview" }, { id: "split", label: "Split" }, { id: "code", label: "Code" }]} />
-        {mode !== "code" && <span className="art-tbar-sep" />}
         {mode !== "code" && <Seg label="Width" value={device} onChange={setDevice} options={[{ id: "desktop", label: "Desktop" }, { id: "tablet", label: "Tablet" }, { id: "phone", label: "Phone" }]} />}
         <span className="art-sp" />
         {mode !== "code" && (

@@ -66,6 +66,17 @@ export const SETTINGS: SettingDef[] = [
   { id: "start-talking", page: "general", card: "Voice", label: "Start talking", words: "voice hold tap option alt space shortcut microphone", control: () => <StartTalkingControl />, when: local },
   { id: "language", page: "general", card: "Voice › More", label: "Language", words: "voice speak", control: () => <LanguageControl />, when: local },
   { id: "send-when-stop", page: "general", card: "Voice › More", label: "Send when you stop", words: "voice dictation auto send", control: () => <SendWhenStopControl />, when: local },
+  // General › Beside you
+  { id: "beside", page: "general", card: "Beside you", label: "See what you're on", words: "beside you context terminal browser mail email front app quick start shortcut privacy read" , when: local },
+  { id: "beside-who", page: "general", card: "Beside you", label: "Who takes a task", words: "beside you friday decides pick crew mate coding tool route agent who box", when: local },
+  { id: "beside-place", page: "general", card: "Beside you", label: "Where Friday sits", words: "beside you notch dock taskbar corner island top place position menu bar", when: local },
+  { id: "beside-notice", page: "general", card: "Beside you", label: "Notice failed commands", words: "beside you terminal iterm failed command tests error fix notice corner", when: local },
+  { id: "beside-clip", page: "general", card: "Beside you", label: "Notice copied stack traces", words: "beside you clipboard copy stack trace exception error explain corner", when: local },
+  { id: "beside-editors", page: "general", card: "Beside you", label: "Editor selections", words: "beside you vs code cursor windsurf editor extension selection errors problems", when: local },
+  { id: "beside-habits", page: "general", card: "Beside you", label: "When a command fails", words: "beside you offer just do it never fix automatically habits learn tests build lint types", when: local },
+  { id: "beside-quiet", page: "general", card: "Beside you", label: "Quiet hours", words: "beside you quiet hours night do not disturb focus", when: local },
+  { id: "beside-pause", page: "general", card: "Beside you", label: "Pause", words: "beside you pause snooze resume hour tomorrow", when: local },
+  { id: "beside-never", page: "general", card: "Beside you", label: "Never look at", words: "beside you privacy apps exclude ignore password bank", when: local },
   // General › Keyboard
   { id: "shortcuts", page: "general", card: "Keyboard", label: "Shortcuts", words: "keyboard keys hotkeys command", control: () => <ShortcutsControl /> },
 

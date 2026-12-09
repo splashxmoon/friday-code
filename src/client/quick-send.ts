@@ -1,3 +1,4 @@
+import { splitSeen } from "../seen-tag.js";
 import type { Attachment } from "../types.js";
 import type { Identity, RecentSession } from "./storage.js";
 
@@ -18,7 +19,8 @@ export interface QuickMessage {
  * are good… any logic errors and fixes").
  */
 export function titleFrom(text: string, max = 60): string {
-  const line = text.replace(/\s+/g, " ").trim();
+  // Never what the box sent along of the app you were in (beside.ts): your words only.
+  const line = (splitSeen(text)?.text ?? text).replace(/\s+/g, " ").trim();
   if (line.length <= max) return line;
   const cut = line.slice(0, max - 1);
   const word = cut.lastIndexOf(" ");

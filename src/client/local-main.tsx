@@ -33,15 +33,15 @@ watchChunkErrors();
 // Pickers and menus over a dialog scroll (scroll-free.ts).
 freeScrollInPopups();
 
-// The menu bar's panel (desktop-tray.ts): its own small page, never the whole app a second time.
-const TrayRoot = lazy(() => import("./TrayPanel.js").then((m) => ({ default: m.TrayRoot })));
-const tray = new URLSearchParams(location.search).get("view") === "tray";
-// The quick start's box (desktop-quick.ts): its own small page too.
+// The quick start's box (desktop-quick.ts): its own small page, never the whole app a second time.
 const QuickStartRoot = lazy(() => import("./QuickStart.js").then((m) => ({ default: m.QuickStartRoot })));
 const quickStart = new URLSearchParams(location.search).get("view") === "quickstart";
-// A small page of its own, like the menu bar's panel: no backdrop, keys or banner of the app's.
-let bare = tray || quickStart;
-// The backdrop behind the app (backdrop.tsx), never the menu bar's panel: loaded on its own, so the first draw doesn't wait on it.
+// Beside you's corner window (desktop-beside.ts, BesidePill.tsx): a crew mate's work, a thread done or waiting, a failed command.
+const BesidePillRoot = lazy(() => import("./BesidePill.js").then((m) => ({ default: m.BesidePillRoot })));
+const besidePill = new URLSearchParams(location.search).get("view") === "beside";
+// A small page of its own: no backdrop, keys or banner of the app's.
+let bare = quickStart || besidePill;
+// The backdrop behind the app (backdrop.tsx), never a small page of its own: loaded on its own, so the first draw doesn't wait on it.
 // A backdrop decides light or dark: the one it last had, from the first draw, not the theme's for a moment first.
 try { const t = localStorage.getItem("friday.backdrop.tone"); if (!bare && localStorage.getItem("friday.mode") !== "code" && (t === "dark" || t === "light")) document.documentElement.classList.toggle("dark", t === "dark"); } catch {}
 if (!bare) void import("./backdrop.js").then((m) => m.mountBackdrop());
@@ -50,7 +50,7 @@ if (!bare) installPointKey();
 // Saving failing, or the saved state found unreadable at the start, said on screen (SaveBanner.tsx): its own root, beside the app.
 if (!bare) void import("./SaveBanner.js").then((m) => m.mountSaveBanner());
 
-// What the window draws when it isn't the menu bar's panel.
+// What the window draws when it isn't a small page of its own.
 let page = <App />;
 
 createRoot(document.getElementById("root")!, {
@@ -67,13 +67,13 @@ createRoot(document.getElementById("root")!, {
   },
 }).render(
   <TooltipProvider delayDuration={300}>
-    {quickStart ? (
+    {besidePill ? (
+      <Suspense fallback={null}>
+        <BesidePillRoot />
+      </Suspense>
+    ) : quickStart ? (
       <Suspense fallback={null}>
         <QuickStartRoot />
-      </Suspense>
-    ) : tray ? (
-      <Suspense fallback={null}>
-        <TrayRoot />
       </Suspense>
     ) : (
       page

@@ -30,6 +30,7 @@ import {
 import { LanguageControl, SendWhenStopControl, SpeechModelRow, SpeechRow, StartTalkingControl } from "../VoiceSettings.js";
 import { CodingToolsSection, GitHubRow, PermissionsRows, ThisComputerSection } from "../SettingsComputer.js";
 import { FreehandRow } from "./freehand-row.js";
+import { BesideRows } from "./beside-row.js";
 import { CoauthorRow } from "./coauthor-row.js";
 import { OwnModelsSection } from "../OwnModels.js";
 import { LocalModelsSection } from "../LocalModels.js";
@@ -130,6 +131,13 @@ export function GeneralPage({ identity }: { identity: Identity }) {
               <SendWhenStopControl />
             </SetRow>
           </SetMore>
+        </SetSection>
+      )}
+
+      {/* Beside you (spec 23): what ⌘⇧Space reads of the app you were in; the desktop app only. */}
+      {isLocal() && typeof window !== "undefined" && !!(window as unknown as { fridayDesktop?: unknown }).fridayDesktop && (
+        <SetSection id="beside" title="Beside you">
+          <BesideRows />
         </SetSection>
       )}
 

@@ -93,6 +93,46 @@ const CAPTAIN = "v2:Ivy-7";
 const tick = <span className="wnb-mk ok" aria-hidden="true"><Icon name="check" size={9} /></span>;
 
 function Art({ art }: { art: BentoArt }) {
+  // 0.4.14 (Arun, 2026-12-08: the "Your crew, always on" cover, approved): the box, the crew kept running, Race, clean cards, limits.
+  if (art === "box")
+    return (
+      <div className="wnb-card wnb-box">
+        <span className="wnb-ctx"><Icon name="terminal" size={11} />Terminal · <code>npm test</code> · <b>3 failed</b></span>
+        <p className="wnb-typed">fix these and open a PR</p>
+        <div className="wnb-row wnb-to"><EngineMark tool="claude" size={12} /><span>Goes to <b>Claude Code</b></span><kbd>Tab</kbd></div>
+      </div>
+    );
+  if (art === "keep")
+    return (
+      <div className="wnb-card wnb-keep">
+        <b>Keep the crew working?</b>
+        <span>Sage and Nova are on tasks.</span>
+        <div className="wnb-btns"><i className="p">Keep running</i><i>Quit all</i></div>
+      </div>
+    );
+  if (art === "race")
+    return (
+      <div className="wnb-card wnb-rows wnb-agents">
+        <div className="wnb-row"><EngineMark tool="claude" size={12} /><b>Claude Code</b><span>+4 −0</span></div>
+        <div className="wnb-row"><EngineMark tool="codex" size={12} /><b>Codex</b><span className="wnb-chip">Leads</span></div>
+        <div className="wnb-row"><EngineMark tool="cursor" size={12} /><b>Cursor</b><span>Running tests…</span></div>
+      </div>
+    );
+  if (art === "cards")
+    return (
+      <div className="wnb-card wnb-rows wnb-agents">
+        <div className="wnb-row"><Icon name="file" size={12} /><b>Tracker</b><span>Doc · Sage</span></div>
+        <div className="wnb-row"><Icon name="grid" size={12} /><b>Channels</b><span>Table · 24 rows</span></div>
+        <div className="wnb-row"><Icon name="mail" size={12} /><b>Hello</b><span>Email · Send</span></div>
+      </div>
+    );
+  if (art === "limits")
+    return (
+      <div className="wnb-card wnb-rows wnb-agents">
+        <div className="wnb-row"><BlobFace seed="Sage" size={14} /><b>Sage</b><span>Haiku</span></div>
+        <div className="wnb-row"><BlobFace seed="Nova" size={14} /><b>Nova</b><span>Sonnet · a refactor</span></div>
+      </div>
+    );
   if (art === "ticket")
     return (
       <div className="wnb-flow">

@@ -119,6 +119,11 @@
    formatted messages", then "Yes, build it" of the mock). Quieter bubbles with no ring, a mate's back-to-back replies under one face,
    the person's own words as the one dark bubble, and the room's life said at its head (TeamFaces). */
 .activity-main[data-crew] .tm-rsp :is(.rsp-say, .rsp-answer) { background: color-mix(in srgb, var(--ink) 4.5%, var(--bg)); box-shadow: none; }
+/* Cleaner bubbles, kept (Arun, 2026-12-08: "make the crew chat bubbles cleaner but keep them"): one soft fill, even padding, a calm
+   corner that points to the face, and a mate's back-to-back replies stacked close as one message rather than spaced as separate ones. */
+.activity-main[data-crew] .tm-rsp :is(.rsp-say, .rsp-answer) { padding: 9px 14px 10px; border-radius: 6px 18px 18px 18px; background: color-mix(in srgb, var(--ink) 5%, var(--bg)); color: var(--ink); }
+.activity-main[data-crew] .tm-rsp .rsp-main > :is(.rsp-say, .rsp-answer) { margin: 0; }
+.activity-main[data-crew] .tm-rsp .rsp-main > :is(.rsp-say, .rsp-answer) + :is(.rsp-say, .rsp-answer) { margin-top: -4px; border-top-left-radius: 6px; }
 .activity-main[data-crew] .group.is-user:not(.human-other) .msg-bubble { background: var(--ink) !important; color: var(--bg) !important; box-shadow: none; border-radius: 16px 4px 16px 16px !important; padding: 9px 14px 10px !important; font-size: 14px; line-height: 23px; }
 .activity-main[data-crew] .group.is-user:not(.human-other) .msg-bubble :is(a, code, span) { color: inherit; }
 .activity-main[data-crew] .group.is-user:not(.human-other) .msg-bubble .tm-mention { --t: color-mix(in srgb, var(--c, var(--bg)) 34%, transparent); color: inherit; }
@@ -156,3 +161,81 @@
 .rsp-hand:hover { background: var(--hover); color: var(--ink); }
 .rsp-hand svg { width: 14px; height: 14px; }
 .delivery-seen { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-4); font-size: 12px; }
+
+/* ── The crew chat, clean (Arun, 2026-12-08: "make the result cards in the crew chat clean too please ensure everything in the crew
+   chat is beautiful and clean and nicely designed and simple"). One language with the artifact cards (work-embeds.css): a 32px kind
+   tile, a 14/500 title over one 12.5px quiet line, a chevron or arrow, a hairline ring on the card colour. Every quiet line (notices,
+   the crew's talk, what was allowed) starts at the message column, 44px in (the face 34 and its gap 10). */
+
+/* A result card as one row (AgentTalk.tsx BoardCard and the like): the details a press away. */
+.rcard, .feed-item > .peer-card.rcard { position: relative; display: block; gap: 0; max-width: 640px; padding: 0; border: 0; border-radius: var(--r-lg); background: var(--card); box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / .04); overflow: hidden; transition: box-shadow .16s ease; }
+.rcard:has(.rcard-title:hover) { box-shadow: 0 0 0 1px var(--border-strong, var(--border)), 0 2px 8px rgb(0 0 0 / .06); }
+.rcard-head { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 12px; }
+.rcard-ic { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--r-md); background: var(--card-2); box-shadow: inset 0 0 0 1px var(--border); color: var(--ink-2); }
+.rcard-tt { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.rcard-title { all: unset; overflow: hidden; color: var(--ink); font-size: 14px; font-weight: 500; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.rcard-title::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.rcard-title:focus-visible::after { box-shadow: 0 0 0 2px var(--focus, var(--t-blue)); }
+.rcard-line { overflow: hidden; color: var(--text-muted); font-size: 12.5px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rcard-stamp { flex: none; color: var(--faint); font-size: 12px; }
+.rcard-chev { flex: none; color: var(--text-muted); transition: transform .15s ease; }
+.rcard[data-open] .rcard-chev { transform: rotate(180deg); }
+.rcard > .board-tasks { margin: 0; padding: 2px 12px 6px 56px; border-top: 1px solid var(--border); }
+.rcard > .board-tasks[hidden] { display: none; }
+.feed-item > .peer-card.rcard { max-width: min(640px, calc(100% - 44px)); margin-left: 44px; }
+@media (prefers-reduced-motion: reduce) { .rcard-chev { transition: none; } }
+
+/* Subagents in a mate's reply: the same card as an artifact's, its state the facts line under the title. */
+.activity-main[data-crew] .rsp-chat .subs { max-width: 640px; margin: 0; border: 0; border-radius: var(--r-lg); background: var(--card); box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / .04); }
+.activity-main[data-crew] .rsp-chat .subs-head { gap: 12px; padding: 10px 12px; border-bottom-color: var(--border); }
+.activity-main[data-crew] .rsp-chat .subs-head:hover { background: none; }
+.activity-main[data-crew] .rsp-chat .subs:has(.subs-head:hover) { box-shadow: 0 0 0 1px var(--border-strong, var(--border)), 0 2px 8px rgb(0 0 0 / .06); }
+.activity-main[data-crew] .rsp-chat .subs-icon { width: 32px; height: 32px; background: var(--card-2); box-shadow: inset 0 0 0 1px var(--border); }
+.activity-main[data-crew] .rsp-chat .subs-tt { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.activity-main[data-crew] .rsp-chat .subs-title { overflow: hidden; font-size: 14px; font-weight: 500; line-height: 20px; text-overflow: ellipsis; }
+.activity-main[data-crew] .rsp-chat .subs-line { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; line-height: 18px; }
+.activity-main[data-crew] .rsp-chat .subs-state { margin: 0; font-size: 12.5px; }
+.activity-main[data-crew] .rsp-chat .subs-live { font-size: 12.5px; }
+.activity-main[data-crew] .rsp-chat .subs-chev { width: 16px; height: 16px; }
+.activity-main[data-crew] .rsp-chat .subs-view.in-card { top: 16px; }
+
+/* What woke a mate: a quiet word by its name, not a tinted pill (Activity.tsx "Woke itself", the reason on hover). */
+.activity-main[data-crew] .tm-rsp .rsp-head > .rsp-why[data-kind="wake"] { max-width: none; padding: 0; background: none; color: var(--text-muted); font-size: 12.5px; cursor: default; }
+.activity-main[data-crew] .tm-rsp .rsp-head > .rsp-why[data-kind="wake"] .rsp-why-mark { color: var(--text-muted); }
+
+/* A failed command under a mate's message: a small quiet note among its actions (shown with them), not red text. */
+.activity-main[data-crew] .rsp-chat .rsp-actions .rsp-text-btn.danger { color: var(--text-muted); font-size: 12px; font-weight: 400; }
+.activity-main[data-crew] .rsp-chat .rsp-actions .rsp-text-btn.danger:hover { color: var(--ink-2); text-decoration: none; }
+
+/* A reply with nothing to show under its name (its turn was only steps: a post to the crew, clicks in Chrome) draws nothing: a name
+   alone was a row of noise (Arun's room, 2026-12-08). The reply after one keeps its own name and face. */
+.activity-main[data-crew] .feed-item:has(> .tm-rsp.rsp-chat > .rsp-main > .rsp-head:only-child:not([data-keep])) { display: none; }
+.activity-main[data-crew] .feed-item:has(> .tm-rsp.rsp-chat > .rsp-main > .rsp-head:only-child:not([data-keep])) + .feed-item[data-cont] { margin-top: 0; }
+.activity-main[data-crew] .feed-item:has(> .tm-rsp.rsp-chat > .rsp-main > .rsp-head:only-child:not([data-keep])) + .feed-item[data-cont] .tm-rsp > .rsp-avatar { visibility: visible; height: auto; }
+.activity-main[data-crew] .feed-item:has(> .tm-rsp.rsp-chat > .rsp-main > .rsp-head:only-child:not([data-keep])) + .feed-item[data-cont] .tm-rsp .rsp-head { display: flex; }
+
+/* Quiet lines (Friday's notices, what was allowed, a stop): one line each at the message column, the time on hover. */
+.activity-main[data-crew] .feed-item > .cp-notice,
+.activity-main[data-crew] .feed-item > .allowed-one > .cp-notice,
+.activity-main[data-crew] .feed-item > .notes-line { margin-left: 44px; }
+.activity-main[data-crew] .feed-item .cp-notice { min-height: 24px; gap: 8px; font-size: 12.5px; line-height: 18px; }
+.activity-main[data-crew] .feed-item .cp-notice .cp-text { overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; }
+.activity-main[data-crew] .feed-item .cp-notice:not(:has(.stop-detail, .stop-again, button)) .cp-text { white-space: nowrap; }
+.activity-main[data-crew] .feed-item .cp-notice .cp-text code { padding: 0; background: none; color: inherit; font: inherit; }
+.activity-main[data-crew] .feed-item .cp-notice.warn .cp-text { color: var(--text-muted); }
+.activity-main[data-crew] .feed-item .cp-notice svg { width: 14px; height: 14px; color: var(--ink-4, var(--text-muted)); }
+.activity-main[data-crew] .feed-item .cp-notice .cp-stamp { margin-left: auto; color: var(--faint); opacity: 0; transition: opacity var(--t-hover, .15s) ease; }
+.activity-main[data-crew] .feed-item:is(:hover, :focus-within) .cp-notice .cp-stamp { opacity: 1; }
+.activity-main[data-crew] .feed-item .cp-notice .stop-again { height: 22px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: var(--hover); box-shadow: none; color: var(--ink-2); font-size: 12px; font-weight: 500; }
+.activity-main[data-crew] .feed-item .cp-notice .stop-again:hover { background: var(--hover-strong, var(--hover)); color: var(--ink); }
+.activity-main[data-crew] .notes-line .notes-toggle { width: auto; max-width: 100%; min-height: 24px; gap: 8px; margin-left: -4px; padding: 3px 6px 3px 4px; color: var(--text-muted); font-size: 12.5px; line-height: 18px; }
+.activity-main[data-crew] .notes-line .notes-toggle svg { width: 14px; height: 14px; color: var(--ink-4, var(--text-muted)); }
+.activity-main[data-crew] .allowed-line .notes-stamp { margin-left: 8px; opacity: 0; transition: opacity var(--t-hover, .15s) ease; }
+.activity-main[data-crew] .feed-item:is(:hover, :focus-within) .allowed-line .notes-stamp { opacity: 1; }
+.activity-main[data-crew] .allowed-list { gap: 2px; margin: 4px 0 2px 10px; }
+.activity-main[data-crew] .allowed-list .feed-item, .activity-main[data-crew] .allowed-list .cp-notice { margin-left: 0; }
+
+/* The crew's talk to each other, at the message column too: the sender's small face where a message's text starts. */
+.activity-main[data-crew] .feed-item > .ctk { margin-left: 35px; }
+/* Quiet lines in a row sit close, 8px apart rather than the 20 between messages, so a stretch of them reads as one. */
+.activity-main[data-crew] .feed-item:has(> .ctk, > .cp-notice, > .notes-line, > .allowed-one) + .feed-item:has(> .ctk, > .cp-notice, > .notes-line, > .allowed-one) { margin-top: -12px; }

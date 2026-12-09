@@ -139,6 +139,11 @@ export interface Started {
   /** Whether the computer should be kept awake: the team works while the person is away (app.ts teammates). */
   awake?: () => Promise<boolean>;
   /**
+   * The crew, always on (spec 24): what it has in hand now, and the computer going to sleep and waking with it (the phone told
+   * once, one quiet line in the Crew room). For the desktop app's quit question, keep-awake and menu bar.
+   */
+  crew?: { now(): Promise<import("../crew-always-on.js").CrewNow>; slept(at: number): Promise<void>; woke(at: number, ms: number): Promise<void> };
+  /**
    * Done bringing back what was going when Friday last closed. That happens after the server listens, in the background: startLocal
    * resolves as soon as the page can be loaded (spec 13, Arun 2026-11-24: "Go all out and fix these problems").
    */
@@ -380,6 +385,7 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
     home,
     key,
     awake: () => app.teammates.awake(),
+    crew: { now: () => app.teammates.now(), slept: (at) => app.teammates.slept(at), woke: (at, ms) => app.teammates.woke(at, ms) },
     restored: app.restored,
     close: () =>
       (closed ??= (async () => {

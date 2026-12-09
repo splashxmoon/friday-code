@@ -98,6 +98,22 @@
 .art-pm ::selection { background: color-mix(in srgb, var(--t-blue) 22%, transparent); }
 .art-pm.is-drafting { opacity: .97; }
 .art-doc-scroll .art-paper { min-height: 0; }
+/* Tables read as tables, not as columns of four-word lines (Arun, 2026-12-08, the directory submission plan: "the whole page is [not] properly formatted"):
+   one wider than the text column steps out of it, centred on it, up to the page's own width; past that it scrolls in its own frame, never the whole page.
+   A table that fits stays the column's width, its edges on the text's. Cells sit at the top, one line apart, no paragraph gap under each. */
+.art-doc-scroll { container-type: inline-size; overflow-x: hidden; }
+.art-doc-scroll .tableWrapper { width: max-content; min-width: 100%; max-width: calc(100cqw - 64px); margin: 6px 0 20px 50%; transform: translateX(-50%); overflow-x: auto; overscroll-behavior-x: contain; }
+.art-doc-scroll .tableWrapper > table { margin: 0; }
+.art-doc-scroll .art-pm :is(th, td) { padding: 8px 12px; vertical-align: top; line-height: 1.5; min-width: 56px; overflow-wrap: break-word; }
+.art-doc-scroll .art-pm th { vertical-align: bottom; white-space: nowrap; color: var(--ink); }
+.art-doc-scroll .art-pm :is(th, td) > p { margin: 0; max-width: 24em; }
+.art-doc-scroll .art-pm :is(th, td) > p + p { margin-top: 6px; }
+.art-doc-scroll .art-pm tr:last-child > td { border-bottom: 0; }
+/* A list item's paragraph is the item: no blank line under each bullet. */
+.art-pm li > p { margin: 0; }
+.art-pm li > p + p, .art-pm li > p + :is(ul, ol), .art-pm li > :is(ul, ol) { margin-top: 4px; margin-bottom: 0; }
+.art-pm :is(ul, ol) > li { margin: 6px 0; }
+.art-pm :not(pre) > code { padding: 1px 4px; border-radius: var(--r-sm); background: var(--card-2); color: var(--ink); font-size: .9em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .art-doc-scroll .art-pin { right: -40px; }
 
 /* The format bar over a selection (BubbleMenu). */

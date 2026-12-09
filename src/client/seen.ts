@@ -77,8 +77,9 @@ function look() {
   }
 }
 
-// Not the menu bar's panel or the quick prompt's window: a glance at those is not a look at the app.
-const QUIET = typeof location !== "undefined" && /^(tray|quick)$/.test(new URLSearchParams(location.search).get("view") ?? "");
+// Not the corner window or the ⌘⇧Space box's window: a glance at those is not a look at the app. Only those two: the main window's
+// own pages are ?view= too (the board, Captains, Settings), and one loaded there is the app being looked at.
+const QUIET = typeof location !== "undefined" && /^(beside|quickstart)$/.test(new URLSearchParams(location.search).get("view") ?? "");
 if (typeof document !== "undefined" && typeof localStorage !== "undefined" && !QUIET) {
   cur = read();
   away = cur?.away ?? null;

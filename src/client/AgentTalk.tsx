@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import { ArrowRightIcon, CheckIcon, KanbanSquareIcon, MegaphoneIcon, PauseIcon, ReplyIcon } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, ChevronDownIcon, KanbanSquareIcon, MegaphoneIcon, PauseIcon, ReplyIcon } from "lucide-react";
 import { TaskMark, type TaskMarkState } from "./TaskMark.js";
 import { cn } from "@/lib/utils";
 import { agentLook } from "./handoff-ui.js";
@@ -259,6 +259,10 @@ export function AgentUpdateCard({ ev, state, stamp }: { ev: SessionEvent; state:
  * is done and checked. Live on the newest board; an older one says it was replaced.
  */
 export function BoardCard({ ev, state, stamp }: { ev: SessionEvent; state: SessionState; stamp: ReactNode }) {
+  // One clean row, as an artifact's card is: a tile, whose board over how it stands, its tasks a press away rather than a list dumped
+  // in the chat (Arun, 2026-12-08: "make the result cards in the crew chat clean too").
+  const [open, setOpen] = useState(false);
+  const listId = useId();
   if (ev.body.type !== "board.posted" || !ev.body.tasks.length) return null;
   const live = state.board?.seq === ev.seq ? state.board : null;
   const tasks = live?.tasks ?? ev.body.tasks.map((t) => ({ ...t, status: "open" as const, rounds: 0 }));
@@ -303,15 +307,23 @@ export function BoardCard({ ev, state, stamp }: { ev: SessionEvent; state: Sessi
               ? `after ${t.after.join(", ")}`
               : "ready";
   return (
-    <div className="peer-card talk-card board-card">
-      <div className="peer-head">
-        <KanbanSquareIcon className="size-3.5 shrink-0" />
-        <span className="peer-title">
-          {ev.body.fromName}'s task board <span className="talk-verb">· {live ? `${done} of ${tasks.length} done` : "replaced by a newer one"}</span>
+    <div className="peer-card talk-card board-card rcard" data-open={open || undefined}>
+      <div className="rcard-head">
+        <span className="rcard-ic" aria-hidden="true">
+          <KanbanSquareIcon className="size-4" />
         </span>
-        {stamp}
+        <span className="rcard-tt">
+          <button type="button" className="rcard-title" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((o) => !o)}>
+            {ev.body.fromName}'s task board
+          </button>
+          <span className="rcard-line">
+            {tasks.length} task{tasks.length === 1 ? "" : "s"} · {live ? `${done} done` : "replaced by a newer one"}
+          </span>
+        </span>
+        <span className="rcard-stamp">{stamp}</span>
+        <ChevronDownIcon className="rcard-chev size-4" aria-hidden="true" />
       </div>
-      <ul className="board-tasks">
+      <ul id={listId} className="board-tasks" hidden={!open}>
         {tasks.map((t) => (
           <li key={t.id} className={cn("board-task", `is-${t.status}`)} data-task={t.id}>
             <TaskMark state={mark(t)} />

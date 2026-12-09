@@ -776,7 +776,7 @@ html .menu .menu-item:has(.menu-pr-mark) .menu-sub { display: block; margin-top:
 }
 .sb-session { height: 32px; font-size: 13px; }
 .sb-session[draggable="true"]:active { cursor: grabbing; }
-.sb-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; margin: 0 -10px; padding: 0 10px 8px; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.sb-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; margin: 0 -10px; padding: 2px 10px 8px; /* 2px above: room for the first card's 1px hairline, which the scroll area would clip */ scrollbar-width: thin; scrollbar-color: transparent transparent; }
 /* A scrollbar you only meet when you go looking for it: the list is short
    enough most of the time that a permanent one is a grey bar for nothing. */
 .sb-panel:hover .sb-scroll { scrollbar-color: var(--border-strong) transparent; }
@@ -14999,7 +14999,9 @@ html.desktop.page-panel .shell.shell.with-panel > .main.main.main { margin-top: 
    line at 38px wherever the page is, a thread, a room, a crew mate or Agents (Arun, 2026-11-16: "the right side header needs to be
    the same color as it is on the left side too", "needs the horiztonal lines lined up", "a more visible horizontal line at the top
    for the page thing by the header"). The line is the stronger border, the same on the list's frame and the page's edge. */
-html.desktop .shell.with-panel:has(.sb-rail-on)::after { height: 38px; background: var(--sidebar); border-left-color: var(--border-strong); }
+html.desktop .shell.with-panel:has(.sb-rail-on)::after { height: 38px; background: var(--sidebar); border-left-color: transparent; }
+/* No line up through that row at the sidebar's edge: it ran from the window's top past where the list's frame and the page's edge meet
+   at 38px, a stub sticking up above the corner (Arun, 2026-12-08: "this corner is not properly rounded and connected"). */
 /* The bar is 38px, not 40: drawn over the page, at 40 it covered the page's top line on a thread and a room (Arun, 2026-11-16: "i
    need an horinztonal line for seperating the header! needs to be visible"). The Agents page is a panel under it, as with the list
    folded (Sidebar.tsx page-panel), its own 52px header inside. */
@@ -15374,7 +15376,7 @@ html.reduce-motion .amp.mpc { animation: none; }
 /* Code Review's list: its scroll bar out toward the column's edge, the cards where they were (Arun, 2026-11-18: "mov ethe scroll bar
    to the right a little"). */
 .rv-queue { overflow: visible !important; }
-.rv-queue > .rv-queue-list { margin-right: -10px !important; padding-right: 10px !important; }
+.rv-queue > .rv-queue-list { margin-right: -10px !important; padding-right: 10px !important; margin-left: -1px !important; padding-left: 1px !important; /* 1px each side for the picked row's ring, which the scroll area would clip on the left */ }
 
 /* The Agents side, clean (Sidebar.tsx CrewList; Arun, 2026-11-18: "modern, easy to use… visually beatuiful"): pinned agents as
    faces at the top, one line an agent with when on the right and Message and Pin in its place on hover, and a small view menu. */

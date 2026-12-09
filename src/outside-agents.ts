@@ -1,3 +1,4 @@
+import { splitSeen } from "./beside.js";
 /**
  * Agents outside Friday, driving it (Arun, 2026-10-30: Friday becomes the place agents hand work to). Claude Code, Codex, Cursor
  * or anything else that speaks MCP, running on this computer, starts Friday sessions, tells their agents things, reads how they
@@ -183,7 +184,7 @@ const fail = (output: string): OutsideResult => ({ output, isError: true });
 
 /** A session's name from its task: the first line, cut at a word. */
 export function titleOf(text: string, max = 60): string {
-  const line = text.split("\n").find((l) => l.trim())?.replace(/\s+/g, " ").trim() ?? "";
+  const line = (splitSeen(text)?.text ?? text).split("\n").find((l) => l.trim())?.replace(/\s+/g, " ").trim() ?? "";
   if (line.length <= max) return line;
   const cut = line.slice(0, max - 1);
   const word = cut.lastIndexOf(" ");

@@ -108,9 +108,13 @@ async function offer(version: string): Promise<void> {
   if (response === 0) install();
 }
 
+/** Told just before an update quits to install: the open-source app's quit question stands aside (local/desktop-always-on.ts). */
+export const beforeInstall: (() => void)[] = [];
+
 /** Quit and come back on the new version. */
 export function install(): void {
   if (state.stage !== "ready") return;
+  for (const fn of beforeInstall) fn();
   // isSilent false so the installer shows its progress; isForceRunAfter so the
   // app comes back rather than leaving somebody looking at a closed window.
   autoUpdater.quitAndInstall(false, true);

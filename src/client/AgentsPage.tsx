@@ -19,6 +19,7 @@ import { plainRisk } from "../plain-risk.js";
 import { mateItems } from "./mate-menu.js";
 import { MenuButton, useConfirm } from "./ui.js";
 import { useNow } from "./presence.js";
+import { CrewAway, CrewHomeChip, LoginAsk, useCrewHome } from "./always-on.js";
 import "./agents-page.css";
 
 /**
@@ -28,6 +29,8 @@ import "./agents-page.css";
  */
 export default function AgentsPage({ identity, onOpen, needs = [] }: { identity: Identity; onOpen: (r: RecentSession) => void; /** What waits on you (Attention.tsx), the crew's own shown here. */ needs?: Attention[] }) {
   const t = useTeam(identity);
+  // Where the crew lives (spec 24): on this computer, or moved to an always-on one, where it runs instead.
+  const [home, reloadHome] = useCrewHome(identity);
   const [ask, confirmUI] = useConfirm();
   // Each row's "2m" moves as time does, not only when the crew's reading changes.
   const now = useNow(30_000);
@@ -98,6 +101,7 @@ export default function AgentsPage({ identity, onOpen, needs = [] }: { identity:
       <header className="ap-head">
         <h1>Agents</h1>
         <span className="ap-count">{mates.length} on your crew</span>
+        <CrewHomeChip identity={identity} home={home} reload={reloadHome} />
         <span className="ap-head-acts">
           {/* No Away here (Arun, 2026-11-15: "get rid of the away until morning stuff on this page"): it is a room's, in its profile. */}
           <Button variant="secondary" icon={<PlusIcon />} onClick={newTeammate}>
@@ -106,7 +110,13 @@ export default function AgentsPage({ identity, onOpen, needs = [] }: { identity:
         </span>
       </header>
 
+      {home && home.where !== "here" ? (
+        <div className="ap-body">
+          <CrewAway identity={identity} home={home} reload={reloadHome} />
+        </div>
+      ) : (
       <div className="ap-body">
+        <LoginAsk />
         {/* What needs you, drawn as the kit's Approval Card (radius 14, raised): who asks, what in plain words and its command with
             its risk as a chip; under a hairline, Open and the step through on the left, the answers on the right with the main one
             last. With the keyboard on it, Esc is Deny and ⌘↵ Allow once, as on the thread's card. */}
@@ -286,6 +296,7 @@ export default function AgentsPage({ identity, onOpen, needs = [] }: { identity:
           </section>
         )}
       </div>
+      )}
       {rooming && <RoomDialog identity={identity} team={t} editing={null} onClose={() => setRooming(false)} onMade={(r) => openRoom(r, onOpen)} />}
       {confirmUI}
     </div>

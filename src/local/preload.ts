@@ -72,19 +72,46 @@ contextBridge.exposeInMainWorld("fridayDesktop", {
       return () => void ipcRenderer.off("friday:screen-act", h);
     },
   },
-  /** The menu bar's panel (desktop-tray.ts, TrayPanel.tsx): how things stand for its mark, its height, opening the window. */
-  tray: {
-    state: (working: number, needs: number): void => ipcRenderer.send("friday:tray-state", working, needs),
-    size: (height: number): void => ipcRenderer.send("friday:tray-size", height),
-    hide: (): void => ipcRenderer.send("friday:tray-hide"),
-    open: (where: { sid?: string; invite?: string; view?: "needs" }): void => ipcRenderer.send("friday:tray-open", where),
-    /** The Mac's own menu under a picker in the panel; what was picked, or null. */
-    menu: (items: { id: string; label: string; sub?: string; checked?: boolean }[], at: { x: number; y: number }): Promise<string | null> => ipcRenderer.invoke("friday:tray-menu", items, at),
-    onShown: (fn: () => void): (() => void) => {
-      const h = () => fn();
-      ipcRenderer.on("friday:tray-shown", h);
-      return () => void ipcRenderer.off("friday:tray-shown", h);
+  /** Beside you's corner window (desktop-beside.ts, BesidePill.tsx): its rows, its height, a row put away or opened, Fix it and
+   *  Why?, what threads did (from its page), the menu bar's count, and Settings › Beside you. */
+  beside: {
+    list: (): Promise<unknown[]> => ipcRenderer.invoke("friday:beside-list"),
+    onItems: (fn: (items: unknown[]) => void): (() => void) => {
+      const h = (_e: unknown, items: unknown[]) => fn(Array.isArray(items) ? items : []);
+      ipcRenderer.on("friday:beside-items", h);
+      return () => void ipcRenderer.off("friday:beside-items", h);
     },
+    size: (height: number): void => ipcRenderer.send("friday:beside-size", height),
+    dismiss: (id: string): void => ipcRenderer.send("friday:beside-dismiss", id),
+    open: (sid: string, invite?: string, lane?: string): void => ipcRenderer.send("friday:beside-open", sid, invite, lane),
+    act: (id: string, how: "fix" | "why"): void => ipcRenderer.send("friday:beside-act", id, how),
+    thread: (t: { sid: string; invite?: string; title: string; line: string; state: "done" | "needs"; lane?: string }): void => ipcRenderer.send("friday:beside-thread", t),
+    state: (working: number, needs: number): void => ipcRenderer.send("friday:beside-state", working, needs),
+    config: (c: { on: boolean; notice: boolean; clip?: boolean; never: string[]; habits: Record<string, string>; quiet?: { from: string; to: string }; pausedUntil?: number; place?: string }): void => ipcRenderer.send("friday:beside-config", c),
+    ask: (fail: string): void => ipcRenderer.send("friday:beside-ask", fail),
+    onPause: (fn: (until: number) => void): (() => void) => {
+      const h = (_e: unknown, until: number) => fn(Number(until) || 0);
+      ipcRenderer.on("friday:beside-pause", h);
+      return () => void ipcRenderer.off("friday:beside-pause", h);
+    },
+    focus: (): void => ipcRenderer.send("friday:beside-focus"),
+    /** Where it sits and whether it's open (phase 5): at the notch, above the Dock or taskbar, or in the corner. */
+    mode: (): Promise<unknown> => ipcRenderer.invoke("friday:beside-mode-now"),
+    onMode: (fn: (m: unknown) => void): (() => void) => {
+      const h = (_: unknown, m: unknown) => fn(m);
+      ipcRenderer.on("friday:beside-mode", h);
+      return () => void ipcRenderer.off("friday:beside-mode", h);
+    },
+    /** The mouse on the island or off it; now: no wait (Esc, a click on the face). */
+    hover: (on: boolean, now?: boolean): void => ipcRenderer.send("friday:beside-hover", on, now === true),
+    /** Friday's face pressed: the ⌘⇧Space box. */
+    box: (): void => ipcRenderer.send("friday:beside-box"),
+    /** The mouse over the island (it takes clicks) or not (they go through the window to what's under it). */
+    capture: (on: boolean): void => ipcRenderer.send("friday:beside-capture", on),
+    where: (): Promise<{ place: string; notch: boolean } | null> => ipcRenderer.invoke("friday:beside-where"),
+    /** Settings: VS Code, Cursor and Windsurf found here, and whether Friday's selection extension is in each. */
+    editors: (): Promise<{ name: string; added: boolean }[]> => ipcRenderer.invoke("friday:beside-editors"),
+    addEditor: (name: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("friday:beside-add-editor", name),
   },
   /** The quick start (desktop-quick.ts, QuickStart.tsx): its height, putting it away, a thread opened or started, a chip's menu. */
   quickStart: {
@@ -93,11 +120,20 @@ contextBridge.exposeInMainWorld("fridayDesktop", {
     open: (sid: string, invite?: string): void => ipcRenderer.send("friday:quickstart-open", sid, invite),
     started: (what: { sid: string; invite?: string; title: string; where: string }): void => ipcRenderer.send("friday:quickstart-started", what),
     menu: (items: { id: string; label: string; sub?: string; checked?: boolean }[], at: { x: number; y: number }): Promise<string | null> => ipcRenderer.invoke("friday:quickstart-menu", items, at),
-    onShown: (fn: () => void): (() => void) => {
-      const h = () => fn();
+    onShown: (fn: (front: { app: string; text?: string; go?: boolean; mode?: "plan"; quiet?: boolean } | null) => void): (() => void) => {
+      const h = (_e: unknown, front: { app: string; text?: string; go?: boolean; mode?: "plan"; quiet?: boolean } | null) => fn(front ?? null);
       ipcRenderer.on("friday:quickstart-shown", h);
       return () => void ipcRenderer.off("friday:quickstart-shown", h);
     },
+    /** Beside you (beside-read.ts): what the app you were in shows, unless it's on the never list. */
+    read: (never: string[]): Promise<unknown> => ipcRenderer.invoke("friday:quickstart-read", never),
+    /** A fix started out of sight found no project of yours for the folder: offered in the corner window instead. */
+    unplaced: (): void => ipcRenderer.send("friday:quickstart-unplaced"),
+    /** "Add a picture": the app you were in, its front window as a PNG data URL, taken only when you press it. */
+    shot: (): Promise<{ ok: boolean; url?: string; width?: number; height?: number; error?: string; settings?: boolean }> => ipcRenderer.invoke("friday:quickstart-shot"),
+    screenSettings: (): void => ipcRenderer.send("friday:quickstart-screen-settings"),
+    /** A crew mate took the task: its row in the corner window (desktop-beside.ts). */
+    card: (what: { sid: string; invite: string; lane: string; mate: string; task: string; kind?: string; after?: string }): void => ipcRenderer.send("friday:quickstart-card", what),
   },
   /** Point at it (point-it.tsx): the part of the window a rectangle covers, as a PNG data URL; a Preview tab's page by its webview's id. */
   pointCapture: (rect: { x: number; y: number; width: number; height: number }, wcId?: number): Promise<string | null> => ipcRenderer.invoke("friday:point-capture", rect, wcId ?? 0),
@@ -107,6 +143,14 @@ contextBridge.exposeInMainWorld("fridayDesktop", {
     const h = (_e: unknown, wcId: number, row: unknown) => fn(wcId, row);
     ipcRenderer.on("friday:page-net", h);
     return () => void ipcRenderer.off("friday:page-net", h);
+  },
+  /**
+   * The crew, always on (desktop-always-on.ts, spec 24): open at login, what ⌘Q does with the crew in hand, keeping the computer
+   * awake while plugged in, and what the crew has in hand now.
+   */
+  alwaysOn: {
+    get: (): Promise<unknown> => ipcRenderer.invoke("friday:always-on"),
+    set: (patch: { login?: boolean; loginAsked?: boolean; quit?: "ask" | "keep" | "quit"; plugged?: boolean }): Promise<unknown> => ipcRenderer.invoke("friday:always-on-set", patch),
   },
   /** Hosts (desktop-hosts.ts, spec 15): the switcher's list, a host's window opened, and Settings › Hosts. */
   hosts: {

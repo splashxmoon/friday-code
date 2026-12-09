@@ -32,6 +32,7 @@ import path from "node:path";
 import { EngineHub, projectAllowKey } from "./engine/hub.js";
 import { allowWith, alwaysOffer, entryFor } from "./command-allow.js";
 import { callHost, projectName } from "./runner/local-api.js";
+import { ADAPTERS } from "./runner/adapters.js";
 import { stackOp } from "./runner/stack-pr.js";
 import { serversOp } from "./runner/dev-servers.js";
 import { readLibrary } from "./runner/skill-library.js";
@@ -258,6 +259,8 @@ import { folderKey } from "./folder-key.js";
 import { cutOff } from "./ide-restore.js";
 import { parseWalk, settle, shouldRerun, WALK_BUDGET_MS, walkLabel, walkSendBack, walkSlug, walkYaml, frameName, type WalkResult, type WalkSpec, type WalkWidth } from "./walk.js";
 import { planWalk } from "./walk-plan.js";
+import { CrewHomeKeeper } from "./crew-home.js";
+import { sleepNote, sleepPush, SLEEP_NOTE_MIN_MS, type CrewNow } from "./crew-always-on.js";
 
 /** Projects a Captain is being made for right now (POST /api/managers): a second press at the same moment is turned away. */
 const captainsMaking = new Set<string>();
@@ -3143,6 +3146,54 @@ export async function createApp(o: AppOptions) {
   const computerHere = (ownerId: string) => !!links.tokenFor(ownerId) || !!localHost();
   // ── Teammates (teammates.ts): persistent AI teammates on this computer, in the open-source edition ──────────
   const teammates = o.local && localEdition() ? new TeammateStore(redis, o.prefix) : null;
+  /**
+   * Where the crew lives (crew-home.ts, spec 24; Arun, 2026-12-08: "I WANT TO MAKE CREW SO ADVANCED AND BASICALLY 24/7 READY
+   * AGENTS"): on this computer, or moved to an always-on one of the person's own over SSH. While it lives elsewhere nothing of it
+   * runs here: the crew reads as paused to every clock and queue (never both running), and the pause can't be lifted here.
+   */
+  const crewHome =
+    teammates && o.local
+      ? new CrewHomeKeeper({
+          redis,
+          prefix: o.prefix,
+          dataDir: path.dirname(o.dataDir ?? path.join(osHome(), ".friday", "uploads")),
+          userHome: osHome(),
+          platform: process.platform,
+          machine: () => process.env.FRIDAY_MACHINE_NAME || hostname().replace(/\.local$/i, ""),
+          teammates,
+          pause: (on) => setPaused(on),
+          stopAll: () => stopAll({ id: "friday", name: "Friday" }),
+          reap: (sid) => hub.reap(sid, false),
+          up: async () => {
+            const team = await teammates.team();
+            if (!team) return;
+            const me = o.local!.user;
+            const rooms = await teammates.rooms();
+            for (const t of await teammates.list()) {
+              await startTeammate(team, me, t, { ifOffline: true }).catch((e: Error) => console.error(`[crew home] ${t.name} didn't start: ${e.message}`));
+              for (const r of rooms.filter((x) => x.lanes[t.id])) await startTeammate(r.sid, me, t, { ifOffline: true }, { lane: r.lanes[t.id]!, keepAs: roomKeep(t.id, r.id) }).catch(() => {});
+            }
+          },
+          crewNow: () => crewNowFn(),
+          toolsHere: async () => ((await callHost("tools", {}, hostCtx(o.local!.user)).catch(() => ({ tools: [] }))) as { tools?: { tool: string; name: string; path: string | null; loggedIn: boolean | null }[] }).tools ?? [],
+          signIn: (tool) => {
+            const a = (ADAPTERS as Record<string, { bins?: string[]; login?: string[] } | undefined>)[tool];
+            return a?.bins?.[0] ? [a.bins[0], ...(a.login ?? [])].join(" ") : undefined;
+          },
+          exists: async (p) => existsSync(p),
+          hosts: o.local.hosts ?? null,
+          push: async (once, note) => {
+            const team = await teammates.team();
+            if (team) await phonePush?.done(once, { ...note, sid: team, kind: "crew" });
+          },
+          log: (l) => console.log(l),
+        })
+      : null;
+  crewHome?.start();
+  if (teammates && crewHome) {
+    const ownPaused = teammates.paused.bind(teammates);
+    teammates.paused = async () => (await crewHome.runsHere()) ? ownPaused() : true;
+  }
   // A coding tool's own question goes to the person unless they are Away (live-question.ts); with no Away (hosted), they are there.
   hub.personAway = async () => !!(await teammates?.away());
   // Every crew mate made before on full access, once per Friday home (Arun, 2026-11-15: "make existing crew mates full access too");
@@ -3848,12 +3899,30 @@ export async function createApp(o: AppOptions) {
     }
     return later;
   };
+  /**
+   * The computer going to sleep with crew work in hand, and waking (the desktop app, spec 24; Arun, 2026-12-08: "Lid closed: it
+   * says plainly that a closed lid pauses the crew"): the phone told once per sleep as it goes, and one quiet line in the Crew room
+   * as it wakes, saying how long, before the routines it slept through run (runCheckIns catches them up).
+   */
+  const crewSlept = async (at: number): Promise<void> => {
+    const team = await teammates?.team();
+    if (!team || !phonePush?.on) return;
+    await phonePush.done(`crew-sleep:${at}`, { ...sleepPush(process.platform), sid: team, kind: "crew" }).catch(() => {});
+  };
+  const crewWoke = async (at: number, ms: number): Promise<void> => {
+    const team = await teammates?.team();
+    if (!team || ms < SLEEP_NOTE_MIN_MS) return;
+    await store.append(team, { id: "friday", name: "Friday", kind: "system" as const }, { type: "crew.slept", ms, at, text: sleepNote(ms, process.platform) }, { lane: MAIN_LANE }).catch((e: Error) => console.error(`[crew] slept note: ${e.message}`));
+    void runCheckIns(new Date()).catch(() => {});
+  };
   /** The teammates' timers (switching back, check-ins), stopped as the app closes. */
   const teamTimers: ReturnType<typeof setInterval>[] = [];
   /** A teammate's turn tried again after a short rate limit (teamSwitch), waiting: cleared as the app closes. */
   const retryTimers = new Set<ReturnType<typeof setTimeout>>();
   /** Away mode and the team's own care of its work, set below with the teammates (the routes and the desktop app call them). */
   let awake: () => Promise<boolean> = async () => false;
+  /** What the crew has in hand now (crew-always-on.ts CrewNow): the desktop app's quit question, keep-awake and menu bar, and a host's status. */
+  let crewNowFn: () => Promise<CrewNow> = async () => ({ mates: 0, working: 0, needs: 0, nextAt: null, active: false, paused: false });
   let runAway: (now?: number) => Promise<void> = async () => {};
   let awayTicking = false;
   let stopAll: (by: { id: string; name: string }) => Promise<string[]> = async () => [];
@@ -4154,6 +4223,42 @@ export async function createApp(o: AppOptions) {
       return false;
     };
     awake = wantsAwake;
+    crewNowFn = async (): Promise<CrewNow> => {
+      const mates = await teammates.list();
+      const elsewhere = (await crewHome?.elsewhere()) ?? undefined;
+      const paused = await teammates.paused();
+      let working = 0;
+      let needs = 0;
+      let next = Infinity;
+      let active = Object.keys(await teammates.selfRuns()).length > 0;
+      const now = Date.now();
+      for (const p of await placesNow()) {
+        const state = await store.state(p.sid).catch(() => null);
+        if (!state) continue;
+        for (const lane of Object.values(p.lanes)) {
+          const st = runOf(state, lane).status;
+          if (st === "running") working++;
+          else if (st === "waiting_for_human") needs++;
+          if (pendingFor(state, lane).length) active = true;
+        }
+        for (const r of Object.values(state.resumes ?? {})) if (r.at > now - 5 * 60_000) next = Math.min(next, r.at);
+        for (const w of Object.values(state.wakes ?? {})) {
+          if (typeof w.on.at === "number") next = Math.min(next, w.on.at);
+          else active = true;
+        }
+      }
+      for (const t of mates) {
+        for (const c of t.checkins ?? []) {
+          if ((c as { off?: boolean }).off) continue;
+          // A routine set keeps the crew going (spec 24: quitting with routines or goals set asks); its next run says when.
+          active = true;
+          const at = nextRun(c, new Date(now));
+          if (at) next = Math.min(next, at.getTime());
+        }
+        if ((t.goals ?? []).length) active = true;
+      }
+      return { mates: mates.length, working, needs, nextAt: next === Infinity ? null : next, active, paused, ...(elsewhere ? { elsewhere } : {}) };
+    };
 
     /**
      * After a teammate's run ends: one that stopped on an error that isn't a usage limit is tried again after 2, 10 and 30 minutes,
@@ -5435,6 +5540,8 @@ export async function createApp(o: AppOptions) {
     mesh.leadNudges = async (sid) => !(await teammates.sessions()).includes(sid) || (!(await teammates.paused()) && (!!(await teammates.away?.().catch(() => null)) || (await askedForBoard(sid))));
     hub.teamPaused = async (sid, lane, people, running) => {
       if (!(await teammates.sessions()).includes(sid)) return false;
+      // The crew lives on another computer (crew-home.ts): nothing of it starts here, the person's own message included; it runs there.
+      if (crewHome && !(await crewHome.runsHere())) return true;
       // The person's own message always goes through: the one person here is the crew's owner. Pause holds what waits, not a run.
       if (people.length) return false;
       if (!running && (await teammates.paused())) return true;
@@ -6492,7 +6599,7 @@ export async function createApp(o: AppOptions) {
       await go(ws!, a, run.trigger, Buffer.from(ev ?? "", "base64url").toString("utf8"), run);
     }
     // The team's workflows on the same clock (team-workflows.ts), and the coding tools' (auto-flows.ts): each run checked against its board.
-    await workflows?.tick(now).catch((e) => closingOr("[workflows]", e));
+    if (!crewHome || (await crewHome.runsHere())) await workflows?.tick(now).catch((e) => closingOr("[workflows]", e));
     for (const f of autoFlows.values()) await f.tick(now).catch((e) => closingOr("[automation workflows]", e));
     return started;
   };
@@ -11001,6 +11108,7 @@ export async function createApp(o: AppOptions) {
         // The whole team held, or let go on: queues, check-ins and wakes.
         if (req.method === "POST" && url.pathname === "/api/teammates/pause") {
           const b = (await readJson(req)) as { paused?: unknown };
+          if (crewHome && !(await crewHome.runsHere())) return json(res, 409, { error: `Your crew runs on ${(await crewHome.elsewhere()) ?? "another computer"} now. Bring it back to this computer first.` });
           await setPaused(b.paused === true);
           return team();
         }
@@ -12103,7 +12211,9 @@ export async function createApp(o: AppOptions) {
     // and how many agents are at work here. Never from a page (no Origin): a program on this computer, or through the tunnel.
     if (o.local && req.method === "GET" && url.pathname === "/api/host/status") {
       if (req.headers.origin !== undefined) return json(res, 403, { error: "Not from a page." });
-      return json(res, 200, { version: await ourVersion(), name: process.env.FRIDAY_MACHINE_NAME || hostname().replace(/\.local$/i, ""), host: process.env.FRIDAY_HOST === "1", running: await hostRunning() });
+      // And its crew (spec 24): where it lives here and what it has in hand, so the laptop that moved it here can say how it is.
+      const crew = crewHome ? await crewNowFn().then(async (n) => ({ ...n, where: (await crewHome.home()).where, ...((h) => (h.where === "here" && h.came ? { from: h.came.from } : {}))(await crewHome.home()) }), () => null) : null;
+      return json(res, 200, { version: await ourVersion(), name: process.env.FRIDAY_MACHINE_NAME || hostname().replace(/\.local$/i, ""), host: process.env.FRIDAY_HOST === "1", running: await hostRunning(), ...(crew ? { crew } : {}) });
     }
     if (req.method === "GET" && url.pathname === "/api/me") {
       const me = await identity(req);
@@ -12295,6 +12405,8 @@ export async function createApp(o: AppOptions) {
     // Point at it (point-lines.ts): which project holds the file pointed at, and each component's line there.
     if (o.local && url.pathname === "/api/local/point/has" && (await pointHttp(req, res, url))) return;
     if (backdrops && url.pathname.startsWith("/api/local/backdrops") && (await backdropsHttp(backdrops, req, res, url, (tell) => (appTell.add(tell), () => void appTell.delete(tell))))) return;
+    // Where the crew lives, and moving it to an always-on computer of yours and back (crew-home.ts, spec 24).
+    if (crewHome && (url.pathname.startsWith("/api/crew/home") || url.pathname.startsWith("/api/crew/move")) && (await crewHome.http(req, res, url, readJson))) return;
     // Hosts (local/hosts.ts, spec 15): your Fridays on other machines, run there as a service and opened here through SSH. Added
     // as a job Settings › Other computers follows; renamed, reconnected, updated (installed again, kept) and removed from their rows.
     const hosts = o.local?.hosts;
@@ -13407,8 +13519,10 @@ export async function createApp(o: AppOptions) {
       // Every teammate, whenever it last worked: they are always there (teammates.ts). Each on its own account, in its own folder,
       // its conversation kept by who it is; one already here is left as it is (ifOffline).
       const team = teammates ? await teammates.team() : null;
+      // Not on a computer the crew was moved away from (crew-home.ts): it runs on the other one.
+      const crewHere = !crewHome || (await crewHome.runsHere());
       const mates =
-        teammates && team
+        teammates && team && crewHere
           ? (async () => {
               const rooms = await teammates.rooms();
               const liveRooms = new Set((await Promise.all(rooms.map(async (r) => ((await store.exists(r.sid).catch(() => false)) ? r.sid : "")))).filter(Boolean));
@@ -13593,12 +13707,13 @@ export async function createApp(o: AppOptions) {
     resumes: { tick: tickResumes },
     boards: { tick: tickBoards },
     mesh,
-    teammates: { starts: teammateStarts, dry: teammateDry, rooms: async () => (await teammates?.rooms()) ?? [], checkIns: (now: Date) => runCheckIns(now), wakes: (now?: number) => runWakes(now), quiet: (now?: number) => runQuiet(now), back: () => runBack(), away: (now?: number) => runAway(now), awake: () => awake(), note: async (sid: string, lane: string) => ((n) => (n ? [n.note, ...n.preamble.map((p) => p.text).filter(Boolean)].join("\n\n") : null))(await (hub.teammate?.(sid, lane) ?? Promise.resolve(null))) },
+    teammates: { now: () => crewNowFn(), home: crewHome, slept: (at: number) => crewSlept(at), woke: (at: number, ms: number) => crewWoke(at, ms), starts: teammateStarts, dry: teammateDry, rooms: async () => (await teammates?.rooms()) ?? [], checkIns: (now: Date) => runCheckIns(now), wakes: (now?: number) => runWakes(now), quiet: (now?: number) => runQuiet(now), back: () => runBack(), away: (now?: number) => runAway(now), awake: () => awake(), note: async (sid: string, lane: string) => ((n) => (n ? [n.note, ...n.preamble.map((p) => p.text).filter(Boolean)].join("\n\n") : null))(await (hub.teammate?.(sid, lane) ?? Promise.resolve(null))) },
     workflows: { tick: (now?: Date) => workflows?.tick(now) ?? Promise.resolve([]), engine: () => workflows },
     briefs: { tick: (now?: number) => briefs.tick(now) },
     async close() {
       unlistenBurn();
       closing = true;
+      crewHome?.stop();
       backdrops?.close();
       clearInterval(presenceLoop);
       clearTimeout(usageFirst);
@@ -13764,10 +13879,16 @@ function taskChanges(st: SessionState | null): { files: { path: string; status: 
   const editing: string[] = [];
   let base = "";
   for (const [lane, list] of Object.entries(st.runWrote ?? {})) {
+    if (st.lanes?.find((l) => l.id === lane)?.name.startsWith("Race · ")) continue;
     const cwd = st.engines?.[lane]?.cwd ?? "";
     for (const p of list) editing.push(cwd && !path.isAbsolute(p) ? path.join(cwd, p) : p);
   }
+  // A race's copies are left out: their changes are not in the IDE's folder until one is kept, and the race card in the column says
+  // them. Counted here, the IDE said "Claude Code changed 3 files in “Race: …”: README.md, README.md…" (three racers' files, under
+  // the first tool's name) with a Review that opened the folder's own, empty diff (2026-12-08 race rework).
+  const racer = (lane: string) => !!st.lanes?.find((l) => l.id === lane)?.name.startsWith("Race · ");
   for (const [lane, d] of Object.entries(st.diffs ?? {})) {
+    if (racer(lane)) continue;
     const cwd = st.engines?.[lane]?.cwd ?? "";
     changeSeq = Math.max(changeSeq, d.seq);
     if (!base && /^[0-9a-f]{7,64}$/i.test(d.base ?? "")) base = d.base;

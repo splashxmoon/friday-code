@@ -9,7 +9,6 @@
 .rplan[data-all] .rplan-goal > svg { color: var(--green); }
 .rplan-faces { display: inline-flex; flex: none; }
 .rplan-faces > * + * { margin-left: -5px; }
-.rplan-clear { flex: none; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-md); background: var(--hover); color: var(--ink-2); font: 12px var(--font); cursor: pointer; }
 .rplan-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 8px 0 2px; padding: 0; list-style: none; }
 .rplan-step { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 7px 9px 8px; border-radius: var(--r-md); background: color-mix(in srgb, var(--hover) 60%, transparent); box-shadow: inset 0 0 0 1px var(--border); }
 .rplan-step[data-how="work"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--who) 45%, var(--border)); background: color-mix(in srgb, var(--who) 6%, var(--card)); }

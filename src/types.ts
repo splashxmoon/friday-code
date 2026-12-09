@@ -1698,6 +1698,8 @@ export type EventBody =
   | { type: "resume.scheduled"; at: number; /** Set by Friday, for the person who asked: the agent ran out of usage and no other could take it (limit-handoff.ts). */ auto?: true }
   /** That timed carry-on is off: called off by a person, or it couldn't go ahead (`why`). */
   | { type: "resume.cancelled"; why?: string }
+  /** The computer slept with crew work in hand (spec 24): one quiet line in the Crew room as it wakes, "Paused while your Mac slept, 1h 20m". */
+  | { type: "crew.slept"; ms: number; at: number; text: string }
   /** An agent on this lane was briefed from the project brain: what the team learned on this repo in earlier sessions. */
   | { type: "brain.briefed"; repo: string; count: number; sessions: number; tools: string[] }
   /**

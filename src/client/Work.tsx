@@ -315,7 +315,7 @@ export function WorkShelf({ sid, invite, state, events, lane, files, filesFirst 
                 <span className="work-tile-foot">
                   {a.last.lane === "you" ? <span className="art-you" style={{ width: 14, height: 14 }} /> : <Face seed={seedOf(a.last.lane)} size={14} label={a.last.name} />}
                   <b>{a.title}</b>
-                  {a.changes > 0 ? <span className="work-dot" title={`${a.changes} change${a.changes === 1 ? "" : "s"} to keep`} /> : <span className="work-kind" title={kindLabel(a)}>{kindLabel(a).split(" · ").pop()}</span>}
+                  {a.changes > 0 ? <span className="work-dot" title="Just changed" /> : <span className="work-kind" title={kindLabel(a)}>{kindLabel(a).split(" · ").pop()}</span>}
                 </span>
               </button>
             ))}

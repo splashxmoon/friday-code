@@ -34,14 +34,15 @@ export function RaceButton({ identity, ready, current, folder, ask, box, attache
   const enough = ready.length >= RACE_MIN;
   // Words go to each racer; files do not (they would have to be sent to every copy), and a copy is a git worktree.
   const can = enough && picked.length >= RACE_MIN && !!ask.trim() && !busy && !attached && isRepo;
+  // What is missing, in a few words (Arun, 2026-12-08: the race's rework, less text).
   const why = !enough
-    ? "Racing needs two coding tools that are signed in on this computer."
+    ? "Sign in to a second coding tool to race."
     : !isRepo
-      ? "Racing needs the folder to be in git, so each tool can work in a copy of it."
+      ? "Racing needs a git folder: each tool works in a copy."
       : attached
-        ? "Take the attached files off first: a race sends the words only."
+        ? "Remove the attached files: a race sends words only."
         : !ask.trim()
-          ? "Write the ask in the box first: the same words go to each."
+          ? "Write the ask first. The same words go to each."
           : picked.length < RACE_MIN
             ? "Pick at least two."
             : "";
@@ -70,13 +71,13 @@ export function RaceButton({ identity, ready, current, folder, ask, box, attache
       <button ref={trig} type="button" className={`race-trig${open ? " on" : ""}`} aria-label="Race the tools" aria-haspopup="dialog" aria-expanded={open} title="Race the tools: send this to two or three coding tools and keep the best" disabled={disabled} onClick={() => setOpen((o) => !o)}>
         <Icon name="zap" size={16} />
       </button>
-      {open && <RacePop trig={trig.current} ready={ready} current={current} picked={picked} busy={busy} note={note} err={err} can={can} why={why} onToggle={(t) => ((touched.current = true), setPicked((p) => toggleRacer(p, t)))} onGo={() => void go()} onClose={() => !busy && setOpen(false)} />}
+      {open && <RacePop trig={trig.current} ready={ready} picked={picked} busy={busy} note={note} err={err} can={can} why={why} onToggle={(t) => ((touched.current = true), setPicked((p) => toggleRacer(p, t)))} onGo={() => void go()} onClose={() => !busy && setOpen(false)} />}
     </>
   );
 }
 
 /** The list of tools, over the button: mounted only while open (useDismiss claims the screen once per mount). */
-function RacePop({ trig, ready, current, picked, busy, note, err, can, why, onToggle, onGo, onClose }: { trig: HTMLElement | null; ready: EngineTool[]; current: EngineTool | ""; picked: EngineTool[]; busy: boolean; note: string; err: string; can: boolean; why: string; onToggle: (t: EngineTool) => void; onGo: () => void; onClose: () => void }) {
+function RacePop({ trig, ready, picked, busy, note, err, can, why, onToggle, onGo, onClose }: { trig: HTMLElement | null; ready: EngineTool[]; picked: EngineTool[]; busy: boolean; note: string; err: string; can: boolean; why: string; onToggle: (t: EngineTool) => void; onGo: () => void; onClose: () => void }) {
   const pop = useRef<HTMLDivElement>(null);
   useDismiss(pop, onClose, trig);
   const [at, setAt] = useState<{ right: number; bottom: number } | null>(null);
@@ -88,8 +89,8 @@ function RacePop({ trig, ready, current, picked, busy, note, err, can, why, onTo
   if (!at) return null;
   return createPortal(
     <div ref={pop} className="race-pop" role="dialog" aria-label="Race the tools" style={{ right: at.right, bottom: at.bottom }}>
-      <h3>Race the tools</h3>
-      <p>The same ask goes to each, in its own copy of the folder as of your last commit. Compare what comes back and keep the best.</p>
+      <h3>Race this ask</h3>
+      <p>Each tool works in its own copy of your last commit. Keep the best.</p>
       <ul className="race-pop-list" role="group" aria-label="Tools to race">
         {ready.map((t) => {
           const on = picked.includes(t);
@@ -99,16 +100,15 @@ function RacePop({ trig, ready, current, picked, busy, note, err, can, why, onTo
                 <span className="box">{on && <Icon name="check" size={11} />}</span>
                 <EngineMark tool={t} size={15} />
                 <span className="name">{ENGINE_NAMES[t]}</span>
-                {t === current && <span className="hint">in the box</span>}
               </button>
             </li>
           );
         })}
       </ul>
-      <button type="button" className="btn primary small race-go" disabled={!can} onClick={onGo}>
-        {busy ? note || "Starting…" : can ? `Race ${racerNames(picked)}` : "Start the race"}
+      <button type="button" className="btn primary small race-go" disabled={!can} title={picked.length ? racerNames(picked) : undefined} onClick={onGo}>
+        {busy ? note || "Starting…" : `Race ${picked.length >= RACE_MIN ? `${picked.length} tools` : ""}`.trim()}
       </button>
-      {(err || why) && <p className="race-why">{err || why}</p>}
+      {(err || why) && <p className={`race-why${err ? " bad" : ""}`}>{err || why}</p>}
     </div>,
     document.body,
   );

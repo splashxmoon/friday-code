@@ -485,7 +485,10 @@ export function ReviewCard({
   const applied = !!copyOf && lastApplySeq > endSeq;
   // A racer's copy in Code's column has one way into the folder, Keep on the race card (ide/race-column.tsx): Apply here moved the
   // copy's base, so Keep then found nothing new, and Apply on two racers merged both (Arun, 2026-11-19, wave 2: "Race the tools").
-  const racing = inColumn && !!copyOf && !!state.lanes.find((l) => l.id === lane)?.name.startsWith("Race · ");
+  // A lane that is gone (a race's copies put away by Keep or End race) has nothing left to commit or bring over: its card is a
+  // record, with no actions (2026-12-08 race rework: the removed racers' cards still offered Commit on copies that were deleted).
+  const gone = inColumn && lane !== MAIN_LANE && !state.lanes.some((l) => l.id === lane);
+  const racing = gone || (inColumn && !!copyOf && !!state.lanes.find((l) => l.id === lane)?.name.startsWith("Race · "));
   const apply = async () => {
     setApplying(true);
     setApplyErr("");

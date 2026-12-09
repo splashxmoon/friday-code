@@ -302,14 +302,6 @@ function DocEditor({ p, compact, placeholder, onEditor }: { p: KindProps; compac
             <p>
               <b>{pop.change.name}</b> {pop.change.before ? <>changed “{pop.change.before.slice(0, 80)}”</> : "added this"}
             </p>
-            <span className="art-pop-acts">
-              <button type="button" className="btn small" onClick={() => void p.act("keep", { change: pop.change.id }).then(() => setPop(null))}>
-                Keep
-              </button>
-              <button type="button" className="btn small ghost" onClick={() => void p.act("undo", { change: pop.change.id }).then(() => setPop(null))}>
-                Undo
-              </button>
-            </span>
           </div>
         )}
       </div>

@@ -77,15 +77,8 @@ export function CommentsPanel({ a, mates, act, ask, quote, clearQuote, onClose }
         ))}
       </div>
       <div className="art-side-list">
-        {!list.length && <p className="art-side-empty">{tab === "all" ? "Notes, questions and edits on it show here. Select text to comment on it, or ask a mate with /edit." : tab === "questions" ? "No questions open." : "No edits waiting."}</p>}
-        {list.map((x) => ("change" in x ? <ChangeItem key={x.change.id} c={x.change} act={act} /> : <NoteItem key={x.note.id} n={x.note} act={act} ask={ask} />))}
-        {a.changes.length > 1 && tab !== "questions" && (
-          <div className="art-side-all">
-            <button type="button" className="btn small ghost" onClick={() => void act("keep")}>
-              Keep all {a.changes.length} changes
-            </button>
-          </div>
-        )}
+        {!list.length && <p className="art-side-empty">{tab === "all" ? "Notes, questions and edits on it show here. Select text to comment on it, or ask a mate with /edit." : tab === "questions" ? "No questions open." : "No edits yet."}</p>}
+        {list.map((x) => ("change" in x ? <ChangeItem key={x.change.id} c={x.change} /> : <NoteItem key={x.note.id} n={x.note} act={act} ask={ask} />))}
       </div>
       <form
         className="art-composer"
@@ -135,7 +128,7 @@ export function CommentsPanel({ a, mates, act, ask, quote, clearQuote, onClose }
   );
 }
 
-function ChangeItem({ c, act }: { c: ArtifactChange; act: KindProps["act"] }) {
+function ChangeItem({ c }: { c: ArtifactChange }) {
   return (
     <div className="art-item" style={{ ["--who" as string]: colourOf(c.lane) }}>
       <div className="art-item-top">
@@ -150,14 +143,6 @@ function ChangeItem({ c, act }: { c: ArtifactChange; act: KindProps["act"] }) {
           {c.after && <ins>{c.after.slice(0, 160)}</ins>}
         </div>
       )}
-      <div className="art-item-acts">
-        <button type="button" className="btn small" onClick={() => void act("keep", { change: c.id })}>
-          Keep
-        </button>
-        <button type="button" className="btn small ghost" onClick={() => void act("undo", { change: c.id })}>
-          Undo
-        </button>
-      </div>
     </div>
   );
 }

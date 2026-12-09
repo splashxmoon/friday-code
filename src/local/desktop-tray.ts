@@ -1,15 +1,17 @@
-import { BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, screen, Tray } from "electron";
+import { Menu, nativeImage, nativeTheme, Tray } from "electron";
+import { crewLine, type CrewNow } from "../crew-always-on.js";
 import { TRAY_ICONS } from "./tray-icons.js";
 
 /**
- * Friday in the menu bar (Arun, 2026-11-16: the menu bar mock, "This is good", then "Ok"): the Friday mark, how many agents are
- * working beside it, an amber dot on it when one needs you; pressed, a panel under it to answer what waits, watch what runs and
- * start a task without opening Friday. The panel is the app's own page in a bare view (?view=tray, TrayPanel.tsx), loaded once
- * and kept, hidden, so it keeps reading how things stand and the mark is right before it is ever opened.
+ * Friday in the menu bar (Arun, 2026-11-16: the menu bar mock): the Friday mark, how many agents are working beside it, an amber
+ * dot on it when one needs you. Pressed, it opens the ⌘⇧Space box (desktop-quick.ts); its panel is gone (Arun, 2026-12-08: "we
+ * should get rid of this then"), since the box starts work and Beside you's corner window (desktop-beside.ts) shows what finished
+ * or waits. That window's page says how things stand (setState), so the mark is right with Friday's window closed.
+ *
+ * And where Friday is with no window at all (spec 24; Arun, 2026-12-08: "I WANT TO MAKE CREW SO ADVANCED AND BASICALLY 24/7 READY
+ * AGENTS"): its menu says what the crew has in hand and has Open Friday and Quit everything. On Windows and Linux it is the tray,
+ * where closing the window leaves Friday while the person has a crew: pressed, it opens the window.
  */
-
-const WIDTH = 400;
-const MAX_HEIGHT = 640;
 
 const image = (one: string, two: string, template: boolean) => {
   const img = nativeImage.createEmpty();
@@ -19,185 +21,100 @@ const image = (one: string, two: string, template: boolean) => {
   return img;
 };
 
-export function registerTray(deps: {
-  /** Friday's address, once it is running. */
-  origin: () => string | null;
-  preload: string;
-  /** Brings the main window forward, opening it if it was closed. */
-  showMain: () => BrowserWindow | null;
-  trusted: (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => boolean;
-}): { start: () => void } {
-  // The Mac's menu bar only: Windows' tray and Linux's are other furniture, with other habits, for another day.
-  if (process.platform !== "darwin") return { start: () => {} };
-  const icons = {
-    plain: image(TRAY_ICONS.template, TRAY_ICONS.template2x, true),
-    needsDark: image(TRAY_ICONS.needsDark, TRAY_ICONS.needsDark2x, false),
-    needsLight: image(TRAY_ICONS.needsLight, TRAY_ICONS.needsLight2x, false),
-  };
-  let state = { working: 0, needs: 0 };
-  let tray: Tray | null = null;
-  let panel: BrowserWindow | null = null;
-  let height = 420;
-  // Shown, then hidden by the press on the mark that would show it again: blur fires first, so that press would reopen it.
-  let hiddenAt = 0;
-  // A picker's menu is open over the panel (friday:tray-menu below).
-  let menuOpen = false;
+/** The mark in one ink (white on a dark tray, near-black on a light one), from the template's shape: Windows and Linux colour nothing. */
+const inked = (dark: boolean) => {
+  const out = nativeImage.createEmpty();
+  for (const [b64, scaleFactor] of [[TRAY_ICONS.template, 1], [TRAY_ICONS.template2x, 2]] as const) {
+    const src = nativeImage.createFromBuffer(Buffer.from(b64, "base64"));
+    const { width, height } = src.getSize();
+    const px = Buffer.from(src.toBitmap());
+    for (let i = 0; i < px.length; i += 4) {
+      const v = dark ? 0xf2 : 0x1c;
+      px[i] = v;
+      px[i + 1] = v;
+      px[i + 2] = v;
+    }
+    out.addRepresentation({ scaleFactor, width, height, buffer: nativeImage.createFromBitmap(px, { width, height }).toPNG() });
+  }
+  return out;
+};
 
+export function registerTray(deps: {
+  /** Pressed: the ⌘⇧Space box. */
+  press: () => void;
+  /** Brings the main window forward, opening it if it was closed. */
+  showMain: () => unknown;
+  /** Beside you paused until when (0: not), and pausing it (0 resumes). */
+  pausedUntil: () => number;
+  pause: (how: "hour" | "tomorrow" | "resume") => void;
+  /** Quit everything, the crew included, without asking. */
+  quitAll: () => void;
+  /** What the crew has in hand, for the menu's line. */
+  crew: () => CrewNow | null;
+}): { start: () => void; setState: (working: number, needs: number) => void; setCrew: (n: CrewNow | null) => void; tell: (title: string, text: string) => void } {
+  const mac = process.platform === "darwin";
+  const icons = mac
+    ? { plain: image(TRAY_ICONS.template, TRAY_ICONS.template2x, true), needsDark: image(TRAY_ICONS.needsDark, TRAY_ICONS.needsDark2x, false), needsLight: image(TRAY_ICONS.needsLight, TRAY_ICONS.needsLight2x, false) }
+    : null;
+  let state = { working: 0, needs: 0 };
+  let crew: CrewNow | null = null;
+  let tray: Tray | null = null;
+
+  const plainIcon = () => (icons ? icons.plain : inked(nativeTheme.shouldUseDarkColors));
+  const tip = () => {
+    const line = crewLine(crew);
+    const base = state.needs ? `Friday · ${state.needs} need${state.needs === 1 ? "s" : ""} you` : state.working ? `Friday · ${state.working} working` : "Friday";
+    return line && !state.needs && !state.working ? `Friday · ${line}` : base;
+  };
   const paint = () => {
     if (!tray) return;
-    tray.setImage(state.needs ? (nativeTheme.shouldUseDarkColors ? icons.needsDark : icons.needsLight) : icons.plain);
+    if (icons) tray.setImage(state.needs ? (nativeTheme.shouldUseDarkColors ? icons.needsDark : icons.needsLight) : icons.plain);
+    else tray.setImage(plainIcon());
     // The count beside the mark, in the menu bar's own type: nothing at all when nothing runs.
-    tray.setTitle(state.working ? String(state.working) : "", { fontType: "monospacedDigit" });
-    tray.setToolTip(state.needs ? `Friday · ${state.needs} need${state.needs === 1 ? "s" : ""} you` : state.working ? `Friday · ${state.working} working` : "Friday");
+    if (mac) tray.setTitle(state.working ? String(state.working) : "", { fontType: "monospacedDigit" });
+    tray.setToolTip(tip());
   };
-
-  const place = () => {
-    if (!tray || !panel) return;
-    const b = tray.getBounds();
-    const d = screen.getDisplayNearestPoint({ x: b.x, y: b.y });
-    const x = Math.round(Math.min(Math.max(b.x + b.width / 2 - WIDTH / 2, d.workArea.x + 8), d.workArea.x + d.workArea.width - WIDTH - 8));
-    const y = Math.round(b.y + b.height + 6);
-    panel.setBounds({ x, y, width: WIDTH, height: Math.min(height, MAX_HEIGHT, d.workArea.height - 24) });
-  };
-
-  const make = () => {
-    const origin = deps.origin();
-    if (!origin) return null;
-    const w = new BrowserWindow({
-      width: WIDTH,
-      height,
-      show: false,
-      frame: false,
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      fullscreenable: false,
-      skipTaskbar: true,
-      alwaysOnTop: true,
-      hasShadow: true,
-      title: "Friday",
-      backgroundColor: "#00000000",
-      transparent: true,
-      vibrancy: "popover",
-      visualEffectState: "active",
-      roundedCorners: true,
-      webPreferences: { contextIsolation: true, sandbox: true, preload: deps.preload, backgroundThrottling: false },
-    });
-    w.setAlwaysOnTop(true, "pop-up-menu");
-    // skipTransformProcessType: without it Electron turns the whole app into a menu-bar-only process to do this, so Friday lost its
-    // Dock dot and clicking its Dock icon no longer brought it to the front (Arun, 2026-11-16: "it doesnt bring the friday app to
-    // the front and it doesnt have that little dot under it showing that it is running").
-    w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-    w.on("blur", () => {
-      // A picker's menu open over it takes the focus for a moment: the panel stays.
-      if (!w.isVisible() || menuOpen) return;
-      hiddenAt = Date.now();
-      w.hide();
-    });
-    w.on("closed", () => {
-      if (panel === w) panel = null;
-    });
-    // Its links and pages go to the main window or the person's browser, never into the panel itself.
-    w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    w.webContents.on("will-navigate", (e) => e.preventDefault());
-    void w.loadURL(`${origin}/?view=tray`);
-    return w;
-  };
-
-  const toggle = () => {
-    if (panel?.isVisible()) return panel.hide();
-    if (Date.now() - hiddenAt < 250) return;
-    panel ??= make();
-    if (!panel) return;
-    place();
-    panel.show();
-    panel.focus();
-    panel.webContents.send("friday:tray-shown");
-  };
-
-  const fromPanel = (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => !!panel && e.sender === panel.webContents && deps.trusted(e);
-
-  // How things stand, from the panel's page as it reads them: the mark and its count follow.
-  ipcMain.on("friday:tray-state", (e, working: unknown, needs: unknown) => {
-    if (!fromPanel(e)) return;
-    state = { working: Math.max(0, Math.min(99, Number(working) || 0)), needs: Math.max(0, Math.min(99, Number(needs) || 0)) };
-    paint();
-  });
-  // As tall as what it shows, up to MAX_HEIGHT; it scrolls past that.
-  ipcMain.on("friday:tray-size", (e, h: unknown) => {
-    if (!fromPanel(e)) return;
-    const next = Math.max(160, Math.min(MAX_HEIGHT, Math.round(Number(h) || 0)));
-    if (next === height) return;
-    height = next;
-    if (panel?.isVisible()) place();
-  });
-  // A picker in the panel (which project, which coding tool) as the Mac's own menu, under the button that asked: drawn by the
-  // system, so it floats over everything and is never cut to the panel's own height, as a menu drawn in the page was.
-  ipcMain.handle("friday:tray-menu", (e, items: unknown, at: unknown) => {
-    if (!fromPanel(e) || !panel || !Array.isArray(items)) return null;
-    const list = items.slice(0, 40).flatMap((it) => {
-      const i = (it ?? {}) as { id?: unknown; label?: unknown; sub?: unknown; checked?: unknown };
-      return typeof i.id === "string" && typeof i.label === "string" ? [{ id: i.id.slice(0, 400), label: i.label.slice(0, 80), ...(typeof i.sub === "string" ? { sub: i.sub.slice(0, 120) } : {}), checked: i.checked === true }] : [];
-    });
-    const p = (at ?? {}) as { x?: unknown; y?: unknown };
-    return new Promise<string | null>((resolve) => {
-      let done = false;
-      const end = (v: string | null) => {
-        if (done) return;
-        done = true;
-        menuOpen = false;
-        resolve(v);
-      };
-      menuOpen = true;
-      Menu.buildFromTemplate(list.map((i) => ({ label: i.label, ...(i.sub ? { sublabel: i.sub } : {}), type: "checkbox" as const, checked: i.checked, click: () => end(i.id) }))).popup({
-        window: panel!,
-        x: Math.round(Number(p.x) || 0),
-        y: Math.round(Number(p.y) || 0),
-        // Closed without a choice; a choice's click comes first, so this is only the miss.
-        callback: () => setTimeout(() => end(null), 50),
-      });
-    });
-  });
-  ipcMain.on("friday:tray-hide", (e) => {
-    if (fromPanel(e)) panel?.hide();
-  });
-  // A session, or the Needs you page, in the main window: the panel goes, the window comes forward on it.
-  ipcMain.on("friday:tray-open", (e, where: unknown) => {
-    if (!fromPanel(e)) return;
-    panel?.hide();
-    const main = deps.showMain();
-    if (!main) return;
-    const w = (where ?? {}) as { sid?: unknown; invite?: unknown; view?: unknown };
-    const detail = typeof w.sid === "string" ? { sid: w.sid.slice(0, 80), ...(typeof w.invite === "string" ? { invite: w.invite.slice(0, 2000) } : {}) } : null;
-    const view = w.view === "needs" ? "needs" : null;
-    const go = () =>
-      void main.webContents
-        .executeJavaScript(detail ? `dispatchEvent(new CustomEvent("friday:open-session", { detail: ${JSON.stringify(detail)} }))` : view ? `dispatchEvent(new Event("friday:open-needs"))` : "void 0")
-        .catch(() => {});
-    if (main.webContents.isLoading()) main.webContents.once("did-finish-load", go);
-    else go();
-  });
-
   nativeTheme.on("updated", paint);
 
-  /** Called once Friday is running: the mark goes up, and the panel's page starts reading. */
+  const menu = () => {
+    const line = crewLine(crew ?? deps.crew());
+    return Menu.buildFromTemplate([
+      ...(line ? [{ label: line, enabled: false }, { type: "separator" as const }] : []),
+      { label: "Start a task…", click: () => deps.press() },
+      { label: "Open Friday", click: () => void deps.showMain() },
+      { type: "separator" },
+      ...(deps.pausedUntil()
+        ? [{ label: `Beside you paused until ${new Date(deps.pausedUntil()).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`, enabled: false }, { label: "Resume", click: () => deps.pause("resume") }]
+        : [{ label: "Pause Beside you", submenu: [{ label: "For an hour", click: () => deps.pause("hour") }, { label: "Until tomorrow", click: () => deps.pause("tomorrow") }] }]),
+      { type: "separator" },
+      { label: "Quit everything", click: () => deps.quitAll() },
+    ]);
+  };
+
   const start = () => {
     if (tray) return;
-    tray = new Tray(icons.plain);
-    tray.setIgnoreDoubleClickEvents(true);
+    tray = new Tray(plainIcon());
+    if (mac) tray.setIgnoreDoubleClickEvents(true);
     paint();
-    tray.on("click", toggle);
-    tray.on("right-click", () =>
-      tray?.popUpContextMenu(
-        Menu.buildFromTemplate([
-          { label: "Open Friday", click: () => void deps.showMain() },
-          { type: "separator" },
-          { label: "Quit Friday", role: "quit" },
-        ]),
-      ),
-    );
-    panel ??= make();
+    // On a Mac the mark opens the box; on Windows and Linux the tray icon is how Friday's window comes back.
+    tray.on("click", () => (mac ? deps.press() : void deps.showMain()));
+    tray.on("right-click", () => tray?.popUpContextMenu(menu()));
+    if (!mac) tray.setContextMenu(menu());
   };
-  return { start };
+  const setState = (working: number, needs: number) => {
+    state = { working, needs };
+    paint();
+  };
+  const setCrew = (n: CrewNow | null) => {
+    const changed = JSON.stringify(n) !== JSON.stringify(crew);
+    crew = n;
+    if (!changed || !tray) return;
+    tray.setToolTip(tip());
+    // Linux reads the menu set on it, not one popped up: kept current.
+    if (!mac) tray.setContextMenu(menu());
+  };
+  const tell = (title: string, text: string) => {
+    if (process.platform === "win32") tray?.displayBalloon({ title, content: text, iconType: "info" });
+  };
+  return { start, setState, setCrew, tell };
 }

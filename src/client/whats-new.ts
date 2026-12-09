@@ -23,21 +23,21 @@ export interface WhatsNewNotes {
 }
 
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
-export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain" | "ticket" | "layout" | "review" | "browser" | "move";
+export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits";
 
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.13",
-  title: "Tickets to pull requests",
-  summary: "Hand Friday an issue and get back a checked pull request, move work between your computers, and keep four threads in view.",
+  version: "0.4.14",
+  title: "Your crew, always on",
+  summary: "Hand off from any app with ⌘⇧Space. Your crew keeps working with the window closed.",
   bento: {
-    headline: "From ticket to pull request.",
-    also: ["A branch picker of its own", "Checks, redrawn", "Autopilot settings in its card", "One accent colour, Cobalt"],
+    headline: "Your crew, always on.",
+    also: ["Tables in docs read like tables", "Mates' edits land at once", "Dashboards open as the page", "Remove a room's plan anytime"],
     tiles: [
-      { art: "ticket", title: "Ticket to pull request", line: "Paste an issue: planned, built, checked and reviewed, ready to merge." },
-      { art: "layout", title: "Four threads in view", line: "Choose a layout from its menu." },
-      { art: "review", title: "Code Review tabs", line: "Changes, Summary and Commits." },
-      { art: "browser", title: "A better browser panel", line: "Point at it, phone sizes, its console." },
-      { art: "move", title: "On another computer", line: "Move a thread, its branch and chat." },
+      { art: "box", title: "⌘⇧Space sees what you're on", line: "A terminal's last run, a page or an email goes with the task." },
+      { art: "keep", title: "The crew keeps working", line: "Even with the window closed." },
+      { art: "race", title: "Race, reworked", line: "One row per tool. Keep the best." },
+      { art: "cards", title: "Work as clean cards", line: "One row each in the chat." },
+      { art: "limits", title: "Mates save your limits", line: "The cheapest model first." },
     ],
   },
 };

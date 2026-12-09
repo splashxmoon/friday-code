@@ -28,7 +28,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { objectShape, readJson, updateJson } from "../safe-file.js";
 import { FIND_NODE, PACKAGE, SSH_HOST, sshConfigHosts } from "./add-computer.js";
-import { enterLink, KEY_FILE } from "./local-key.js";
+import { enterLink, KEY_FILE, KEY_HEADER } from "./local-key.js";
 
 export interface HostRecord {
   id: string;
@@ -60,6 +60,20 @@ export interface HostView extends HostRecord {
   name?: string;
   running?: number;
   lastSeen?: number;
+  /** What its Friday said of its crew last time it was asked (spec 24): where it lives there and what it has in hand. */
+  crew?: HostCrew;
+}
+
+/** A host's crew, as its status says it (app.ts /api/host/status). */
+export interface HostCrew {
+  mates: number;
+  working: number;
+  needs: number;
+  nextAt: number | null;
+  active: boolean;
+  paused: boolean;
+  where: string;
+  from?: string;
 }
 
 /** A step of adding one, as Settings › Other computers lists them. */
@@ -333,6 +347,7 @@ class Tunnel {
   name = "";
   running = 0;
   lastSeen = 0;
+  crew: HostCrew | null = null;
   private child: ChildProcess | null = null;
   private stopped = false;
   private wait = 2_000;
@@ -397,11 +412,12 @@ class Tunnel {
   async check(): Promise<boolean> {
     try {
       const r = await fetch(`http://127.0.0.1:${this.host.port}/api/host/status`, { signal: AbortSignal.timeout(4_000), headers: { "x-friday-host-check": "1" } });
-      const j = (await r.json()) as { version?: string; name?: string; running?: number };
+      const j = (await r.json()) as { version?: string; name?: string; running?: number; crew?: HostCrew };
       if (!r.ok || !j.version) return false;
       this.version = j.version;
       this.name = j.name ?? "";
       this.running = Number(j.running) || 0;
+      this.crew = j.crew && typeof j.crew === "object" && typeof j.crew.mates === "number" ? j.crew : null;
       this.lastSeen = Date.now();
       this.set("up", "");
       return true;
@@ -527,6 +543,7 @@ export class Hosts {
       ...(t?.version ? { version: t.version } : {}),
       ...(t?.name ? { name: t.name } : {}),
       ...(t && t.lastSeen ? { running: t.running, lastSeen: t.lastSeen } : {}),
+      ...(t?.crew ? { crew: t.crew } : {}),
     };
   }
 
@@ -542,15 +559,38 @@ export class Hosts {
     const h = this.records.find((x) => x.id === id);
     if (!h) return null;
     const url = `http://127.0.0.1:${h.port}`;
-    let kept = this.keys.get(id);
+    const key = await this.keyOf(h);
+    return key ? enterLink(url, key, 2 * 60_000) : url;
+  }
+
+  /** A host's key, read over SSH and kept ten minutes; "" when it couldn't be read (or the host is older than the key). */
+  private async keyOf(h: HostRecord): Promise<string> {
+    let kept = this.keys.get(h.id);
     if (!kept || Date.now() - kept.at > 10 * 60_000) {
       const got = await this.run(["--", h.ssh, `cat "$HOME/.friday-host/data/${KEY_FILE}" 2>/dev/null`], { ms: 6_000 }).catch(() => ({ code: 1, out: "" }));
       const key = got.code === 0 ? (/^[\w-]{32,100}$/m.exec(got.out.trim())?.[0] ?? "") : "";
       kept = { key, at: Date.now() };
       // Not kept when it couldn't be read: asked again next time, since the box may only have been out of reach.
-      if (key) this.keys.set(id, kept);
+      if (key) this.keys.set(h.id, kept);
     }
-    return kept.key ? enterLink(url, kept.key, 2 * 60_000) : url;
+    return kept.key;
+  }
+
+  /**
+   * A call to a host's Friday through its tunnel, with its own key, as a program (no page's Origin): what moving the crew there
+   * and back uses (crew-home.ts, spec 24). Null when there's no such host.
+   */
+  async call(id: string, route: string, o: { method?: string; body?: Buffer | string; type?: string; ms?: number } = {}): Promise<Response | null> {
+    await this.loaded;
+    const h = this.records.find((x) => x.id === id);
+    if (!h) return null;
+    const key = await this.keyOf(h);
+    return fetch(`http://127.0.0.1:${h.port}${route}`, {
+      method: o.method ?? (o.body === undefined ? "GET" : "POST"),
+      headers: { ...(key ? { [KEY_HEADER]: key } : {}), ...(o.type ? { "content-type": o.type } : {}), "x-friday-host-check": "1" },
+      ...(o.body !== undefined ? { body: typeof o.body === "string" ? o.body : new Uint8Array(o.body) } : {}),
+      signal: AbortSignal.timeout(o.ms ?? 30_000),
+    });
   }
 
   /** The hosts in this person's ~/.ssh/config, to pick from, less the ones already hosts. */

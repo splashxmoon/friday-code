@@ -32,8 +32,15 @@ import { codeChatOf, codeWhere, shownInCode, useCodeWatched, watchedSids } from 
  */
 
 const EVERY_MS = 15_000;
-/** The menu bar's panel (TrayPanel.tsx) reads the same, and says nothing: the main window is the one that notifies and chimes. */
-const QUIET = typeof location !== "undefined" && new URLSearchParams(location.search).get("view") === "tray";
+/** A small page of its own (the ⌘⇧Space box, Beside you's corner window) reads the same, and says nothing: the main window is the
+ *  one that notifies and chimes, even with Beside you on: since it is the ⌘⇧Space box alone (8bb55685) no corner window shows
+ *  what finished or waits, so the computer's own notification says it. */
+const VIEW = typeof location !== "undefined" ? new URLSearchParams(location.search).get("view") : null;
+// Those two only: the main window's own pages are ?view= too (the board, Captains, Settings), and one loaded there still notifies.
+const QUIET = VIEW === "beside" || VIEW === "quickstart";
+type BesideBridge = { thread: (t: { sid: string; invite?: string; title: string; line: string; state: "done" | "needs"; lane?: string }) => void };
+const besideBridge = (): BesideBridge | undefined => (typeof window !== "undefined" ? (window as { fridayDesktop?: { beside?: BesideBridge } }).fridayDesktop?.beside : undefined);
+const toCorner = VIEW === "beside" ? besideBridge() : undefined;
 /** While something waits on you, looked at this often, so one answered elsewhere (a teammate, another device, the agent moving
  *  on) leaves the badge and the list within a few seconds rather than a quarter of a minute (Arun, 2026-10-20). */
 const WAITING_MS = 4_000;
@@ -209,6 +216,10 @@ export function useAttention(identity: Identity, recents: RecentSession[], withS
         said = teamAttention(it);
         const inCode = codeChatOf(it.sid);
         if (inCode) said = { ...said, title: codeWhere(inCode) };
+        if (toCorner) {
+          const r = recents.find((x) => x.sid === it.sid);
+          toCorner.thread({ sid: it.sid, ...(r?.invite ? { invite: r.invite } : {}), title: r?.alias || said.title, line: `${WHY[it.kind]} · ${it.text}`, state: "needs", ...(it.lane ? { lane: it.lane } : {}) });
+        }
         if (QUIET) continue;
         // While you type in the IDE, pings wait for a pause (ide/quiet.ts); an approval or a question, which stops an agent, still shows, with no sound.
         if (!blocksAgent(it.kind) && holdPing({ kind: "waiting", sid: it.sid, title: said.title, seq: it.seq })) continue;
@@ -223,6 +234,10 @@ export function useAttention(identity: Identity, recents: RecentSession[], withS
         if (codeChatOf(sid)) continue;
         let title = recents.find((r) => r.sid === sid)?.title ?? "A session";
         title = teamDoneTitle(sid, title);
+        if (toCorner) {
+          const r = recents.find((x) => x.sid === sid);
+          toCorner.thread({ sid, ...(r?.invite ? { invite: r.invite } : {}), title: r?.alias || title, line: `Finished · ${w.what}`, state: "done" });
+        }
         if (QUIET) continue;
         if (holdPing({ kind: "done", sid, title })) continue;
         notifyDone(title, w.what, sid);

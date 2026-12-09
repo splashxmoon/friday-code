@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { compareDetail, defaultRacers, keptNote, keptShort, raceFacts, raceTime, raceTitle, racerNames, toggleRacer } from "../src/client/ide/race.js";
+import { compareDetail, defaultRacers, keptNote, keptShort, leadReason, raceHeadLine, raceTime, raceTitle, racerLine, racerNames, toggleRacer } from "../src/client/ide/race.js";
 import { reviewArg } from "../src/runner/vscode.js";
 
 const require = createRequire(import.meta.url);
@@ -28,12 +28,34 @@ test("the race's chat is named for the ask, short", () => {
   assert.ok(raceTitle("x".repeat(200)).length <= 56);
 });
 
-test("a row's facts: changes, tests, time, tokens; nothing claimed while it works", () => {
-  assert.deepEqual(raceFacts({ files: 1, added: 3, removed: 0, tests: "pass", seconds: 42, tokens: 3400, working: false }), ["1 file +3 −0", "Tests passed", "42s", "3.4k tokens"]);
-  assert.deepEqual(raceFacts({ files: 2, added: 9, removed: 4, tests: "fail", seconds: 185, tokens: null, working: false }), ["2 files +9 −4", "Tests failed", "3m 05s"]);
-  assert.deepEqual(raceFacts({ files: 0, added: 0, removed: 0, tests: "none", seconds: 0, tokens: null, working: true }), ["No changes yet"]);
-  assert.deepEqual(raceFacts({ files: 0, added: 0, removed: 0, tests: "none", seconds: 5, tokens: null, working: false }), ["No changes", "Tests not run", "5s"]);
+test("a racer's one line: the step and clock while it works, its changes, tests and time once done, why it stopped", () => {
+  const r = { status: "idle", files: 1, added: 3, removed: 0, tests: "pass" as const, flags: [], seconds: 42 };
+  const text = (x: Parameters<typeof racerLine>[0]) => racerLine(x).map((f) => (f.tone ? `${f.text} [${f.tone}]` : f.text)).join(" · ");
+  assert.equal(text(r), "+3 −0 · Tests passed [ok] · 42s");
+  assert.equal(text({ ...r, files: 2, added: 9, removed: 4, tests: "fail", seconds: 185 }), "2 files +9 −4 · Tests failed [bad] · 3m 05s");
+  assert.equal(text({ ...r, status: "running", doing: "Editing README.md", files: 0, tests: "none", seconds: 12 }), "Editing README.md · 12s");
+  assert.equal(text({ ...r, status: "running", doing: null, files: 0, tests: "none", seconds: 0 }), "Working");
+  assert.equal(text({ ...r, files: 0, tests: "none", seconds: 5 }), "No changes · 5s", "tests not run is left unsaid");
+  assert.equal(text({ ...r, status: "error", error: "API Error: 500 Internal server error\nat x", files: 0, tests: "none", seconds: 1 }), "Stopped: API Error: 500 Internal server error [bad] · 1s");
+  assert.equal(text({ ...r, status: "error", error: '{"type":"error"}', files: 0, tests: "none", seconds: 0 }), "Stopped: an error [bad]", "raw output is not shown");
+  assert.equal(text({ ...r, status: "error", error: 'API Error: 500 {"type":"error"}', files: 0, tests: "none", seconds: 0 }), "Stopped: API Error: 500 [bad]");
+  assert.equal(text({ ...r, status: "waiting_for_human", files: 0, tests: "none", seconds: 0 }), "Needs you [warn]");
+  assert.equal(text({ ...r, flags: ["Turned a test off"] }), "+3 −0 · Tests passed [ok] · Turned a test off [bad] · 42s");
   assert.equal(raceTime(59.6), "1m 00s");
+});
+
+test("the lead, in a few words, and the race's line under its title", () => {
+  const a = { id: "a", name: "Claude Code", tests: "none" as const, red: 0, added: 4, removed: 0 };
+  const b = { id: "b", name: "Codex", tests: "pass" as const, red: 0, added: 13, removed: 0 };
+  assert.equal(leadReason([a, b], "b"), "tests passed");
+  assert.equal(leadReason([{ ...a, red: 1 }, b], "b"), "no red flags");
+  assert.equal(leadReason([a, { ...b, tests: "none" }], "a"), "smallest change");
+  assert.equal(leadReason([a, b], null), "");
+  assert.equal(raceHeadLine({ total: 3, working: 3, failed: 0, changed: 0 }), "3 tools on one ask");
+  assert.equal(raceHeadLine({ total: 3, working: 1, failed: 0, changed: 2 }), "1 of 3 still working");
+  assert.equal(raceHeadLine({ total: 3, working: 0, failed: 0, changed: 3, lead: { name: "Codex", why: "tests passed" } }), "Codex leads · tests passed");
+  assert.equal(raceHeadLine({ total: 2, working: 0, failed: 0, changed: 2 }), "No clear winner · compare them");
+  assert.equal(raceHeadLine({ total: 2, working: 0, failed: 2, changed: 0 }), "None of them finished");
 });
 
 test("Keep says where the changes landed", () => {

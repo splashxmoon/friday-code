@@ -170,6 +170,7 @@ import { ASK_FOCUS } from "./Attention.js";
 import { rememberAsk, walkAsks } from "./askHistory.js";
 import { NOTE_TYPES, hiddenNotes } from "../session-notes.js";
 import type { AgentStatus } from "../agents-hub.js";
+import { splitSeen } from "../seen-tag.js";
 import { ALL, agentKey, focusAgent, jumpToNeeds, markSeen, nextKey, openedAt, useAgents, useFocusedAgent, useSeen } from "./agentFocus.js";
 import { QueuedActions, runTeamCommand, TeamBanner } from "./TeamControls.js";
 import { TEAM_COMMANDS } from "./team-commands.js";
@@ -279,7 +280,7 @@ import { handedOn as handedLane } from "../session/projection.js";
 import { isOwnModel } from "../own-model-id.js";
 import { agentLook, FridayFace, handoffTaskText, laneIdByName, laneLabel, reasonFor, suggestTarget, tintOfColor, tintOfEngine, wakesOnItsOwn, type Signals } from "./handoff-ui.js";
 import type { AgentView } from "../agents.js";
-import { RaceCard } from "./Race.js";
+import { RaceCard, raceLanes } from "./Race.js";
 // A race started from Code (ide/race-column.tsx): loaded when one is on screen.
 const RaceColumn = lazy(() => import("./ide/race-column.js").then((m) => ({ default: m.RaceColumn })));
 // The card a session ends on once its pull request has merged (MergedCard.tsx): loaded when one has.
@@ -442,7 +443,7 @@ interface RunItem {
 }
 type Item = { kind: "event"; ev: SessionEvent } | RunItem;
 /** Housekeeping that arrived together, folded into one line until somebody wants it. */
-type NotesItem = { kind: "notes"; evs: SessionEvent[] };
+type NotesItem = { kind: "notes"; evs: SessionEvent[]; /** A crew mate's trusted go-aheads in a row (foldAllowed), not housekeeping. */ allowed?: true };
 type FeedItem = Item | NotesItem;
 
 /** Who joined, who has the wheel, which machine attached: true, but not the conversation. */
@@ -467,6 +468,32 @@ export function foldNotes(items: Item[]): FeedItem[] {
     if (it.kind === "event" && QUIET.has(it.ev.body.type) && !("effortReset" in it.ev.body && it.ev.body.effortReset)) {
       if (pending.length && (pending[0]!.lane ?? MAIN_LANE) !== (it.ev.lane ?? MAIN_LANE)) flush();
       pending.push(it.ev);
+    } else {
+      flush();
+      out.push(it);
+    }
+  }
+  flush();
+  return out;
+}
+
+/** A trusted go-ahead (goahead.trusted) as a feed item: an approval event whose id the person's trust let through. */
+const trustedAsk = (it: FeedItem, ids: Set<string>): it is { kind: "event"; ev: Ev<"engine.approval"> } => it.kind === "event" && it.ev.body.type === "engine.approval" && ids.has(it.ev.body.id);
+
+/** Runs of two or more trusted go-aheads from one lane, each folded to one item (AllowedLine); a lone one stays its own line. */
+export function foldAllowed(items: FeedItem[], ids: Set<string>): FeedItem[] {
+  if (!ids.size) return items;
+  const out: FeedItem[] = [];
+  let run: SessionEvent[] = [];
+  const flush = () => {
+    if (run.length > 1) out.push({ kind: "notes", evs: run, allowed: true });
+    else for (const ev of run) out.push({ kind: "event", ev });
+    run = [];
+  };
+  for (const it of items) {
+    if (trustedAsk(it, ids)) {
+      if (run.length && (run[0]!.lane ?? MAIN_LANE) !== (it.ev.lane ?? MAIN_LANE)) flush();
+      run.push(it.ev);
     } else {
       flush();
       out.push(it);
@@ -1617,6 +1644,9 @@ function ActivityFeed({
   const laneOfItem = (it: FeedItem) => (it.kind === "event" ? it.ev.lane : it.kind === "notes" ? it.evs[0]?.lane : it.lane) ?? MAIN_LANE;
   // Which permission requests somebody answered, by id: those stay as a one-line receipt saying who said what (ApprovalReceipt).
   const answeredIds = useLogFold(events, () => new Set<string>(), (ids, e) => (e.body.type === "instruction" && e.body.approval ? ids.add(e.body.approval.id) : ids));
+  // The go-aheads let through because the person trusts the mate with their kind (goahead.trusted), by id: in a crew's chat a run of
+  // them folds to one line (AllowedLine).
+  const trustedIds = useLogFold(events, () => new Set<string>(), (ids, e) => (e.body.type === "goahead.trusted" ? ids.add(e.body.id) : ids));
   const logOrder = items.filter(
     (it) =>
       // An agent brought in is a note for the others in a shared session; on your own the new tab says it.
@@ -1752,6 +1782,12 @@ function ActivityFeed({
   if (state.options.team && laneFilter === ALL) visible = mergeSends(sid, visible, (it) => (it.kind === "event" ? it.ev : null));
   // A side thread's replies and answers live in the thread, not the room's main flow (team-threads.ts).
   if (state.options.team && laneFilter === ALL) visible = ((h) => visible.filter((it) => (it.kind === "run" ? !(it.messages.length > 0 && it.messages.every((m) => h.has(m.seq))) : it.kind === "event" ? !h.has(it.ev.seq) : true)))(threadsOf(events).hidden);
+  // A race started from Code is its card over the box, one row per racer (ide/race-column.tsx): the racers' own replies and cards
+  // aren't drawn in the chat above it as well (Arun, 2026-12-08, of the race chat: "Yes, hide them"). Compare opens a racer's work.
+  if (isCodeChat(sid)) {
+    const racers = new Set(raceLanes(state).map((l) => l.id));
+    if (racers.size) visible = visible.filter((it) => !racers.has(it.kind === "run" ? it.lane : it.kind === "event" ? (it.ev.lane ?? MAIN_LANE) : (it.evs[0]?.lane ?? MAIN_LANE)));
+  }
   // The room shows results, the person's words and what needs them; the agents' talk folds to a line (Teammates.tsx foldTeamTalk).
   // In the room a turn shows when it answers the person or is the lead's answer; a teammate's turn on work the lead gave it folds
   // with the talk, its result going back to the lead (OpenBot: "a summary comes back to the lead, the full answer stays in its
@@ -1828,6 +1864,9 @@ function ActivityFeed({
       );
     };
   }
+  // Two or more go-aheads in a row that one crew mate was trusted with fold to one line, "Sage did 5 things you allowed", that opens to
+  // each (Arun, 2026-12-08: five "Allowed on its own" rows in a row in the room).
+  if (state.options.team) visible = foldAllowed(visible, trustedIds);
   // A message to an agent with that agent's reply right under it: the reply names the agent, so a tag over the message too
   // said it twice.
   const answeredBelow = (i: number) => {
@@ -2644,7 +2683,7 @@ function ActivityFeed({
                       {state.options.team && it.key === lastShownRun.get(it.lane) && ((at) => at && <PlanStopped ctx={ctx} lane={it.lane} at={at} />)(it.ended ?? it.messages.at(-1))}
                     </>
                   ) : it.kind === "notes" ? (
-                    <NotesLine evs={it.evs} ctx={ctx} />
+                    it.allowed ? <AllowedLine evs={it.evs as Ev<"engine.approval">[]} ctx={ctx} /> : <NotesLine evs={it.evs} ctx={ctx} />
                   ) : (
                     teamGroup?.(it) ?? <EventItem ev={it.ev} ctx={ctx} />
                   )}
@@ -3771,6 +3810,15 @@ function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggestion">; c
   else if (state.options.team) shown = <MentionText sid={ctx.sid} text={b.text} />;
   // A quote it starts with, drawn as the room draws it: in a session it was sent as "> " lines and shown as them.
   else if (splitQuote(b.text)) shown = <QuotedText text={b.text} />;
+  // Sent from the ⌘⇧Space box with what you were on (beside.ts): your words, and under them the one line of where.
+  const besideAsk = b.type === "instruction" ? splitSeen(b.text) : null;
+  if (besideAsk)
+    shown = (
+      <>
+        {state.options.team ? <MentionText sid={ctx.sid} text={besideAsk.text} /> : besideAsk.text}
+        {besideAsk.about && <span className="work-ask-about">From {besideAsk.about}</span>}
+      </>
+    );
   // Asked from Work: their words, and under them which artifact and passage; the line for the mate stays the mate's.
   const workAsk = b.type === "instruction" ? workAskOf(b.text) : null;
   if (workAsk)
@@ -4933,7 +4981,8 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
   const approving = active && !!ctx.state.approvals?.[lane];
   // What the turn used, on the reply's icon row at its far end, never on a line of its own (audit CODE-11 B, Arun 2026-11-04).
   const used = tokensUsed(ctx.events, lane, item.key, item.ended?.seq ?? (active ? Infinity : (msgs.at(-1)?.seq ?? item.key)));
-  const usedApart = !active && !!finalMsg && finalMsg !== loginLine && used > 0;
+  // Not in a crew's chat: a token count under a mate's message read as a meter, not a message (Arun, 2026-12-08).
+  const usedApart = !active && !!finalMsg && finalMsg !== loginLine && used > 0 && !ctx.state.options.team;
   // A turn with its change card says what it changed there only: "1 file changed" in this line as well was a third telling
   // (audit CODE-12 A, Arun 2026-11-04). The status bar keeps the session's total.
   const carded = !!item.ended && turnFiles.length > 0 && !ctx.state.options.work;
@@ -5263,16 +5312,19 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
         ) : <FridayFace state={ctx.state} lane={lane} mood={runMood({ active, outcome: item.ended?.body.outcome, failing: stillFailing.length })} size={26} still={!active} />)}
       </span>
       <div className="rsp-main">
-      <div className="rsp-head">
+      {/* data-keep: a head that says something by itself (at work, or how it failed) stays when nothing is under it (crew-talk.css). */}
+      <div className="rsp-head" data-keep={active || ended?.outcome === "error" || undefined}>
         <span className="rsp-who">{name}</span>
         {why && (
-          <span className="rsp-why" data-kind={why.kind}>
+          // A wake says "Woke itself", what woke it on hover: "Woke: It's been 50 minutes: time to check…" cut off in a pill beside the
+          // name was the noisiest thing in its head (Arun, 2026-12-08).
+          <span className="rsp-why" data-kind={why.kind} title={why.kind === "wake" ? why.label : undefined}>
             {why.mark && (
               <span className="rsp-why-mark" aria-hidden="true">
                 <WakeMark mark={why.mark} />
               </span>
             )}
-            {why.label}
+            {why.kind === "wake" ? "Woke itself" : why.label}
           </span>
         )}
         {/* Stopped to ask: it is waiting on a person, not thinking, and saying "Thinking" sent people looking for nothing. While it
@@ -5323,7 +5375,9 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
       )}
       {ade("cards")}
       {/* While any of them works they are pinned at the chat's foot (SubagentsDock); here once they are back, as the record. */}
-      {blocks.map((x) => (x.kind === "subs" && !x.rows.some((r) => r.state === "working") ? <Subagents key={x.key} rows={x.rows} lead={{ name: agentNameFor(ctx.state, lane), tool: ctx.state.engines[lane]?.tool, ...(subModelWords(ctx.state.engines[lane]?.model) ? { model: subModelWords(ctx.state.engines[lane]?.model) } : {}) }} /> : null))}
+      {/* Not in a crew's chat: what a mate's own helpers did is its business, not a card in the room (Arun, 2026-12-08: "get rid of the
+          subagents card in the crew chat"). */}
+      {!ctx.state.options.team && blocks.map((x) => (x.kind === "subs" && !x.rows.some((r) => r.state === "working") ? <Subagents key={x.key} rows={x.rows} lead={{ name: agentNameFor(ctx.state, lane), tool: ctx.state.engines[lane]?.tool, ...(subModelWords(ctx.state.engines[lane]?.model) ? { model: subModelWords(ctx.state.engines[lane]?.model) } : {}) }} /> : null))}
 
       {/* What its steps showed it (a screenshot it took, a picture it read), in the chat as well as in the step (Arun, 2026-11-18). */}
       {pictures.length > 0 && <PictureStrip pictures={pictures} max={5} />}
@@ -7282,10 +7336,64 @@ function ApprovalReceipt({ ask, said, ctx }: { ask: Ev<"engine.approval">; said:
         </>
       ) : (
         <>
-          {by} {yes ? "let" : "didn't let"} {agent} {b.live ? "go on" : "change things"}
+          {yes ? `${by} let ${agent} ${b.live ? "go on" : "change things"}` : b.live ? `${by} told ${agent} not to go ahead` : `${by} told ${agent} not to make the change`}
         </>
       )}
     </Notice>
+  );
+}
+
+/**
+ * What a go-ahead a crew mate was trusted with did, in plain words: "clicked “Submit” on mcpservers.org" for a click in Chrome
+ * (chrome-safety.ts goAheadItem), "ran “git push”" for a command. Said after its name.
+ */
+export function didWords(item: string): string {
+  const click = /^Click “(.+)” on (\S+) in Chrome$/.exec(item.trim());
+  if (click) return `clicked “${click[1]}” on ${click[2]!.replace(/^www\./, "")}`;
+  const said = item.replace(/\s+/g, " ").trim();
+  return said ? `ran “${said.length > 60 ? `${said.slice(0, 59).trimEnd()}…` : said}”` : "went ahead";
+}
+
+/** A go-ahead let through because the person trusts its mate with that kind (Teammate.trust): one plain line, the details on hover. */
+function TrustedLine({ ev, trusted }: { ev: Ev<"engine.approval">; trusted: { name: string; step?: string } }) {
+  const b = ev.body;
+  const kind = b.guard ? GO_AHEAD_WORDS[b.guard] : undefined;
+  return (
+    <div className="allowed-one" title={[b.items[0], kind ? `You let ${trusted.name} do this on its own: ${kind.toLowerCase()}.` : ""].filter(Boolean).join("\n")}>
+      <Notice ev={ev} icon={ShieldCheckIcon}>
+        {trusted.step ? <>{trusted.name} went on with “{trusted.step}” · you said go on</> : <>{trusted.name} {didWords(b.items[0] ?? "")} · you allowed it</>}
+      </Notice>
+    </div>
+  );
+}
+
+/**
+ * Several go-aheads in a row a crew mate was trusted with, as one line that opens to each: "Sage did 5 things you allowed" (Arun,
+ * 2026-12-08: five "Allowed on its own" rows in a row in the room).
+ */
+function AllowedLine({ evs, ctx }: { evs: Ev<"engine.approval">[]; ctx: Ctx }) {
+  const [open, setOpen] = useState(false);
+  const who = agentNameFor(ctx.state, evs[0]!.lane ?? MAIN_LANE);
+  return (
+    <div className="notes-line allowed-line">
+      <button type="button" className="notes-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <ShieldCheckIcon className="size-3.5 shrink-0" />
+        <span className="notes-said">
+          {who} did {evs.length} things you allowed
+        </span>
+        <ChevronRightIcon className={`allowed-chev size-3.5 shrink-0 ${open ? "rotate-90" : ""}`} />
+        <span className="notes-stamp">
+          <Stamp ev={evs.at(-1)!} />
+        </span>
+      </button>
+      {open && (
+        <div className="notes-list allowed-list">
+          {evs.map((ev) => (
+            <PermissionCard key={ev.seq} ev={ev} ctx={ctx} />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -7357,12 +7465,10 @@ function PermissionCard({ ev, ctx, docked = false }: { ev: Ev<"engine.approval">
   const { card: cardEl, keys } = useAskKeys(waiting && may && !state.options.team);
   // Said yes to by Friday, its crew mate trusted with its kind (Teammate.trust): a receipt that says so, where the card was.
   const trusted = ctx.events.find((e) => e.body.type === "goahead.trusted" && e.body.id === b.id);
-  if (trusted && trusted.body.type === "goahead.trusted")
-    return (
-      <Notice ev={ev} icon={ShieldIcon}>
-        {trusted.body.step ? <>Allowed: you said go on “{trusted.body.step}”.</> : <>Allowed on its own: you trust {trusted.body.name} to {(GO_AHEAD_WORDS[b.guard!] ?? "do this").toLowerCase()}.</>} <code>{b.items[0] ?? ""}</code>
-      </Notice>
-    );
+  // One quiet line in plain words, "Sage clicked “Submit” on mcpservers.org · you allowed it", with no code styling: the old
+  // "you trust Sage to sends something outside" over a block of monospace, five in a row, was the loudest thing in the room (Arun,
+  // 2026-12-08: "ensure everything in the crew chat is beautiful and clean and nicely designed and simple").
+  if (trusted && trusted.body.type === "goahead.trusted") return <TrustedLine ev={ev} trusted={trusted.body} />;
   const said = waiting ? undefined : ctx.events.find((e): e is Ev<"instruction"> => e.body.type === "instruction" && e.body.approval?.id === b.id);
   // The tool's own question while it waits (live-question.ts): the question card the session draws for one at the end of a turn,
   // its answer going straight to the tool. Answered, the answer is the person's message in the feed, so the card goes.
@@ -7961,6 +8067,13 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
             : `${ev.actor.name.split(/\s+/)[0]} set ${agentNameFor(ctx.state, ev.lane ?? MAIN_LANE)} to carry on at ${clockTime(b.at)}, when its usage resets.`}
         </Notice>
       );
+    case "crew.slept":
+      // The computer slept with crew work in hand (spec 24): one quiet line, how long, in the Crew room.
+      return (
+        <Notice ev={ev} icon={MoonIcon}>
+          {b.text}
+        </Notice>
+      );
     case "resume.cancelled":
       return (
         <Notice ev={ev} icon={ClockIcon} tone={b.why ? "warn" : "control"}>
@@ -8359,6 +8472,8 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
       );
     }
     case "context.compacted": {
+      // Housekeeping in a crew's chat says nothing (Arun, 2026-12-08: "ensure everything in the crew chat is beautiful and clean").
+      if (ctx.state.options.team) return null;
       // A coding tool's own compaction, by itself mid-turn or by /compact (Arun, 2026-12-07): one quiet line with how big it was;
       // while it ran, its live line said "Compacting its context".
       if (!b.summary && b.tool) {

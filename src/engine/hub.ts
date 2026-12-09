@@ -16,7 +16,7 @@ import { someoneThere } from "../live-question.js";
 import { runnableQueue } from "../held.js";
 import { steerWaiting } from "../steer-wait.js";
 import { limitHit, planLimitHit } from "../limit-reset.js";
-import { fitModels, routable, routeTool, stickyPick, taskTier, type ToolWindow } from "../routing.js";
+import { crewPick, fitModels, routable, routeTool, stickyPick, taskTier, type ToolWindow } from "../routing.js";
 import { burn, signInOf } from "../forecast.js";
 import { taskKind } from "../strengths.js";
 import { missedLast, type Learned } from "../route-learning.js";
@@ -2101,16 +2101,9 @@ class LaneHost {
     // The repo this lane is on, for what runs on it have shown; and whether the last run here missed, which sends the next one up.
     const repo = repoKeyOf({ url: this.info.repo ?? null, github: this.info.repo && /^[\w.-]+\/[\w.-]+$/.test(this.info.repo) ? this.info.repo : null }, this.info.cwd)?.key;
     const missed = missedLast(events, this.lane, text);
-    // A teammate's turn nobody typed (a message from another agent, a task, a nudge) stays on the model it is on: the long brief
-    // a task or review carries read as hard work and moved it up, and every move re-read the whole conversation at a cache write's
-    // price (2026-10-31: usage). What a person asks is weighed as ever, and a miss still moves it up.
-    if (state.options.team && !byPerson && current && !missed) {
-      this.autoOn = current;
-      const was = events.findLast(routedHere)?.body as { model?: string; effort?: string } | undefined;
-      return { model: current, ...(was?.model === current && was.effort ? { effort: was.effort } : {}) };
-    }
+    // A crew mate takes the cheapest model with room (crewPick), stepping up only after a miss or for heavy work.
     const kind = taskKind(text);
-    const pick = stickyPick(tool, t.tier, t.why, { windows: this.toolWindows, learned, current, contextTokens, ...(repo ? { repo } : {}), kind, missed });
+    const pick = state.options.team ? crewPick(tool, t.tier, t.why, this.toolWindows, learned, { ...(repo ? { repo } : {}), kind, ...(missed && current ? { missedOn: current } : {}) }) : stickyPick(tool, t.tier, t.why, { windows: this.toolWindows, learned, current, contextTokens, ...(repo ? { repo } : {}), kind, missed });
     if (!pick) return undefined;
     const said = `${pick.model}|${pick.effort ?? ""}|${t.tier}|${missed ? "missed" : ""}`;
     if (pick.model !== this.autoOn || said !== this.shadowed) {

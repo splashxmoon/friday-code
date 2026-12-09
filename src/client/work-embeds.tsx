@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from "react";
 import type { ArtifactNote, ArtifactSummary } from "../artifacts.js";
-import { columnType, tableOf } from "../artifact-model.js";
+import { tableOf } from "../artifact-model.js";
 import { artifactsOfReply, refIs } from "../artifact-presence.js";
 import { draws } from "../live-draft.js";
 import type { SessionEvent, ToolCall } from "../types.js";
@@ -10,17 +10,18 @@ import { MessageResponse } from "./components/ai-elements/message.js";
 import { Icon, type IconName } from "./icons.js";
 import { MenuButton } from "./ui.js";
 import { useLaneStream } from "./useSession.js";
-import { colourOf, nameOf, tintOf } from "./work-kit.js";
+import { ago, colourOf, nameOf } from "./work-kit.js";
+
+const KIND_ICON: Partial<Record<string, IconName>> = { doc: "file", table: "grid", canvas: "diagram", app: "webBrowser" };
 import "./work-embeds.css";
 
-const ChartSvg = lazy(() => import("./work-table.js").then((m) => ({ default: m.ChartSvg })));
 const LiveMaking = lazy(() => import("./work-live.js").then((m) => ({ default: m.LiveMaking })));
 const LiveChange = lazy(() => import("./work-live.js").then((m) => ({ default: m.LiveChange })));
 
 /**
  * An artifact shown in the chat, in the reply that made or changed it (Arun, 2026-11-30: "these crew mates can also display some of
  * these artifact components within chat as well"): a Table's rows with the question waiting on the person answered on the card,
- * an email ready to Send, a chart, a Doc's changes with Keep or Undo, a poll answered in place, a Board's columns, and one being
+ * an email ready to Send, a chart, a Doc's changes as they land, a poll answered in place, a Board's columns, and one being
  * written filling in as the mate types. Open takes it to Work. A page, a canvas or a table being made or changed is drawn as the
  * thing itself while the mate writes it (work-live.tsx), not as its code.
  */
@@ -63,23 +64,43 @@ function Embed({ s, act, sid, invite, events, lane }: { s: ArtifactSummary; act:
   const mine = a?.changes.filter((c) => c.lane === lane) ?? [];
   const question = a?.notes.filter((n) => n.lane === lane && (n.kind === "question" || /\?\s*$/.test(n.text)) && !(n.replies ?? []).length).at(-1);
   const meta = s.meta ?? {};
+  // The head as affectUI's clean Card draws one (built here in Friday's own CSS): a small tile for the kind, the title with one
+  // quiet line under it, and Open; the whole card opens it (Arun, 2026-12-08: "design this better and simplier more beautiful").
+  const mail = s.kind === "doc" && meta.format === "email" ? (meta.email ?? {}) : null;
+  const when = (t: string) => new Date(t).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+  const line = draft ? null : mail ? ["Email", mail.to ? `To ${mail.to}` : null, mail.sendAt ? `Sends ${when(mail.sendAt)}` : `${nameOf(s.last.lane, s.last.name)} · ${ago(s.updated)}`].filter(Boolean).join(" · ") : act === "edit" && mine.length ? `${mine.length} change${mine.length === 1 ? "" : "s"} by ${nameOf(lane, mine[0]!.name)}` : [s.kind === "table" && meta.view && meta.view !== "grid" ? `${meta.view[0]!.toUpperCase()}${meta.view.slice(1)}` : kindLabel(s), s.kind === "table" ? `${tableOf(s.head).rows.length} rows` : null, `${nameOf(s.last.lane, s.last.name)} · ${ago(s.updated)}`].filter(Boolean).join(" · ");
   const head = (
     <div className="emb-head">
-      <b>{s.title}</b>
-      <span className="art-chip">{kindLabel(s)}</span>
-      {draft ? (
-        <span className="art-badge blue live">{nameOf(lane)} is writing</span>
-      ) : act === "edit" && mine.length ? (
-        <span className="emb-sub">
-          {mine.length} change{mine.length === 1 ? "" : "s"} by {nameOf(lane, mine[0]!.name)}
-        </span>
-      ) : s.kind === "table" ? (
-        <span className="emb-sub">{tableOf(s.head).rows.length} rows</span>
-      ) : null}
-      <span className="art-sp" />
-      {meta.format === "email" && !draft && <span className={`art-badge ${meta.email?.sendAt ? "amber" : "green"}`}>{meta.email?.sendAt ? `Sends ${new Date(meta.email.sendAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : "Ready for review"}</span>}
-      <button type="button" className="emb-open" onClick={open}>
-        Open
+      <span className="emb-ic" aria-hidden>
+        <Icon name={mail ? "mail" : s.kind === "table" && meta.view === "chart" ? "chart" : s.kind === "table" && meta.view === "board" ? "kanban" : (KIND_ICON[s.kind] ?? "file")} size={15} />
+      </span>
+      <span className="emb-tt">
+        <button type="button" className="emb-title" onClick={open}>
+          {s.title}
+        </button>
+        {line && <span className="emb-line">{line}</span>}
+      </span>
+      {draft && <span className="art-badge blue live">{nameOf(lane)} is writing</span>}
+      {mail && !draft && (
+        <>
+          <MenuButton
+            className="emb-more"
+            label="Schedule"
+            above
+            end
+            width={190}
+            items={() => [
+              { label: "Send tomorrow, 9:00", icon: "clock" as IconName, onSelect: () => void sched(1) },
+              { label: "Send Monday, 9:00", icon: "clock" as IconName, onSelect: () => void sched(((8 - new Date().getDay()) % 7) || 7) },
+            ]}
+          />
+          <button type="button" className="btn small primary emb-send" disabled={busy} onClick={() => void sendIt()}>
+            Send
+          </button>
+        </>
+      )}
+      <button type="button" className="emb-open" onClick={open} aria-label={`Open ${s.title}`}>
+        <Icon name="arrowUpRight" size={14} />
       </button>
     </div>
   );
@@ -124,79 +145,12 @@ function Embed({ s, act, sid, invite, events, lane }: { s: ArtifactSummary; act:
     foot = (
       <div className="emb-foot">
         <span className="emb-sub">Version {a.version}</span>
-        <span className="art-sp" />
-        <button type="button" className="btn small ghost" onClick={() => void Promise.all(mine.map((c) => doAct("undo", { change: c.id })))}>
-          Undo
-        </button>
-        <button type="button" className="btn small primary" onClick={() => void Promise.all(mine.map((c) => doAct("keep", { change: c.id })))}>
-          Keep
-        </button>
       </div>
     );
   } else if (s.kind === "table") {
-    const t = tableOf(a?.body ?? s.head);
-    const types = t.cols.map((c, j) => columnType(c, t.rows.map((r) => r[j] ?? ""), meta.types));
-    if (meta.view === "chart") {
-      const num = (k: number) => types[k] === "number" || types[k] === "money" || types[k] === "percent";
-      const x = meta.chart?.x ? Math.max(0, t.cols.indexOf(meta.chart.x)) : Math.max(0, types.findIndex((_, k) => !num(k)));
-      const ys = (meta.chart?.y ?? []).map((c) => t.cols.indexOf(c)).filter((k) => k >= 0);
-      const yy = ys.length ? ys : t.cols.map((_, k) => k).filter((k) => k !== x && num(k)).slice(0, 2);
-      body = (
-        <Suspense fallback={<div className="emb-chart-wait" />}>
-          <div className="emb-chart">
-            <ChartSvg t={t} types={types} x={x} ys={yy} type={meta.chart?.type ?? (types[x] === "date" ? "line" : "bar")} height={170} />
-          </div>
-        </Suspense>
-      );
-    } else if (meta.view === "board") {
-      const g = Math.max(1, t.cols.findIndex((c) => c === meta.groupBy) >= 0 ? t.cols.findIndex((c) => c === meta.groupBy) : types.findIndex((x, k) => x === "status" && k > 0));
-      const groups = [...new Set(t.rows.map((r) => r[g] ?? ""))].slice(0, 3);
-      const who = types.findIndex((x) => x === "person");
-      body = (
-        <div className="emb-board">
-          {groups.map((grp) => (
-            <div key={grp} className="emb-board-col">
-              <span>{grp || "—"}</span>
-              {t.rows
-                .filter((r) => (r[g] ?? "") === grp)
-                .slice(0, 2)
-                .map((r, i) => (
-                  <div key={i} className="emb-board-card">
-                    <b>{r[0]}</b>
-                    {who >= 0 && r[who] && <small>{r[who]}</small>}
-                  </div>
-                ))}
-            </div>
-          ))}
-        </div>
-      );
-    } else {
-      const choices = question ? choicesIn(question) : [];
-      const cell = question ? cellOf(t, question) : null;
-      body = (
-        <table className="emb-table">
-          <thead>
-            <tr>
-              {t.cols.slice(0, 5).map((c, k) => (
-                <th key={k} className={`is-${types[k]}`}>
-                  {c}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {t.rows.slice(0, 5).map((r, i) => (
-              <tr key={i}>
-                {r.slice(0, 5).map((c, k) => (
-                  <td key={k} className={`is-${types[k]}${cell && cell[0] === i && cell[1] === k ? " is-asked" : ""}`}>
-                    {cell && cell[0] === i && cell[1] === k ? `${choices.join(" or ")}?` : types[k] === "status" && c ? <span className={`art-tint ${tintOf(c)}`}>{c}</span> : c}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      );
+    // One clean row like a doc, the table, chart or board itself a click away (Arun, 2026-12-08: "do the same for the table and
+    // chart cards"); only a question waiting on the person keeps its row of answers.
+    const choices = question ? choicesIn(question) : [];
       if (question)
         foot = (
           <div className="emb-foot">
@@ -210,57 +164,18 @@ function Embed({ s, act, sid, invite, events, lane }: { s: ArtifactSummary; act:
             ))}
           </div>
         );
-    }
-  } else if (s.kind === "doc" && meta.format === "email") {
-    const e = meta.email ?? {};
-    body = (
-      <div className="emb-mail">
-        {e.subject && <b>{e.subject}</b>}
-        {e.to && (
-          <span className="emb-sub">
-            To <b>{e.to}</b>
-          </span>
-        )}
-        <p>{s.head.replace(/[#*_>`]/g, "").replace(/\s+/g, " ").slice(0, 220)}…</p>
-      </div>
-    );
-    foot = (
-      <div className="emb-foot">
-        <span className="emb-sub">{e.sendAt ? "Goes at that time, with your OK" : `Sent only when you press Send`}</span>
-        <span className="art-sp" />
-        <button type="button" className="btn small ghost" onClick={open}>
-          Edit
-        </button>
-        <MenuButton
-          className="btn small"
-          label="Schedule"
-          text="Schedule"
-          above
-          end
-          width={190}
-          items={() => [
-            { label: "Tomorrow, 9:00", icon: "clock" as IconName, onSelect: () => void sched(1) },
-            { label: "Monday, 9:00", icon: "clock" as IconName, onSelect: () => void sched(((8 - new Date().getDay()) % 7) || 7) },
-          ]}
-        />
-        <button type="button" className="btn small primary" disabled={busy} onClick={() => void sendIt()}>
-          Send
-        </button>
-      </div>
-    );
+  } else if (mail) {
+    // One clean row like the rest: who it's to and when in the line, Send and Schedule on it, the email itself a click away
+    // (Arun, 2026-12-08: "make the email cards clean like that too"). Sent only when the person presses Send.
+    body = null;
   } else if (s.kind === "doc") {
-    body = (
-      <div className="emb-doc">
-        <MessageResponse {...ANSWER}>{s.head.slice(0, 700)}</MessageResponse>
-      </div>
-    );
+    // Its first lines in plain words, not the page drawn small: the title said twice and a heading cut off at the fade.
+    // One clean row: the title says what it is, the card opens it (Arun, 2026-12-08: "more simpler and cleaner").
+    body = null;
   } else {
-    body = (
-      <button type="button" className="emb-thumb" onClick={open} aria-label={`Open ${s.title}`}>
-        <Icon name={s.kind === "app" ? "webBrowser" : "diagram"} size={16} />
-        <span>{s.excerpt || (s.kind === "app" ? "A working page" : "A canvas")}</span>
-      </button>
-    );
+    // Canvases and apps too: one clean row, the thing itself a click away (Arun, 2026-12-08: "make the canvas and app cards clean
+    // like that too").
+    body = null;
   }
   async function answerQ(n: ArtifactNote, c: string) {
     const ok = await doAct("reply", { note: n.id, text: c });
@@ -282,7 +197,7 @@ function Embed({ s, act, sid, invite, events, lane }: { s: ArtifactSummary; act:
     setTimeout(() => setBusy(false), 1500);
   }
   return (
-    <div className={`art-embed k-${s.kind}${draft ? " is-live" : ""}`} role="listitem" style={draft ? { ["--who" as string]: colourOf(lane) } : undefined}>
+    <div className={`art-embed k-${s.kind}${draft ? " is-live" : ""}${body || foot ? "" : " is-bare"}`} role="listitem" style={draft ? { ["--who" as string]: colourOf(lane) } : undefined}>
       {head}
       {body}
       {foot}
@@ -300,13 +215,3 @@ function choicesIn(n: ArtifactNote): string[] {
   return a.length <= 16 && b.length <= 16 ? [a, b] : [];
 }
 
-/** The cell a question is about: its quote, found in the table. */
-function cellOf(t: { cols: string[]; rows: string[][] }, n: ArtifactNote): [number, number] | null {
-  const q = (n.quote ?? "").trim();
-  if (!q) return null;
-  for (const [i, r] of t.rows.entries()) {
-    const k = r.findIndex((c) => c.trim() === q);
-    if (k >= 0) return [i, k];
-  }
-  return null;
-}

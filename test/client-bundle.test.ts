@@ -144,7 +144,11 @@ for (const edition of ["hosted", "local"] as const) {
     // To 468 on Dec 7 2026 for the v0.4.13 release check (467.1 local): the day's sidebar fold work (the tab bar's insets, the box
     // measured in one layout), the huddle gap and the folded change card, each a few hundred bytes in what the first screen already
     // draws; no one piece is big enough to be worth loading later.
-    const FIRST = 468;
+    // To 470 on Dec 8 2026 for the v0.4.14 release check: 473.1 local, from 467.1, but most of that was beside.ts's rules (10 KB) in
+    // the first load through the box's send importing splitSeen from it, now in seen-tag.ts, and Settings › Beside you's store through
+    // Attention.tsx's corner check, gone with the corner (8bb55685). What is left (468.5 local) is the ⌘⇧Space box's send and its
+    // threads' news for the menu bar's mark (Attention.tsx, local-main.tsx) and the crew's always-on chip's icons.
+    const FIRST = 470;
     assert.ok(kb < FIRST, `The first screen downloads ${kb.toFixed(1)} KB brotli of app.js and its static imports, ${(kb - FIRST).toFixed(1)} KB over its ${FIRST} KB budget: something now loads with the app that could wait. Load it lazily (lazy-answer.tsx, React.lazy) or say why above and raise the budget. Its biggest modules as built: ${first.biggest}.`);
     // A session link waits on the session screen too: CodeMirror (~150 KB packed) loads with the first file opened, not here
     // (mirror-editor.tsx). Nov 4 2026, merged with build/e2e-hardening: 890 KB hosted (1,048 KB before; Oct 22: 710 KB).
