@@ -15,6 +15,8 @@ import { Icon } from "./icons.js";
 import { MenuButton, useConfirm, type MenuItem } from "./ui.js";
 import type { Send } from "./useSession.js";
 import "./git-flow.css";
+import { PushHints, PushStop, usePushHints } from "./eng/PushHint.js";
+import { pushStops, type PushFinding } from "../prepush.js";
 
 /**
  * The Changes tab's git flow, drawn (Arun, 2026-12-05: "1-5", then "ok looks good", on the approved git-c mocks): the commit box at
@@ -106,11 +108,12 @@ function flowItems(f: Flow, h: { commit: (then?: "push" | "pr") => void; step: (
 const commitKind = (f: Flow): "staged" | "files" | "all" | null => (!f.s ? null : f.s.staged.length ? "staged" : f.agent.length && !f.s.conflicted.length ? "files" : f.changed && !f.s.conflicted.length ? "all" : null);
 
 /** The moves the box and the row make, with the confirmations they need. */
-function useMoves(f: Flow, p: FlowProps, o: { message: string; setMessage: (m: string) => void; focus: () => void; draft: () => void }) {
+function useMoves(f: Flow, p: FlowProps, o: { message: string; setMessage: (m: string) => void; focus: () => void; draft: () => void; /** Read what would go up first (spec 26, item 7): false holds it, `go` carries on when the person says so. */ guard?: (go: () => void) => Promise<boolean> }) {
   const [ask, confirmUI] = useConfirm();
   const kind = commitKind(f);
-  const commit = async (then?: "push" | "pr") => {
+  const commit = async (then?: "push" | "pr", checked = false) => {
     if (!f.a || !kind) return;
+    if (then && !checked && o.guard && !(await o.guard(() => void commit(then, true)))) return;
     // A second line straight under the first is the body, as the mock writes it: git wants a blank line between, or both are the subject.
     const message = o.message.trim().replace(/^([^\n]+)\n(?!\n)/, "$1\n\n");
     if (!message) {
@@ -134,8 +137,13 @@ function useMoves(f: Flow, p: FlowProps, o: { message: string; setMessage: (m: s
     if (then === "push") await act(f.a, "push", { type: "folder.git", action: "push" }, STEP_CMD.push);
     if (then === "pr") openFlow(p.sid, "pr");
   };
-  const step = (k: keyof typeof STEP_CMD) => {
-    if (f.a) void act(f.a, k, { type: "folder.git", action: STEP_CMD[k].action }, STEP_CMD[k]);
+  const step = (k: keyof typeof STEP_CMD, checked = false) => {
+    if (!f.a) return;
+    if ((k === "push" || k === "publish") && !checked && o.guard) {
+      void o.guard(() => step(k, true)).then((go) => go && step(k, true));
+      return;
+    }
+    void act(f.a, k, { type: "folder.git", action: STEP_CMD[k].action }, STEP_CMD[k]);
   };
   const force = () =>
     ask({
@@ -184,7 +192,16 @@ export function CommitBox(p: FlowProps) {
     setDrafting(false);
     if (d?.message) setMessage(d.message);
   };
-  const m = useMoves(f, p, { message, setMessage, focus, draft: () => void draft() });
+  // What would go up, read before it goes (spec 26, item 7): quiet hints over the button, a key or a conflict marker holds the push.
+  const hints = usePushHints(f.dir || f.engine?.cwd, `${f.s?.branch}|${f.s?.ahead}|${f.changed}|${f.s?.upstream ?? ""}`, (p.state.diffs[f.laneId]?.files ?? []).map((x) => x.path));
+  const [held, setHeld] = useState<{ stops: PushFinding[]; go: () => void } | null>(null);
+  const guard = async (go: () => void) => {
+    const stops = pushStops(await hints.read());
+    if (!stops.length) return true;
+    setHeld({ stops, go });
+    return false;
+  };
+  const m = useMoves(f, p, { message, setMessage, focus, draft: () => void draft(), guard });
   // The thread card's row asked for the box (its next step is a commit): the box takes the keyboard.
   useEffect(() => {
     if (takeOpen(p.sid, "commit")) focus();
@@ -202,6 +219,8 @@ export function CommitBox(p: FlowProps) {
     <footer className="gf-foot" aria-label="Commit">
       {m.confirmUI}
       {f.snap.failure && <FailNote f={f} />}
+      {held && <PushStop stops={held.stops} onCancel={() => setHeld(null)} onPush={() => (setHeld(null), held.go())} />}
+      {f.may && !held && <PushHints hints={hints.shown} onAway={hints.away} />}
       {f.may && (
         <div className="gf-box">
           <Textarea

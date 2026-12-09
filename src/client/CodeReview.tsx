@@ -28,6 +28,8 @@ import { TabRing, useNow } from "./presence.js";
 import { askCard } from "./card-ask.js";
 import { cn } from "@/lib/utils";
 import "./code-review.css";
+import { PrThreads } from "./eng/PrThreads.js";
+import { ReviewHelp } from "./eng/ReviewHelp.js";
 // The kit's own pieces (components/affect): this page loads on its own, so they stay out of the first screen.
 import { Badge as Chip } from "@/components/affect/badge";
 import { Button as KitButton } from "@/components/affect/button";
@@ -1170,6 +1172,9 @@ function Pane({ pr, kind, ctx, cmd, risk }: { pr: PullRequest; kind: Kind; ctx: 
         )}
       </section>
 
+      {/* A teammate's comments on your pull request, each with Fix and a drafted Reply (spec 26, item 5). Nothing when none wait. */}
+      {isLocal() && !others && !merged && <PrThreads pr={{ url: pr.url, number: pr.number, title: pr.title, ...(pr.branch ? { branch: pr.branch } : {}), ...(pr.head ? { head: pr.head } : {}) }} session={session && proofInvite ? { sid: session.sid, invite: proofInvite } : null} onWork={(brief) => ctx.onWork(brief)} />}
+
       {/* Proof (Arun, 2026-11-22: "how do i see the proof for the merge???"): the clip from the session of yours that opened it. */}
       {isLocal() && session && proofInvite && <PrProof sid={session.sid} invite={proofInvite} merged={merged} />}
 
@@ -1197,6 +1202,8 @@ function Pane({ pr, kind, ctx, cmd, risk }: { pr: PullRequest; kind: Kind; ctx: 
         </div>
         {tab === "changes" && (
           <>
+            {/* A teammate's pull request read for you, behind one quiet row (spec 26, item 6). */}
+            {isLocal() && others && !merged && <ReviewHelp refText={pr.url} findings={reviews.get(pr.url) ? mergeFindings(reviews.get(pr.url)!.results) : undefined} />}
             {!merged && <AgentReview pr={pr} ctx={ctx} mine={!others} act={act} />}
             {tour && <ReviewTour identity={ctx.identity} pr={pr} files={files} onClose={() => setTour(false)} />}
             {/* The tour walks the files in its own place; the list is back when it ends. Each file opens into its diff. */}

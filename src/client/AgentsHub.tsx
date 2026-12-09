@@ -32,7 +32,7 @@ const STATUS: Record<AgentStatus, { icon: IconName | null; word: string }> = {
   paused: { icon: "pause", word: "Paused" },
   offline: { icon: "plug", word: "Offline" },
   limited: { icon: "clock", word: "Out of usage" },
-  failed: { icon: "x", word: "Stopped" },
+  failed: { icon: "x", word: "Failed" },
   done: { icon: "check", word: "Done" },
   ready: { icon: null, word: "Ready" },
 };

@@ -332,6 +332,8 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
     decisionLog: true,
     dataDir: path.join(home, "uploads"),
     local: { redis: kv.redis, sub: kv.sub, saves: kv.saves, user: { id: "local", name }, ...(o.atComputer ? { atComputer: o.atComputer } : {}), ...(o.restoreAfter ? { restoreAfter: o.restoreAfter } : {}), phone, outside, key, join, nearby, ...(hosts ? { hosts } : {}), models: path.join(home, "models"),
+      // Slack and Linear, with the person's own Slack and Linear apps (spec 08); Friday's own apps and relays stay in Arun's build.
+      channels: path.join(home, "channels.json"),
       backdrops: path.join(home, "backdrops"), // Backdrops (backdrops.ts).
       artifacts: path.join(home, "artifacts"), // The crew's artifacts (artifacts.ts).
       whatsNew, // What's new after an update (whats-new-keep.ts).

@@ -11,6 +11,7 @@ import type { Redis } from "ioredis";
 import { isOwnModel, ownModelParts } from "./own-model-id.js";
 import { cleanCheckIn, MAX_CHECKINS, type CheckIn } from "./teammate-checkins.js";
 import { goalsNote, type Goal } from "./teammate-goals.js";
+import { overnightNote, type OvernightKind, type OvernightRule } from "./overnight.js";
 import { EFFORT_LEVELS, ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, isEngineEffort, type EngineEffort, type EngineMode, type EngineTool } from "./types.js";
 import { cleanProject, type RoomProject } from "./room-project.js";
 import type { KnowledgeSource } from "./mate-knowledge.js";
@@ -101,6 +102,13 @@ export interface Teammate {
    * person and leaving a receipt (app.ts trustAnswer). Given after a run of yeses, from its card, and taken back in its Decisions.
    */
   trust?: GoAhead[];
+  /**
+   * Overnight trust (overnight.ts; spec 24 wave 2, Arun 2026-12-08): the outside actions it may still take while the person is away,
+   * each scoped to a site, a channel, a repository or its own branches. Empty unless the person adds one; revoked from its page.
+   */
+  overnight?: OvernightRule[];
+  /** The kinds it was offered "Allow this overnight from now on" for, after a yes by day: offered once per kind. */
+  overnightOffered?: OvernightKind[];
   /**
    * The agent that added it (manage_teammate create), when one did: the person keeps it or removes it (teammate.proposed), and it
    * works meanwhile. Cleared once they keep it.
@@ -438,6 +446,10 @@ export function teammateNote(t: Teammate, team: readonly Pick<Teammate, "name" |
     "Finish what you are given: what the person sends you, what your teammates ask, and the check-ins the person set. When nothing is left, stop and say so in one line. Never start new work of your own accord.",
     // A goal it owns (Arun, 2026-11-30: "truly enhance capabilities of these crew mates"): the one place it acts on its own.
     ...((n) => (n ? [n] : []))(goalsNote(t.goals)),
+    // Long goals sleep instead of dying (spec 24 wave 2, Arun 2026-12-08: "24/7 READY AGENTS"): nothing to do now is a wake, not an end.
+    "When a goal or task isn't done but nothing can be done on it now (a reply, a review, a page or a build to wait for), set a wake for when it can (wake_me_when for a time or a teammate, a routine with `on` for a page, an issue, a pull request or CI), say in one line when you'll look again, and end. Stop for good only when it is done, or when it waits on the person (then say what you need).",
+    "Before you start a task, check nobody already has it (list_tasks, the room's plan, what the others are on): if a teammate does, leave it to them, or tell them what you'd add, rather than doing it twice.",
+    ...((n) => (n ? [n] : []))(overnightNote(t.overnight)),
     "Before you change files in a project another teammate may be in, claim them with Friday's claim_files, so you don't edit over each other.",
     // What reaches the room, as OpenBot's channels have it (Arun, 2026-10-27: "keep the room chat clean and clear"): the answer,
     // once; the coordination among teammates kept to the agent tools, where the room folds it to a line.

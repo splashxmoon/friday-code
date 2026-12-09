@@ -205,3 +205,7 @@ button.dn-tx:focus-visible { outline: 2px solid var(--border-focus, var(--live))
 .dn-picker-grid button[aria-pressed="true"] { background: var(--ink); color: var(--panel); font-weight: 500; }
 .dn-picker-zone { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 8px 6px 4px; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 12px; }
 .dn-picker-zone .link-btn { margin-left: auto; font-size: 12px; }
+/* A go-ahead answered from the brief in one tap (spec 24 wave 4). */
+.dn-tap { display: inline-flex; gap: 6px; }
+.dn-said { color: var(--text-muted); font-size: 12.5px; }
+.dn-cost { margin: 10px 0 0; color: var(--text-muted); font-size: 12.5px; } .dn-cost b { color: var(--ink); font-weight: 500; }

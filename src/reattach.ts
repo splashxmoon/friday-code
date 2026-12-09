@@ -1,4 +1,4 @@
-import { runOf, type LaneEngine, type SessionState } from "./session/projection.js";
+import { pendingFor, runOf, type LaneEngine, type SessionState } from "./session/projection.js";
 import type { Role } from "./types.js";
 import { MAIN_LANE } from "./types.js";
 
@@ -17,6 +17,18 @@ import { MAIN_LANE } from "./types.js";
 export const REATTACH_WINDOW_MS = 7 * 86_400_000;
 /** The most lanes one link brings back. */
 export const REATTACH_MAX = 8;
+/** How long one lane's start is waited on before the next is started: it carries on meanwhile. */
+export const REATTACH_START_WAIT_MS = 45_000;
+
+/**
+ * Whether a lane has work waiting for its tool: a turn a restart cut off (put back in its queue), messages sent while it was gone,
+ * or a run still said to be under way. Those come back first and always: in Arun's edge Captain on 2026-12-04 a restart cut two
+ * lanes mid-turn, the four idle lanes before them in the session's order came back, and the two never did, so their turns and
+ * the messages queued for them waited for good (Arun, 2026-12-09: "I want this product to be reliable and solid").
+ */
+export function workWaiting(state: SessionState, lane: string): boolean {
+  return pendingFor(state, lane).length > 0 || runOf(state, lane).status === "running";
+}
 
 /**
  * This computer's lanes in a session that are offline and have somewhere to come back to, main lane first.
@@ -100,26 +112,57 @@ export async function reattachAll(
     /** Ids the same computer had before it was paired again. */
     also?: readonly string[];
     log: (line: string) => void;
+    /** How long one start is waited on before the next (REATTACH_START_WAIT_MS). */
+    startWaitMs?: number;
   },
   now = Date.now(),
 ): Promise<void> {
-  const want: { sid: string; lane: string; params: Record<string, unknown> }[] = [];
+  // Lanes with work waiting first and always; the idle ones after them, a few at most.
+  const busy: { sid: string; lane: string; params: Record<string, unknown> }[] = [];
+  const idle: typeof busy = [];
   for (const { sid, at } of await deps.mine(owner.id, 40)) {
-    if (want.length >= REATTACH_MAX) break;
     if (!recentEnough(at, now)) continue;
     const state = await deps.state(sid);
     const m = state?.members[owner.id];
     if (!state || !m || m.removed) continue;
     const invite = deps.invite(sid, state, m.role);
     for (const { lane, engine } of lanesToReattach(state, owner.id, deps.machine, deps.computer, deps.also)) {
-      if (want.length >= REATTACH_MAX) break;
-      want.push({ sid, lane, params: reattachParams(sid, invite, lane, engine, deps.actorToken(sid, owner.id)) });
+      const w = { sid, lane, params: reattachParams(sid, invite, lane, engine, deps.actorToken(sid, owner.id)) };
+      if (workWaiting(state, lane)) busy.push(w);
+      else if (busy.length + idle.length < REATTACH_MAX) idle.push(w);
     }
   }
+  const want = [...busy, ...idle.slice(0, Math.max(0, REATTACH_MAX - busy.length))];
+  const waitMs = deps.startWaitMs ?? REATTACH_START_WAIT_MS;
   for (const w of want) {
     if (deps.alive && !deps.alive()) return;
-    const r = await deps.start(w.params).catch((e: Error) => ({ error: e.message }));
-    const said = r && typeof r === "object" && "error" in r ? `not brought back: ${(r as { error: string }).error}` : "brought back";
-    deps.log(`${owner.name}'s ${w.lane === MAIN_LANE ? "agent" : w.lane} in ${w.sid} ${said}`);
+    const name = `${owner.name}'s ${w.lane === MAIN_LANE ? "agent" : w.lane} in ${w.sid}`;
+    const started = deps.start(w.params).then(
+      () => "brought back",
+      (e: Error) => `not brought back: ${e.message}`,
+    );
+    // One start that hangs (a tool's sign-in check, a folder on a slow disk) no longer holds every lane after it: it carries on
+    // by itself, said when it ends, and the next one starts.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), waitMs);
+      timer.unref?.();
+    });
+    const said = await Promise.race([started, late]);
+    clearTimeout(timer);
+    if (said) deps.log(`${name} ${said}`);
+    else void started.then((s) => deps.log(`${name} ${s}, late`));
   }
+}
+
+/**
+ * The lane a message just queued for should be started again for, if any: this computer's coding tool on it, offline, with a folder
+ * to come back to. A lane comes back by itself after a drop or a restart, but one still gone later (a restart that couldn't bring it
+ * back, its tool put away while idle) waited for its owner to open the session, so what was sent to it meanwhile, by a usage limit
+ * lifting, a wake it asked for, its Captain or another agent, sat in its queue: seven Captain messages to Arun's edge session from
+ * 2026-12-06 were never read, and a dozen wakes to offline Captains (Arun, 2026-12-09: "I want this product to be reliable and
+ * solid"). Started the way the page's own quiet reconnect starts it, so a lane already on its way back is left alone.
+ */
+export function laneToWake(state: SessionState, lane: string, hostId: string, machine?: string): LaneEngine | null {
+  return lanesToReattach(state, hostId, machine, null).find((l) => l.lane === lane)?.engine ?? null;
 }

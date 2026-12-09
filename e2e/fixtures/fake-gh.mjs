@@ -14,8 +14,26 @@ if (process.env.FAKE_GH_DIR) {
   if (dir) appendFileSync(path.join(dir, "calls.log"), `${args.join(" ")}\n`);
   const read = (name) => (dir && existsSync(path.join(dir, name)) ? readFileSync(path.join(dir, name), "utf8") : null);
 
+  // A crew mate's GitHub wake (spec 24 wave 3, mate-wakes.ts githubGate): a conditional read of a repository's events in events.json,
+  // answered 304 while its ETag (a hash of the file) is the one sent, as GitHub does; each answer's status kept in conditional.log.
+  if (args[0] === "api" && args[1] === "-i") {
+    const route = args[args.length - 1];
+    const sent = args.includes("-H") ? (args[args.indexOf("-H") + 1] ?? "").replace(/^If-None-Match:\s*/i, "") : "";
+    const body = /\/events\b/.test(route) ? (read("events.json") ?? "[]") : /\/actions\/runs\b/.test(route) ? JSON.stringify({ workflow_runs: JSON.parse(read("runs.json") ?? "[]") }) : "[]";
+    let h = 0;
+    for (const c of body) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    const etag = `W/"${h.toString(16)}"`;
+    if (sent && sent === etag) {
+      appendFileSync(path.join(dir, "conditional.log"), "304\n");
+      process.stdout.write(`HTTP/2.0 304 Not Modified\nEtag: ${etag}\nX-Poll-Interval: 60\n\n`);
+      process.stderr.write("gh: HTTP 304\n");
+      process.exit(1);
+    }
+    appendFileSync(path.join(dir, "conditional.log"), "200\n");
+    process.stdout.write(`HTTP/2.0 200 OK\nEtag: ${etag}\nX-Poll-Interval: 60\n\n${body}`);
+  }
   // An automation watching a repository (automations.ts gh.watch): who's signed in, and the open issues in issues.json.
-  if (args[0] === "api" && args[1] === "user") process.stdout.write("ada\n");
+  else if (args[0] === "api" && args[1] === "user") process.stdout.write("ada\n");
   else if (args[0] === "issue" && args[1] === "list") process.stdout.write(read("issues.json") ?? "[]");
   // Watching for failing checks (gh.watch "ci"): the default branch, and the workflow runs on it in runs.json, newest first.
   else if (args[0] === "repo" && args[1] === "view") process.stdout.write("main\n");
@@ -25,9 +43,20 @@ if (process.env.FAKE_GH_DIR) {
   else if (args[0] === "api" && /\/issues\/comments\?/.test(args[1] ?? "")) process.stdout.write(read("pr-comments.json") ?? "[]");
   else if (args[0] === "api" && /\/pulls\/comments\?/.test(args[1] ?? "")) process.stdout.write("[]");
   else if (args[0] === "api" && /\/collaborators\/[^/]+\/permission$/.test(args[1] ?? "")) process.stdout.write(`${(read(`perm-${args[1].split("/").at(-2)}.txt`) ?? "read").trim()}\n`);
+  // Spec 26 (runner/eng.ts): a pull request's inline comments, conversation, reviews and commits in pr-<n>-inline.json,
+  // pr-<n>-convo.json, pr-<n>-reviews.json and pr-<n>-commits.json; a commit's files in commit-<sha>.json; a diff in pr-<n>.diff;
+  // the person's pull requests for the standup in search-prs.json.
+  else if (args[0] === "api" && /^repos\/[^/]+\/[^/]+\/pulls\/\d+\/comments\?/.test(args[1] ?? "")) process.stdout.write(read(`pr-${args[1].split("/")[4]}-inline.json`) ?? "[]");
+  else if (args[0] === "api" && /^repos\/[^/]+\/[^/]+\/issues\/\d+\/comments\?/.test(args[1] ?? "")) process.stdout.write(read(`pr-${args[1].split("/")[4]}-convo.json`) ?? "[]");
+  else if (args[0] === "api" && /^repos\/[^/]+\/[^/]+\/pulls\/\d+\/reviews\?/.test(args[1] ?? "")) process.stdout.write(read(`pr-${args[1].split("/")[4]}-reviews.json`) ?? "[]");
+  else if (args[0] === "api" && /^repos\/[^/]+\/[^/]+\/pulls\/\d+\/commits\?/.test(args[1] ?? "")) process.stdout.write(read(`pr-${args[1].split("/")[4]}-commits.json`) ?? "[]");
+  else if (args[0] === "api" && /^repos\/[^/]+\/[^/]+\/commits\/\w+$/.test(args[1] ?? "")) process.stdout.write(read(`commit-${args[1].split("/")[4]}.json`) ?? "{}");
+  else if (args[0] === "pr" && args[1] === "diff") process.stdout.write(read(`pr-${args[2]}.diff`) ?? "");
+  else if (args[0] === "search" && args[1] === "prs") process.stdout.write(read("search-prs.json") ?? "[]");
   else if (args[0] === "api" && args[1] === "-X") {
     const [method, route] = [args[2], args[3]];
-    const field = (args[args.indexOf("-f") + 1] ?? "").replace(/^(content|body)=/, "");
+    const input = args.indexOf("--input") >= 0 ? args[args.indexOf("--input") + 1] : "";
+    const field = input && existsSync(input) ? readFileSync(input, "utf8") : (args[args.indexOf("-f") + 1] ?? "").replace(/^(content|body)=/, "");
     const posted = JSON.parse(read("posted.json") ?? "[]");
     const id = posted.length + 1;
     posted.push({ id, method, route, field });

@@ -306,7 +306,7 @@ export function hubMonitor(a: HubLike, recent: { lane: string; text: string; ts:
     subtitle: [o.model ?? (a.tool ? o.names[a.tool] : ""), a.branch ?? ""].filter(Boolean).join(" · "),
     avatar: o.marks.engine(a.tool ?? ""),
     status,
-    words: { idle: a.status === "paused" ? "Paused" : a.status === "offline" ? "Offline" : a.status === "limited" ? "Out of usage" : "Idle", done: "Done", failed: "Stopped" },
+    words: { idle: a.status === "paused" ? "Paused" : a.status === "offline" ? "Offline" : a.status === "limited" ? "Out of usage" : "Idle", done: "Done", failed: "Failed" },
     ...(status === "working" ? { current: { key: line, text: clip(line, 80), tool: stepTool(line, o.marks), since } } : {}),
     // The tool's own question (live-question.ts) is answered in words in the thread, so it has no Allow here.
     ...(a.ask?.question ? { ask: { title: "Asks you", command: a.ask.items[0] ?? "a question", tool: stepTool("Ask", o.marks), since } } : a.ask ? { ask: { title: a.ask.scope === "commands" ? "Wants to run" : "Wants to go on", command: a.ask.items[0] ?? "a command", tool: stepTool("Ran", o.marks), since, allow: a.ask.scope === "commands" ? "Run it" : "Allow" } } : {}),

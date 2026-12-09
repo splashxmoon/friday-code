@@ -45,6 +45,11 @@ export interface CheckIn {
   fired?: number;
   /** Why its last look failed, in plain words, until one works again: said on its row. Written by the server. */
   error?: string;
+  /**
+   * Runs even when its tool's usage window is nearly spent (plan-scheduler.ts, spec 24 wave 5). Absent: a schedule waits for the
+   * window to start over then, and a wake runs now only when someone is waiting on what woke it (wakeUrgent).
+   */
+  urgent?: true;
 }
 
 /**
@@ -53,11 +58,28 @@ export interface CheckIn {
  * one of the person's connected MCP servers (connection-tools.ts), its new items. Slack mentions aren't here: the Slack agent
  * already hands "ask Ivy" to the mate (channels/slack-agent.ts), so the page only shows it.
  */
-export type WakeOn =
-  | { kind: "github"; repo: string; event: "issue" | "pr" | "ci"; label?: string }
+export type WakeOn = (
+  | { kind: "github"; repo: string; event: GithubWakeEvent; label?: string }
   | { kind: "page"; url: string; hours: number }
   | { kind: "folder"; path?: string }
-  | { kind: "app"; server: string; preset?: "email" | "event"; tool?: string; args?: Record<string, unknown>; match?: string };
+  | { kind: "app"; server: string; preset?: "email" | "event"; tool?: string; args?: Record<string, unknown>; match?: string; subject?: string }
+  | { kind: "linear"; event: LinearWakeEvent; team?: string }
+  | { kind: "slack"; channel: string }
+) & {
+  /**
+   * Only what mentions these words wakes it (Arun, 2026-12-08, spec 24 wave 3: "When this happens…", a source, a filter, and what
+   * the mate should do): every word, in any order and case, in what happened; "from:dana" is who did it. Empty or absent: anything.
+   */
+  filter?: string;
+};
+/**
+ * What on GitHub wakes a mate: the automations' three (a new issue, someone else's pull request, a failing check on the default
+ * branch), and, from the repository's events (spec 24 wave 3), a comment on an issue or pull request and a review of a pull request.
+ */
+export type GithubWakeEvent = "issue" | "pr" | "ci" | "comment" | "review";
+export const GITHUB_WAKE_EVENTS: GithubWakeEvent[] = ["issue", "pr", "ci", "comment", "review"];
+/** What in Linear wakes a mate: an issue assigned to the person, a comment on one of theirs, any new issue (in a team, if named). */
+export type LinearWakeEvent = "assigned" | "comment" | "new";
 export type WakeKind = WakeOn["kind"];
 /** How many hours apart a page is looked at. */
 export const PAGE_HOURS = [1, 6, 24] as const;
@@ -69,12 +91,28 @@ export function cleanWake(v: unknown): WakeOn | null {
   if (!v || typeof v !== "object") return null;
   const w = v as Record<string, unknown>;
   const str = (k: string, max: number) => (typeof w[k] === "string" ? (w[k] as string).trim().slice(0, max) : "");
+  // Every kind may carry a filter: a few words, said as typed (filterWords reads them).
+  const filter = str("filter", 120).replace(/\s+/g, " ");
+  const withFilter = <T extends object>(on: T): T & { filter?: string } => (filter ? { ...on, filter } : on);
   if (w.kind === "github") {
     const repo = str("repo", 201).replace(/^https:\/\/github\.com\//, "").replace(/(\.git)?\/?$/, "");
-    const event = ["issue", "pr", "ci"].includes(w.event as string) ? (w.event as "issue" | "pr" | "ci") : null;
+    const event = (GITHUB_WAKE_EVENTS as string[]).includes(w.event as string) ? (w.event as GithubWakeEvent) : null;
     if (!/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(repo) || repo.includes("..") || !event) return null;
     const label = event === "issue" ? str("label", 50) : "";
-    return { kind: "github", repo, event, ...(label ? { label } : {}) };
+    return withFilter({ kind: "github" as const, repo, event, ...(label ? { label } : {}) });
+  }
+  if (w.kind === "linear") {
+    const event = ["assigned", "comment", "new"].includes(w.event as string) ? (w.event as LinearWakeEvent) : null;
+    // A team by its key, as Linear shows it in an issue's id (ENG in ENG-42).
+    const team = str("team", 12).toUpperCase();
+    if (!event || (team && !/^[A-Z][A-Z0-9]{0,9}$/.test(team))) return null;
+    return withFilter({ kind: "linear" as const, event, ...(team ? { team } : {}) });
+  }
+  if (w.kind === "slack") {
+    // A channel by its name (#updates, updates) or its id (C0123ABCD).
+    const channel = str("channel", 81).replace(/^#/, "");
+    if (!/^[\w.-]{1,80}$/.test(channel)) return null;
+    return withFilter({ kind: "slack" as const, channel });
   }
   if (w.kind === "page") {
     let url: URL;
@@ -87,13 +125,13 @@ export function cleanWake(v: unknown): WakeOn | null {
     }
     if (!/^https?:$/.test(url.protocol) || !url.hostname) return null;
     const hours = (PAGE_HOURS as readonly number[]).includes(w.hours as number) ? (w.hours as number) : 6;
-    return { kind: "page", url: url.toString(), hours };
+    return withFilter({ kind: "page" as const, url: url.toString(), hours });
   }
   if (w.kind === "folder") {
     const path = str("path", 500);
     // A folder on this computer, said in full or from home: never a relative one, which would mean wherever Friday runs.
     if (path && !/^(~|\/|[A-Za-z]:[\\/])/.test(path)) return null;
-    return { kind: "folder", ...(path ? { path } : {}) };
+    return withFilter({ kind: "folder" as const, ...(path ? { path } : {}) });
   }
   if (w.kind === "app") {
     const server = str("server", 64);
@@ -108,7 +146,9 @@ export function cleanWake(v: unknown): WakeOn | null {
     }
     const match = str("match", 200);
     if (preset === "event" && match && !/^\d{1,4}$/.test(match)) return null;
-    return { kind: "app", server, ...(preset ? { preset } : {}), ...(tool ? { tool } : {}), ...(args && Object.keys(args).length ? { args } : {}), ...(match ? { match } : {}) };
+    // An email's subject words, beside who it is from (spec 24 wave 3: "email from/subject").
+    const subject = preset === "email" ? str("subject", 120).replace(/"/g, "") : "";
+    return withFilter<Extract<WakeOn, { kind: "app" }>>({ kind: "app" as const, server, ...(preset ? { preset } : {}), ...(tool ? { tool } : {}), ...(args && Object.keys(args).length ? { args } : {}), ...(match ? { match } : {}), ...(subject ? { subject } : {}) });
   }
   return null;
 }
@@ -126,18 +166,27 @@ const lastPart = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ||
 
 /** What wakes it, as its row's title: "New issue labelled docs", "tryorca.dev/pricing changes", "Email from *@acme.com". */
 export function describeWake(on: WakeOn): string {
-  if (on.kind === "github") return on.event === "issue" ? (on.label ? `New issue labelled ${on.label}` : "New issue") : on.event === "pr" ? "A pull request from someone else" : "A check fails on the default branch";
-  if (on.kind === "page") return `${pageName(on.url)} changes`;
-  if (on.kind === "folder") return `A file lands in ${on.path ? lastPart(on.path) : "Inbox"}`;
-  if (on.preset === "email") return on.match ? `Email from ${on.match}` : "An email arrives";
-  if (on.preset === "event") return `An event starts in ${on.match || 15} min`;
-  return `New in ${on.server} · ${on.tool}`;
+  const base = ((): string => {
+    if (on.kind === "github")
+      return on.event === "issue" ? (on.label ? `New issue labelled ${on.label}` : "New issue") : on.event === "pr" ? "A pull request from someone else" : on.event === "comment" ? "A comment on an issue or PR" : on.event === "review" ? "A review on a pull request" : "A check fails on the default branch";
+    if (on.kind === "page") return `${pageName(on.url)} changes`;
+    if (on.kind === "folder") return `A file lands in ${on.path ? lastPart(on.path) : "Inbox"}`;
+    if (on.kind === "linear") return `${on.event === "assigned" ? "A Linear issue is assigned to you" : on.event === "comment" ? "A comment on your Linear issue" : "A new Linear issue"}${on.team ? ` in ${on.team}` : ""}`;
+    if (on.kind === "slack") return `A message in #${on.channel}`;
+    if (on.preset === "email") return `${on.match ? `Email from ${on.match}` : "An email arrives"}${on.subject ? ` about "${on.subject}"` : ""}`;
+    if (on.preset === "event") return `An event starts in ${on.match || 15} min`;
+    return `New in ${on.server} · ${on.tool}`;
+  })();
+  return on.filter ? `${base} mentioning "${on.filter}"` : base;
 }
 
-/** How often a wake looks, in ms: GitHub every two minutes, as automations do; a page every 1, 6 or 24 hours; an app every two minutes; a folder every quarter minute. */
+/** How often a wake looks, in ms: GitHub, Linear and Slack every minute; a page every 1, 6 or 24 hours; an app every two minutes; a folder every quarter minute. */
 export function lookEvery(on: WakeOn): number {
   if (on.kind === "page") return on.hours * 3_600_000;
   if (on.kind === "folder") return 15_000;
+  // Every minute where asking costs nothing when nothing changed (spec 24 wave 3): GitHub answers a conditional ask with 304, which
+  // its rate limit doesn't count (mate-wakes.ts githubGate); Linear and Slack are asked only for what is newer than the last look.
+  if (on.kind === "github" || on.kind === "linear" || on.kind === "slack") return 60_000;
   return 2 * 60_000;
 }
 
@@ -191,6 +240,7 @@ export function cleanCheckIn(v: unknown, id: string): CheckIn | null {
     ...(c.off === true ? { off: true as const } : {}),
     ...(c.where === "thread" ? { where: "thread" as const } : {}),
     ...(c.quiet === false ? { quiet: false as const } : {}),
+    ...(c.urgent === true ? { urgent: true as const } : {}),
     ...(typeof c.last === "string" ? { last: c.last.slice(0, 20) } : {}),
     ...(on ? { on } : {}),
     ...(on && typeof c.fired === "number" && c.fired > 0 ? { fired: c.fired } : {}),

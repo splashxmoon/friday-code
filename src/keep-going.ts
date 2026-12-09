@@ -11,8 +11,19 @@ import { MAIN_LANE, type SessionEvent } from "./types.js";
  * same in its own loop (runtime.ts); this is the coding tools' side (engine/hub.ts).
  */
 
-/** Times one run of a coding tool is told to carry on before its turn's end is taken as the end. */
+/**
+ * Times one run of a coding tool is told to carry on with nothing moving before its turn's end is taken as the end. A nudge counts
+ * against it only when nothing moved since the one before (spec 25 item 7; Arun, 2026-12-09: "so agentic and advanced in the coding
+ * sessions"): a long task that keeps getting somewhere isn't cut off at five.
+ */
 export const MAX_KEEP_GOING = 5;
+/** Every nudge of a run, moving or not, past which it stops anyway: a guard against a run that only ever seems to move. */
+export const KEEP_GOING_CEILING = 30;
+
+/** Nudges of a run that count against MAX_KEEP_GOING: each one with nothing moved since the nudge before it (or the run's start). */
+export function stalledNudges(events: SessionEvent[], lane: string, sinceSeq: number, nudges: readonly SessionEvent[]): number {
+  return nudges.filter((n, i) => !progressSince(events.filter((e) => e.seq < n.seq), lane, sinceSeq, i ? nudges[i - 1]!.seq : sinceSeq)).length;
+}
 
 /**
  * Steps the agent gave itself and hasn't finished.
@@ -95,19 +106,30 @@ export const CHECK_IN =
  * What to tell the coding tool on `lane` to make it carry on, or null when its turn's end is the end: the work looks finished,
  * it is waiting on a person, it is only planning, or it has been told enough times this run.
  */
-export function keepGoingNote(state: SessionState, events: SessionEvent[], lane: string): string | null {
+/**
+ * Whether Friday may tell the run on `lane` to carry on at all: it is running, not in Plan mode or waiting on its plan's approval, not
+ * held by a person, and not told too often with nothing moving. `asking`: it ended on a question, which the caller answers (an away
+ * answer, spec 25 item 5), so a question or decision waiting doesn't stop it; a command to approve always does.
+ */
+export function mayKeepGoing(state: SessionState, events: SessionEvent[], lane: string, o: { asking?: boolean } = {}): boolean {
   const run = runOf(state, lane);
-  if (run.status !== "running") return null;
+  if (run.status !== "running") return false;
   // Waiting on a person: a decision it asked for, a question, a command to approve. Theirs to answer, not Friday's.
-  if (state.asks[lane] || state.openQuestions[lane] || state.approvals[lane]) return null;
+  if (state.approvals[lane] || (!o.asking && (state.asks[lane] || state.openQuestions[lane]))) return false;
   // Plan mode stops after the plan on purpose, and so does a run whose plan the driver is to approve first.
-  if (state.engines[lane]?.mode === "plan") return null;
-  if (state.options.planFirst && !((state.planApproved[lane] ?? 0) > run.sinceSeq)) return null;
+  if (state.engines[lane]?.mode === "plan") return false;
+  if (state.options.planFirst && !((state.planApproved[lane] ?? 0) > run.sinceSeq)) return false;
   // Told to stop, or holding as told: the person's word, not Friday's, sends it on (held.ts).
-  if (heldByPerson(events, lane)) return null;
+  if (heldByPerson(events, lane)) return false;
+  const nudges = events.filter((e) => e.seq > run.sinceSeq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && e.body.keepGoing);
+  return nudges.length < KEEP_GOING_CEILING && stalledNudges(events, lane, run.sinceSeq, nudges) < MAX_KEEP_GOING;
+}
+
+export function keepGoingNote(state: SessionState, events: SessionEvent[], lane: string): string | null {
+  if (!mayKeepGoing(state, events, lane)) return null;
+  const run = runOf(state, lane);
   const inRun = events.filter((e) => e.seq > run.sinceSeq && (e.lane ?? MAIN_LANE) === lane);
   const nudges = inRun.filter((e) => e.body.type === "instruction" && e.body.keepGoing);
-  if (nudges.length >= MAX_KEEP_GOING) return null;
   const said = inRun.findLast((e) => e.body.type === "agent.message" && !!e.body.text.trim());
   const text = said?.body.type === "agent.message" ? said.body.text.trim() : "";
   // Told to carry on and nothing came of it: no new words (or the same answer again) and no step of its plan done since. Another

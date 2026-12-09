@@ -6,6 +6,7 @@
  * Pure, so the route and the tests shape a row the same way.
  */
 import type { LaterTask } from "./later.js";
+import { cutShort } from "./limit-reset.js";
 import { readyIn } from "./ready.js";
 import { runOf, type SessionState } from "./session/projection.js";
 import { MAIN_LANE, type EngineTool } from "./types.js";
@@ -57,7 +58,8 @@ export function landedRow(t: LaterTask, state: SessionState | null): LandedRow {
   if (run.status === "running") return { ...base, state: "working", ...pr };
   if (run.status === "waiting_for_human") return { ...base, state: "needs", ...changed, ...pr };
   // Cut off by Friday restarting: its turn was put back and carries on once the runner is back (engine/hub.ts), so it is still working.
-  if (run.status === "error" && /server restarted in the middle of|lost its connection when the server restarted/i.test(run.error ?? "")) return { ...base, state: "working", ...pr };
+  // A dropped connection's cut too (limit-reset.ts cutShort; Arun, 2026-12-09: "reliable and solid").
+  if (run.status === "error" && cutShort(run.error)) return { ...base, state: "working", ...pr };
   if (run.status === "error") return { ...base, state: "failed", ...(run.error ? { note: run.error.slice(0, 200) } : {}), ...changed, ...pr };
   if (state.pr?.merged) return { ...base, state: "merged", ...pr };
   if (state.pr) return { ...base, state: "pr", ...changed, ...pr };

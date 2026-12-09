@@ -147,13 +147,14 @@ export function forgetToken(): void {
   who = null;
 }
 
-const API = "https://api.github.com";
+// FRIDAY_GITHUB_API: a stand-in GitHub for the end-to-end tests (e2e/local-eng-a.spec.ts), never set in use.
+const apiBase = () => process.env.FRIDAY_GITHUB_API || "https://api.github.com";
 const headers = (token: string) => ({ Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "friday" });
 
 let who: { token: string; at: number; login: string; avatar: string } | null = null;
 async function whoAmI(token: string): Promise<{ login: string; avatar: string } | { status: number }> {
   if (who?.token === token && Date.now() - who.at < 10 * 60_000) return who;
-  const r = await fetch(`${API}/user`, { headers: headers(token), signal: AbortSignal.timeout(10_000) });
+  const r = await fetch(`${apiBase()}/user`, { headers: headers(token), signal: AbortSignal.timeout(10_000) });
   if (!r.ok) return { status: r.status };
   const j = (await r.json()) as { login?: string; avatar_url?: string };
   who = { token, at: Date.now(), login: String(j.login ?? ""), avatar: String(j.avatar_url ?? "") };
@@ -287,7 +288,7 @@ export async function githubDisconnect(): Promise<GithubStatus> {
 export async function githubRest<T>(method: string, route: string, body?: unknown): Promise<T> {
   const found = await machineToken();
   if (!found) throw new Error("Connect GitHub first.");
-  const r = await fetch(`${API}${route}`, {
+  const r = await fetch(`${apiBase()}${route}`, {
     method,
     headers: { ...headers(found.token), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),

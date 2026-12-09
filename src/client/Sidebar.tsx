@@ -1,4 +1,6 @@
 import { HostSwitcher } from "./HostSwitcher.js";
+// Park and Resume (park.ts) load when used: the first screen stays inside its budget (test/client-bundle.test.ts).
+const parkActions = () => import("./park-actions.js");
 import { openSessionWindow } from "./session-window.js";
 import { ChevronRightIcon, FolderGit2Icon, ListFilterIcon, PinIcon, PlusIcon, SearchIcon, SettingsIcon, LogOutIcon, MoonIcon, SunIcon, XIcon } from "lucide-react";
 import "./working-dot.css";
@@ -2142,6 +2144,12 @@ function SessionsList({ p }: { p: SidebarProps }) {
     isLocal() && r.role !== "viewer" ? { label: "Keep this going", icon: "handoff" as const, onSelect: () => openKeepGoing({ sid: r.sid, invite: r.invite }) } : null,
     // Its coding agent moved to another of your computers, its work carried (continue-on.ts, spec 21).
     isLocal() && r.role !== "viewer" && hasOtherComputers() ? { label: "Continue on…", icon: "monitor" as const, onSelect: () => {}, submenu: () => continueOnItems(r.sid) } : null,
+    // Park it (park.ts, spec 26 item 9): it waits on Home with its branch, folder and draft; a new chat for the urgent thing opens.
+    isLocal() && r.role !== "viewer"
+      ? r.park
+        ? { label: "Resume", icon: "play" as const, sub: "Parked", onSelect: () => void parkActions().then((m) => m.resumeChat(r)) }
+        : { label: "Park", icon: "pause" as const, sub: "Come back to it from Home", onSelect: () => void parkActions().then((m) => (m.parkChat(r), p.onNew(r.projectId))) }
+      : null,
     { label: "Rename session", icon: "pencil", onSelect: () => setRenaming({ kind: "session", id: r.sid }) },
     // New again on every device, as a mail list's "Mark as unread" (Herdr's most-asked-for, 2026-11-01): its last finished turn unread.
     r.sid !== p.activeSid && !unreadNow.has(r.sid) ? { label: "Mark as unread", icon: "mail", onSelect: () => (markUnread([r.sid]), void api(p.identityForApi, `/api/sessions/${encodeURIComponent(r.sid)}/unread`, { method: "POST" }).catch(() => {})) } : null,

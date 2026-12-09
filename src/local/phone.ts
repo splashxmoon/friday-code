@@ -176,11 +176,17 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ["GET", /^\/api\/sessions\/[\w-]+\/repo$/],
   // What a session's agents made (documents, pictures), listed and read, for the phone's Work page (app.ts workRoute: reads only).
   ["GET", /^\/api\/sessions\/[\w-]+\/work(\/file)?$/],
+  // Work's docs, tables, canvases and apps (artifacts.ts; app.ts artifacts route), listed and read for the phone's Their work and
+  // the chat's rows (Arun, 2026-12-09). Read only: never written, kept, noted or answered from here.
+  ["GET", /^\/api\/sessions\/[\w-]{4,40}\/artifacts(\/[\w-]{1,120})?$/],
   // Automations from the phone: the list and their runs, run one now (asking before edits, app.ts), turn one on or off, and make
   // a new one (on a schedule or Run now, asking before edits).
   ["GET", /^\/api\/automations(\/[\w-]{4,40}\/runs)?$/],
   ["POST", /^\/api\/automations$/],
   ["POST", /^\/api\/automations\/[\w-]{4,40}\/run$/],
+  // A workflow's run (more than one step, auto-flows.ts) waiting for your OK, answered, or one that stopped tried again from its
+  // step (Arun, 2026-12-09: the phone "from connecting to UX" ready to ship): the desktop's two buttons on a run, nothing more.
+  ["POST", /^\/api\/automations\/[\w-]{4,40}\/runs\/[\w-]{4,20}\/(answer|retry)$/],
   ["PATCH", /^\/api\/automations\/[\w-]{4,40}$/],
   // An automation deleted from the phone, asked first (its owner's alone, as on the desktop).
   ["DELETE", /^\/api\/automations\/[\w-]{4,40}$/],

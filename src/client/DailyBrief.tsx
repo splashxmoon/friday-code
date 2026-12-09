@@ -27,6 +27,9 @@ const ACTIVE = "friday.brief.active";
 const TOLD = "friday.brief.told";
 const SHUT = "friday.brief.shut";
 const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+/** Who the brief is for, kept by its host: a one-tap answer is sent as them. */
+let briefIdentity: Identity | null = null;
+const briefApi = (path: string, body: Record<string, unknown>) => (briefIdentity ? api(briefIdentity, path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }) : Promise.reject(new Error("Open it to answer.")));
 
 const read = (k: string) => {
   try {
@@ -291,6 +294,37 @@ function doneMeta(d: BriefDone): ReactNode {
 /** How a plan line reads in the night line, where its time already sits above it. */
 const NEXT_VERB: Record<DailyBrief["plan"][number]["source"], string> = { running: "is on ", board: "is on ", queued: "has next: ", checkin: "checks in: ", wake: "picks up: ", left: "", goal: "" };
 
+/**
+ * A go-ahead answered from the brief in one tap (Arun, 2026-12-08, spec 24 wave 4: "what waits on you as one-tap answers"): Allow or
+ * Deny, as the thread's card answers it; Open to read it there first. Said in its place once answered.
+ */
+function OneTap({ b, x, w }: { b: DailyBrief; x: DailyBrief["decisions"]["top"][number]; w: BriefWhere }) {
+  const [said, setSaid] = useState("");
+  const [busy, setBusy] = useState(false);
+  const go = (approve: boolean) => {
+    setBusy(true);
+    const invite = b.invites?.[x.sid] ?? "";
+    void briefApi(`/api/sessions/${x.sid}/answer${invite ? `?invite=${encodeURIComponent(invite)}` : ""}`, { lane: x.lane, id: x.approval, approve })
+      .then(() => setSaid(approve ? "Allowed" : "Denied"))
+      .catch((e: Error) => setSaid(e.message || "That didn't go through. Open it."))
+      .finally(() => setBusy(false));
+  };
+  if (said) return <span className="dn-said" role="status">{said}</span>;
+  return (
+    <span className="dn-tap">
+      <Button type="button" size="sm" disabled={busy} onClick={() => go(true)}>
+        Allow
+      </Button>
+      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => go(false)}>
+        Deny
+      </Button>
+      <Button type="button" size="sm" variant="ghost" onClick={() => open(b, w)}>
+        Open
+      </Button>
+    </span>
+  );
+}
+
 /** "3 landed, 1 question for you": the stretch in a few words, from the counts. */
 function nightTitle(b: DailyBrief): string {
   const n = b.done.length;
@@ -395,9 +429,11 @@ function NightView({ brief: b }: { brief: DailyBrief }) {
                     </span>
                   </div>
                   <p>{tidy(x.text)}</p>
-                  <Button type="button" size="sm" onClick={() => open(b, w)}>
-                    Answer
-                  </Button>
+                  {x.approval ? <OneTap b={b} x={x} w={w} /> : (
+                    <Button type="button" size="sm" onClick={() => open(b, w)}>
+                      Answer
+                    </Button>
+                  )}
                 </li>
               );
             })}
@@ -411,6 +447,12 @@ function NightView({ brief: b }: { brief: DailyBrief }) {
             ))}
             {b.plan.length > 8 && <li className="dn-earlier">+{b.plan.length - 8} more lined up</li>}
           </ol>
+        )}
+        {b.cost && (
+          <p className="dn-cost">
+            Cost today <b>{shortTokens(b.cost.tokens)} tokens</b>
+            {b.cost.usd !== null && <> · ${b.cost.usd.toFixed(2)} at list price</>}
+          </p>
         )}
         {b.usage.some((u) => u.windows.length) && (
           <div className="dn-usage">
@@ -565,6 +607,7 @@ function Schedule({ identity, settings, onChange }: { identity: Identity; settin
  * is in front), opens the panel for /brief, and brings the brief of the stretch when Friday is opened after a long gap.
  */
 export function DailyBriefHost({ identity }: { identity: Identity }) {
+  briefIdentity = identity;
   const [panel, setPanel] = useState<{ brief: DailyBrief | null; since?: number; loading?: boolean } | null>(null);
   const [note, setNote] = useState<DailyBrief | null>(null);
   const [settings, setSettings] = useState<BriefSettings | null>(null);

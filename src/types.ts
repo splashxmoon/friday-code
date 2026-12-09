@@ -530,6 +530,11 @@ export interface RepoCall {
    * the host's Manual is theirs to say yes for, not the driver's or an owner's (see hub.readRepo). Uploads ignore it.
    */
   approvedBy?: string;
+  /**
+   * For `publish`: pushed by Friday on its own (Ticket → PR, the CI fixer, seeing a pull request through, a Captain's shipping), not
+   * by a person's press. A change touching a protected path then waits for the person (spec 26, item 12; repo-ways.ts).
+   */
+  auto?: boolean;
   /** For `shell`: how long it may run, in seconds. Two minutes when absent; the machine holds it to between 10 and 600. */
   timeoutSec?: number;
 }
@@ -915,6 +920,8 @@ export interface TeamBrief {
   workflow?: { id: string; name: string; run: string; status: "done" | "failed"; result?: string };
   /** A teammate stopped for its budget or hours, or a run on its own stopped by its budget (team-budget.ts budgetStops). */
   stops?: { lane?: string; name: string; text: string; seq: number; sid?: string }[];
+  /** What a mate did while the person was away under its overnight trust (overnight.ts): "clicked “Submit” on futuretools.io", by approval id for Undo. */
+  overnight?: { lane: string; name: string; text: string; rule: string; id: string; undo?: true; seq: number; sid?: string }[];
 }
 
 export interface MeshNote {
@@ -998,6 +1005,8 @@ export interface HubState {
   prUrl?: string;
   sha?: string;
   why?: string;
+  /** The person's message it was split from (spec 25 item 3): brought together in the folder and left for them to ship, never committed. */
+  from?: number;
 }
 
 /** One problem a second agent found in a change, before any person read it. */
@@ -1285,6 +1294,8 @@ export type EventBody =
       why?: string;
       /** A teammate's go-ahead (guardrails.ts): which of the things it asks before, for the card's tag and Away mode's answer. */
       guard?: "outside" | "ship" | "delete" | "money" | "keys" | "computer" | "takeover";
+      /** Where a connector call goes, read from its input (overnight.ts askTarget): "slack:updates", "github:owner/name". For overnight trust's scopes. */
+      target?: string;
       /** Only its machine's host may say yes, as a person: nobody else in the session, and none of Friday's own yeses (a room
        *  running on its own, commands allowed in advance). Using that person's screen, mouse and keyboard (computer.ts). */
       hostsOwn?: boolean;
@@ -1669,7 +1680,7 @@ export type EventBody =
   | { type: "goal.set"; text: string; check?: string; /** When it should be done by (ms): goals.ts reads the pace against it. */ due?: number }
   | { type: "goal.checked"; runSeq: number; met: boolean; why: string; /** The agent was told to carry on. */ nudge?: true }
   | { type: "goal.cleared" }
-  | { type: "hub.planned"; id: string; goal: string; tasks: HubTask[]; width: number; tools: EngineTool[]; by: string }
+  | { type: "hub.planned"; id: string; goal: string; tasks: HubTask[]; width: number; tools: EngineTool[]; by: string; /** The person's message it was split from (spec 25): held from the main lane while the plan waits, taken once it runs. */ from?: number }
   | { type: "hub.approved"; id: string; tasks: HubTask[] }
   | { type: "hub.task.started"; id: string; task: string; lane: string; tool: EngineTool; attempt: number }
   | { type: "hub.task.ended"; id: string; task: string; outcome: "done" | "failed" | "skipped"; grade: number; tests: "pass" | "fail" | "none"; summary: string; files: number; attempt: number }
@@ -1693,7 +1704,15 @@ export type EventBody =
   /** Friday ending a crew mate's turn that went too long with nothing to show (app.ts watchQuiet): it ends as an error, tried again later. */
   | { type: "run.stuck"; minutes: number }
   /** A go-ahead (engine.approval `id`) Friday said yes to as the person, the crew mate being trusted with its kind (Teammate.trust). */
-  | { type: "goahead.trusted"; id: string; tag: string; name: string; /** Said yes for the person's go on this goal step (teammate-goals.ts GoalStep.go), not a standing trust. */ step?: string }
+  | { type: "goahead.trusted"; id: string; tag: string; name: string; /** Said yes for the person's go on this goal step (teammate-goals.ts GoalStep.go), not a standing trust. */ step?: string; /** Said yes while the person was away, under the mate's overnight trust (overnight.ts): the rule in words, what it did, and whether Undo can take it back. */ overnight?: { kind: string; rule: string; did: string; undo?: true } }
+  /** After the person said yes by day to a go-ahead overnight trust could cover (overnight.ts offerFor): "Allow this overnight from now on", once per kind per mate. */
+  | { type: "overnight.offer"; mate: string; name: string; kind: string; scope: string; rule: string }
+  /** The person pressed Undo on an action taken under overnight trust (goahead.trusted `id`): the mate was asked to take it back. */
+  | { type: "overnight.undo"; id: string }
+  /** A room running on its own put to sleep until something wakes it (team-selfrun.ts): its goal isn't done and nothing can be done now. `at`: when it looks again by the clock. */
+  | { type: "selfrun.sleeping"; what: string; at?: number }
+  /** A crew mate's routine, wake or goal step not started, because another mate is already on the same work (crew-dupes.ts). */
+  | { type: "crew.folded"; what: string; with: string; withName: string; how: "same" | "judged" }
   /** Somebody set this lane's agent to carry on by itself at `at`: its coding tool ran out of usage and that is when it comes back. */
   | { type: "resume.scheduled"; at: number; /** Set by Friday, for the person who asked: the agent ran out of usage and no other could take it (limit-handoff.ts). */ auto?: true }
   /** That timed carry-on is off: called off by a person, or it couldn't go ahead (`why`). */

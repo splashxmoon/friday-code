@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { CircleAlertIcon, ClockIcon, PlusIcon } from "lucide-react";
 import { ENGINE_NAMES } from "../types.js";
 import type { Attention } from "../attention.js";
@@ -17,10 +17,15 @@ import { withCode } from "./Attention.js";
 import { freeLine, roleWord } from "./team-status.js";
 import { plainRisk } from "../plain-risk.js";
 import { mateItems } from "./mate-menu.js";
-import { MenuButton, useConfirm } from "./ui.js";
+import { MenuButton, Segmented, SkeletonRows, useConfirm } from "./ui.js";
 import { useNow } from "./presence.js";
 import { CrewAway, CrewHomeChip, LoginAsk, useCrewHome } from "./always-on.js";
 import "./agents-page.css";
+
+/** The crew's timeline (spec 24 wave 4), loaded when it is first opened. */
+const CrewTimeline = lazy(() => import("./CrewTimeline.js"));
+/** Which view the page is on, kept for the next visit. */
+const VIEW_KEY = "friday.agents.view";
 
 /**
  * The Agents page: the Crew's home once it has teammates (Arun, 2026-11-11, option 2A of the Crew overhaul, after OpenBot and
@@ -35,6 +40,8 @@ export default function AgentsPage({ identity, onOpen, needs = [] }: { identity:
   // Each row's "2m" moves as time does, not only when the crew's reading changes.
   const now = useNow(30_000);
   const [rooming, setRooming] = useState(false);
+  const [view, setView] = useState<"crew" | "timeline">(() => (localStorage.getItem(VIEW_KEY) === "timeline" ? "timeline" : "crew"));
+  const pickView = (v: "crew" | "timeline") => (setView(v), localStorage.setItem(VIEW_KEY, v));
   const [brief, setBrief] = useState<TeamBrief | null>(null);
   const [at, setAt] = useState(0);
   const [busy, setBusy] = useState("");
@@ -102,6 +109,17 @@ export default function AgentsPage({ identity, onOpen, needs = [] }: { identity:
         <h1>Agents</h1>
         <span className="ap-count">{mates.length} on your crew</span>
         <CrewHomeChip identity={identity} home={home} reload={reloadHome} />
+        {mates.length > 0 && (!home || home.where === "here") && (
+          <Segmented
+            className="ap-view"
+            value={view}
+            options={[
+              ["crew", "Crew"],
+              ["timeline", "Timeline"],
+            ]}
+            onChange={pickView}
+          />
+        )}
         <span className="ap-head-acts">
           {/* No Away here (Arun, 2026-11-15: "get rid of the away until morning stuff on this page"): it is a room's, in its profile. */}
           <Button variant="secondary" icon={<PlusIcon />} onClick={newTeammate}>
@@ -113,6 +131,12 @@ export default function AgentsPage({ identity, onOpen, needs = [] }: { identity:
       {home && home.where !== "here" ? (
         <div className="ap-body">
           <CrewAway identity={identity} home={home} reload={reloadHome} />
+        </div>
+      ) : view === "timeline" && mates.length > 0 ? (
+        <div className="ap-body ap-body-wide">
+          <Suspense fallback={<SkeletonRows rows={4} />}>
+            <CrewTimeline identity={identity} onOpen={onOpen} />
+          </Suspense>
         </div>
       ) : (
       <div className="ap-body">

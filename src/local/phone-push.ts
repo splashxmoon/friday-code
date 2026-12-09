@@ -179,3 +179,82 @@ async function post(url: string, body: Record<string, unknown>): Promise<number>
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
   return r.status;
 }
+
+/** One finished piece of work, for the phone's batched "done" push: who did it, what in a line, and where. */
+export interface DoneItem {
+  who: string;
+  what: string;
+  sid: string;
+  lane?: string;
+  /** Said once by this key: a run's end. */
+  once: string;
+}
+
+/** The choices for "done" pushes, in minutes: 0 off, 1 each as it happens, else at most one every so many minutes. */
+export const DONE_EVERY = [0, 1, 15, 30, 60] as const;
+export const DEFAULT_DONE_EVERY = 15;
+
+/** Several finished pieces of work as one notification: "3 done" over each in a line, the newest first, two at most and how many more. */
+export function doneSummary(items: readonly DoneItem[]): PushNote {
+  const last = items[items.length - 1]!;
+  if (items.length === 1) return { title: `${last.who} finished`, body: last.what.slice(0, 240) || "Its run finished.", sid: last.sid, kind: "done", ...(last.lane ? { lane: last.lane } : {}) };
+  const newest = [...items].reverse();
+  const shown = newest.slice(0, 2).map((i) => `${i.who}: ${i.what || "finished"}`);
+  const more = items.length - shown.length;
+  // Opened, it goes to the newest one's chat.
+  return { title: `${items.length} done`, body: `${shown.join(" · ")}${more ? ` · and ${more} more` : ""}`.slice(0, 240), sid: last.sid, kind: "done", ...(last.lane ? { lane: last.lane } : {}) };
+}
+
+/**
+ * "Done" pushes batched (Arun, 2026-12-08: "I WANT TO MAKE CREW SO ADVANCED AND BASICALLY 24/7 READY AGENTS"; spec 24 wave 4, pushes
+ * for "done", not just "needs you", batched so you aren't pinged per step): what finishes while nobody is at the computer is gathered,
+ * and at most one notification goes every `every()` minutes, saying them all. The first of a quiet spell waits a minute for the rest
+ * of its burst. 0 is off; 1 sends each as it comes, as before.
+ */
+export class DoneBatch {
+  private items: DoneItem[] = [];
+  private waiting = false;
+  private lastSent = -Infinity;
+
+  constructor(
+    private o: {
+      push: Pick<PhonePush, "done" | "on">;
+      every: () => Promise<number>;
+      now?: () => number;
+      /** How long the first of a quiet spell waits for the rest of its burst (ms). */
+      gather?: number;
+      schedule?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+    },
+  ) {}
+
+  private now = () => this.o.now?.() ?? Date.now();
+
+  /** A piece of work finished. Resolves once it is queued (or sent, for "each"). */
+  async add(item: DoneItem): Promise<void> {
+    if (!this.o.push.on) return;
+    const every = await this.o.every();
+    if (every <= 0) return;
+    if (every === 1) return void (await this.o.push.done(`done:${item.once}`, doneSummary([item])));
+    if (this.items.some((i) => i.once === item.once)) return;
+    this.items.push(item);
+    if (this.waiting) return;
+    this.waiting = true;
+    const wait = Math.max(this.o.gather ?? 60_000, this.lastSent + every * 60_000 - this.now());
+    const t = (this.o.schedule ?? setTimeout)(() => void this.flush().catch(() => {}), wait);
+    (t as { unref?: () => void }).unref?.();
+  }
+
+  /** Says what was gathered, as one notification. */
+  async flush(): Promise<number> {
+    this.waiting = false;
+    const items = this.items.splice(0);
+    if (!items.length) return 0;
+    this.lastSent = this.now();
+    return this.o.push.done(`done-batch:${items.map((i) => i.once).join(",")}`, doneSummary(items));
+  }
+
+  /** What waits to be said, for tests and the e2e walk. */
+  get pending(): number {
+    return this.items.length;
+  }
+}

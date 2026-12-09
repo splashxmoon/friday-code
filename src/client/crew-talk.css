@@ -239,3 +239,10 @@
 .activity-main[data-crew] .feed-item > .ctk { margin-left: 35px; }
 /* Quiet lines in a row sit close, 8px apart rather than the 20 between messages, so a stretch of them reads as one. */
 .activity-main[data-crew] .feed-item:has(> .ctk, > .cp-notice, > .notes-line, > .allowed-one) + .feed-item:has(> .ctk, > .cp-notice, > .notes-line, > .allowed-one) { margin-top: -12px; }
+
+/* Overnight trust's lines (Activity.tsx OvernightLine, OvernightOffer; spec 24 wave 2): one row, the words cut short before their
+   button, which keeps its place at the row's end. */
+.activity-main[data-crew] .feed-item > .overnight-one > .cp-notice { margin-left: 44px; }
+.activity-main .feed-item .overnight-one .cp-notice .cp-text:has(> .ovn-said), .cp-notice .cp-text:has(> .ovn-said) { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.cp-notice .ovn-said { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cp-notice .cp-text:has(> .ovn-said) > .stop-again { flex: none; }

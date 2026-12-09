@@ -51,4 +51,6 @@ test("fitLine: fresh by the start, how full until when, the week nearly gone, or
 test("landedRow: a run Friday's restart cut off is still working, not failed", () => {
   const r = landedRow(task(), state({ run: { status: "error", sinceSeq: 1, error: "The server restarted in the middle of Claude Code's turn. It picks this up again when it reconnects." } }));
   assert.equal(r.state, "working");
+  // Its connection dropping mid-turn too: put back, it carries on when the tool is back.
+  assert.equal(landedRow(task(), state({ run: { status: "error", sinceSeq: 1, error: "Ada's Codex disconnected. It carries on from where it was when it reconnects." } })).state, "working");
 });

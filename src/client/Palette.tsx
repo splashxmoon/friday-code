@@ -141,6 +141,15 @@ export function baseActions(p: {
     { id: "new", label: isLocal() ? "New thread" : "New session", hint: "↵", icon: "plus", group: "Session", run: p.newSession },
     ...(p.search ? [{ id: "search", label: "Search sessions and what was said", hint: shortcut("⌘⇧F"), icon: "search" as const, group: "Session", run: p.search }] : []),
     ...(p.local ? [{ id: "from-ticket", label: "From a ticket", hint: "Issue → PR", icon: "flag" as const, group: "Session", run: () => void dispatchEvent(new Event("friday:from-ticket")) }] : []),
+    // Spec 26, for engineers in teams: each a sheet opened only when asked (eng/EngDesk.tsx).
+    ...(p.local
+      ? [
+          { id: "eng-standup", label: "Standup", hint: "Copy yesterday, today, blocked", icon: "clock" as const, group: "Session", run: () => void dispatchEvent(new CustomEvent("friday:eng", { detail: { sheet: "standup" } })) },
+          { id: "eng-review", label: "Review a pull request", hint: "#491", icon: "gitPullRequest" as const, group: "Session", run: () => void dispatchEvent(new CustomEvent("friday:eng", { detail: { sheet: "review" } })) },
+          { id: "eng-oncall", label: "On-call: paste an alert", hint: "Find the commit", icon: "flag" as const, group: "Session", run: () => void dispatchEvent(new CustomEvent("friday:eng", { detail: { sheet: "oncall" } })) },
+          { id: "eng-log", label: "What went out", hint: "Everything sent as you", icon: "shield" as const, group: "Go to", run: () => void dispatchEvent(new CustomEvent("friday:eng", { detail: { sheet: "log" } })) },
+        ]
+      : []),
     ...(p.newAgent ? [{ id: "new-agent", label: "New agent", icon: "agent" as const, group: "Create", run: p.newAgent }] : []),
     { id: "board", label: isLocal() ? "Captains" : "Agent Board", icon: isLocal() ? "rocket" : "board", group: "Go to", run: () => p.goto("board") },
     { id: "review", label: "Code Review", icon: "gitPullRequest", group: "Go to", run: () => p.goto("review") },
@@ -219,6 +228,9 @@ export function Palette({ actions, onClose, onNew }: { actions: Action[]; onClos
 
   const groups = useMemo(() => {
     const g = paletteGroups(actions, q);
+    // "review #491" (spec 26, item 6): that pull request read for you, first.
+    const pr = isLocal() ? /^review\s+(#?\d{1,7}|[\w.-]+\/[\w.-]+#\d{1,7}|https:\/\/github\.com\/\S+\/pull\/\d+\S*)$/i.exec(q.trim()) : null;
+    if (pr) g.unshift({ group: "Review", items: [{ id: "eng-review-ref", label: `Review ${pr[1]}`, icon: "gitPullRequest", group: "Review", run: () => void dispatchEvent(new CustomEvent("friday:eng", { detail: { sheet: "review", ref: pr[1] } })) }] });
     // ⌘K used to go straight to a new session: a task typed here still gets one, as the last row (the first when nothing else matches).
     if (onNew && q.trim().length >= 2) g.push({ group: "Start", items: [{ id: "new-with", label: `${isLocal() ? "New thread" : "New session"}: “${q.trim()}”`, icon: "plus", group: "Start", run: () => onNew(q.trim()) }] });
     return g;

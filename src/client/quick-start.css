@@ -254,3 +254,4 @@ html.quick-view #root { display: block; }
 @media (prefers-reduced-motion: reduce) {
   .isle-stage > .isle, .isle-stage > .isle.open, .isle-rest-l, .isle.open .isle-rest-l, .isle-open-l, .isle.open .isle-open-l { transition: none; }
 }
+.qs-ring.parked { box-shadow: inset 0 0 0 1.5px var(--border-strong); }

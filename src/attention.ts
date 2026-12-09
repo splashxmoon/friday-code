@@ -2,7 +2,7 @@ import { agentState, approvers, plainError, saysItAll, steersLane, type AgentPha
 import { faceIndex } from "./agent-face.js";
 import { carefulClass } from "./command-class.js";
 import { alwaysOffer } from "./command-allow.js";
-import { carriedOn, planLimitHit, policyFlagged } from "./limit-reset.js";
+import { carriedOn, cutShort, planLimitHit, policyFlagged } from "./limit-reset.js";
 import { laneName } from "./session/core.js";
 import { driverOf, taskAllowApplies, questionsTo, requestsTo, roleOf, runOf, type SessionState } from "./session/projection.js";
 import { MAIN_LANE, type EngineTool } from "./types.js";
@@ -123,7 +123,7 @@ export function attentionIn(state: SessionState, meId: string): Attention[] {
     // Nor a turn the server's restart cut off (engine/hub.ts): it picks up again by itself when the tool reconnects, so
     // there's nothing to do. In the desktop app that's every time the app is quit or updated mid-turn.
     // Nor one not signed in whose task another agent carried on (agent-mesh.ts onLimit): the work isn't waiting on anybody.
-    if (run.status === "error" && driver?.id === meId && !planLimitHit(run.error) && !carriedOn(state, lane) && !/^The server restarted in the middle of /.test(run.error ?? "")) {
+    if (run.status === "error" && driver?.id === meId && !planLimitHit(run.error) && !carriedOn(state, lane) && !cutShort(run.error)) {
       // Said in plain words where it is listed, as everywhere (agent-state.ts plainError); the tool's own words stay in `detail`.
       // A crew mate its provider's safeguards stopped, with no mate here on another provider to take its task (agent-mesh onLimit).
       const said = state.options.team && policyFlagged(run.error) ? `Hit an error · ${plainError(run.error)}, and no crew mate here runs on another provider: give the task to one, or put it another way` : `Hit an error · ${plainError(run.error)}`;

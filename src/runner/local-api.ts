@@ -6,6 +6,7 @@ import { accountEmail, readLimits } from "./limits.js";
 import { findApp, forgetLoginStatus, loginStatusQuick } from "./adapters.js";
 import { isUnknown, orElse, probeTool } from "./tool-probe.js";
 import { mkdir, mkdtemp, open, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -14,7 +15,7 @@ import { ADAPTERS, ANTIGRAVITY_MODELS, antigravityModels, childEnv, findBin, for
 import { discoverAgentFiles, parseModelList } from "./agent-files.js";
 import { appStarted, clearBrowserCaches, dropShots, emptyTrash, measure, projectsRoot, retireCopy, retireOlder, retireProject, tidy } from "./storage.js";
 import { worktreeRoot } from "./git.js";
-import { addWorktree, branchesOf, dropSpares, dropWorktree, markMadeHere, fetchBranch, laneUsed, parkedLane, primeSpares, relinkDeps, remoteBranchesOf, repoInfo, repoItems, repoWatch, restoreLane, startRepo, worktreeState } from "./git.js";
+import { addWorktree, branchesOf, dropSpares, dropWorktree, markMadeHere, fetchBranch, laneUsed, parkedLane, primeSpares, relinkDeps, remoteBranchesOf, repoInfo, ghWho, repoGet, repoItems, repoWatch, restoreLane, startRepo, worktreeState } from "./git.js";
 import { listCliSessions } from "./imports.js";
 import { installFromRegistry, registryRows } from "./acp-registry.js";
 import { acpSignInState, callbackFromElsewhere, cancelAcpSignIn, forgetProof, settleSignIn, startAcpSignIn } from "./acp-signin.js";
@@ -47,7 +48,7 @@ import { readRules, writeRules, type RulesOp } from "./repo-rules.js";
 import { folderSetup, saveEnvironment } from "./environment.js";
 import { cancelLogin, finishLogin, loginProgress, openInTerminal, pendingLogins, shellLine, startLogin } from "./terminal.js";
 import { accountDir, accountEnv, addAccount, afterRemoving, DEFAULT_ACCOUNT, getAccount, hasAccounts, isOut, listAccounts, preferredAccount, removeAccount, renameAccount, sameLoginAs, setPreferredAccount, type AccountTool } from "./accounts.js";
-import { browse, cloneRepo, defaultCloneRoot, describe, findByName, ghBin, githubRepos, issues, pullRequests, recentReposCached, teamPullRequests } from "./workspace.js";
+import { browse, cloneRepo, defaultCloneRoot, describe, findByName, parseRepo, ghBin, githubRepos, issues, pullRequests, recentReposCached, teamPullRequests } from "./workspace.js";
 import { githubCancel, githubConnect, githubDisconnect, githubStatus } from "./github.js";
 import { prOpen } from "./pr-ide.js";
 import { githubItem, localRepo, prAct, prDetail, prFiles, prReview, type DraftComment, type PrAction } from "./pr-actions.js";
@@ -153,6 +154,21 @@ export const HOST_METHODS = [
   "gh.prAct",
   // Ticket → PR and the CI fixer (ship-loop.ts): an issue, a comment, a pull request's checks and logs, a re-run, Merge on a press.
   "gh.ship",
+  // Spec 26, built for engineers in teams (eng.ts): the repo's ways and checks, a push read first, your pull request's threads and a
+  // reply on Send, a teammate's pull request read and your comments posted on Post, the standup, on-call, and what went out.
+  "eng.ways",
+  "eng.checks",
+  "eng.prepush",
+  "eng.threads",
+  "eng.reply",
+  "eng.review",
+  "eng.post",
+  "eng.standup",
+  "eng.oncall",
+  "eng.revert",
+  "eng.openRevert",
+  "eng.log",
+  "eng.prefs",
   "models.own.list",
   "models.own.save",
   "models.own.addMany",
@@ -270,6 +286,14 @@ export const HOST_METHODS = [
   // A repo's rules, .friday/rules.md (repo-rules.ts): read for the chat's "Save as a rule" card, changed by it.
   "rules.read",
   "rules.write",
+  // A repo's way of working (spec 26 item 3, repo-ways.ts): its commands, PR template, commit style and CODEOWNERS.
+  "repo.ways",
+  // Where a task's repo links and file paths are on this computer (project-hint.ts): the box's quiet project suggestion.
+  "hint.where",
+  // What's on my plate (spec 26 item 2, plate.ts): your issues, PRs to review, your PRs with red CI or comments, a broken main.
+  "plate",
+  // Who usually changes some files, from git history and CODEOWNERS (ramp-up.ts, spec 26 item 11): Deep Dive's "Who to ask".
+  "ramp.who",
   // A session's environment on this computer (environment.ts): what is kept for a folder, and its setup run now.
   "env.save",
   "env.setup",
@@ -604,8 +628,8 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     case "prs.team":
       return teamPullRequests((Array.isArray(params.repos) ? params.repos : String(params.repos ?? "").split(",")).map((r) => str(r, 140)).filter(Boolean), str(params.owner, 40));
     // Code Review's buttons: each one something the person pressed, done as them through this computer's GitHub login.
-    case "pr.act":
-      return prAct({
+    case "pr.act": {
+      const done = await prAct({
         url: str(params.url, 300),
         action: str(params.action, 30) as PrAction,
         method: str(params.method, 10),
@@ -614,6 +638,12 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         id: str(params.id, 100),
         comments: (Array.isArray(params.comments) ? params.comments : []).slice(0, 30).map((c: Record<string, unknown>) => ({ path: str(c?.path, 300), body: str(c?.body, 4000), ...(Number(c?.line) > 0 ? { line: Math.floor(Number(c.line)) } : {}) }) as DraftComment),
       });
+      // What went out as the person, in the log of it (spec 26, item 12).
+      const a = str(params.action, 30);
+      const kind = a === "merge" ? "merge" : a === "approve" ? "approve" : a === "draft_review" || a === "request_changes" ? "review" : null;
+      if (kind) await (await import("./eng-log.js")).logOut({ kind, what: `${done.note ?? a} ${str(params.url, 300).replace(/^https:\/\/github\.com\//, "").replace("/pull/", "#")}`.trim(), url: str(params.url, 300) });
+      return done;
+    }
     case "pr.files":
       return prFiles({ url: str(params.url, 300) });
     case "pr.detail":
@@ -636,13 +666,83 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       return githubItem({ url: str(params.url, 300) });
     case "repo.local":
       return localRepo({ repo: str(params.repo, 200) });
+    case "ramp.who":
+      return (await import("./ramp-up.js")).whoChanges(at(params.cwd), (Array.isArray(params.files) ? params.files : String(params.files ?? "").split(",")).filter((x: unknown): x is string => typeof x === "string").map((x: string) => x.slice(0, 400)).slice(0, 60));
+    case "plate":
+      return (await import("./plate.js")).plate({ away: Array.isArray(params.away) ? params.away.filter((x: unknown): x is string => typeof x === "string").slice(0, 200) : [], fresh: params.fresh === true });
+    case "hint.where": {
+      // Read-only: which of the box's projects is a clone of each linked repo, and which hold each path from a root.
+      const list = (v: unknown, n: number, max: number) => (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === "string").map((x) => x.trim().slice(0, max)).filter(Boolean).slice(0, n);
+      const folders = list(params.folders, 16, 600).map((f) => at(f));
+      const rels = list(params.files, 12, 300).filter((r) => !path.isAbsolute(r) && !r.split(/[\/]/).includes(".."));
+      const repos: Record<string, string | null> = {};
+      for (const r of list(params.repos, 4, 200)) {
+        const got = await localRepo({ repo: r }).catch(() => ({ folder: null }));
+        let found = got.folder?.path ?? null;
+        if (!found) {
+          const want = parseRepo(r);
+          for (const f of folders) {
+            const d = await describe(f).catch(() => null);
+            if (d?.remote && want && parseRepo(d.remote)?.slug?.toLowerCase() === want.slug?.toLowerCase()) {
+              found = d.path;
+              break;
+            }
+          }
+        }
+        repos[r] = found;
+      }
+      const files: Record<string, string[]> = {};
+      for (const r of rels) files[r] = folders.filter((f) => existsSync(path.join(f, r)));
+      return { repos, files };
+    }
     // An automation watching a GitHub repository (automations.ts): one look, read-only, through this computer's gh.
     case "gh.watch":
       return repoWatch(str(params.repo, 201), str(params.event, 10));
+    // A crew mate's GitHub wake, asked every minute for nothing while nothing changed (repoGet: a conditional read).
+    case "gh.get":
+      return repoGet(str(params.route, 300), str(params.etag, 200));
+    case "gh.me":
+      return ghWho();
     case "gh.prComments":
       return prComments(str(params.repo, 201), Number(params.since) || Date.now());
     case "gh.prAct":
       return prCommentAct(params as unknown as PrCommentAct);
+    case "eng.ways":
+      return (await import("./eng.js")).repoWays(str(params.cwd, 1000));
+    case "eng.checks":
+      return (await import("./eng.js")).runChecks(str(params.cwd, 1000));
+    case "eng.prepush": {
+      const e = await import("./eng.js");
+      return e.prepush({ cwd: str(params.cwd, 1000), task: e.strList(params.task, 400), quiet: e.strList(params.quiet, 10) as never });
+    }
+    case "eng.threads":
+      return (await import("./eng.js")).prThreads({ url: str(params.url, 300) });
+    case "eng.reply":
+      return (await import("./eng.js")).prReply({ url: str(params.url, 300), id: Number(params.id) || 0, where: str(params.where, 20), body: typeof params.body === "string" ? params.body : "" });
+    case "eng.review":
+      return (await import("./eng.js")).reviewPr({ ref: str(params.ref, 300), cwd: str(params.cwd, 1000) || undefined, ...(Array.isArray(params.findings) ? { findings: params.findings.slice(0, 30) as never } : {}) } as never);
+    case "eng.post": {
+      const comments = (Array.isArray(params.comments) ? params.comments : []).slice(0, 30).map((c: Record<string, unknown>) => ({ ...(typeof c.path === "string" ? { path: c.path.slice(0, 400) } : {}), ...(Number(c.line) > 0 ? { line: Math.floor(Number(c.line)) } : {}), body: typeof c.body === "string" ? c.body.slice(0, 4000) : "" }));
+      return (await import("./eng.js")).postReview({ url: str(params.url, 300), head: str(params.head, 60) || undefined, body: str(params.body, 4000), comments } as never);
+    }
+    case "eng.standup": {
+      const e = await import("./eng.js");
+      return e.standupData({ folders: e.strList(params.folders, 12), since: e.sinceFor(params.since) });
+    }
+    case "eng.oncall":
+      return (await import("./eng.js")).oncall({ text: typeof params.text === "string" ? params.text.slice(0, 40_000) : "", cwd: str(params.cwd, 1000) });
+    case "eng.revert":
+      return (await import("./eng.js")).draftRevert({ cwd: str(params.cwd, 1000), sha: str(params.sha, 40), alert: str(params.alert, 300), why: str(params.why, 300), subject: str(params.subject, 300), author: str(params.author, 100), owners: (await import("./eng.js")).strList(params.owners, 3) });
+    case "eng.openRevert":
+      return (await import("./eng.js")).openRevert({ dir: str(params.dir, 1000), title: str(params.title, 250), body: typeof params.body === "string" ? params.body.slice(0, 20_000) : "" });
+    case "eng.log": {
+      const l = await import("./eng-log.js");
+      return { entries: await l.readLog(Number(params.limit) || 300) };
+    }
+    case "eng.prefs": {
+      const l = await import("./eng-log.js");
+      return Array.isArray(params.protected) ? l.savePrefs({ protected: (params.protected as unknown[]).filter((x): x is string => typeof x === "string").map((x) => x.slice(0, 200)) }) : l.readPrefs();
+    }
     case "gh.ship":
       return shipGh(params as unknown as ShipGh);
     // An automation's script preflight (preflight.ts): exit 0 starts the run, anything else skips it with its first line.
@@ -1444,6 +1544,10 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       });
     case "rules.read":
       return readRules(at(params.cwd));
+    case "repo.ways": {
+      const got = await (await import("./repo-ways.js")).readWays(at(params.cwd), params.fresh === true || params.fresh === "1");
+      return got ?? { root: "", ways: null, first: false };
+    }
     case "rules.write":
       return writeRules(at(params.cwd), params.op as RulesOp);
     case "ios.status":

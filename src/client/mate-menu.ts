@@ -17,6 +17,8 @@ export function mateItems(o: { identity: Identity; team: Team; mate: TeammateVie
   return [
     team.lead !== m.lane && { label: "Make them the lead", icon: "crown", onSelect: () => void api(identity, `/api/teammates/${m.id}/lead`, { method: "POST" }).then(() => refreshTeam(identity)).catch(fail) },
     { label: "Restart their tool", icon: "refresh", onSelect: () => void api(identity, `/api/teammates/${m.id}/reconnect`, { method: "POST" }).then(() => refreshTeam(identity)).catch(fail) },
+    // A new day now (mate-rollover.ts, spec 24 wave 5): what it learned into its memory, and a fresh conversation with the day's brief.
+    { label: "Start a new day", icon: "sun", onSelect: () => void api(identity, `/api/teammates/${m.id}/rollover`, { method: "POST" }).then(() => refreshTeam(identity)).catch(fail) },
     { label: "Remove…", icon: "trash", danger: true, onSelect: () => askRemove(o) },
   ];
 }

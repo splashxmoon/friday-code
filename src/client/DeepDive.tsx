@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { changerLine, citedFiles, type Changer } from "../ramp-up.js";
 import type { Dive, DiveAsk, DivePage } from "../deep-dive.js";
 import type { FolderInfo } from "../runner/workspace.js";
 import { ENGINE_MODEL_INFO, ENGINE_NAMES, ungated, type EngineTool } from "../types.js";
@@ -633,10 +634,10 @@ function Repo({ identity, repo, onBack }: { identity: Identity; repo: string; on
           {sel.kind === "map" ? (
             <MapView identity={identity} repo={repo} pages={pages} onPage={(id) => show({ kind: "page", id })} />
           ) : ask ? (
-            <AnswerView a={ask} tool={dive.tool} writer={modelName(dive.tool, ask.model) ?? dive.writer} onDelete={() => drop(ask)} />
+            <AnswerView who={ask.status === "done" ? <WhoToAsk identity={identity} folder={dive.folder} files={citedFiles(ask.answer)} /> : null} a={ask} tool={dive.tool} writer={modelName(dive.tool, ask.model) ?? dive.writer} onDelete={() => drop(ask)} />
           ) : current ? (
             <>
-              <PageView key={current.id} p={current} uncovered={current.id === "overview" && dive.status === "ready" ? dive.uncovered : []} stale={stale.has(current.id)} onRefresh={() => refresh(current.id)} />
+              <PageView who={current.status === "done" && current.id !== "overview" ? <WhoToAsk identity={identity} folder={dive.folder} files={current.files} /> : null} key={current.id} p={current} uncovered={current.id === "overview" && dive.status === "ready" ? dive.uncovered : []} stale={stale.has(current.id)} onRefresh={() => refresh(current.id)} />
               <Pager pages={pages} at={current.id} onShow={(id) => show({ kind: "page", id })} />
             </>
           ) : dive.status === "building" ? (
@@ -914,7 +915,7 @@ function Warn({ bad, diagrams }: { bad: number; diagrams: number }) {
   );
 }
 
-function PageView({ p, uncovered, stale = false, onRefresh }: { p: DivePage; uncovered: Dive["uncovered"]; /** Its files changed since it was written. */ stale?: boolean; onRefresh?: () => void }) {
+function PageView({ p, uncovered, stale = false, onRefresh, who }: { who?: ReactNode; p: DivePage; uncovered: Dive["uncovered"]; /** Its files changed since it was written. */ stale?: boolean; onRefresh?: () => void }) {
   const prose = useProse(p.body);
   return (
     <article className="dd-article" aria-labelledby={`dd-page-${p.id}`}>
@@ -958,6 +959,7 @@ function PageView({ p, uncovered, stale = false, onRefresh }: { p: DivePage; unc
           <div className="dd-prose" ref={prose}>
             <RichAnswer text={p.body} />
           </div>
+          {who}
           {uncovered.length > 0 && (
             <section className="dd-uncovered" aria-labelledby="dd-uncovered">
               <h2 id="dd-uncovered">Not covered yet</h2>
@@ -991,7 +993,7 @@ function PageView({ p, uncovered, stale = false, onRefresh }: { p: DivePage; unc
   );
 }
 
-function AnswerView({ a, tool, writer, onDelete }: { a: DiveAsk; tool: EngineTool; writer?: string | undefined; onDelete: () => void }) {
+function AnswerView({ a, tool, writer, onDelete, who }: { who?: ReactNode; a: DiveAsk; tool: EngineTool; writer?: string | undefined; onDelete: () => void }) {
   const prose = useProse(a.answer);
   return (
     <article className="dd-article" aria-labelledby={`dd-ask-${a.id}`}>
@@ -1019,6 +1021,7 @@ function AnswerView({ a, tool, writer, onDelete }: { a: DiveAsk; tool: EngineToo
           <div className="dd-prose" ref={prose}>
             <RichAnswer text={a.answer} />
           </div>
+          {who}
         </>
       )}
     </article>
@@ -1211,5 +1214,43 @@ function CodeView({ code, folder, onClose }: { code: Code; folder?: string; onCl
         </pre>
       )}
     </aside>
+  );
+}
+
+/**
+ * Who to ask about what a page or an answer covers (spec 26 item 11, ramp-up.ts): CODEOWNERS' owners, and the people who changed
+ * those files most in the last year, from this computer's git history. Nothing when there is nothing to say or no history here.
+ */
+function WhoToAsk({ identity, folder, files }: { identity: Identity; folder?: string; files: string[] }) {
+  const [who, setWho] = useState<{ changers: Changer[]; owners: string[] } | null>(null);
+  const key = files.join(",");
+  useEffect(() => {
+    setWho(null);
+    if (!folder || !files.length) return;
+    let live = true;
+    void hostApi<{ changers: Changer[]; owners: string[] }>(identity, "/api/runner/ramp.who", { method: "POST", body: JSON.stringify({ cwd: folder, files }) }).then((r) => live && setWho(r), () => {});
+    return () => void (live = false);
+  }, [folder, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!who || (!who.changers.length && !who.owners.length)) return null;
+  return (
+    <section className="dd-who" aria-labelledby="dd-who-h">
+      <h2 id="dd-who-h">Who to ask</h2>
+      <ul>
+        {who.owners.length > 0 && (
+          <li>
+            <Icon name="shield" size={13} />
+            <span>
+              {who.owners.join(", ")} <em>own it in CODEOWNERS</em>
+            </span>
+          </li>
+        )}
+        {who.changers.map((c) => (
+          <li key={c.email || c.name} title={c.email}>
+            <Icon name="user" size={13} />
+            <span>{changerLine(c)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

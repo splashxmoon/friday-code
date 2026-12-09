@@ -8,7 +8,7 @@ import { laneName } from "./session/core.js";
 import { boardBusy, type SessionState } from "./session/projection.js";
 import { briefLine, plainText, runsIn, teamBrief, type Place } from "./team-away.js";
 import { isCheckIn, saysNoUpdate, type CheckIn } from "./teammate-checkins.js";
-import { ENGINE_NAMES, MAIN_LANE, type EngineTool, type SessionEvent } from "./types.js";
+import { ENGINE_NAMES, MAIN_LANE, PRICES, type EngineTool, type SessionEvent } from "./types.js";
 
 /**
  * The daily brief and standup (Arun, 2026-10-31: Friday as the intelligence layer for productivity and management): a morning
@@ -74,7 +74,7 @@ export interface BriefPlan {
   mate?: BriefMate;
 }
 
-export type BriefDecision = Pick<Attention, "sid" | "title" | "kind" | "text" | "seq"> & { agent?: string; lane?: string };
+export type BriefDecision = Pick<Attention, "sid" | "title" | "kind" | "text" | "seq"> & { agent?: string; lane?: string; /** A go-ahead's id: answered from the brief in one tap (spec 24 wave 4). */ approval?: string };
 
 export interface BriefUsage {
   tool: string;
@@ -98,6 +98,11 @@ export interface DailyBrief {
   plan: BriefPlan[];
   decisions: { count: number; top: BriefDecision[] };
   usage: BriefUsage[];
+  /**
+   * What the stretch cost (spec 24 wave 4: the morning brief says "what it cost"): tokens across every tool, read fresh and written,
+   * and dollars at list price where a turn's model has a known price (a plan's turns are in its windows, not billed per token).
+   */
+  cost?: { tokens: number; usd: number | null };
   /** The way into each session a line names, for the page to open one it hasn't yet (a room). */
   invites?: Record<string, string>;
 }
@@ -203,8 +208,17 @@ export interface BriefSettings {
   tz: string;
   /** Said as a notification (the desktop's, and the phone's where it is set up). */
   notify: boolean;
+  /**
+   * Finished work on the phone (spec 24 wave 4): 0 off, 1 each as it happens, else at most one push every so many minutes, saying
+   * all that finished since (local/phone-push.ts DoneBatch). Absent: every 15 minutes.
+   */
+  doneEvery?: number;
+  /** The morning brief also as a Slack DM to the person, where Slack is connected (his build's Slack app). Off unless turned on. */
+  slack?: boolean;
 }
 export const DEFAULT_SETTINGS: BriefSettings = { morning: "08:30", evening: "18:00", tz: "UTC", notify: true };
+/** The minutes a "done" push may wait, as Settings offers them. */
+export const DONE_EVERY_CHOICES = [0, 1, 15, 30, 60];
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** Settings as the page sent them, checked, over what was there. */
@@ -216,6 +230,8 @@ export function cleanSettings(v: unknown, had: BriefSettings = DEFAULT_SETTINGS)
     evening: "evening" in c ? time(c.evening, had.evening) : had.evening,
     tz: "tz" in c ? cleanZone(c.tz) : had.tz,
     notify: typeof c.notify === "boolean" ? c.notify : had.notify,
+    ...((v) => (v !== undefined ? { doneEvery: v } : {}))(DONE_EVERY_CHOICES.includes(c.doneEvery as number) ? (c.doneEvery as number) : had.doneEvery),
+    ...((v) => (v !== undefined ? { slack: v } : {}))(typeof c.slack === "boolean" ? c.slack : had.slack),
   };
 }
 
@@ -284,6 +300,7 @@ export function collectBrief(i: BriefInput): DailyBrief | null {
   const plan: BriefPlan[] = [];
   const decisions: BriefDecision[] = [];
   const tokens = new Map<string, { tokens: number; turns: number }>();
+  let usd = 0;
   const today = dayStart(until, i.tz);
   const crewSids = new Set((i.crew?.places ?? []).map((p) => p.sid));
   const bySid = new Map(i.sessions.map((s) => [s.state.id, s]));
@@ -320,6 +337,8 @@ export function collectBrief(i: BriefInput): DailyBrief | null {
       const t = b.type === "agent.usage" ? b.input + b.output : b.type === "agent.message" ? (b.tokens ?? 0) : 0;
       const had = tokens.get(tool) ?? { tokens: 0, turns: 0 };
       tokens.set(tool, { tokens: had.tokens + t, turns: had.turns + (b.type === "agent.usage" ? 1 : 0) });
+      const price = b.type === "agent.usage" && b.model ? PRICES[b.model] : undefined;
+      if (price && b.type === "agent.usage") usd += (b.input * price[0] + b.output * price[1]) / 1e6;
     }
 
     // Done: board tasks finished (Crew's come from its own brief below), pull requests opened and merged, and otherwise each
@@ -414,7 +433,7 @@ export function collectBrief(i: BriefInput): DailyBrief | null {
     }
 
     // Decisions waiting: the sidebar's Needs you, read the same way (attention.ts); a stopped run is at risk, not a decision.
-    for (const a of attentionIn(state, i.me)) if (a.kind !== "stopped") decisions.push({ sid: a.sid, title: a.title, kind: a.kind, text: a.text, seq: a.seq, ...(a.agent ? { agent: a.agent } : {}), ...(a.lane ? { lane: a.lane } : {}) });
+    for (const a of attentionIn(state, i.me)) if (a.kind !== "stopped") decisions.push({ sid: a.sid, title: a.title, kind: a.kind, text: a.text, seq: a.seq, ...(a.agent ? { agent: a.agent } : {}), ...(a.lane ? { lane: a.lane } : {}), ...(a.kind === "approval" && a.approval ? { approval: a.approval } : {}) });
   }
 
   // The Crew: what each teammate finished and what stopped short, from the Away brief's own reading of its places.
@@ -514,9 +533,28 @@ export function collectBrief(i: BriefInput): DailyBrief | null {
     plan: lines.sort((a, b) => order[a.source] - order[b.source]).slice(0, MAX_LINES),
     decisions: { count: decisions.length, top },
     usage,
+    ...((n) => (n ? { cost: { tokens: n, usd: usd > 0 ? Math.round(usd * 100) / 100 : null } } : {}))(usage.reduce((a, u) => a + u.tokens, 0)),
   };
   brief.headline = headlineOf(brief);
   return brief;
+}
+
+/** "1.2M", "320k", "900": tokens, short. */
+const shortCount = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+
+/**
+ * The brief as a push or a DM (spec 24 wave 4: "lead with what got done, what waits on you as one-tap answers, and what it cost"):
+ * a title, then what got done first (who and what, three at most), what waits on the person, and the cost, a line each.
+ */
+export function briefWords(b: DailyBrief): { title: string; body: string; lines: string[] } {
+  const title = b.kind === "evening" ? "Evening wrap-up" : b.kind === "morning" ? "Morning brief" : "Brief";
+  const lines: string[] = [];
+  if (b.done.length) lines.push(`${b.done.length} done: ${b.done.slice(0, 3).map((d) => `${d.who} ${d.text.replace(/^./, (c) => c.toLowerCase())}`).join("; ")}${b.done.length > 3 ? `; and ${b.done.length - 3} more` : ""}`);
+  if (b.decisions.count) lines.push(`${b.decisions.count} wait${b.decisions.count === 1 ? "s" : ""} on you: ${b.decisions.top.map((d) => `${d.agent ? `${d.agent}: ` : ""}${clip(d.text, 60)}`).join("; ")}`);
+  const risk = b.risk.filter((r) => r.kind !== "usage").length;
+  if (risk) lines.push(`${risk} at risk`);
+  if (b.cost) lines.push(`Cost: ${shortCount(b.cost.tokens)} tokens${b.cost.usd !== null ? `, $${b.cost.usd.toFixed(2)} at list price` : ""}`);
+  return { title, body: lines.join("\n").slice(0, 240) || b.headline, lines };
 }
 
 /** "5-hour", "weekly": a window as the brief names it. */

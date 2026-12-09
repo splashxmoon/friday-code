@@ -1,4 +1,4 @@
-import { carriedOn, limitHit, planLimitHit, policyFlagged, signedOut } from "./limit-reset.js";
+import { carriedOn, cutShort, limitHit, planLimitHit, policyFlagged, signedOut } from "./limit-reset.js";
 import { driverOf, roleOf, runOf, type SessionState } from "./session/projection.js";
 import { liveMachine, MAIN_LANE } from "./types.js";
 
@@ -221,7 +221,7 @@ export function agentState(state: SessionState, lane: string, meId: string, o: A
   if (run.status === "paused") return { ...base, phase: "paused", word: PHASE_WORD.paused };
   const engine = state.engines[lane];
   const away = !!engine?.tool && engine.online === false && !(engine.hostId && o.hostUp?.(engine.hostId));
-  if (run.status === "error" && !carriedOn(state, lane) && !RESTARTED.test(run.error ?? "")) {
+  if (run.status === "error" && !carriedOn(state, lane) && !cutShort(run.error)) {
     const err = run.error ?? "";
     // Out of its plan's usage, still: amber and when it lifts, never the red of an error. A passing per-minute 429 is an error to try again.
     const plan = planLimitHit(err, run.sinceAt ?? now);

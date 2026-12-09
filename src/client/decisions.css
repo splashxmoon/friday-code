@@ -30,3 +30,21 @@ html .sp.dc .dc-answer { height: 18px; padding: 0 6px; border-radius: var(--r-sm
 html .sp.dc .dc-answer.allowed, html .sp.dc .dc-answer.trusted { background: color-mix(in srgb, var(--green) 12%, transparent); color: color-mix(in srgb, var(--green) 80%, var(--ink)); }
 html .sp.dc .dc-answer.denied { background: color-mix(in srgb, var(--red) 12%, transparent); color: color-mix(in srgb, var(--red) 82%, var(--ink)); }
 html .sp.dc .dc-answer.waiting { background: color-mix(in srgb, var(--amber) 16%, transparent); color: color-mix(in srgb, var(--amber) 72%, var(--ink)); }
+
+/* While you're away (MateOvernight.tsx; spec 24 wave 2): the mate's overnight trust as one-row lines in one card, as work-embeds'
+   .emb-head rows read: a quiet moon, the rule in plain words, and its × on hover. Adding one is a row of its own: the kind, the
+   place, Add. */
+html .sp.ovn .ovn-list { display: flex; flex-direction: column; margin: 4px 0 0; padding: 0; list-style: none; border-radius: var(--r-lg); box-shadow: var(--aui-shadow-card, inset 0 0 0 1px var(--border)); }
+html .sp.ovn .ovn-row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 6px 0 12px; }
+html .sp.ovn .ovn-row + .ovn-row { border-top: 1px solid var(--border); }
+html .sp.ovn .ovn-ic { flex: none; width: 14px; height: 14px; color: var(--accent, var(--t-blue)); }
+html .sp.ovn .ovn-words { flex: 1; min-width: 0; overflow: hidden; font-size: 13px; line-height: 20px; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+html .sp.ovn .ovn-x { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--text-muted); opacity: 0; cursor: pointer; transition: opacity .14s ease, background-color .14s ease; }
+html .sp.ovn .ovn-row:is(:hover, :focus-within) .ovn-x { opacity: 1; }
+html .sp.ovn .ovn-x:hover { background: var(--hover); color: var(--ink); }
+html .sp.ovn .ovn-x svg { width: 14px; height: 14px; }
+html .sp.ovn .mfb-add { margin-top: 8px; }
+html .sp.ovn .ovn-add { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+html .sp.ovn .ovn-add-kind { flex: none; font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+html .sp.ovn .ovn-add input { flex: 1; min-width: 0; height: 32px; }
+@media (pointer: coarse) { html .sp.ovn .ovn-x { opacity: 1; } }

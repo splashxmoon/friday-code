@@ -471,3 +471,10 @@ html.glass .dd-askbar { box-shadow: 0 0 0 1px var(--border-strong); }
 @media (prefers-reduced-motion: reduce) { .dd-shelf > li { animation: none; } }
 html.reduce-motion .dd-shelf > li { animation: none; }
 html.glass :is(.dd-card, .dd-pager-btn, .dd-steps, .dd-intro, .dd-find) { background: var(--glass-float, var(--card)); }
+/* Who to ask (DeepDive.tsx WhoToAsk; spec 26 item 11): CODEOWNERS and the people who changed these files most, from git history. */
+.dd-who { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--border); }
+.dd-who h2 { margin: 0 0 6px; color: var(--ink); font-size: 14px; font-weight: 500; line-height: 20px; }
+.dd-who ul { margin: 0; padding: 0; list-style: none; }
+.dd-who li { display: flex; align-items: center; gap: 8px; min-height: 26px; color: var(--ink-2); font-size: 13px; }
+.dd-who li > svg { flex: none; color: var(--text-muted); }
+.dd-who li em { color: var(--text-muted); font-style: normal; }

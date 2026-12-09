@@ -37,7 +37,7 @@ export interface ShipDeps {
   link: (sid: string) => string;
   /** The repositories `/friday` answers in (pr-commands.ts settings), where the person's own pull requests are looked for. */
   repos: () => Promise<string[]>;
-  /** Arun's own build, Linear connected (channels/linear-agent.ts): an issue by its identifier, and a comment on it. */
+  /** Linear connected (channels/linear-agent.ts): an issue by its identifier, and a comment on it. */
   linear?: { ticket(key: string): Promise<{ ticket: Ticket; folder?: string }>; comment(nodeId: string, body: string): Promise<void> } | null;
 }
 
@@ -233,7 +233,7 @@ export function shipLoop(d: ShipDeps) {
     const summary = said?.body.type === "agent.message" ? said.body.text : "";
     const me = d.me();
     if (j.prUrl) {
-      const p = asJson((await d.openFolder(sid, { op: "publish", message, pr: false, approved: true, approvedBy: me.id } as RepoCall, MAIN_LANE)).output);
+      const p = asJson((await d.openFolder(sid, { op: "publish", message, pr: false, approved: true, auto: true, approvedBy: me.id } as RepoCall, MAIN_LANE)).output);
       if (!p?.pushed) return fail(`Committed, but the push didn't go: ${String(p?.error ?? "no answer")}`);
       if (sha) await say(sid, { type: "folder.committed", sha, branch: j.branch, message, files: files.length, pushed: true });
       const { pendingPush: _p, ...rest } = j;
@@ -250,7 +250,7 @@ export function shipLoop(d: ShipDeps) {
         link: d.link(sid),
       },
     );
-    const p = asJson((await d.openFolder(sid, { op: "publish", message: `${j.title}\n\n${body}`, pr: true, approved: true, approvedBy: me.id } as RepoCall, MAIN_LANE)).output);
+    const p = asJson((await d.openFolder(sid, { op: "publish", message: `${j.title}\n\n${body}`, pr: true, approved: true, auto: true, approvedBy: me.id } as RepoCall, MAIN_LANE)).output);
     const prUrl = String(p?.prUrl ?? "");
     if (!p?.pushed || !p.prCreated || !prUrl) return fail(`The pull request didn't open: ${String(p?.prError ?? p?.error ?? "gh gave no link").slice(0, 300)}`);
     await say(sid, { type: "folder.committed", sha: sha || "", branch: j.branch, message, files: files.length, pushed: true, prUrl, prCreated: true });
@@ -435,7 +435,7 @@ export function shipLoop(d: ShipDeps) {
     // A copy's change set runs from where it was made: files an earlier fix committed are still in it, with nothing new to commit.
     if (!sha && /nothing to commit|aren't in the folder/i.test(String(c?.error ?? ""))) return nothing();
     if (!sha) return giveUp(w, look, `Friday couldn't commit the fix: ${String(c?.error ?? "no answer")}`, now);
-    const p = asJson((await d.openFolder(w.sid, { op: "publish", message, pr: false, approved: true, approvedBy: d.me().id } as RepoCall, MAIN_LANE)).output);
+    const p = asJson((await d.openFolder(w.sid, { op: "publish", message, pr: false, approved: true, auto: true, approvedBy: d.me().id } as RepoCall, MAIN_LANE)).output);
     if (!p?.pushed) return giveUp(w, look, `Friday committed the fix but couldn't push it: ${String(p?.error ?? "no answer")}`, now);
     await say(w.sid, { type: "folder.committed", sha, branch: w.branch, message, files: files.length, pushed: true });
     const body = ciFixComment({ failing: w.failing ?? [], error: firstError(w.log ?? ""), why: words.replace(/^[\s>*_-]*local re-?run:.*$/im, "").trim(), files: files.map((f) => ({ path: f.path, add: f.additions, del: f.deletions })), sha, rerun: localRerun(words), ...(w.tool ? { tool: w.tool } : {}), tries: w.tries });

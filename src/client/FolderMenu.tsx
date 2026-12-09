@@ -1,5 +1,5 @@
 import { FolderGit2Icon, FolderIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { FolderInfo } from "../runner/workspace.js";
 import type { FolderBranch } from "./Branches.js";
@@ -8,6 +8,8 @@ import { Icon } from "./icons.js";
 import type { Identity } from "./storage.js";
 import { placeCard, useDismiss } from "./ui.js";
 import { folderName, useExtraDirs } from "./Workspace.js";
+// How the repo works (spec 26 item 3), loaded when the menu opens (test/client-bundle.test.ts budget).
+const FolderWays = lazy(() => import("./FolderWays.js"));
 
 /**
  * The box's folder pill, and the menu it opens (Arun, 2026-11-04, design A of three: everything in the box's footer, "also make
@@ -85,13 +87,13 @@ export function FolderPill({ identity, folder, dirs, onDirs, branch, onChangeFol
           <Icon name="chevronDown" size={12} className="menu-pill-caret" />
         </button>
       )}
-      {open === "folder" && <FolderMenuCard part="folder" folder={folder} extra={extra} branch={branch} trigger={btn.current} onChangeFolder={() => (setOpen(null), btn.current && onChangeFolder(btn.current))} onClose={() => setOpen(null)} />}
+      {open === "folder" && <FolderMenuCard identity={identity} part="folder" folder={folder} extra={extra} branch={branch} trigger={btn.current} onChangeFolder={() => (setOpen(null), btn.current && onChangeFolder(btn.current))} onClose={() => setOpen(null)} />}
       {open === "branch" && <FolderMenuCard part="branch" folder={folder} extra={extra} branch={branch} trigger={bbtn.current} onChangeFolder={() => {}} onClose={() => setOpen(null)} />}
     </>
   );
 }
 
-function FolderMenuCard({ part, folder, extra, branch, trigger, onChangeFolder, onClose }: { part: "folder" | "branch"; folder: FolderInfo; extra: ReturnType<typeof useExtraDirs>; branch: BranchChoice | null; trigger: HTMLElement | null; onChangeFolder: () => void; onClose: () => void }) {
+function FolderMenuCard({ identity, part, folder, extra, branch, trigger, onChangeFolder, onClose }: { identity?: Identity; part: "folder" | "branch"; folder: FolderInfo; extra: ReturnType<typeof useExtraDirs>; branch: BranchChoice | null; trigger: HTMLElement | null; onChangeFolder: () => void; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, onClose, trigger);
   const desktop = typeof window !== "undefined" ? window.fridayDesktop : undefined;
@@ -188,6 +190,11 @@ function FolderMenuCard({ part, folder, extra, branch, trigger, onChangeFolder, 
           )
         )}
         {extra.err && <p role="alert" className="fmenu-err">{extra.err}</p>}
+        {folder.isRepo && identity && (
+          <Suspense fallback={null}>
+            <FolderWays identity={identity} folder={folder.path} />
+          </Suspense>
+        )}
         </>
         )}
 

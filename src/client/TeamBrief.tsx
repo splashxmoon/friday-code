@@ -6,7 +6,7 @@
  *
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangleIcon, CheckIcon, CirclePauseIcon, FileIcon, GitPullRequestIcon, LightbulbIcon, MessageCircleQuestionIcon, UserPlusIcon, XIcon } from "lucide-react";
+import { AlertTriangleIcon, CheckIcon, CirclePauseIcon, FileIcon, GitPullRequestIcon, LightbulbIcon, MessageCircleQuestionIcon, MoonIcon, UserPlusIcon, XIcon } from "lucide-react";
 import type { SessionEvent } from "../types.js";
 import { api } from "./api.js";
 import { focusAgent } from "./agentFocus.js";
@@ -69,14 +69,16 @@ function jump(t: Team | null, sid: string, seq: number | undefined, lane: string
 
 /** A brief's lines gathered by teammate, in the order they first appear: who did what, at a glance. */
 function byMate(b: Brief) {
-  const out = new Map<string, { lane: string; name: string; done: Brief["done"]; failed: Brief["failed"]; waiting: Brief["waiting"]; assumptions: Brief["assumptions"]; stops: NonNullable<Brief["stops"]>; usage?: Brief["usage"][number] }>();
-  const of = (lane: string, name: string) => out.get(lane) ?? out.set(lane, { lane, name, done: [], failed: [], waiting: [], assumptions: [], stops: [] }).get(lane)!;
+  const out = new Map<string, { lane: string; name: string; done: Brief["done"]; failed: Brief["failed"]; waiting: Brief["waiting"]; assumptions: Brief["assumptions"]; stops: NonNullable<Brief["stops"]>; overnight: NonNullable<Brief["overnight"]>; usage?: Brief["usage"][number] }>();
+  const of = (lane: string, name: string) => out.get(lane) ?? out.set(lane, { lane, name, done: [], failed: [], waiting: [], assumptions: [], stops: [], overnight: [] }).get(lane)!;
   for (const x of b.waiting) of(x.lane, x.name).waiting.push(x);
   for (const x of b.failed) of(x.lane, x.name).failed.push(x);
   for (const x of b.done) of(x.lane, x.name).done.push(x);
   for (const x of b.assumptions) of(x.lane, x.name).assumptions.push(x);
   // Stopped for its budget or hours (team-budget.ts); a run stopped by its budget has no lane, and is said under the crew.
   for (const x of b.stops ?? []) if (x.lane) of(x.lane, x.name).stops.push(x);
+  // Done under its overnight trust (overnight.ts): what it did on its own while you were away.
+  for (const x of b.overnight ?? []) of(x.lane, x.name).overnight.push(x);
   for (const u of b.usage) if (out.has(u.lane)) out.get(u.lane)!.usage = u;
   return [...out.values()];
 }
@@ -165,6 +167,7 @@ export function BriefBody({ brief, sid, compact }: { brief: Brief; sid: string; 
                       </>,
                     ),
                   )}
+                  {g.overnight.map((x) => line(`o${x.seq}`, <MoonIcon className="size-3.5" />, "overnight", <>{plainLine(x.text.replace(/^./, (c) => c.toUpperCase()))}{where(x.sid)} <span className="tm-brief-why">allowed overnight</span></>, () => jump(t, x.sid ?? sid, x.seq, x.lane, sid)))}
                   {g.assumptions.map((x) => line(`a${x.seq}`, <LightbulbIcon className="size-3.5" />, "assumed", <>Assumed: {plainLine(x.text)}{where(x.sid)}</>, () => jump(t, x.sid ?? sid, x.seq, x.lane, sid)))}
                   {g.stops.map((x) => line(`s${x.seq}`, <CirclePauseIcon className="size-3.5" />, "stopped", <>{plainLine(x.text)}{where(x.sid)}</>, () => jump(t, x.sid ?? sid, x.seq, x.lane ?? g.lane, sid)))}
                 </ul>
@@ -192,7 +195,7 @@ export function BriefBody({ brief, sid, compact }: { brief: Brief; sid: string; 
 export function BriefCard({ ev, stamp, sid }: { ev: SessionEvent; stamp: ReactNode; sid: string }) {
   if (ev.body.type !== "team.brief") return null;
   const b = ev.body as unknown as Brief;
-  const n = { done: b.done.length, needs: b.waiting.length, failed: b.failed.length, assumed: b.assumptions.length };
+  const n = { done: b.done.length, needs: b.waiting.length, failed: b.failed.length, assumed: b.assumptions.length, overnight: b.overnight?.length ?? 0 };
   // A team workflow's run (team-workflows.ts): headed with its name and how it ended, what it came to under it.
   const flow = b.workflow;
   return (
@@ -221,6 +224,11 @@ export function BriefCard({ ev, stamp, sid }: { ev: SessionEvent; stamp: ReactNo
           {n.failed > 0 && (
             <span role="listitem" data-tone="failed">
               <b>{n.failed}</b> didn't finish
+            </span>
+          )}
+          {n.overnight > 0 && (
+            <span role="listitem" data-tone="overnight">
+              <b>{n.overnight}</b> allowed overnight
             </span>
           )}
           {n.assumed > 0 && (

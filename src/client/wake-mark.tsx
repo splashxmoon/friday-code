@@ -1,4 +1,4 @@
-import { GitHubMark } from "./BrandMarks.js";
+import { GitHubMark, LinearMark, SlackMark } from "./BrandMarks.js";
 import { Icon } from "./icons.js";
 
 /**
@@ -8,5 +8,7 @@ import { Icon } from "./icons.js";
  */
 export function WakeMark({ mark, size = 12 }: { mark: string; size?: number }) {
   if (mark === "github") return <GitHubMark size={size} />;
+  if (mark === "linear") return <LinearMark size={size} />;
+  if (mark === "slack") return <SlackMark size={size} />;
   return <Icon name={mark === "page" ? "globe" : mark === "folder" ? "download" : mark === "app:email" ? "mail" : mark === "app:event" ? "clock" : "plug"} size={size} />;
 }

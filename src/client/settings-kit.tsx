@@ -1,4 +1,4 @@
-import { Children, isValidElement, type ComponentProps, type ReactNode } from "react";
+import { Children, Fragment, isValidElement, type ComponentProps, type ReactNode } from "react";
 import { Button as ShadButton } from "@/components/ui/button";
 import { Badge, Button as KitButton, Kbd as KitKbd, SegmentedControl, Switch as KitSwitch, TextField } from "@/components/affect";
 import { dangerOutline } from "@/components/dass";
@@ -11,7 +11,8 @@ import { dangerOutline } from "@/components/dass";
  */
 
 /** An icon, as a button's children start or end with one: lucide's components, Friday's Icon, a bare <svg>. */
-const isIcon = (n: ReactNode) => isValidElement(n) && (typeof n.type !== "string" || n.type === "svg");
+// A Fragment isn't an icon: taken for one, its words were drawn in the icon's square and cut to "Ch" (Settings › Slack's "Checked").
+const isIcon = (n: ReactNode) => isValidElement(n) && n.type !== Fragment && (typeof n.type !== "string" || n.type === "svg");
 
 type ShadProps = ComponentProps<typeof ShadButton>;
 

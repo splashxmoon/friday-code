@@ -10,6 +10,7 @@ import { meshHead } from "../mesh-note.js";
 import { leadBrief, meshListing, newNotes, type AgentMesh } from "../agent-mesh.js";
 import { backNote } from "../limit-handoff.js";
 import { keepGoingNote } from "../keep-going.js";
+import { ASK_LESS, CHECK_BEFORE_DONE, splitHold } from "../agentic.js";
 import { FREEHAND_REFUSED, freehandBlocks, freehandLost, freehandOf, freehandPrompt } from "../freehand.js";
 import { CONTINUE_RESTART, cutShortTurn, RESTART_LIMIT, RESTART_LOOP, restartsLately } from "../restart-continue.js";
 import { someoneThere } from "../live-question.js";
@@ -90,6 +91,10 @@ export const SYSTEM_NOTE = [
   "You may be stopped mid-step when someone redirects you; when that happens, pick up from the newest message.",
   // Arun, 2026-10-20: "they need to keep going and working and stuff unless they are fully finished".
   "Keep working until the task is completely done: don't stop halfway to report progress or to ask whether to go on. Stop only when it is finished, or for a question only a person can answer.",
+  // Arun, 2026-12-09, spec 25 items 1 and 5: "so agentic and advanced in the coding sessions". Checked before it says done, and
+  // asking only what only a person can know.
+  CHECK_BEFORE_DONE,
+  ASK_LESS,
   "When a request is done, finish with a short summary of what you changed and anything the team should check.",
   // Answers in the chat, not in files (Arun, 2026-11-18, as Claude Code, OpenBot and DuskBot keep it).
   "Answer in the chat. Don't create documentation, report, notes, summary or plan files (*.md, README) unless someone asked for that file: findings, plans and reviews go in your reply.",
@@ -492,6 +497,16 @@ export class EngineHub {
   freehandDefault: ((hostId: string) => Promise<boolean>) | null = null;
   /** Set by the app: whether the person is Away (teammates.ts), when a coding tool's own question is theirs to answer. */
   personAway: (() => Promise<boolean>) | null = null;
+  /**
+   * Set by the app (spec 25 items 2 and 5): at a turn's end with nothing queued and no keep-going reason of its own, what Friday says
+   * to keep the run going (the task's done condition not met yet, or a question answered while the person is away), or null.
+   */
+  turnEnd: ((sid: string, lane: string) => Promise<string | null>) | null = null;
+  /**
+   * Set by the app (spec 25 item 3): a person's message about to start a run, offered to be split into parts. True when it was (a hub
+   * was planned from it), so the main lane holds it while the plan waits and the hub takes it once it runs.
+   */
+  splitter: ((sid: string, lane: string, seq: number) => Promise<boolean>) | null = null;
   private readonly leaseTimer: NodeJS.Timeout;
 
   constructor(
@@ -949,6 +964,8 @@ export class EngineHub {
     const ended = host.acks ? parseEnded(p.ended) : [];
     if (ended.length) await this.settleEnded(p.sid, lane, ended, host).catch((e) => console.error("[engine] ended:", e));
     host.mesh = this.mesh;
+    host.turnEnd = this.turnEnd ? () => this.turnEnd!(p.sid, lane) : null;
+    host.splitter = this.splitter ? (seq) => this.splitter!(p.sid, lane, seq) : null;
     host.teammate = this.teammate ? () => this.teammate!(p.sid, lane) : null;
     host.teamPaused = this.teamPaused ? (people, running) => this.teamPaused!(p.sid, lane, people, running) : null;
     host.othersRaised = (st) => this.core.othersRaised(st, lane);
@@ -1094,6 +1111,9 @@ class LaneHost {
   }
   /** Set by the hub from the app's: whether the person is Away (teammates.ts). */
   personAway: (() => Promise<boolean>) | null = null;
+  /** Set by the hub from the app's (EngineHub.turnEnd, EngineHub.splitter): spec 25. */
+  turnEnd: (() => Promise<string | null>) | null = null;
+  splitter: ((seq: number) => Promise<boolean>) | null = null;
   /**
    * Somebody is there to answer the tool's own questions (Claude Code's AskUserQuestion, Codex's requestUserInput), as the session
    * stood when last read: not in a crew's room, where the mates work on their own, nor while the person is Away, nor in a session a
@@ -1162,8 +1182,13 @@ class LaneHost {
     // The app says whether a person's own message goes through, and whether a run ends here rather than taking the next turn.
     if (await this.teamPaused?.(people, running).catch(() => false)) return true;
     if (people.length || running) return false;
-    // Out of usage until a time it said: waits for it. One that said no time is tried (its resume comes in an hour), and a tool
-    // started on the lane since (its backup, or its own once the limit lifted) isn't the one that ran out.
+    return this.outOfUsage(events);
+  }
+  /**
+   * Out of usage until a time it said: waits for it. One that said no time is tried (its resume comes in an hour), and a tool
+   * started on the lane since (its backup, or its own once the limit lifted) isn't the one that ran out.
+   */
+  private outOfUsage(events: SessionEvent[]): boolean {
     const end = events.findLast((e) => (e.lane ?? MAIN_LANE) === this.lane && e.body.type === "run.ended");
     if (end?.body.type !== "run.ended" || end.body.outcome !== "error") return false;
     const hit = limitHit(end.body.error, end.ts);
@@ -1172,6 +1197,18 @@ class LaneHost {
     const until = hit?.resetsAt ?? (hit && planLimitHit(end.body.error, end.ts) ? end.ts + 60 * 60_000 : null);
     if (!until || until <= Date.now()) return false;
     return !events.some((e) => e.seq > end.seq && (e.lane ?? MAIN_LANE) === this.lane && e.body.type === "engine.attached");
+  }
+  /**
+   * A coding session's tool out of usage: what was queued behind its turn (its own turn put back, the other agents' and Friday's
+   * words) waits for the limit to lift, as a crew mate's does (teamWaits), rather than going in at once to fail the same way. Seven
+   * times in Arun's sessions (2026-12-02, 12-04) the turn after a limit started in the same millisecond, failed in two seconds and
+   * took what it was handed with it (Arun, 2026-12-09: "make the agentic behaviour solid ... nothing lost"). A person's message sent
+   * since is tried: theirs to ask, and the usage-reset nudge is one.
+   */
+  private spentWaits(events: SessionEvent[], pending: number[]): boolean {
+    if (!this.outOfUsage(events)) return false;
+    const end = events.findLast((e) => (e.lane ?? MAIN_LANE) === this.lane && e.body.type === "run.ended")!;
+    return !pending.some((q) => ((e) => !!e && e.seq > end.seq && e.actor.kind === "human" && !e.actor.via)(events.find((x) => x.seq === q)));
   }
   /** Open once the conversation this lane continues is in the log, or isn't coming (see the constructor). */
   private importGate: Promise<void> = Promise.resolve();
@@ -1608,6 +1645,7 @@ class LaneHost {
         if (run.status === "running") await this.append({ type: "run.ended", outcome: "done", ...(await this.endCheckpoint()) }, guard);
         return;
       }
+      if (pending.length && !state.options.team && run.status !== "running" && this.spentWaits(events, pending)) return;
       // On its host's own plan, it takes its host's work alone (own-plan.ts), whoever or whatever queued it: a teammate, another
       // agent working for one, a hand-off, the board. Anything else leaves the queue unrun, with why, before a turn starts.
       if (ownPlan(mine) && pending.length) {
@@ -1639,11 +1677,19 @@ class LaneHost {
         const owed = owedNote(events, steeredOwed(events, this.lane));
         if (owed && (await this.store.append(this.sid, FRIDAY, { type: "instruction", text: owed, interrupt: false, keepGoing: true }, { ...guard, lane: this.lane })).ok) continue;
       }
+      // A person's message split into parts (spec 25 item 3): held while its plan waits for a press, and taken by the hub once it
+      // runs, marked read here so the main lane never runs it too. A plan cancelled gives it back as one task. Not in Freehand.
+      if (!free && pending.length && state.hub?.from !== undefined) {
+        const taken = pending.filter((q) => splitHold(state, events, q) === "taken");
+        if (taken.length && (await this.append({ type: "instructions.delivered", seqs: taken }, guard)).ok) continue;
+        pending = pending.filter((q) => splitHold(state, events, q) !== "hold");
+      }
       if (!pending.length) {
         if (run.status !== "running") return;
         // Its turn ended short of its task (its plan still open, a "next I'll…" left hanging, a board task unfinished): told to
-        // carry on, as Friday Code is, and the run goes on with that as its next turn (keep-going.ts).
-        const more = free ? null : keepGoingNote(state, events, this.lane);
+        // carry on, as Friday Code is, and the run goes on with that as its next turn (keep-going.ts). Then what the app says
+        // (spec 25): the task's done condition not met yet, or a question answered while the person is away.
+        const more = free ? null : (keepGoingNote(state, events, this.lane) ?? (this.turnEnd ? await this.turnEnd().catch(() => null) : null));
         if (more && (await this.store.append(this.sid, FRIDAY, { type: "instruction", text: more, interrupt: false, keepGoing: true }, { ...guard, lane: this.lane })).ok) continue;
         await this.append({ type: "run.ended", outcome: "done", ...(await this.endCheckpoint()) }, guard);
         return;
@@ -1652,6 +1698,12 @@ class LaneHost {
       // does so as it hands its tool the turn, beside its own setup, and says it then (onRunner): nothing is waited on here.
       // The turn's id, made now so it goes in the log with what it delivers: a server after this one, if this one crashes, knows
       // which turn it puts back (cutTurnOf), and a runner that finished it can say so.
+      // A person's heavy task, about to start a run: offered to be split into parts first (spec 25 item 3). Planned, it is held or
+      // taken above on the next pass; not planned, it runs here as one task.
+      if (run.status !== "running" && !free && this.splitter) {
+        const first = pending.find((q) => ((e) => e?.body.type === "instruction" && e.actor.kind === "human" && !e.body.approval && !e.body.keepGoing)(events.find((x) => x.seq === q)));
+        if (first !== undefined && (await this.splitter(first).catch(() => false))) continue;
+      }
       const turnId = randomUUID().slice(0, 8);
       // One of a person's tasks a turn, in the order they were sent; the next is the turn after (oneTaskAhead).
       const queued = pending;

@@ -57,7 +57,7 @@ function landedFacts(r: LandedRow): string {
   return bits.join(" · ");
 }
 
-export function Today({ identity, tool, mode, fullAccess, model, box = {} }: { identity: Identity; tool: EngineTool | ""; mode: EngineMode; fullAccess: boolean; model: string; box?: LaterBox }) {
+export function Today({ identity, tool, mode, fullAccess, model, box = {}, hide }: { identity: Identity; tool: EngineTool | ""; mode: EngineMode; fullAccess: boolean; model: string; box?: LaterBox; /** Links On your plate already shows (Plate.tsx): not said twice. */ hide?: string[] }) {
   const [data, setData] = useState<TodayData | null>(null);
   const [looking, setLooking] = useState(false);
   const [busy, setBusy] = useState("");
@@ -86,7 +86,8 @@ export function Today({ identity, tool, mode, fullAccess, model, box = {} }: { i
   }, [read]);
 
   if (!data) return null;
-  const { landed, found, tonight } = data;
+  const { landed, tonight } = data;
+  const found = hide?.length ? data.found.filter((f) => !f.url || !hide.includes(f.url)) : data.found;
   const why = !tool ? "Pick a coding tool in the box above first." : "";
 
   /** Queue a found row: at a time (Tonight), or now and opened (Start). The row goes from Found once it is queued. */

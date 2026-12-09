@@ -11,6 +11,8 @@ import { act } from "./git-flow.js";
 import { useFlow, type FlowProps } from "./GitFlow.js";
 import { Icon } from "./icons.js";
 import { Skeleton } from "./ui.js";
+import { PrRows, usePrCraft } from "./eng/PrRows.js";
+import { STACK_ASK } from "../stack-plan.js";
 
 /**
  * A short PR form before it goes up (Arun, 2026-12-05, item 4: "a PR form: title, a folding description filled from the session
@@ -68,10 +70,15 @@ export function PrForm(p: FlowProps & { onClose: () => void }) {
   const others = (d?.branches ?? []).filter((b) => b !== d?.branch);
   const intoOptions = [...new Set([d?.base ?? "main", ...others])];
   const busy = f.snap.busy === "pr";
+  // What a reviewer looks for, in a few quiet rows (spec 26, item 4): the repo's own checks run as the form opens, and until they
+  // pass it goes up as a draft.
+  const files = p.state.diffs[f.laneId]?.files ?? [];
+  const craft = usePrCraft(f.dir || f.engine?.cwd, { files, title, body, pictures: !!d?.proof || /!\[[^\]]*\]\(|<img\b|\.(png|gif|jpe?g|webp|mp4)\b/i.test(body) });
+  const asDraft = draft || (!!craft.ways && !craft.ready);
   const create = async () => {
     if (!f.a || !title.trim()) return;
     setError("");
-    const ok = await act(f.a, "pr", { type: "folder.pr", title: title.trim(), body, base: stack !== NOTHING ? stack : into, ...(draft ? { draft: true } : {}) }, { title: "Pull request stopped", stage: "push" });
+    const ok = await act(f.a, "pr", { type: "folder.pr", title: title.trim(), body, base: stack !== NOTHING ? stack : into, ...(asDraft ? { draft: true } : {}) }, { title: "Pull request stopped", stage: "push" });
     if (ok) {
       dispatchEvent(new CustomEvent("friday:notice", { detail: "Pull request opened." }));
       p.onClose();
@@ -162,9 +169,10 @@ export function PrForm(p: FlowProps & { onClose: () => void }) {
               </label>
             </div>
             <label className="gf-draft">
-              <Switch checked={draft} onCheckedChange={setDraft} aria-label="Draft" />
+              <Switch checked={asDraft} disabled={asDraft && !draft} onCheckedChange={setDraft} aria-label="Draft" />
               Draft
             </label>
+            <PrRows craft={craft} title={title} body={body} files={files.map((x) => x.path)} onTitle={setTitle} onBody={setBody} onStack={() => void f.tell(STACK_ASK).then((ok) => ok && p.onClose())} />
           </>
         )}
         {(error || f.snap.failure) && (
@@ -180,7 +188,7 @@ export function PrForm(p: FlowProps & { onClose: () => void }) {
         <span className="gf-grow" />
         <Button type="button" disabled={!d || !title.trim() || busy || !f.may} onClick={() => void create()}>
           {busy ? <span className="spinner tiny" /> : <Icon name="gitPullRequest" size={14} />}
-          {busy ? "Opening…" : "Create pull request"}
+          {busy ? "Opening…" : asDraft ? "Create draft pull request" : "Create pull request"}
         </Button>
       </footer>
     </section>

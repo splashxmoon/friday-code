@@ -6,7 +6,10 @@ import { api, uploadFile } from "./api.js";
 import { EngineMark } from "./BrandMarks.js";
 import { Icon } from "./icons.js";
 import { useMachine } from "./local.js";
-import { guessBranch, quickProjects } from "./quick-guess.js";
+import { guessBranch, quickProjects, type QuickProject } from "./quick-guess.js";
+import { ProjectHintLine, rememberStart, useProjectHint } from "./ProjectHint.js";
+import { hostApi } from "./local.js";
+import { parkedOf, resumed } from "../park.js";
 import { titleFrom } from "./quick-send.js";
 import { startSession } from "./start-session.js";
 import { loadRecentFolders, loadRecents, saveRecents, type Identity, type RecentSession } from "./storage.js";
@@ -98,7 +101,12 @@ function QuickStart({ identity }: { identity: Identity }) {
     const s = raw ? seenFrom(raw) : null;
     setSeen(s?.note ? s : null);
   }, [q]);
-  const projects = useMemo(() => quickProjects(recents, loadRecentFolders(), folderName), [recents]);
+  // A project a suggestion brought in that isn't among the recent ones (a clone just made, a folder a trace points into).
+  const [extra, setExtra] = useState<QuickProject[]>([]);
+  const projects = useMemo(() => {
+    const got = quickProjects(recents, loadRecentFolders(), folderName);
+    return [...got, ...extra.filter((x) => !got.some((p) => p.path === x.path))];
+  }, [recents, extra]);
   const [projectPath, setProjectPath] = useState("");
   // The project of the folder you were in, when it's one of yours; else the one you were last in.
   const project = projects.find((p) => p.path === projectPath) ?? projectFor(seen?.folder, projects) ?? projects[0];
@@ -122,6 +130,21 @@ function QuickStart({ identity }: { identity: Identity }) {
   const fit = helper === "mate" && who?.kind !== "mate" ? mateFor(mates, text, seen, loadBeside().mate, team?.lead ?? undefined) : null;
   const mate = helper === "mate" ? (who?.kind === "mate" ? mates.find((m) => m.id === who.id) : fit?.mate) : undefined;
   const toMate = !!mate;
+  // A quiet suggestion of another project, from what was typed (spec 26 item 1, ProjectHint.tsx): never applied by itself.
+  const hint = useProjectHint(identity, { text, projects, current: project?.path, front: seen?.folder, on: !toMate && !!projects.length });
+  const [cloning, setCloning] = useState(false);
+  const applyHint = (h: NonNullable<typeof hint.hint>) => {
+    if ("path" in h) {
+      if (!projects.some((p) => p.path === h.path)) setExtra((x) => [...x, { name: h.name, path: h.path }]);
+      setProjectPath(h.path);
+      return void box.current?.focus();
+    }
+    setCloning(true);
+    hostApi<{ folder: { name: string; path: string } }>(identity, "/api/runner/clone", { method: "POST", body: JSON.stringify({ repo: h.clone }) })
+      .then((r) => (setExtra((x) => [...x, { name: r.folder.name, path: r.folder.path }]), setProjectPath(r.folder.path)))
+      .catch((e: Error) => setSaid(e.message))
+      .finally(() => (setCloning(false), box.current?.focus()));
+  };
   // One Friday agent (phase 5): one line says who takes it and where; Change (or ⇥) brings the chips.
   const decides = loadBeside().who === "friday";
   const [showChips, setShowChips] = useState(false);
@@ -148,9 +171,11 @@ function QuickStart({ identity }: { identity: Identity }) {
   const titleOf = (sid: string) => ((r) => (r ? r.alias || r.title : "A thread"))(recents.find((r) => r.sid === sid));
   const carry = useMemo(() => {
     const seen = new Set<string>();
-    const out: { sid: string; title: string; state: "needs" | "working"; said: string }[] = [];
+    const out: { sid: string; title: string; state: "needs" | "working" | "parked"; said: string }[] = [];
     for (const n of needs) if (n.where.sid && !seen.has(n.where.sid)) (seen.add(n.where.sid), out.push({ sid: n.where.sid, title: titleOf(n.where.sid), state: "needs", said: "needs you" }));
     for (const w of a.working.values()) if (!seen.has(w.sid) && !a.needSids.has(w.sid)) (seen.add(w.sid), out.push({ sid: w.sid, title: titleOf(w.sid), state: "working", said: "working" }));
+    // Parked chats (park.ts, spec 26 item 9), after what needs you and what is working: Enter resumes one.
+    for (const r of parkedOf(recents)) if (!seen.has(r.sid)) (seen.add(r.sid), out.push({ sid: r.sid, title: r.alias || r.title, state: "parked", said: "parked" }));
     return out.slice(0, 3);
   }, [needs, a.working, a.needSids, recents]); // eslint-disable-line react-hooks/exhaustive-deps
   const [sel, setSel] = useState(-1);
@@ -196,6 +221,9 @@ function QuickStart({ identity }: { identity: Identity }) {
   const [said, setSaid] = useState("");
   const [started, setStarted] = useState<{ sid: string; invite: string; title: string } | null>(null);
   const openThread = (sid: string, invite?: string) => {
+    // A parked chat opened from here is resumed: off Home's Parked, its back line set (the main window hears the list change).
+    const kept = loadRecents();
+    if (kept.some((r) => r.sid === sid && r.park)) saveRecents(kept.map((r) => (r.sid === sid ? resumed(r) : r)));
     if (q) return q.open(sid, invite);
     location.assign(`/?session=${encodeURIComponent(sid)}${invite ? `&invite=${encodeURIComponent(invite)}` : ""}`);
   };
@@ -239,6 +267,7 @@ function QuickStart({ identity }: { identity: Identity }) {
     try {
       const aside = where.kind === "new" && branch ? { branch, base: project.branch || "HEAD" } : undefined;
       if (seen) saveBeside({ byKind: { ...loadBeside().byKind, [seen.kind]: "code" } });
+      rememberStart(task, project.path);
       const s = await startSession(identity, { path: project.path, tool: toolNow, text: withSeen(task, seen), worktree: where.kind === "new", ...(aside ? { aside } : {}), ...(mode ? { mode } : {}), ...(shot ? { files: shotFile() } : {}) });
       // On the main window's list now (it hears the change), so it is a sidebar row before it is opened.
       const kept = loadRecents();
@@ -368,6 +397,8 @@ function QuickStart({ identity }: { identity: Identity }) {
             if (e.key === "Backspace" && !text && seen) return (e.preventDefault(), setSeen(null));
             if (e.key === "ArrowDown" && carry.length && !text.includes("\n")) return (e.preventDefault(), setSel((s) => Math.min(carry.length - 1, s + 1)));
             if (e.key === "ArrowUp" && sel >= 0) return (e.preventDefault(), setSel((s) => s - 1));
+            // A suggestion showing: Tab takes it (one press), as its ⇥ says. Otherwise Tab changes the guesses.
+            if (e.key === "Tab" && !e.shiftKey && hint.hint && !picker) return (e.preventDefault(), applyHint(hint.hint), hint.applied());
             if (e.key === "Tab" && !e.shiftKey) return (e.preventDefault(), decides && !showChips ? openChips() : chips.current?.querySelector<HTMLButtonElement>("button")?.focus());
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
@@ -450,6 +481,7 @@ function QuickStart({ identity }: { identity: Identity }) {
           {why && <span className="qs-why">{why}</span>}
         </div>
       )}
+      {!picker && !nothing && <ProjectHintLine state={hint} onApply={applyHint} tab busy={cloning} className="qs-hint" />}
       {picker && (
         <PickPanel
           title={picker.title}

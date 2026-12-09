@@ -60,6 +60,8 @@ export const SETTINGS: SettingDef[] = [
   { id: "chime", page: "general", card: "Notifications", label: "Chime when something needs me", words: "sound audio notifications ping", control: () => <ChimeControl /> },
   { id: "done-sound", page: "general", card: "Notifications", label: "Sound when an agent finishes", words: "chime audio notifications done finished", control: () => <DoneSoundControl /> },
   { id: "limit-alerts", page: "general", card: "Notifications", label: "A 5-hour limit passes 80%", words: "usage limit alert notifications five hour", control: () => <LimitAlertsControl /> },
+  { id: "phone-done", page: "general", card: "Notifications", label: "Finished work on your phone", words: "push phone done finished batched notifications", when: local },
+  { id: "brief-slack", page: "general", card: "Notifications", label: "Morning brief in Slack", words: "slack dm brief morning", when: local },
   // General › Voice
   { id: "speech", page: "general", card: "Voice", label: "Speech to text", words: "voice microphone mic dictate dictation transcribe whisper offline own key", control: () => <SpeechControl />, when: local },
   { id: "speech-model", page: "general", card: "Voice", label: "Speech model", words: "voice transcribe whisper key server", when: local },
@@ -108,10 +110,13 @@ export const SETTINGS: SettingDef[] = [
   // Connections
   { id: "github", page: "connections", card: "Connections", label: "GitHub", words: "git login sign in pull request repos clone push token gh" },
   { id: "chrome", page: "connections", card: "Connections", label: "Chrome", words: "browser extension side panel tab share pair code", when: local },
+  { id: "slack", page: "connections", card: "Connections", label: "Slack", words: "mention dm socket thread integration" },
+  { id: "linear", page: "connections", card: "Connections", label: "Linear", words: "issue issues agent delegate assign integration" },
 
   // Devices
   { id: "this-computer", page: "devices", card: "This computer", label: "This computer", words: "machine connect connected runner" },
   { id: "keep-awake", page: "devices", card: "This computer", label: "Keep awake while agents run", words: "sleep idle caffeinate" },
+  { id: "phone", page: "devices", card: "Phone", label: "Phone", words: "iphone ios mobile app testflight pair qr code let my phone connect", when: local },
   { id: "other-computers", page: "devices", card: "Other computers", label: "Other computers", words: "remote ssh host vm server linux mac mini always on add a computer paste link tunnel", when: local },
   { id: "tailnet", page: "devices", card: "On your tailnet", label: "Your machines on Tailscale", words: "tailscale tailnet magicdns vpn find machines link set up", when: local },
   { id: "agent-pool", page: "devices", card: "Agent slots", label: "Spread agent work across your computers", words: "pool slots scheduler machines concurrency cap parallel offline hand off", when: local },

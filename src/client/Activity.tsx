@@ -11,7 +11,7 @@ import { GO_AHEAD_WORDS } from "../guardrails.js";
 import { shortTokens } from "../tool-usage.js";
 import { collisionsFor } from "../collisions.js";
 import { runawayText } from "../runaway.js";
-import { clockUntil, limitHit, planLimitHit, signedOut } from "../limit-reset.js";
+import { clockUntil, cutShort, limitHit, planLimitHit, signedOut } from "../limit-reset.js";
 import { limitLine } from "../limit-words.js";
 import { cappedText, tokensUsed } from "../run-budget.js";
 import { reviewOrder } from "../code-review.js";
@@ -181,7 +181,7 @@ const narrowBox = () => typeof matchMedia === "function" && matchMedia("(max-wid
 import { BriefCard, HoldsLifted, SelfRunLine, ProposedMate } from "./TeamBrief.js";
 import { ProposedSkill } from "./CrewSkills.js";
 import { BudgetLine } from "./TeammateBudget.js";
-import { CheckInLine, HandoffLine, FoldersGiven, TeammateChanged, FridayLine, teamEmpty, mateOn, mergeSends, reconnectTeammate, useTeamVersion, isCheckIn, quietCheckIns, ToolSwitched, MentionBackdrop, MentionText, RoomsNow, namesSomeone, plumbing, teamReply, TeamRun, TeamWorking, TeammateBoxPicker, TeammateFolderCard, RoomFolderCard, TeammateHeader, teammateAgents, teammateMark, teammatesNamed, TeamRecipients, ThreadChip, ThreadHost, foldTeamTalk, pieceOf, TalkGroup, CrewWorkLine, CrewTyping, TypingRow, useLiveHere, isTeamSid, RoomReplyActions, MateChatTop, MateSwitchCard, threadLaneOf, teamEventKind, type TalkPiece, useSentTo, noteLaneRuns, forgetLaneRuns, useSendCopies, learnLanes, queueWhy, queueWhyAll, crewLeadName, RoomIntro, isAgentTalk , matesIn, teamKnown, teamSid, useMateTab, refreshTeam} from "./Teammates.js";
+import { CheckInLine, HandoffLine, FoldersGiven, TeammateChanged, FridayLine, teamEmpty, mateOn, mergeSends, reconnectTeammate, useTeamVersion, isCheckIn, quietCheckIns, ToolSwitched, MentionBackdrop, MentionText, RoomsNow, namesSomeone, plumbing, teamReply, TeamRun, TeamWorking, TeammateBoxPicker, TeammateFolderCard, RoomFolderCard, TeammateHeader, teammateAgents, teammateMark, teammatesNamed, TeamRecipients, ThreadChip, ThreadHost, foldTeamTalk, pieceOf, TalkGroup, CrewWorkLine, CrewTyping, TypingRow, useLiveHere, isTeamSid, RoomReplyActions, MateChatTop, MateSwitchCard, threadLaneOf, teamEventKind, type TalkPiece, useSentTo, noteLaneRuns, forgetLaneRuns, useSendCopies, learnLanes, queueWhy, queueWhyAll, crewLeadName, RoomIntro, isAgentTalk , matesIn, teamKnown, teamSid, useMateTab, refreshTeam, useTeamNow} from "./Teammates.js";
 import { WorkflowAsks } from "./WorkflowAsks.js";
 import { useRoomRuns, WorkflowRunCard } from "./WorkflowRunCard.js";
 import { threadsOf } from "./team-threads.js";
@@ -338,6 +338,8 @@ const SourceChips = lazy(() => import("./mate-knowledge-chat.js").then((m) => ({
 const LearnedLine = lazy(() => import("./mate-knowledge-chat.js").then((m) => ({ default: m.LearnedLine })));
 import { IdeLink } from "./ide/IdeLink.js";
 import { Guard } from "./guard.js";
+// Back from parked (Parked.tsx BackLine), loaded with its own line: the session screen keeps its budget (test/client-bundle.test.ts).
+const BackLine = lazy(() => import("./Parked.js").then((m) => ({ default: m.BackLine })));
 /** A session's box on the page: the corner's toasts step up over it (session-polish.css). */
 const sessionDock = rootFlagRef("session-dock", (el) => !!el.closest(".session-view"));
 /** A file input that picks a folder, as every browser understands it (not in every version of the DOM types). */
@@ -722,6 +724,8 @@ const HIDDEN = new Set<string>([
   "claim.checked",
   // Said where its card was ("Allowed on its own…"), PermissionCard.
   "goahead.trusted",
+  // Said on the overnight line it undoes ("undo asked").
+  "overnight.undo",
   "instructions.requeued",
   "crew.applied",
 ]);
@@ -5557,12 +5561,12 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
           stack trace in red sat in the chat). */}
       {/* Cut short by Friday restarting (an update, a reinstall): the turn is put back and carries on by itself once the runner is back,
           in about 13 seconds in Arun's logs (86 of 87 did, 2026-11-21). Not an error of the work, so said quietly, not in red. */}
-      {ended?.outcome === "error" && RESTART_CUT.test(ended.error ?? "") && !out && (
+      {ended?.outcome === "error" && cutShort(ended.error) && !out && (
         <p className="rsp-restart" role="note">
-          <RotateCwIcon className="size-3.5" aria-hidden /> {latest ? `Friday restarted here. ${name} carries on from where it was as soon as it's back.` : `Friday restarted here, and ${name} carried on below.`}
+          <RotateCwIcon className="size-3.5" aria-hidden /> {cutNote(ended.error, name, latest)}
         </p>
       )}
-      {ended?.outcome === "error" && !RESTART_CUT.test(ended.error ?? "") && !planLimitHit(ended.error) && !out && <ErrorLine name={name} error={ended.error ?? ""} />}
+      {ended?.outcome === "error" && !cutShort(ended.error) && !planLimitHit(ended.error) && !out && <ErrorLine name={name} error={ended.error ?? ""} />}
       {out && <SignedOutNote ctx={ctx} lane={lane} latest={latest} />}
       {!active && limit && !onBackup && <LimitNote ctx={ctx} lane={lane} resetsAt={limit.resetsAt} canSteer={via === "instruct"} pass={passTo} why={ended?.error} />}
       {!active && hit && !limit && (
@@ -6118,8 +6122,19 @@ const backAtOf = (line: string): string => /\buntil ([^·]+?)\s*(?:·|$)/.exec(l
  * Why a turn stopped, as a status line: "stopped · error", which opens what the tool said, whole and copyable, in a small card
  * under it (audit CODE-4 C, Arun 2026-11-04). The words stay out of the chat: a raw stack trace there was five red lines.
  */
-/** A run's end written when Friday restarted in the middle of it (engine/hub.ts): its turn carries on once the runner is back. */
-const RESTART_CUT = /server restarted in the middle of|lost its connection when the server restarted/i;
+/**
+ * A turn cut short under its tool (limit-reset.ts cutShort), said quietly: Friday restarting, or the tool's connection dropping. A
+ * dropped connection read "Failed · hit an error" in red while its turn waited to carry on (Arun, 2026-12-09: "ironing out any
+ * visually or buggy stuff in the coding chats").
+ */
+const cutNote = (error: string | undefined, name: string, latest: boolean): string =>
+  /disconnected\. It carries on/.test(error ?? "")
+    ? latest
+      ? `${name} lost its connection here. It carries on from where it was as soon as it's back.`
+      : `${name} lost its connection here, and carried on below.`
+    : latest
+      ? `Friday restarted here. ${name} carries on from where it was as soon as it's back.`
+      : `Friday restarted here, and ${name} carried on below.`;
 
 function ErrorLine({ error, name }: { error: string; /** Whose error: the line reads "Rio hit an error · too many requests". */ name: string }) {
   const [open, setOpen] = useState(false);
@@ -7355,13 +7370,84 @@ export function didWords(item: string): string {
 }
 
 /** A go-ahead let through because the person trusts its mate with that kind (Teammate.trust): one plain line, the details on hover. */
-function TrustedLine({ ev, trusted }: { ev: Ev<"engine.approval">; trusted: { name: string; step?: string } }) {
+function TrustedLine({ ev, trusted, ctx }: { ev: Ev<"engine.approval">; trusted: { name: string; step?: string; overnight?: { rule: string; did: string; undo?: true } }; ctx: Ctx }) {
   const b = ev.body;
+  if (trusted.overnight) return <OvernightLine ev={ev} name={trusted.name} overnight={trusted.overnight} ctx={ctx} />;
   const kind = b.guard ? GO_AHEAD_WORDS[b.guard] : undefined;
   return (
     <div className="allowed-one" title={[b.items[0], kind ? `You let ${trusted.name} do this on its own: ${kind.toLowerCase()}.` : ""].filter(Boolean).join("\n")}>
       <Notice ev={ev} icon={ShieldCheckIcon}>
         {trusted.step ? <>{trusted.name} went on with “{trusted.step}” · you said go on</> : <>{trusted.name} {didWords(b.items[0] ?? "")} · you allowed it</>}
+      </Notice>
+    </div>
+  );
+}
+
+/**
+ * An outside action a crew mate took while the person was away, under its overnight trust (overnight.ts; spec 24 wave 2, Arun
+ * 2026-12-08): one quiet line, "Sage clicked “Submit” on futuretools.io · allowed overnight", the rule on hover, and Undo where the
+ * action has one (the mate is asked to take it back).
+ */
+function OvernightLine({ ev, name, overnight, ctx }: { ev: Ev<"engine.approval">; name: string; overnight: { rule: string; did: string; undo?: true }; ctx: Ctx }) {
+  const undone = ctx.events.some((e) => e.body.type === "overnight.undo" && e.body.id === ev.body.id);
+  const [busy, setBusy] = useState(false);
+  const undo = () => {
+    if (!ctx.identity || busy) return;
+    setBusy(true);
+    void api(ctx.identity, "/api/teammates/overnight-undo", { method: "POST", body: JSON.stringify({ sid: ctx.sid, id: ev.body.id }), headers: { "Content-Type": "application/json" } })
+      .catch((e: Error) => ctx.notify(e.message || "Couldn't ask for that to be undone."))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="allowed-one overnight-one" title={`${overnight.rule}, while you're away\n${ev.body.items[0] ?? ""}`}>
+      <Notice ev={ev} icon={MoonIcon}>
+        <span className="ovn-said">
+          {name} {overnight.did} · allowed overnight{overnight.undo && undone ? " · undo asked" : ""}
+        </span>
+        {overnight.undo && !undone && (
+          <button type="button" className="btn small stop-again" disabled={busy || !ctx.identity} onClick={undo}>
+            Undo
+          </button>
+        )}
+      </Notice>
+    </div>
+  );
+}
+
+/**
+ * After a yes by day to something overnight trust could cover (overnight.ts offerFor): "Allow this overnight from now on", once per
+ * kind for that mate. Pressed, the rule goes on its list (its page, Permissions › While away), where it is taken back.
+ */
+function OvernightOffer({ ev, ctx }: { ev: Ev<"overnight.offer">; ctx: Ctx }) {
+  const b = ev.body;
+  const team = useTeamNow();
+  const m = team?.teammates.find((x) => x.id === b.mate);
+  const has = !!m?.overnight?.some((r) => r.kind === b.kind && (r.scope === b.scope || r.scope === "*"));
+  const [busy, setBusy] = useState(false);
+  if (!m) return null;
+  const allow = () => {
+    if (!ctx.identity || busy) return;
+    setBusy(true);
+    void api(ctx.identity, `/api/teammates/${b.mate}`, { method: "PATCH", body: JSON.stringify({ overnight: [...(m.overnight ?? []), { kind: b.kind, scope: b.scope }] }), headers: { "Content-Type": "application/json" } })
+      .then(() => ctx.identity && refreshTeam(ctx.identity))
+      .catch((e: Error) => ctx.notify(e.message || "That didn't save."))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="overnight-one" title={`Let ${b.name} do this on its own while you're away. Take it back from its profile, under Permissions.`}>
+      <Notice ev={ev} icon={MoonIcon}>
+        {has ? (
+          <span className="ovn-said">
+            {b.rule} · {b.name} may do it while you're away
+          </span>
+        ) : (
+          <>
+            <span className="ovn-said">{b.rule} while you're away?</span>
+            <button type="button" className="btn small stop-again" disabled={busy || !ctx.identity} onClick={allow}>
+              Allow overnight
+            </button>
+          </>
+        )}
       </Notice>
     </div>
   );
@@ -7468,7 +7554,7 @@ function PermissionCard({ ev, ctx, docked = false }: { ev: Ev<"engine.approval">
   // One quiet line in plain words, "Sage clicked “Submit” on mcpservers.org · you allowed it", with no code styling: the old
   // "you trust Sage to sends something outside" over a block of monospace, five in a row, was the loudest thing in the room (Arun,
   // 2026-12-08: "ensure everything in the crew chat is beautiful and clean and nicely designed and simple").
-  if (trusted && trusted.body.type === "goahead.trusted") return <TrustedLine ev={ev} trusted={trusted.body} />;
+  if (trusted && trusted.body.type === "goahead.trusted") return <TrustedLine ev={ev} trusted={trusted.body} ctx={ctx} />;
   const said = waiting ? undefined : ctx.events.find((e): e is Ev<"instruction"> => e.body.type === "instruction" && e.body.approval?.id === b.id);
   // The tool's own question while it waits (live-question.ts): the question card the session draws for one at the end of a turn,
   // its answer going straight to the tool. Answered, the answer is the person's message in the feed, so the card goes.
@@ -8067,6 +8153,22 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
             : `${ev.actor.name.split(/\s+/)[0]} set ${agentNameFor(ctx.state, ev.lane ?? MAIN_LANE)} to carry on at ${clockTime(b.at)}, when its usage resets.`}
         </Notice>
       );
+    case "overnight.offer":
+      return <OvernightOffer ev={ev as Ev<"overnight.offer">} ctx={ctx} />;
+    case "selfrun.sleeping":
+      // A room on its own with nothing to do now, asleep until its wake (team-selfrun.ts; spec 24 wave 2).
+      return (
+        <Notice ev={ev} icon={MoonIcon}>
+          {b.what}
+        </Notice>
+      );
+    case "crew.folded":
+      // Not started twice: another mate already has it (crew-dupes.ts; spec 24 wave 2).
+      return (
+        <Notice ev={ev} icon={GitMergeIcon}>
+          {agentNameFor(ctx.state, ev.lane ?? MAIN_LANE)} left “{b.what}” to {b.withName}, who's already on it
+        </Notice>
+      );
     case "crew.slept":
       // The computer slept with crew work in hand (spec 24): one quiet line, how long, in the Crew room.
       return (
@@ -8439,12 +8541,12 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
       }
       // Cut by Friday restarting before the run said anything (so no reply of its own carries the note): the turn is put back and
       // carries on once the runner is back, so it is said quietly, as a reply's own restart note is, never in red (spec 13).
-      if (b.outcome === "error" && RESTART_CUT.test(b.error ?? "")) {
+      if (b.outcome === "error" && cutShort(b.error)) {
         const latest = ctx.events.findLast((e) => e.body.type === "run.ended" && (e.lane ?? MAIN_LANE) === lane)?.seq === ev.seq;
         const name = agentNameFor(state, lane);
         return (
           <Notice ev={ev} icon={RotateCwIcon}>
-            {latest ? `Friday restarted here. ${name} carries on from where it was as soon as it's back.` : `Friday restarted here, and ${name} carried on below.`}
+            {cutNote(b.error, name, latest)}
           </Notice>
         );
       }
@@ -10775,6 +10877,12 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
       {/* Out in a terminal (Terminal.tsx laneTerminal): what is sent waits, and this says so before it is typed, not after. */}
       {state.terminals?.[lane] && <InTerminalNote sid={sid} invite={invite} lane={lane} tool={state.engines[lane]?.tool} mine={state.engines[lane]?.hostId === me.id} />}
       <AccountDefaultNote ctx={ctx} lane={lane} />
+      {/* Back from parked (park.ts, spec 26 item 9): one quiet line and Carry on, for an hour after Resume. */}
+      {lane === MAIN_LANE && !state.options.team && (
+        <Suspense fallback={null}>
+          <BackLine sid={sid} send={(text) => ctx.send({ type: "instruct", text, lane })} />
+        </Suspense>
+      )}
       {/* The one-row box is the rooms' (Arun: "ONLY REDESIGN FOR THE ROOM INPUT CHAT"); a teammate's own chat keeps the session's box (Arun, 2026-10-28). */}
       {state.options.team && inView === ALL && <span className="team-box-mark" hidden />}
       <div className="composer-caption">

@@ -5,6 +5,7 @@ import path from "node:path";
 import { githubKeys, githubNews, type GithubLook } from "./automations.js";
 import { inboxOf, lookEvery, pageName, type WakeOn } from "./teammate-checkins.js";
 import { untrusted } from "./untrusted.js";
+import { githubRoute, linearItems, linearQuery, newsOf, passes, repoEventItems, slackItems, type LinearNews, type RepoEvent, type SlackMessage, type WorldItem } from "./world-events.js";
 
 /**
  * Crew mates woken by what happens, not only by the clock (Arun, 2026-11-30: "next is other stuff to truly enhance capabilities of
@@ -29,6 +30,12 @@ export interface WakeSeen {
   fails: number;
   /** When it last looked and could (ms): until then, every look is a first one, which wakes nobody. */
   at?: number;
+  /** GitHub's ETag for the last answer to its conditional ask (githubGate): sent back, a 304 says nothing changed. */
+  etag?: string;
+  /** When it last read the whole of what it watches on GitHub (ms), not only asked whether anything changed. */
+  full?: number;
+  /** Linear and Slack: the time of the newest thing it has seen, asked from next time (an ISO time, or Slack's ts). */
+  since?: string;
 }
 
 /** Something that happened, for one wake: the reason (its chat label), what happened in short, and whether outsiders wrote it. */
@@ -41,6 +48,17 @@ export interface WakeNews {
 /** What a look needs from the app: the runner's gh and the connected apps. Tests give stand-ins. */
 export interface LookDeps {
   gh(repo: string, event: string): Promise<GithubLook>;
+  /**
+   * One conditional read of GitHub through this computer's gh (runner gh.get): 304 when nothing changed since `etag`. Absent (an
+   * older runner), every GitHub look reads the whole as before, at the automations' pace.
+   */
+  ghGet?(route: string, etag: string): Promise<{ status: number; etag: string; body?: unknown }>;
+  /** Linear's API with the person's own sign-in or key (GraphQL), and the person's own user id there when the token isn't theirs. */
+  linear?(): Promise<{ gql<T>(query: string, variables: Record<string, unknown>): Promise<T>; person?: string } | null>;
+  /** A Slack channel's messages newer than `oldest` (Slack's ts), through Friday's Slack app, with people's names. */
+  slack?(channel: string, oldest: string): Promise<{ messages: SlackMessage[]; name(id: string): string }>;
+  /** Who this computer's gh is signed in as: what it did itself (a mate's reply) never wakes anyone. */
+  ghMe?(): Promise<string>;
   tools(server: string): Promise<{ name: string; description?: string; inputSchema?: Record<string, unknown>; annotations?: { readOnlyHint?: boolean } }[]>;
   call(server: string, tool: string, args: Record<string, unknown>): Promise<{ text: string; structured?: unknown; isError: boolean }>;
   fetch?: typeof fetch;
@@ -168,22 +186,96 @@ async function lookFolder(on: Extract<WakeOn, { kind: "folder" }>, mate: string,
 
 // ── GitHub ──────────────────────────────────────────────────────────
 
-async function lookGithub(on: Extract<WakeOn, { kind: "github" }>, seen: WakeSeen | null, d: LookDeps): Promise<{ news: WakeNews | null; seen: Partial<WakeSeen> }> {
+/** However quiet GitHub's events say a repository is, its whole is read this often: an events feed lags, and misses a label added later. */
+export const GITHUB_FULL_MS = 15 * 60_000;
+
+/**
+ * Whether anything changed on GitHub since the last look (Arun, 2026-12-08, spec 24 wave 3: "as fast as can work locally"): a
+ * conditional ask with the last answer's ETag, which GitHub answers 304, free of its rate limit, while nothing did. Null when it
+ * can't ask so (an older runner): the caller reads the whole, as before.
+ */
+async function githubGate(on: Extract<WakeOn, { kind: "github" }>, seen: WakeSeen | null, d: LookDeps): Promise<{ changed: boolean; etag: string; body?: unknown } | null> {
+  if (!d.ghGet) return null;
+  const got = await d.ghGet(githubRoute(on.repo, on.event), seen?.etag ?? "");
+  if (got.status === 304) return { changed: false, etag: seen?.etag ?? got.etag };
+  return { changed: true, etag: got.etag, ...(got.body !== undefined ? { body: got.body } : {}) };
+}
+
+/** Items new since `seen`, that pass the wake's filter, as news; and every key now held, for the next look. */
+function itemsNews(items: readonly WorldItem[], seen: WakeSeen, on: WakeOn, source: string): { news: WakeNews | null; keys: string[] } {
+  const had = new Set(seen.keys);
+  const fresh = items.filter((i) => !had.has(i.key));
+  const keys = [...seen.keys, ...fresh.map((i) => i.key)].slice(-KEEP_KEYS);
+  const hits = fresh.filter((i) => passes(i, on.filter));
+  if (!hits.length) return { news: null, keys };
+  const n = newsOf(hits, source);
+  return { news: { reason: n.reason, what: untrusted(source, n.what), outside: true }, keys };
+}
+
+async function lookGithub(on: Extract<WakeOn, { kind: "github" }>, seen: WakeSeen | null, d: LookDeps, now: number): Promise<{ news: WakeNews | null; seen: Partial<WakeSeen> }> {
+  const gate = await githubGate(on, seen, d).catch((e: Error) => {
+    // Its own error (no such repository, not signed in) is said; a runner without gh.get reads the whole.
+    if (/unknown (method|request)/i.test(e.message)) return null;
+    throw e;
+  });
+  // Comments and reviews are read from the events themselves: nothing else to ask.
+  if (on.event === "comment" || on.event === "review") {
+    if (!gate) throw new Error("This computer's Friday is too old to watch GitHub comments: update it.");
+    if (!gate.changed) return { news: null, seen: {} };
+    const events = Array.isArray(gate.body) ? (gate.body as RepoEvent[]) : [];
+    const me = d.ghMe ? await d.ghMe().catch(() => "") : "";
+    const items = repoEventItems(events, on.event, on.repo, me);
+    if (!seen) return { news: null, seen: { keys: items.map((i) => i.key), etag: gate.etag } };
+    const got = itemsNews(items, seen, on, `GitHub ${on.repo}`);
+    return { news: got.news, seen: { keys: got.keys, etag: gate.etag } };
+  }
+  // Nothing changed since the last look, and the whole was read lately: nothing to read.
+  if (gate && !gate.changed && seen && now - (seen.full ?? 0) < GITHUB_FULL_MS) return { news: null, seen: {} };
   // The automations' own look and news (automations.ts), so a mate's GitHub wake sees what an "On GitHub" automation would.
   const w = { kind: "github" as const, repo: on.repo, event: on.event, label: on.label ?? "" };
   const look = await d.gh(on.repo, on.event);
-  if (!seen) return { news: null, seen: { keys: githubKeys(w, look) } };
-  const news = githubNews(w, look, new Set(seen.keys));
-  if (!news.length) return { news: null, seen: {} };
-  const keys = [...seen.keys, ...news.map((n) => n.key)];
+  const etag = gate?.etag ? { etag: gate.etag } : {};
+  if (!seen) return { news: null, seen: { keys: githubKeys(w, look), full: now, ...etag } };
+  const news = githubNews(w, look, new Set(seen.keys)).filter((n) => passes({ who: /by @(\S+)/.exec(n.event)?.[1] ?? "", title: n.trigger, body: n.event }, on.filter));
+  // Everything it holds now counts as seen, so what a filter passed over doesn't wake it later either.
+  const keys = [...new Set([...seen.keys, ...githubKeys(w, look)])].slice(-KEEP_KEYS);
+  if (!news.length) return { news: null, seen: { keys, full: now, ...etag } };
   return {
     news: {
       reason: news.length === 1 ? news[0]!.trigger.replace(/^Issue/, "issue").replace(/^Pull request/, "pull request") : `${news.length} new on ${on.repo}`,
       what: news.map((n, i) => untrusted(`GitHub ${n.trigger}`, n.event) + (i < news.length - 1 ? "\n" : "")).join("\n"),
       outside: true,
     },
-    seen: { keys },
+    seen: { keys, full: now, ...etag },
   };
+}
+
+// ── Linear and Slack ────────────────────────────────────────────────
+
+async function lookLinear(on: Extract<WakeOn, { kind: "linear" }>, seen: WakeSeen | null, d: LookDeps, now: number): Promise<{ news: WakeNews | null; seen: Partial<WakeSeen> }> {
+  const api = d.linear ? await d.linear() : null;
+  if (!api) throw new Error("Linear isn't connected. Connect it in Settings, or set LINEAR_API_KEY.");
+  // From the last look, a minute's overlap for clocks that differ; the first look reads the last day only to note what's there.
+  const since = seen?.since ?? new Date(now - 86_400_000).toISOString();
+  const from = new Date(Math.max(0, Date.parse(since) - 60_000)).toISOString();
+  const data = await api.gql<LinearNews>(linearQuery(on.event, on.team, api.person), { since: from });
+  const items = linearItems(data, on.event, api.person);
+  const next = new Date(now).toISOString();
+  if (!seen) return { news: null, seen: { keys: items.map((i) => i.key), since: next } };
+  const got = itemsNews(items, seen, on, "Linear");
+  return { news: got.news, seen: { keys: got.keys, since: next } };
+}
+
+async function lookSlack(on: Extract<WakeOn, { kind: "slack" }>, seen: WakeSeen | null, d: LookDeps, now: number): Promise<{ news: WakeNews | null; seen: Partial<WakeSeen> }> {
+  if (!d.slack) throw new Error("Slack isn't connected. Connect it in Settings › Slack.");
+  // The first look starts from now: what was said before it was set never wakes it.
+  const oldest = seen?.since ?? (now / 1000).toFixed(6);
+  const got = await d.slack(on.channel, oldest);
+  const items = slackItems(got.messages, on.channel, got.name);
+  const newest = items.reduce((m, i) => (Number(i.key.slice(3)) > Number(m) ? i.key.slice(3) : m), oldest);
+  if (!seen) return { news: null, seen: { keys: items.map((i) => i.key), since: newest } };
+  const n = itemsNews(items, seen, on, `Slack #${on.channel}`);
+  return { news: n.news, seen: { keys: n.keys, since: newest } };
 }
 
 // ── Connected apps ──────────────────────────────────────────────────
@@ -207,19 +299,20 @@ export function presetTool(preset: "email" | "event", tools: readonly ToolInfo[]
 }
 
 /** "from:acme.com newer_than:2d" from "*@acme.com": Gmail's way of saying who an email is from, kept to the last two days. */
-export const emailQuery = (match?: string) => {
+export const emailQuery = (match?: string, subject?: string) => {
   const m = (match ?? "").trim().replace(/^\*?@/, "").replace(/^\*\./, "");
-  return `${m ? `from:${m} ` : ""}newer_than:2d`;
+  const sub = (subject ?? "").replace(/["()]/g, "").trim();
+  return `${m ? `from:${m} ` : ""}${sub ? `subject:(${sub}) ` : ""}newer_than:2d`;
 };
 
 /** The arguments a preset's tool is called with, by the names its schema gives them. */
-export function presetArgs(preset: "email" | "event", t: ToolInfo, match: string | undefined, now: number): Record<string, unknown> {
+export function presetArgs(preset: "email" | "event", t: ToolInfo, match: string | undefined, now: number, subject?: string): Record<string, unknown> {
   const props = propsOf(t);
   const pick = (re: RegExp) => props.find((p) => re.test(p));
   const out: Record<string, unknown> = {};
   if (preset === "email") {
     const q = pick(/^(query|q|search|search_query|filter)$/i);
-    if (q) out[q] = emailQuery(match);
+    if (q) out[q] = emailQuery(match, subject);
     const n = pick(/^(max_?results|page_?size|limit)$/i);
     if (n) out[n] = 20;
     return out;
@@ -299,14 +392,16 @@ async function lookApp(on: Extract<WakeOn, { kind: "app" }>, seen: WakeSeen | nu
   let tool = on.tool ? tools.find((t) => t.name === on.tool) : on.preset ? presetTool(on.preset, tools) : null;
   if (!tool) throw new Error(on.tool ? `${on.server} has no tool ${on.tool}.` : `${on.server} has no tool to ${on.preset === "event" ? "list events" : "search email"} with.`);
   if (!readsOnly(tool)) throw new Error(`${tool.name} changes things in ${on.server}: a wake only uses a tool that reads.`);
-  const args = { ...(on.preset ? presetArgs(on.preset, tool, on.match, now) : {}), ...(on.args ?? {}) };
+  const args = { ...(on.preset ? presetArgs(on.preset, tool, on.match, now, on.subject) : {}), ...(on.args ?? {}) };
   const r = await d.call(on.server, tool.name, args);
   if (r.isError) throw new Error(`${on.server}: ${r.text.split("\n")[0]!.slice(0, 160) || "it refused."}`);
   const items = appItems(r);
   const keys = items.map((i) => i.key);
   if (!seen) return { news: null, seen: { keys } };
   const had = new Set(seen.keys);
-  const fresh = items.filter((i) => !had.has(i.key));
+  // What its filter (and an email's subject, where the app's search can't say it) passes over counts as seen, never as news.
+  const subj = (on.subject ?? "").toLowerCase();
+  const fresh = items.filter((i) => !had.has(i.key) && passes({ who: i.from, title: i.title, body: "" }, on.filter) && (!subj || i.title.toLowerCase().includes(subj) || /subject:/.test(String(args[Object.keys(args)[0] ?? ""] ?? ""))));
   // Kept: what it has seen and what it sees now, so an email gone from the last two days' search and back never wakes it twice.
   const kept = [...seen.keys.filter((k) => !keys.includes(k)), ...keys].slice(-KEEP_KEYS);
   if (!fresh.length) return { news: null, seen: { keys: kept } };
@@ -331,6 +426,29 @@ async function lookApp(on: Extract<WakeOn, { kind: "app" }>, seen: WakeSeen | nu
 export async function lookOnce(on: WakeOn, mate: string, seen: WakeSeen | null, d: LookDeps): Promise<{ news: WakeNews | null; seen: WakeSeen }> {
   const now = d.now?.() ?? Date.now();
   const first = seen && seen.sig === sigOf(on) && seen.at ? seen : null;
-  const got = on.kind === "page" ? await lookPage(on, first, d) : on.kind === "folder" ? await lookFolder(on, mate, first, now) : on.kind === "github" ? await lookGithub(on, first, d) : await lookApp(on, first, d, now);
-  return { news: got.news, seen: { sig: sigOf(on), keys: (got.seen.keys ?? first?.keys ?? []).slice(-KEEP_KEYS), ...(got.seen.text !== undefined ? { text: got.seen.text } : first?.text !== undefined ? { text: first.text } : {}), next: now + (d.every?.(on) ?? lookEvery(on)), fails: 0, at: now } };
+  const got =
+    on.kind === "page" ? await lookPage(on, first, d) : on.kind === "folder" ? await lookFolder(on, mate, first, now) : on.kind === "github" ? await lookGithub(on, first, d, now) : on.kind === "linear" ? await lookLinear(on, first, d, now) : on.kind === "slack" ? await lookSlack(on, first, d, now) : await lookApp(on, first, d, now);
+  // A page's and a folder's news pass the filter too: a page's change, or the files that landed, must mention its words.
+  const news = got.news && (on.kind === "page" || on.kind === "folder") && on.filter && !passes({ who: "", title: got.news.reason, body: got.news.what }, on.filter) ? null : got.news;
+  // What it kept from the last look carries on where this one said nothing new of it (an ETag, a time, a page's text).
+  const keep = <K extends "text" | "etag" | "full" | "since">(k: K) => (got.seen[k] !== undefined ? { [k]: got.seen[k] } : first?.[k] !== undefined ? { [k]: first[k] } : {});
+  return { news, seen: { sig: sigOf(on), keys: (got.seen.keys ?? first?.keys ?? []).slice(-KEEP_KEYS), ...keep("text"), ...keep("etag"), ...keep("full"), ...keep("since"), next: now + (d.every?.(on) ?? lookEvery(on)), fails: 0, at: now } };
+}
+
+/**
+ * Linear's API with a personal key (LINEAR_API_KEY, or one the person keeps for Linear), for a crew mate's Linear wake when Friday
+ * isn't signed in to Linear as an app: a personal key is sent as it is, not as a bearer token. FRIDAY_LINEAR_URL points it at a
+ * stand-in (tests).
+ */
+export function linearWithKey(key: string, env: NodeJS.ProcessEnv = process.env, f: typeof fetch = fetch): { gql<T>(query: string, variables: Record<string, unknown>): Promise<T> } {
+  const url = env.FRIDAY_LINEAR_URL ? `${env.FRIDAY_LINEAR_URL.replace(/\/+$/, "")}/graphql` : "https://api.linear.app/graphql";
+  return {
+    gql: async <T,>(query: string, variables: Record<string, unknown>) => {
+      const r = await f(url, { method: "POST", headers: { "content-type": "application/json", authorization: key }, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(20_000) });
+      const j = (await r.json().catch(() => ({}))) as { data?: T; errors?: { message?: string }[] };
+      if (r.status === 401 || r.status === 403) throw new Error("Linear refused the key. Check LINEAR_API_KEY.");
+      if (!r.ok || j.errors?.length || !j.data) throw new Error(`Linear: ${j.errors?.map((e) => e.message).filter(Boolean).join("; ") || `it answered ${r.status}`}`);
+      return j.data;
+    },
+  };
 }

@@ -76,3 +76,17 @@ test("the cards agents draw come too, and what a step gave back to look at (Arun
   assert.deepEqual((got[1]!.body as { pictures?: string[] }).pictures, ["/tmp/shot.png"], "a step's pictures survive the cut");
   assert.equal(phonePage(log, "main", Infinity).events.length, 2);
 });
+
+test("Work's artifact calls keep their title and artifact, Friday's check keeps only its phase, and a taken-back message comes too", () => {
+  const body = "x".repeat(3000);
+  const log = [
+    ev(1, { type: "agent.message", text: "", toolCalls: [{ id: "m", name: "mcp__friday__make_artifact", arguments: JSON.stringify({ kind: "table", title: "Launch tracker", content: body }) }, { id: "e", name: "mcp__friday__edit_artifact", arguments: JSON.stringify({ artifact: "Launch brief", edits: [{ find: body, replace: body }] }) }] }),
+    ev(2, { type: "proof.verdict", run: 9, root: 9, try: 2, phase: "failed", why: "2 tests fail", claims: 0, stages: [{ big: body }], checks: [], files: [] } as unknown as SessionEvent["body"]),
+    ev(3, { type: "instruction.withdrawn", seq: 1 } as SessionEvent["body"]),
+  ];
+  const [msg, verdict, back] = phoneLog(log);
+  assert.ok(msg!.body.type === "agent.message");
+  assert.deepEqual(msg!.body.toolCalls.map((c) => JSON.parse(c.arguments)), [{ kind: "table", title: "Launch tracker" }, { artifact: "Launch brief" }]);
+  assert.deepEqual(verdict!.body, { type: "proof.verdict", run: 9, root: 9, try: 2, phase: "failed", why: "2 tests fail" });
+  assert.equal(back!.body.type, "instruction.withdrawn");
+});

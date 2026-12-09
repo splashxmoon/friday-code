@@ -1139,7 +1139,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       for (const lane of b.lanes) addLane(s, lane, ev.seq);
       break;
     case "hub.planned":
-      s.hub = { id: b.id, goal: b.goal, status: "planned", width: b.width, tasks: b.tasks, tools: b.tools, runs: Object.fromEntries(b.tasks.map((t) => [t.id, { status: "waiting", attempt: 0 }])) };
+      s.hub = { id: b.id, goal: b.goal, status: "planned", width: b.width, tasks: b.tasks, tools: b.tools, runs: Object.fromEntries(b.tasks.map((t) => [t.id, { status: "waiting", attempt: 0 }])), ...(b.from !== undefined ? { from: b.from } : {}) };
       break;
     case "hub.approved":
       if (s.hub?.id === b.id) {
@@ -1155,7 +1155,8 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       if (s.hub?.id === b.id) s.hub.runs[b.task] = { ...s.hub.runs[b.task], status: b.outcome, attempt: b.attempt, grade: b.grade, tests: b.tests, summary: b.summary, files: b.files };
       break;
     case "hub.merged":
-      if (s.hub?.id === b.id) s.hub.status = "merging";
+      // A part landed early, while others still run (spec 25 item 9), leaves the hub running; the last part's landing merges it.
+      if (s.hub?.id === b.id && !Object.values(s.hub.runs).some((r) => r.status === "running" || r.status === "waiting")) s.hub.status = "merging";
       break;
     case "brain.check.proposed":
       s.checkOffers = [...(s.checkOffers ?? []).filter((x) => x !== b.entry), b.entry];

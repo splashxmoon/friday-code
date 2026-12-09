@@ -6,8 +6,10 @@
  * (Cursor, Amp, Aider, Pi and the ACP tools), ahead of the first message of a conversation, as its own note always went (notedPrompt).
  * Empty when there is neither, which is the usual case: then the tool is handed nothing but the person's words.
  */
-export function freehandNote(rules: readonly string[], dirs: readonly string[]): string {
+export function freehandNote(rules: readonly string[], dirs: readonly string[], ways = ""): string {
   const parts: string[] = [];
+  // How the repo works (repo-ways.ts): its own commands and conventions, read from the repo, plain facts like its rules.
+  if (ways) parts.push(ways);
   if (rules.length) parts.push(`.friday/rules.md:\n${rules.map((r) => `- ${r}`).join("\n")}`);
   if (dirs.length) parts.push(`Other folders in this workspace:\n${dirs.map((d) => `- ${d}`).join("\n")}`);
   return parts.join("\n\n");

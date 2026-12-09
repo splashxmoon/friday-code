@@ -34,6 +34,10 @@ export interface RecentSession {
    * edge, moved to a "sidecar" card when clicked and back when edai300 CVE was).
    */
   openedFrom?: string;
+  /** Parked (park.ts, spec 26 item 9): waiting on Home with its branch, folder and draft, until Resume. */
+  park?: import("../park.js").Park;
+  /** Back from parked (park.ts): the chat's quiet "carry on" line, for an hour after Resume. */
+  back?: import("../park.js").Back;
 }
 
 /** One repo a chat is working in: its name, the branch an agent is on, and whether one is connected now. */

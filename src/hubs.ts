@@ -8,6 +8,7 @@ import type { SessionCore } from "./session/core.js";
 import { runOf, type SessionState } from "./session/projection.js";
 import type { SessionStore } from "./session/store.js";
 import { FRIDAY } from "./shepherd.js";
+import { landedNote, STRAY_HEAD, strayFiles, strayNote } from "./agentic.js";
 import { SESSION_LANES } from "./types.js";
 import { ENGINE_NAMES, MAIN_LANE, type EngineTool, type HubTask, type RepoCall, type RouteTier, type SessionEvent } from "./types.js";
 
@@ -200,7 +201,7 @@ export class Hubs {
   }
 
   /** Plan the work: a card for the session's owner to approve. `only`: every task on that tool (a Captain's set in its settings). */
-  async plan(sid: string, goal: string, by: { id: string; name: string }, o: { only?: EngineTool } = {}): Promise<HubResult> {
+  async plan(sid: string, goal: string, by: { id: string; name: string }, o: { only?: EngineTool; /** The person's message it splits (spec 25 item 3). */ from?: number; /** Fewer parts than this is no plan: nothing is put on the card. */ atLeast?: number } = {}): Promise<HubResult> {
     const text = goal.trim().slice(0, 4000);
     if (text.length < 8) return { ok: false, error: "Say what the hub should do." };
     const state = await this.deps.store.state(sid);
@@ -222,6 +223,7 @@ export class Hubs {
     }
     const parsed = parseHubPlan(answer);
     if (!parsed.length) return { ok: false, error: "The planner didn't answer with tasks. Say the work in more detail and try again." };
+    if (o.atLeast && parsed.length < o.atLeast) return { ok: false, error: "The work is one piece: it runs as one task." };
     const ordered = orderTasks(parsed);
     if (!ordered) return { ok: false, error: "The planner's tasks wait on each other in a circle. Try again." };
     // Each task's tool: spread over the tools the router reads as about as likely to get it right, with what runs here have shown.
@@ -230,7 +232,7 @@ export class Hubs {
     const plan = state.workspaceId ? await this.deps.plan(state.workspaceId).catch(() => "free" as Plan) : ("free" as Plan);
     const width = hubWidth(plan, state.lanes.length, tools);
     const id = randomBytes(5).toString("hex");
-    await this.deps.store.append(sid, FRIDAY, { type: "hub.planned", id, goal: text, tasks, width, tools: tools.map((t) => t.tool), by: by.name });
+    await this.deps.store.append(sid, FRIDAY, { type: "hub.planned", id, goal: text, tasks, width, tools: tools.map((t) => t.tool), by: by.name, ...(o.from !== undefined ? { from: o.from } : {}) });
     return { ok: true, id };
   }
 
@@ -294,6 +296,17 @@ export class Hubs {
       if (!end || end.body.type !== "run.ended") return;
       // Stopped to ask a person: the task is still theirs; it goes on when they answer.
       if (end.body.outcome === "waiting") return;
+      // Still holding another part's files (spec 25 item 9): not done until it lets them go; told so, twice at most.
+      if (end.body.outcome === "done") {
+        const landed = new Set(events.filter((e) => e.body.type === "hub.merged" && e.body.id === hub.id).map((e) => (e.body as { task: string }).task));
+        const stray = strayFiles(task, hub.tasks, (state.diffs[lane]?.files ?? []).map((f) => f.path), landed);
+        const told = events.filter((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && e.actor.id === FRIDAY.id && e.body.text.startsWith(STRAY_HEAD)).length;
+        if (stray.length && told < 2) {
+          await this.deps.store.append(sid, FRIDAY, { type: "instruction", text: strayNote(stray), interrupt: false }, { lane });
+          void this.deps.bus.wake(sid, lane);
+          return;
+        }
+      }
       const grade = end.body.outcome === "error" ? 0 : gradeOf(events, lane, end.seq);
       const receipt = runReceipt(events, lane, end.seq);
       const said = events.findLast((e) => e.seq > (events.findLast((x) => x.seq < end.seq && (x.lane ?? MAIN_LANE) === lane && x.body.type === "run.started")?.seq ?? 0) && (e.lane ?? MAIN_LANE) === lane && e.body.type === "agent.message" && !!e.body.text.trim());
@@ -301,6 +314,7 @@ export class Hubs {
       const files = state.diffs[lane]?.files.length ?? 0;
       if (grade >= 0.5) {
         await this.deps.store.append(sid, FRIDAY, { type: "hub.task.ended", id: hub.id, task: task.id, outcome: "done", grade, tests: receipt.tests, summary, files, attempt: run.attempt });
+        await this.landEarly(sid, task).catch((e) => console.warn("[hubs] land:", (e as Error)?.message ?? e));
       } else if (run.attempt < ATTEMPTS) {
         // Once more, with what went wrong in front of it. The router sees the miss and sends the turn one model up.
         const why = end.body.outcome === "error" ? (end.body.error ?? "the run failed") : receipt.tests === "fail" ? "its tests failed" : "it didn't pass";
@@ -314,6 +328,66 @@ export class Hubs {
       }
       await this.schedule(sid);
     });
+  }
+
+  /**
+   * A part done while others still run lands at once (spec 25 item 9; Arun, 2026-12-09: "so agentic and advanced in the coding
+   * sessions"): its copy is brought into the session's folder, and its change is put into each running part's copy too, which is told
+   * in a line, so the parts build on each other's work as it lands rather than meeting it only at the end. The last part's landing is
+   * the merge's, as before. A copy its change won't go into cleanly is left as it is: the merge brings them together at the end.
+   */
+  private async landEarly(sid: string, task: HubTask): Promise<void> {
+    const state = await this.deps.store.state(sid);
+    const hub = state.hub;
+    if (!hub || hub.status !== "running") return;
+    const others = hub.tasks.filter((t) => t.id !== task.id && (hub.runs[t.id]?.status === "running" || hub.runs[t.id]?.status === "waiting"));
+    if (!others.length) return;
+    const lane = hub.runs[task.id]?.lane;
+    if (!lane) return;
+    // Whole patches only: one cut short for size would go in half made.
+    const patches = (state.diffs[lane]?.files ?? []).filter((f) => f.patch && /^diff --git /.test(f.patch) && !(f as { truncated?: unknown }).truncated);
+    const owner = this.ownerOf(state);
+    const before = (await this.deps.store.events(sid)).length;
+    const r = await this.deps.core.handle(sid, owner, { type: "folder.apply", lane });
+    const applied = (await this.deps.store.events(sid)).slice(before).findLast((e) => e.body.type === "folder.applied");
+    const files = applied?.body.type === "folder.applied" ? applied.body.files : 0;
+    const conflicts = applied?.body.type === "folder.applied" ? (applied.body.conflicts ?? []) : [];
+    if (!r.ok && !files) return;
+    await this.deps.store.append(sid, FRIDAY, { type: "hub.merged", id: hub.id, task: task.id, files, conflicts });
+    if (!patches.length) return;
+    for (const t of others) {
+      const at = hub.runs[t.id];
+      if (at?.status !== "running" || !at.lane) continue;
+      const into: string[] = [];
+      for (const f of patches) {
+        if (t.files.includes(f.path)) continue;
+        const out = await this.deps.folder(sid, { op: "hunk", patch: f.patch!.endsWith("\n") ? f.patch! : `${f.patch}\n` } as RepoCall, at.lane).then((x) => x.output, () => "error");
+        if (/"applied":\s*true/.test(out)) into.push(f.path);
+      }
+      if (!into.length) continue;
+      await this.deps.store.append(sid, FRIDAY, { type: "instruction", text: landedNote(task.title, into), interrupt: false, keepGoing: true }, { lane: at.lane });
+      void this.deps.bus.wake(sid, at.lane);
+    }
+  }
+
+  /**
+   * A part that changed another part's files is steered off them (spec 25 item 9): once per file, while it runs. Files of a part that
+   * already landed (and so were put into its copy) aren't counted.
+   */
+  async onDiff(sid: string, lane: string, seen: (key: string) => Promise<boolean>): Promise<void> {
+    const state = await this.deps.store.state(sid);
+    const hub = state.hub;
+    if (!hub || hub.status !== "running") return;
+    const task = hub.tasks.find((t) => hub.runs[t.id]?.lane === lane && hub.runs[t.id]?.status === "running");
+    if (!task) return;
+    const events = await this.deps.store.events(sid);
+    const landed = new Set(events.filter((e) => e.body.type === "hub.merged" && e.body.id === hub.id).map((e) => (e.body as { task: string }).task));
+    const stray = strayFiles(task, hub.tasks, (state.diffs[lane]?.files ?? []).map((f) => f.path), landed);
+    const fresh: typeof stray = [];
+    for (const s of stray) if (await seen(`${hub.id}:${task.id}:${s.path}`)) fresh.push(s);
+    if (!fresh.length) return;
+    const sent = await this.deps.store.append(sid, FRIDAY, { type: "instruction", text: strayNote(fresh), interrupt: false, keepGoing: true }, { lane });
+    if (sent.ok) void this.deps.bus.wake(sid, lane);
   }
 
   /** What waited on a task that failed can't be done: said so, rather than started. */
@@ -378,7 +452,10 @@ export class Hubs {
     const owner = this.ownerOf(state);
     const done = orderTasks(hub.tasks.filter((t) => hub.runs[t.id]?.status === "done")) ?? hub.tasks.filter((t) => hub.runs[t.id]?.status === "done");
     const conflicts: string[] = [];
+    const landed = new Set((await this.deps.store.events(sid)).filter((e) => e.body.type === "hub.merged" && e.body.id === hub.id).map((e) => (e.body as { task: string }).task));
     for (const task of done) {
+      // Landed already, while the others ran (landEarly).
+      if (landed.has(task.id)) continue;
       const lane = hub.runs[task.id]!.lane!;
       const before = (await this.deps.store.events(sid)).length;
       const r = await this.deps.core.handle(sid, owner, { type: "folder.apply", lane });
@@ -407,7 +484,8 @@ export class Hubs {
     const missed = hub.tasks.filter((t) => hub.runs[t.id]?.status !== "done");
     // A Captain's split: brought together in the session's own copy and left there, uncommitted, for the person to review and ship
     // from the thread. A Captain never commits, pushes or opens a pull request (spec 14's guard).
-    if (state.options.byCaptain) {
+    // Split from a person's own task (spec 25 item 3) likewise: Friday never commits or pushes work nobody asked it to ship.
+    if (state.options.byCaptain || hub.from !== undefined) {
       await this.deps.store.append(sid, FRIDAY, { type: "hub.ended", id: hub.id, outcome: "done", ...(missed.length ? { why: `Left out, not done: ${missed.map((t) => t.title).join("; ")}.` } : {}), tasks: hub.tasks.length, done: done.length });
       return;
     }

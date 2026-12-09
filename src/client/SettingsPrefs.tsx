@@ -609,6 +609,53 @@ export function LimitAlertsControl() {
   return <Switch aria-label="Tell me when a 5-hour limit passes 80%" checked={on} onCheckedChange={(v) => (setOn(v), chooseLimitAlerts(v))} />;
 }
 
+/** The brief's settings (daily-brief.ts BriefSettings), read once and saved a change at a time. */
+function useBriefSettings(identity: Identity): [{ doneEvery?: number; slack?: boolean } | null, (patch: Record<string, unknown>) => void, string] {
+  const [s, setS] = useState<{ doneEvery?: number; slack?: boolean } | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    void api<{ settings: { doneEvery?: number; slack?: boolean } }>(identity, `/api/brief/settings?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}`)
+      .then((r) => setS(r.settings))
+      .catch(() => {});
+  }, [identity]);
+  const save = (patch: Record<string, unknown>) => {
+    setS((x) => ({ ...(x ?? {}), ...patch }));
+    void api<{ settings: { doneEvery?: number; slack?: boolean } }>(identity, "/api/brief/settings", { method: "PUT", body: JSON.stringify(patch), headers: { "Content-Type": "application/json" } })
+      .then((r) => (setS(r.settings), setErr("")))
+      .catch((e: Error) => setErr(e.message || "That didn't save."));
+  };
+  return [s, save, err];
+}
+
+/**
+ * Finished work on your phone (Arun, 2026-12-08, spec 24 wave 4: pushes for "done", not just "needs you", batched): off, each as it
+ * happens, or one at most every 15, 30 or 60 minutes saying all that finished since. Every 15 minutes unless changed.
+ */
+export function PhoneDoneControl({ identity }: { identity: Identity }) {
+  const [s, save] = useBriefSettings(identity);
+  const v = String(s?.doneEvery ?? 15) as "0" | "1" | "15" | "30" | "60";
+  return (
+    <Choice<"0" | "1" | "15" | "30" | "60">
+      label="Finished work on your phone"
+      value={v}
+      options={[
+        ["0", "Off"],
+        ["1", "Each"],
+        ["15", "15 min"],
+        ["30", "30 min"],
+        ["60", "Hourly"],
+      ]}
+      onChange={(x) => save({ doneEvery: Number(x) })}
+    />
+  );
+}
+
+/** The morning brief as a Slack DM too, where Slack is connected (spec 24 wave 4: "optionally a Slack DM"). Off unless turned on. */
+export function BriefSlackControl({ identity }: { identity: Identity }) {
+  const [s, save] = useBriefSettings(identity);
+  return <Switch aria-label="Morning brief in Slack" checked={!!s?.slack} onCheckedChange={(v) => save({ slack: v })} />;
+}
+
 
 // ── Keyboard ────────────────────────────────────────────────────────────
 

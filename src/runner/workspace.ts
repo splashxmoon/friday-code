@@ -313,7 +313,7 @@ async function githubToken(): Promise<string | null> {
 
 /** Who that token belongs to, so the list can say whose repos these are. */
 async function githubApi<T>(token: string, path_: string): Promise<T> {
-  const res = await fetch(`https://api.github.com${path_}`, {
+  const res = await fetch(`${process.env.FRIDAY_GITHUB_API || "https://api.github.com"}${path_}`, {
     headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "friday" },
     signal: AbortSignal.timeout(15_000),
   });

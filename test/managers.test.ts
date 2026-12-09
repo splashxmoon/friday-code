@@ -1081,6 +1081,22 @@ test("on Run a thread that stops on an error is asked once to try again, costing
   assert.equal((await help.say("S1", err(3)))?.kind, "stopped");
 });
 
+test("on Run a turn a restart cut off, one its provider's safeguards stopped and one whose tool isn't signed in are not told to try again", async () => {
+  // Arun's edge Captain, 2026-12-04: two lanes cut by a restart were each told "Try that again" on top of their turn put back.
+  const r = rig();
+  const m = made({ level: "run" });
+  await r.s.put(m);
+  r.session("S1", "Refunds", [{ id: "l1", name: "Codex", cwd: "/Users/a/shop" }]);
+  const cut = ev({ type: "run.ended", outcome: "error", error: "a's Claude Code lost its connection when the server restarted. It carries on from where it was when it reconnects.", cut: true }, "l1", undefined, 3);
+  assert.equal(await r.say("S1", cut), null);
+  assert.equal(r.calls.tell.length, 0, "a cut turn carries on by itself");
+  const flagged = ev({ type: "run.ended", outcome: "error", error: "API Error: Opus 5.5's safeguards flagged this session (https://www.anthropic.com/legal/aup)." }, "l1", undefined, 5);
+  assert.equal((await r.say("S1", flagged))?.kind, "stopped", "the Captain hears of it");
+  const out = ev({ type: "run.ended", outcome: "error", error: "Claude Code isn't signed in on the computer it runs on, or its login has expired." }, "l1", undefined, 7);
+  assert.equal((await r.say("S1", out))?.kind, "stopped");
+  assert.equal(r.calls.tell.filter(([s]) => s === "S1").length, 0, "no try-again on the thread itself");
+});
+
 // ── Tidying up (Arun, 2026-11-25: "Yes, idle threads") ──
 
 test("on Run a thread quiet for two hours has its tool stopped, its folder kept, said so; never one running, asking, open in front of you, the Captain's own, a split's part, or off Run", async () => {

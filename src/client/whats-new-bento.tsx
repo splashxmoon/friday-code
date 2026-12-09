@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { EngineMark } from "./BrandMarks.js";
+import { EngineMark, LinearMark, SlackMark } from "./BrandMarks.js";
 import { FridayMark, Icon } from "./icons.js";
 import { openOutside } from "./openOutside.js";
 import { BlobFace } from "./teammate-face.js";
@@ -93,6 +93,53 @@ const CAPTAIN = "v2:Ivy-7";
 const tick = <span className="wnb-mk ok" aria-hidden="true"><Icon name="check" size={9} /></span>;
 
 function Art({ art }: { art: BentoArt }) {
+  // 0.4.15 (2026-12-09, "The crew works overnight"): the night's log, a coding tool's own check, the phone, Slack and Linear, the repo's ways.
+  if (art === "night")
+    return (
+      <div className="wnb-card wnb-rows wnb-night">
+        <div className="wnb-hd"><Icon name="moon" size={12} /><b>While you were away</b><em>11 pm – 7 am</em></div>
+        <div className="wnb-line"><BlobFace seed="Sage" size={14} /><span><b>Sage</b> replied in #support</span><em>allowed overnight · <u>Undo</u></em></div>
+        <div className="wnb-line"><BlobFace seed="Nova" size={14} /><span><b>Nova</b> pushed nova/docs-fix</span><em><u>Undo</u></em></div>
+        <div className="wnb-line"><span className="wnb-mk todo" aria-hidden="true" /><span>Deploy to production</span><em>waits for you</em></div>
+      </div>
+    );
+  if (art === "done")
+    return (
+      <div className="wnb-card wnb-rows wnb-done">
+        <div className="wnb-hd"><EngineMark tool="claude" size={12} /><b>Claude Code</b></div>
+        <div className="wnb-line">{tick}<span>Done means</span><em>tests pass</em></div>
+        <div className="wnb-line">{tick}<span>Checked</span><em>14 tests</em></div>
+        <div className="wnb-line">{tick}<span>Second review</span><em>Codex</em></div>
+      </div>
+    );
+  if (art === "phone")
+    return (
+      <div className="wnb-ph">
+        <div className="wnb-card wnb-note">
+          <div className="wnb-who"><FridayMark size={12} />Friday<span>now</span></div>
+          <b>Claude Code needs you</b>
+          <span>Run the migration?</span>
+          <div className="wnb-btns"><i className="p">Allow</i><i>Deny</i></div>
+        </div>
+      </div>
+    );
+  if (art === "chat")
+    return (
+      <div className="wnb-card wnb-rows wnb-agents">
+        <div className="wnb-row"><SlackMark size={12} /><b>Maya</b><span>@Friday fix login</span></div>
+        <div className="wnb-row"><LinearMark size={12} /><b>ENG-212</b><span>To Friday</span></div>
+        <div className="wnb-row"><FridayMark size={12} /><b>Friday</b><span className="wnb-chip">On it</span></div>
+      </div>
+    );
+  if (art === "ways")
+    return (
+      <div className="wnb-card wnb-rows wnb-ways">
+        <div className="wnb-hd"><Icon name="folder" size={12} /><b>web-app</b><em>how it works</em></div>
+        <div className="wnb-line"><span>Test</span><code>npm test</code></div>
+        <div className="wnb-line"><span>Lint</span><code>npm run lint</code></div>
+        <div className="wnb-line"><span>Commits</span><code>fix(cart): …</code></div>
+      </div>
+    );
   // 0.4.14 (Arun, 2026-12-08: the "Your crew, always on" cover, approved): the box, the crew kept running, Race, clean cards, limits.
   if (art === "box")
     return (

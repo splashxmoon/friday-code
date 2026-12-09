@@ -67,6 +67,8 @@ const SessionView = memo(function SessionView(p: ComponentProps<typeof LazySessi
 const Board = lazy(() => pages.board().then((m) => ({ default: m.Board })));
 /** "From a ticket" (Tickets.tsx): opened from ⌘K or the Captains page's Tickets list; loaded the first time it's asked for. */
 const FromTicketDialog = lazy(() => import("./Tickets.js").then((m) => ({ default: m.FromTicketDialog })));
+// Spec 26's desk sheets (standup, on-call, review a pull request, what went out), loaded on their first ask.
+const EngDesk = lazy(() => import("./eng/EngDesk.js"));
 const ProjectOverview = lazy(() => pages.overview());
 const LandPage = lazy(() => pages.land());
 const ReleasePage = lazy(() => pages.release());
@@ -337,7 +339,18 @@ export function App() {
     // The projects too (a thread dragged into a folded one opens it, a project made or renamed): read again, not written over.
     const heard = (e: StorageEvent) => (e.key === "mpa.sessions" ? setRecents(loadRecents().filter((r) => !isCodeChat(r.sid))) : e.key === "mpa.projects" && setProjects(loadProjects()));
     addEventListener("storage", heard);
-    return () => removeEventListener("storage", heard);
+    // A change to one chat's row from a part of this window that doesn't hold the list (park.ts: Park, Resume, the back line).
+    const patch = (e: Event) => {
+      const d = (e as CustomEvent<{ sid?: string; patch?: Partial<RecentSession> }>).detail;
+      if (d?.sid && d.patch)
+        setRecents((prev) => {
+          const next = prev.map((x) => (x.sid === d.sid ? { ...x, ...d.patch } : x));
+          saveRecents(next);
+          return next;
+        });
+    };
+    addEventListener("friday:update-recent", patch);
+    return () => (removeEventListener("storage", heard), removeEventListener("friday:update-recent", patch));
   }, []);
   // Sessions you are in on the server that this browser has never opened: another machine's, or one a schedule started.
   type Mine = { sessions: { sid: string; title: string; role: Role; invite: string; at: number; later?: boolean; code?: boolean; repos?: RepoUse[] }[] };
@@ -1718,6 +1731,17 @@ export function App() {
   if (inCode || attention.working.size) {
     for (const [sid, w] of attention.working) if (w.tool && toolName(w.tool)) toolsSeen.current.set(sid, w.tool);
   }
+  // A brief to start on from anywhere (spec 26: on-call's Fix, a review comment's Fix), in the new-session box as Code Review's are.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ brief: string; folder?: string }>).detail;
+      if (!d?.brief) return;
+      setPreset({ brief: d.brief, ...(d.folder ? { folder: d.folder } : {}) });
+      toNewSessionRef.current({ kind: "home" }, true);
+    };
+    addEventListener("friday:work", on);
+    return () => removeEventListener("friday:work", on);
+  }, []);
   // Code's "New chat": the empty box in its own column, never Agents' new-session page.
   useEffect(() => {
     if (!isLocal()) return;
@@ -2042,6 +2066,7 @@ export function App() {
         {/* Another of your computers asking to link this one (local/nearby.ts): Allow or not, with its check number. */}
         {identity.id && isLocal() && <LinkOffers />}
         {identity.id && isLocal() && <FromTicketHost identity={identity} />}
+        {identity.id && isLocal() && <EngDeskHost />}
         {/* A new account's workspace on no paid plan: the plans, in front of everything but a shared session, which stays free to watch. */}
 
         {/* A page opened before its code has arrived shows its shape, not a blank. */}
@@ -2341,6 +2366,22 @@ function LibraryGate({ state, what, retry, children }: { state: string; what: st
   );
 }
 
+
+/** The desk's sheets (eng/EngDesk.tsx), loaded on the first "friday:eng" (⌘K's Standup, On-call, Review a pull request, What went out). */
+function EngDeskHost() {
+  const [first, setFirst] = useState<{ sheet: "standup" | "oncall" | "review" | "log"; ref?: string } | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => setFirst((had) => had ?? (e as CustomEvent<{ sheet: "standup" | "oncall" | "review" | "log"; ref?: string }>).detail);
+    addEventListener("friday:eng", on);
+    return () => removeEventListener("friday:eng", on);
+  }, []);
+  if (!first) return null;
+  return (
+    <Suspense fallback={null}>
+      <EngDesk first={first} />
+    </Suspense>
+  );
+}
 
 /** Ticket → PR's "From a ticket" dialog, loaded on its first ask (⌘K, the Tickets list), then kept, so the same event opens it again. */
 function FromTicketHost({ identity }: { identity: Identity }) {

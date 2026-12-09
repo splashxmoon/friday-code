@@ -4,6 +4,7 @@ import { realpathSync } from "node:fs";
 import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { NO_WRITE, objectShape, readJson, updateJson } from "../safe-file.js";
 import { GO_AHEAD_WORDS, guardTool, type GoAhead, type GuardPlace, type Verdict } from "../guardrails.js";
+import { askTarget } from "../overnight.js";
 import { commandRule, keptOut, type CrewRules } from "../captain-prefs.js";
 import { CLASS_LABEL } from "../command-class.js";
 import { errorHead } from "../error-head.js";
@@ -31,6 +32,7 @@ import { Prespawn, spawnCli, WarmAcp, WarmClaude, type AcpHow, type CliProcess }
 import { CODEX_BUILTINS, expandCommand, skillCommands, toolCommandsIn } from "./tool-commands.js";
 import { skillsNote } from "./shared-skills.js";
 import { repoRulesFor } from "./repo-rules.js";
+import { waysNoteFor } from "./repo-ways.js";
 import { freehandFiles, freehandNote } from "./freehand-note.js";
 import { parseContextReport, type ToolContext } from "./context-report.js";
 import { askFacts, type AskFacts } from "./ask-facts.js";
@@ -1583,17 +1585,21 @@ export class Runner {
   private ruleList: string[] = [];
   /** The folder's .friday/rules.md for this tool (Arun, 2026-11-19: "a rule every tool follows"). */
   private loadRules(): Promise<void> {
-    return repoRulesFor(this.opts.cwd, this.opts.tool).then(
-      (r) => void ((this.rules = r.note), (this.ruleList = r.rules)),
+    // The repo's way of working beside its rules (spec 26 item 3; Arun, 2026-12-09: "built and designed for… people in teams"): its
+    // own test, lint and type commands, commit style, PR template and CODEOWNERS, read from the repo (runner/repo-ways.ts).
+    return Promise.all([repoRulesFor(this.opts.cwd, this.opts.tool), waysNoteFor(this.opts.cwd).catch(() => "")]).then(
+      ([r, ways]) => void ((this.rules = [r.note, ways].filter(Boolean).join("\n\n")), (this.ruleList = r.rules), (this.ways = ways)),
       () => {},
     );
   }
+  /** How the repo works, as its standing note says it (repo-ways.ts waysNote); "" when nothing was found. */
+  private ways = "";
   /**
    * Freehand's standing note (freehand-note.ts): the repo's rules, and the folders beside its own for a tool with no flag for them.
    * Usually empty. Arun, 2026-12-07: "the coding tools are still able to function properly without our nudging and stuff".
    */
   private freeNote(): string {
-    return freehandNote(this.ruleList, this.dirsByFlag() ? [] : (this.opts.dirs ?? []));
+    return freehandNote(this.ruleList, this.dirsByFlag() ? [] : (this.opts.dirs ?? []), this.ways);
   }
   /**
    * Whether the tool is handed the folders beside its own by a flag or setting of its own this turn (Adapter.dirs, dirsIn). Codex's
@@ -2580,7 +2586,7 @@ ${prompt}`;
    * at a time, so a second card replaced the first, and the first could then never be answered: these wait their turn and
    * are put one after another, each once the one before is answered.
    */
-  private readonly waitingAsks: { scope: "commands" | "turn"; item: string; why?: string; guard?: GoAhead; hostsOwn?: boolean; requestId: string; input: Record<string, unknown>; reply?: (allow: boolean) => void; questions?: Ask[]; answer?: (text: string | null) => void }[] = [];
+  private readonly waitingAsks: { scope: "commands" | "turn"; item: string; why?: string; guard?: GoAhead; target?: string; hostsOwn?: boolean; requestId: string; input: Record<string, unknown>; reply?: (allow: boolean) => void; questions?: Ask[]; answer?: (text: string | null) => void }[] = [];
 
   /** Where a teammate works, for its go-ahead list: its own folder or copy, and the projects it was given. */
   /** Whether this lane runs in Full access (Auto without the go-ahead list), for a restart that should keep it. */
@@ -2623,7 +2629,7 @@ ${prompt}`;
     const id = randomUUID().slice(0, 8);
     this.live.set(id, { requestId: a.requestId, input: a.input, ...(a.reply ? { reply: a.reply } : {}), ...(a.answer ? { answer: a.answer } : {}) });
     this.askedLive.add(a.item);
-    this.send({ kind: "event", body: { type: "engine.approval", id, scope: a.scope, items: [a.item], live: true, ...(a.why ? { why: a.why } : {}), ...(a.guard ? { guard: a.guard } : {}), ...(a.hostsOwn ? { hostsOwn: true } : {}), ...(a.scope === "commands" ? this.factsOf([a.item]) : {}), ...(a.questions?.length ? { questions: a.questions } : {}) } });
+    this.send({ kind: "event", body: { type: "engine.approval", id, scope: a.scope, items: [a.item], live: true, ...(a.why ? { why: a.why } : {}), ...(a.guard ? { guard: a.guard } : {}), ...(a.target ? { target: a.target } : {}), ...(a.hostsOwn ? { hostsOwn: true } : {}), ...(a.scope === "commands" ? this.factsOf([a.item]) : {}), ...(a.questions?.length ? { questions: a.questions } : {}) } });
     return id;
   }
   /**
@@ -2718,7 +2724,9 @@ ${prompt}`;
           }
           if (v.kind === "ask") {
             const { scope, item } = askedItem(out.tool, out.input);
-            const ask = { scope, item: item || out.tool, why: `${GO_AHEAD_WORDS[v.tag]}: ${v.why}`, guard: v.tag, requestId: out.requestId, input: out.input, ...(out.reply ? { reply: out.reply } : {}) };
+            // Where a connector call goes (a channel, a repository), for a crew mate's overnight trust (overnight.ts; spec 24 wave 2).
+            const target = askTarget(out.tool, out.input);
+            const ask = { scope, item: item || out.tool, why: `${GO_AHEAD_WORDS[v.tag]}: ${v.why}`, guard: v.tag, ...(target ? { target } : {}), requestId: out.requestId, input: out.input, ...(out.reply ? { reply: out.reply } : {}) };
             if (this.holding) this.waitingAsks.push(ask);
             else this.putAsk(ask);
             break;

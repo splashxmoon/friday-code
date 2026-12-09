@@ -1,4 +1,5 @@
 import { ownPlan, whoseWork } from "./own-plan.js";
+import { repeatsWithin } from "./crew-dupes.js";
 import { localEdition } from "./local-edition.js";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
@@ -588,7 +589,7 @@ export const TEAMMATE_TOOL: MeshToolDef = {
 export const ROUTINE_TOOL: MeshToolDef = {
   name: "manage_routine",
   description:
-    "A crew mate's routines: work it does by itself on a schedule (every day at 9, weekday mornings, every few hours), in its own chat or a new thread of its own each time, reporting there. When the person asks a crew mate (you, if you are one) to do something regularly, make it that crew mate's routine with this: manage_automation is for scheduled Code sessions, and only when the person asks for one. list: its routines and when each runs next. create: a name, what it is asked each run (a complete instruction: what to do, where, and what to report), and when. update: change what it does, when, or where. pause / resume / delete. run: run it now. teammate: whose, by name; yours if you are a crew mate and leave it out. A routine can wake on an event instead of a schedule (\"wake me when …\"): give `on` and no every: a GitHub repository's new issue (optionally with a label), a pull request someone else opened or a check failing on its default branch; a web page changing (looked at every 1, 6 or 24 hours); a file landing in a folder (your Inbox if no path); or a connected app's new items (an email from someone, an event about to start, or any read tool of a connected MCP server). It wakes you in your chat with what happened.",
+    "A crew mate's routines: work it does by itself on a schedule (every day at 9, weekday mornings, every few hours), in its own chat or a new thread of its own each time, reporting there. When the person asks a crew mate (you, if you are one) to do something regularly, make it that crew mate's routine with this: manage_automation is for scheduled Code sessions, and only when the person asks for one. list: its routines and when each runs next. create: a name, what it is asked each run (a complete instruction: what to do, where, and what to report), and when. update: change what it does, when, or where. pause / resume / delete. run: run it now. teammate: whose, by name; yours if you are a crew mate and leave it out. A routine can wake on an event instead of a schedule (\"wake me when …\"): give `on` and no every: a GitHub repository's new issue (optionally with a label), a pull request someone else opened or a check failing on its default branch; a web page changing (looked at every 1, 6 or 24 hours); a file landing in a folder (your Inbox if no path); or a connected app's new items (an email from someone, an event about to start, or any read tool of a connected MCP server); a comment or review on GitHub; a Linear issue assigned, commented or new; a message in a Slack channel; each optionally only when it mentions some words (filter). It wakes you in your chat with what happened.",
   inputSchema: obj(
     {
       action: { type: "string", enum: ["list", "create", "update", "pause", "resume", "delete", "run"] },
@@ -602,14 +603,19 @@ export const ROUTINE_TOOL: MeshToolDef = {
       days: { type: "array", items: { type: "string", enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }, description: "With weekly: which days." },
       where: { type: "string", enum: ["chat", "thread"], description: "Where it runs: the crew mate's own chat (the default), or a new thread of its own each time." },
       quiet: { type: "boolean", description: "true (the default): a run with nothing new since the last says nothing. false: it always reports." },
+      urgent: { type: "boolean", description: "true: it runs even when your coding tool's usage window is nearly spent. Left out, a schedule then waits for the window to start over, and a wake runs at once only when someone is waiting on what woke it." },
       on: {
         type: "object",
         description:
-          'What wakes it instead of a schedule (create, update; null on update makes it a schedule again). kind "github": repo "owner/name", event "issue" | "pr" | "ci", label (issues only). kind "page": url, hours 1 | 6 | 24. kind "folder": path (absolute or ~/…; leave out for your Inbox, ~/Friday/teammates/<Name>/Inbox). kind "app": server (a connected MCP server\'s name), and either preset "email" with match (who it is from, like *@acme.com) or "event" with match (minutes before it starts, like 15), or tool (a read or search tool of that server) with args.',
+          'What wakes it instead of a schedule (create, update; null on update makes it a schedule again). kind "github": repo "owner/name", event "issue" | "pr" | "ci", label (issues only). kind "page": url, hours 1 | 6 | 24. kind "folder": path (absolute or ~/…; leave out for your Inbox, ~/Friday/teammates/<Name>/Inbox). kind "app": server (a connected MCP server\'s name), and either preset "email" with match (who it is from, like *@acme.com) and optionally subject, or "event" with match (minutes before it starts, like 15), or tool (a read or search tool of that server) with args. GitHub event also "comment" (a comment on an issue or pull request) or "review" (a pull request review). kind "linear": event "assigned" | "comment" | "new", team (its key, like ENG). kind "slack": channel (its name). Any kind: filter, a few words what happened must mention (from:name for who did it).',
         properties: {
-          kind: { type: "string", enum: ["github", "page", "folder", "app"] },
+          kind: { type: "string", enum: ["github", "page", "folder", "app", "linear", "slack"] },
           repo: { type: "string" },
-          event: { type: "string", enum: ["issue", "pr", "ci"] },
+          event: { type: "string", enum: ["issue", "pr", "ci", "comment", "review", "assigned", "new"] },
+          team: { type: "string" },
+          channel: { type: "string" },
+          subject: { type: "string" },
+          filter: { type: "string" },
           label: { type: "string" },
           url: { type: "string" },
           hours: { type: "number", enum: [1, 6, 24] },
@@ -976,6 +982,11 @@ export class AgentMesh {
   appRequest: { offered(sid: string): Promise<boolean>; call(sid: string, lane: string, args: Record<string, unknown>): Promise<MeshResult> } | null = null;
   /** manage_goal (GOAL_TOOL): a crew mate's goals, offered where manage_routine is. Set by the app. */
   goalTool: { call(sid: string, lane: string, args: Record<string, unknown>): Promise<MeshResult> } | null = null;
+  /**
+   * The duplicate check (crew-dupes.ts; spec 24 wave 2): another crew mate already on the same work, by its name and what it is on;
+   * null when nobody is, or this isn't a crew's place. Set by the app.
+   */
+  dupeOf: ((sid: string, lane: string, text: string) => Promise<{ name: string; text: string } | null>) | null = null;
   /**
    * What the lead is told besides the reports when all the work it gave out is done, in a team: the goal again and how to land it
    * (merge, test, one PR, the morning brief) while the person is away. Set by the app; null or "" adds nothing.
@@ -2117,6 +2128,24 @@ export class AgentMesh {
       return [{ id, title, detail: detail || title, owns: list(t.owns), after: list(t.after).map((a) => a.toLowerCase()), ...(str(t.agent).trim() ? { agent: str(t.agent).trim().slice(0, 40) } : {}), ...(str(t.check).trim() ? { check: str(t.check).trim().slice(0, 400) } : {}) }];
     });
     if (!tasks.length) return { output: "Give at least one task, each with a title and what to do.", isError: true };
+    // The same task twice in one list, or a task another crew mate is already on (crew-dupes.ts; spec 24 wave 2, Arun 2026-12-08:
+    // "24/7 READY AGENTS"): left out, and said, rather than done twice.
+    const left: string[] = [];
+    for (const [i, j] of [...repeatsWithin(tasks.map((t) => `${t.title} ${t.detail === t.title ? "" : t.detail}`))].reverse()) {
+      left.push(`"${tasks[i]!.title}" repeats "${tasks[j]!.title}"`);
+      used.delete(tasks[i]!.id);
+      tasks.splice(i, 1);
+    }
+    if (this.dupeOf)
+      for (let i = tasks.length - 1; i >= 0; i--) {
+        const d = await this.dupeOf(sid, lane, `${tasks[i]!.title}\n${tasks[i]!.detail}`).catch(() => null);
+        if (!d) continue;
+        left.push(`"${tasks[i]!.title}" is already ${d.name}'s (${clip(d.text, 100)})`);
+        used.delete(tasks[i]!.id);
+        tasks.splice(i, 1);
+      }
+    const leftLine = left.length ? ` Left out, as already being done: ${left.reverse().join("; ")}.` : "";
+    if (!tasks.length) return { output: `Nothing posted: every task is already being done.${leftLine} Leave those to whoever has them.` };
     // Waiting on a task that isn't there would never start.
     for (const t of tasks) t.after = t.after.filter((a) => used.has(a) && a !== t.id);
     // Nor would tasks waiting on each other, round in a circle: refused, naming it (2026-10-28 audit: such a board sat for good).
@@ -2137,7 +2166,7 @@ export class AgentMesh {
     this.live.add(sid);
     if (proposed) return { output: `Posted ${tasks.length} task${tasks.length === 1 ? "" : "s"} as a proposal: the person sees the team in the chat and starts it, changes it, or asks you to do it yourself. Nothing is handed out until they start it. End your turn now with a line on how you'd split the work; you'll hear when it starts, and get the reports as the tasks finish.` };
     const handed = await this.dispatch(sid);
-    return { output: `Posted ${tasks.length} task${tasks.length === 1 ? "" : "s"} to the board. ${handed.length ? `Handed out now: ${handed.join(", ")}.` : "No agent is free right now; each takes the next ready task when it finishes."} The rest go as agents free up and as what they wait on is done. You hear how it went once the board is done (sooner if one is blocked); do your own piece meanwhile, or claim_task one.` };
+    return { output: `Posted ${tasks.length} task${tasks.length === 1 ? "" : "s"} to the board.${leftLine} ${handed.length ? `Handed out now: ${handed.join(", ")}.` : "No agent is free right now; each takes the next ready task when it finishes."} The rest go as agents free up and as what they wait on is done. You hear how it went once the board is done (sooner if one is blocked); do your own piece meanwhile, or claim_task one.` };
   }
 
   /** claim_task: an agent takes a ready task itself, inside the turn it is in; in line with the hand-out rounds (inTurn). */
@@ -2170,6 +2199,9 @@ export class AgentMesh {
     const proj = state.board.project;
     const mine = proj ? await this.laneRepo?.(sid, lane, proj).catch(() => undefined) : undefined;
     if (proj && this.laneRepo && !repoReady(mine)) return { output: `This board is on ${isFolderProject(proj) ? `the folder ${proj.repo}` : repoName(proj.repo)}, and you (${name}) can't take its tasks yet: ${name} ${notReadyWhy(mine, proj)}. Leave them to a crew mate with a copy, or say what you need.`, isError: true };
+    // Another crew mate already on the same work elsewhere (crew-dupes.ts; spec 24 wave 2): not taken, so it isn't done twice.
+    const dupe = await this.dupeOf?.(sid, lane, `${t.title}\n${t.detail}`).catch(() => null);
+    if (dupe) return { output: `"${t.title}" is already being done by ${dupe.name} (${clip(dupe.text, 120)}). Leave it to them: ask_agent ${dupe.name} if you'd add something, and take other work.`, isError: true };
     const prep = await this.prepareTask?.(sid, lane, t, state.board, true).catch(() => null);
     await this.store.append(sid, agentActor(name), { type: "board.claimed", id: t.id, lane, name, ...(prep ? { branch: prep.branch } : {}) }, { lane });
     return { output: `${taskBrief(state, t)}${proj ? `\n\n${repoLine(proj, mine)}` : ""}${prep ? `\n\n${prep.line}` : ""}\n\nIt's yours. When you're done, call finish_task with id "${t.id}" and a short report.` };

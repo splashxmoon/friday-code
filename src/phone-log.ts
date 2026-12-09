@@ -12,7 +12,7 @@ import { cardTextFor } from "./ade.js";
  * So it gets the newest `perLane` of those per lane, with the bulky fields cut to what it shows: a screenful, so the session
  * opens at once, and the rest a page at a time as the person scrolls up (`phonePage`, `GET /api/sessions/:sid/history`).
  */
-export const PHONE_TYPES = new Set(["instruction", "suggestion", "agent.message", "tool.result", "run.ended", "folder.committed", "control.granted", "agent.task", "run.pause", "run.cancel", "mesh.posted", "peer.sent", "peer.held", "chat", "ui.card", "proof.clip", "proof.status", "proof.tests", "board.posted"]);
+export const PHONE_TYPES = new Set(["instruction", "suggestion", "agent.message", "tool.result", "run.ended", "folder.committed", "control.granted", "agent.task", "run.pause", "run.cancel", "mesh.posted", "peer.sent", "peer.held", "chat", "ui.card", "proof.clip", "proof.status", "proof.tests", "board.posted", "proof.verdict", "instruction.withdrawn"]);
 /** Subagents and background commands (the phone's Background tasks sheet) and stops, kept apart from the per-lane count so a busy tray never pushes the chat out. */
 const SIDE_TYPES = new Set(["agent.task", "run.pause", "run.cancel"]);
 const SIDE_PER_LANE = 80;
@@ -84,9 +84,28 @@ function slim(e: SessionEvent, calls?: Map<string, { name: string; arguments: st
   if (b.type === "agent.message") {
     // The provider's reasoning blocks are replayed to the model, never read by a person.
     const { reasoning: _, ...rest } = b;
-    return { ...e, body: { ...rest, toolCalls: b.toolCalls.map((c) => ({ ...c, arguments: PLAN_TOOL.test(c.name) ? planOnly(c.arguments) : gistOnly(c.arguments) })) } };
+    return { ...e, body: { ...rest, toolCalls: b.toolCalls.map((c) => ({ ...c, arguments: PLAN_TOOL.test(c.name) ? planOnly(c.arguments) : ARTIFACT_TOOL.test(c.name) ? artifactOnly(c.arguments) : gistOnly(c.arguments) })) } };
   }
+  // Friday's check of a run (verdict.ts): the phone says its phase in one line, never its stages, checks and files.
+  if (b.type === "proof.verdict") return { ...e, body: { type: "proof.verdict", run: b.run, root: b.root, try: b.try, phase: b.phase, ...(b.why ? { why: b.why.slice(0, GIST_CHARS * 2) } : {}) } as typeof b };
   return e;
+}
+
+/**
+ * Work's artifact tools (artifacts.ts), by name as any coding tool gives it: the phone draws each as one row, named by its title
+ * (made) or the artifact it changed, so those are kept where the gist kept only the first string (a make's `kind`, no title).
+ */
+const ARTIFACT_TOOL = /(?:^|__|\.|\/)(?:(?:make|edit|note|read)_artifact|update_table)$/i;
+function artifactOnly(args: string): string {
+  try {
+    const a = JSON.parse(args) as Record<string, unknown>;
+    const keep: Record<string, string> = {};
+    for (const k of ["kind", "title", "artifact"]) if (typeof a[k] === "string" && a[k]) keep[k] = (a[k] as string).slice(0, GIST_CHARS);
+    return JSON.stringify(keep);
+  } catch {
+    // Cut short in the log: the row falls back to a step.
+    return "{}";
+  }
 }
 
 /** A plan tool (Claude Code's TodoWrite, Codex's update_plan, others' todo): the phone shows its steps under the header. */

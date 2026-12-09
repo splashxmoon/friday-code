@@ -2254,7 +2254,7 @@ export async function commitAll(cwd: string, message: string, branch?: string, o
 }
 
 /** The remote's default branch, as origin sees it. */
-async function defaultBranch(root: string): Promise<string> {
+export async function defaultBranch(root: string): Promise<string> {
   const head = await git(root, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]).then((s) => s.trim().replace(/^origin\//, ""), () => "");
   if (head) return head;
   for (const b of ["main", "master"]) if (await git(root, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${b}`]).then(() => true, () => false)) return b;
@@ -2698,6 +2698,11 @@ export async function compareOf(cwd: string, base: string): Promise<Compare> {
 
 /** Who this computer's gh is signed in as, looked up once. */
 let ghLogin: Promise<string> | null = null;
+/** Who this computer's gh is signed in as ("" when it can't say): what it did itself never wakes a crew mate. */
+export const ghWho = async (): Promise<{ me: string }> => {
+  ghLogin ??= gh(homedir(), ["api", "user", "--jq", ".login"]).then((s) => s.trim(), () => ((ghLogin = null), ""));
+  return { me: await ghLogin };
+};
 
 /**
  * One look at a GitHub repository for an automation watching it (automations.ts githubNews): its open issues or pull requests,
@@ -2748,6 +2753,64 @@ export async function repoWatch(repo: string, event: string): Promise<GithubLook
     if (/Could not resolve|not found|404/i.test(m)) return { error: `GitHub has no repository ${repo} that this computer can see.` };
     return { error: m.slice(0, 300) || "GitHub didn't answer." };
   }
+}
+
+/** One conditional read of GitHub's API (repoGet): 304 when nothing changed since `etag`, else the answer and its new ETag. */
+export interface GhGot {
+  status: number;
+  etag: string;
+  /** The answer, parsed, on a 200. */
+  body?: unknown;
+  /** How long GitHub asks a poller to wait between asks, in seconds (X-Poll-Interval), where it says. */
+  poll?: number;
+}
+
+/** What `gh api -i` printed: its status line, headers, then the body. */
+export function parseGhInclude(out: string): GhGot | null {
+  const at = out.search(/\r?\n\r?\n/);
+  const head = at < 0 ? out : out.slice(0, at);
+  const status = Number(/^HTTP\/[\d.]+ (\d{3})/.exec(head)?.[1]);
+  if (!status) return null;
+  const header = (n: string) => new RegExp(`^${n}:\\s*(.+?)\\s*$`, "im").exec(head)?.[1] ?? "";
+  const rest = at < 0 ? "" : out.slice(at).trim();
+  let body: unknown;
+  if (status === 200 && rest) {
+    try {
+      body = JSON.parse(rest);
+    } catch {
+      body = undefined;
+    }
+  }
+  const poll = Number(header("x-poll-interval"));
+  return { status, etag: header("etag"), ...(body !== undefined ? { body } : {}), ...(poll > 0 ? { poll } : {}) };
+}
+
+/** The reads a crew mate's GitHub wake may make: a repository's events, its workflow runs, its comments. Nothing else, and only GET. */
+const GH_READS = /^repos\/[\w.-]{1,100}\/[\w.-]{1,100}\/(events|actions\/runs|issues\/comments|pulls\/comments)(\?[\w=&%.,-]*)?$/;
+
+/**
+ * One conditional read of a repository through this computer's gh (Arun, 2026-12-08, spec 24 wave 3: events reach crew mates as
+ * fast as can work locally): sent with the ETag of the last answer, so GitHub says 304 when nothing changed, which its rate limit
+ * doesn't count, and a crew mate's wake can ask every minute for nothing. gh exits 1 on a 304, its headers still printed.
+ */
+export async function repoGet(route: string, etag: string): Promise<GhGot | { error: string }> {
+  if (!GH_READS.test(route) || route.includes("..")) return { error: "Friday only reads a repository's events, runs and comments here." };
+  const args = ["api", "-i", ...(etag ? ["-H", `If-None-Match: ${etag.replace(/[\r\n]/g, "")}`] : []), route];
+  const out = await gh(homedir(), args).catch((e: Error & { stdout?: string }) => {
+    if (e.stdout && /^HTTP\/[\d.]+ \d{3}/.test(e.stdout)) return e.stdout;
+    throw e;
+  }).catch((e: Error) => ({ error: e.message }));
+  if (typeof out !== "string") {
+    const m = out.error;
+    if (/ENOENT/.test(m)) return { error: "GitHub's gh isn't installed on this computer." };
+    if (/auth login|not logged|authentication/i.test(m)) return { error: "This computer's gh isn't signed in to GitHub (gh auth login)." };
+    return { error: m.slice(0, 300) || "GitHub didn't answer." };
+  }
+  const got = parseGhInclude(out);
+  if (!got) return { error: "GitHub's answer couldn't be read." };
+  if (got.status === 404) return { error: `GitHub has no repository ${route.split("/").slice(1, 3).join("/")} that this computer can see.` };
+  if (got.status !== 200 && got.status !== 304) return { error: `GitHub answered ${got.status}.` };
+  return got;
 }
 
 /** One of a repository's open issues or pull requests, for a new thread to start from (threads.tsx New thread). */

@@ -5,6 +5,15 @@ import type { FolderInfo } from "../runner/workspace.js";
 import { EFFORT_LEVELS, ENGINE_EFFORT_INFO, ENGINE_NAMES, ENGINE_TOOLS, type Attachment, type EngineEffort, type EngineMode, type EngineTool } from "../types.js";
 import { api } from "./api.js";
 import { titleFrom } from "./quick-send.js";
+// The project suggestion and Parked load after the first screen (test/client-bundle.test.ts budget).
+const ProjectHintBox = lazy(() => import("./ProjectHint.js"));
+const ParkedRows = lazy(() => import("./Parked.js").then((m) => ({ default: m.ParkedRows })));
+const rememberStart = (text: string, project: string | null | undefined) => void import("./ProjectHint.js").then((m) => m.rememberStart(text, project));
+// park.ts parkedIn, said here so the first screen doesn't load park.ts: a parked chat working in this folder itself (not a copy).
+const parkedHere = (recents: RecentSession[], folder: string) => {
+  const n = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  return recents.some((r) => r.park && !r.park.worktree && r.park.path && n(r.park.path) === n(folder));
+};
 import { AttachButton, AttachedRow, DropOverlay, PICK_FOLDER, attach, droppedFiles, pasteAttach, uploadAll, useFileDragging, type Attached } from "./Attach.js";
 import { Icon, type IconName } from "./icons.js";
 import { rememberAsk, walkAsks } from "./askHistory.js";
@@ -55,11 +64,17 @@ const GettingStarted = lazy(() => import("./GettingStarted.js").then((m) => ({ d
 const RunLater = lazy(() => import("./ide/RaceButton.js").then((m) => ({ default: m.RunLater })));
 const RaceButton = lazy(() => import("./ide/RaceButton.js").then((m) => ({ default: m.RaceButton })));
 // The iPhone card and its code-drawing, after the box (client-bundle.test.ts: no qrcode-generator in the first load).
+const PhoneAppCard = lazy(() => import("./PhoneAppCard.js").then((m) => ({ default: m.PhoneAppCard })));
 
 // The message box is this page's state, so every keystroke draws the page again. These take nothing that changes as you type,
 // so they are left as they were. The template shelf is not among them: it is given what is in the box.
 const Badge = memo(MachineBadge);
 const TodayCard = memo(Today);
+// What's on my plate (spec 26 item 2): quiet rows under the box. After the first screen (client-bundle.test.ts budget).
+const Plate = lazy(() => import("./Plate.js").then((m) => ({ default: m.Plate })));
+
+/** The repo a prompt link names, when it does. */
+const linkRepoOf = (preset?: { repo?: string } | null) => preset?.repo ?? "";
 
 /** What was being typed here, kept for this tab, so going to a session and back doesn't lose a half-written task. */
 const DRAFT = "mpa.draft.home";
@@ -476,6 +491,27 @@ export function Code({
     ENGINE_TOOLS.filter((t) => machine.tools.some((x) => x.tool === t && x.path && x.loggedIn !== false && !x.unavailable)),
   );
   const folder = picked?.folder ?? null;
+  // The plate's rows, by link: Today leaves out what the plate already shows (an assigned issue, a broken main).
+  const [plateUrls, setPlateUrls] = useState<string[]>([]);
+  // A quiet suggestion of a project from what was typed (spec 26 item 1; Arun, 2026-12-09: "a subtle hint or suggestion"): beside the
+  // folder pill, applied only when pressed or Tab'd, never in place of the folder picked. Links the box handles itself (a PR, an issue,
+  // a prompt link's repo) keep their own card and clone offer.
+  const hintOn = hasMachine && !inColumn && !picked?.resume && !pr && !issue && !linkRepoOf(preset);
+  const hintTab = useRef<(() => boolean) | null>(null);
+  const applyHint = (h: { path: string } | { clone: string }) => {
+    if (!("path" in h)) {
+      setCloning(true);
+      return void hostApi<{ folder: Picked["folder"] }>(identity, "/api/runner/clone", { method: "POST", body: JSON.stringify({ repo: h.clone }) })
+        .then((r) => setPicked({ folder: r.folder }))
+        .catch((e: Error) => setErr(e.message))
+        .finally(() => setCloning(false));
+    }
+    setOpening(true);
+    void hostApi<{ folder: FolderInfo }>(identity, `/api/runner/describe?path=${encodeURIComponent(h.path)}`)
+      .then((r) => r.folder && setPicked({ folder: r.folder }))
+      .catch((e: Error) => setErr(e.message))
+      .finally(() => (setOpening(false), input.current?.focus()));
+  };
   const ready = ENGINE_TOOLS.filter((t) => machine.tools.some((x) => x.tool === t && x.path && x.loggedIn !== false && !x.unavailable));
   // Auto picks the coding tool by what is left on each plan (ide/auto-tool.tsx; Arun, 2026-11-20, wave 5): opt-in, in Code's column.
   const [auto, setAuto] = useState<AutoCtl | null>(null);
@@ -484,7 +520,7 @@ export function Code({
   useEffect(() => setDirs(null), [folder?.path]);
   // A pull request, an issue or a prompt link names its repo: a copy already on this computer is picked for it, so nobody has to
   // go and find it. When there is none, the link's repo is offered to clone (below the box).
-  const linkRepo = preset?.repo ?? "";
+  const linkRepo = linkRepoOf(preset);
   // A folder on this computer the preset names (a session started in a folder, as Arun's own build does): picked once this
   // computer can say what it is. Kept from the first draw, as the preset itself is cleared once read.
   const presetFolder = useRef(preset?.folder);
@@ -646,6 +682,7 @@ export function Code({
     if (blocked && goal.trim()) return setNudged(true);
     if (!goal.trim() || busy || blocked) return;
     rememberAsk(goal);
+    rememberStart(goal, folder?.path);
     askAt.current = -1;
     // With an issue, the agent reads the issue itself after what was typed, and the session is called what the issue is.
     const text = issue ? withIssue(goal, issue) : pr ? withPr(goal, pr) : goal.trim();
@@ -688,6 +725,15 @@ export function Code({
         }
         // A new branch from where it is, over uncommitted work: the runner won't move the work onto it. Said before a session is
         // made, inside the box, with the branch it is on to use instead (audit CODE-6 A).
+        // Unless those changes are a parked chat's (park.ts, spec 26 item 9): then the new work goes in a copy of its own by itself, so
+        // the parked work stays exactly as it was (Arun, 2026-12-09: a worktree made by itself only when it protects uncommitted work).
+        if (dirty && canAside && !aside && target && target === newBranchName && !branchFrom && parkedHere(recents, folder.path)) {
+          // A name of its own: the default one is the minute's, which the parked chat's branch may already have.
+          let name = newBranchName;
+          for (let i = 2; name === now!.folder.branch || branches?.some((b) => b.name === name); i++) name = `${newBranchName}-${i}`;
+          // From where the folder is, as a new branch here would have been (its own copy, so nothing in the folder moves).
+          aside = { branch: name, base: now!.folder.branch || "HEAD" };
+        }
         if (dirty && !aside && target && target === newBranchName && !branchFrom && now!.folder.branch && now!.folder.branch !== target) {
           setDirtyOn(now!.folder.branch);
           setAttachNote("");
@@ -1165,6 +1211,8 @@ export function Code({
               if (shortcuts.onKeyDown(e)) return;
               // ↑ in an empty box: what you asked before, in any session.
               if (!busy && walkAsks(e, e.currentTarget, askAt, (t) => setGoal(t))) return;
+              // The project suggestion showing beside the folder: Tab takes it, as its ⇥ says.
+              if (e.key === "Tab" && !e.shiftKey && !busy && hintTab.current?.()) return e.preventDefault();
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 void submit();
@@ -1358,6 +1406,11 @@ export function Code({
               </button>
               )}
             </span>
+            {hintOn && goal.trim() && (
+              <Suspense fallback={null}>
+                <ProjectHintBox identity={identity} text={goal} recents={recents} current={folder?.path ?? null} tab={hintTab} onApply={applyHint} busy={cloning || opening} />
+              </Suspense>
+            )}
             {/* No note under it: the folder chip already says New folder. */}
             {!folder && <span className="composer-below-note" aria-hidden="true" />}
             {/* The sandbox (runner/sandbox.ts), at the right of where it works (Arun, 2026-11-30: "put the docker thing where the like folder
@@ -1454,6 +1507,18 @@ export function Code({
       {resumeNote && <p className="muted small attach-note" role="status">{resumeNote}</p>}
       {attachNote && (busy || !(hasMachine && folder)) && <p className="muted small attach-note">{attachNote}</p>}
       {(err || (nudged && blockedWhy)) && <p role="alert" className="error">{err || blockedWhy}</p>}
+      {/* On your plate (Plate.tsx): your issues, reviews asked of you, your PRs with red CI or comments, a broken main. Part of the
+          quick start, quiet, nothing when there is nothing (Arun, 2026-12-09). */}
+      {isLocal() && !inColumn && recents.some((r) => r.park) && (
+        <Suspense fallback={null}>
+          <ParkedRows recents={recents} />
+        </Suspense>
+      )}
+      {isLocal() && hasMachine && !inColumn && (
+        <Suspense fallback={null}>
+          <Plate identity={identity} tool={engine} mode={mode} onRows={setPlateUrls} />
+        </Suspense>
+      )}
 
 
       {/* The sample runs Friday's own agent: Team's, or on Solo the person's own model. */}
@@ -1462,8 +1527,13 @@ export function Code({
           service following the local build (Arun, 2026-11-04); "Since you left" below still says what happened while away. */}
       {/* Today (Today.tsx): last night's queue, work found in your repos, and Tonight, with the box's coding tool. Local edition only: it runs on this computer. */}
       {/* Friday is on iPhone: the TestFlight code and the way to pair, until a phone pairs or it is put away (PhoneAppCard.tsx). In
-          Arun's own build only while the phone app has more to do (Arun, 2026-11-25: "leave all of the phone stuff out for now"). */}
-      {isLocal() && <TodayCard identity={identity} tool={engine || ""} mode={mode} fullAccess={mode === "full"} model={model} box={{ account, accounts: tool?.accounts, effort, levels: effortLevels }} />}
+          both builds since v0.4.15 (Arun, 2026-12-09: "set everything even the phone stuff so users can use it"). */}
+      {isLocal() && (
+        <Suspense fallback={null}>
+          <PhoneAppCard />
+        </Suspense>
+      )}
+      {isLocal() && <TodayCard hide={plateUrls} identity={identity} tool={engine || ""} mode={mode} fullAccess={mode === "full"} model={model} box={{ account, accounts: tool?.accounts, effort, levels: effortLevels }} />}
       {/* Each project's Captain: how its project stands, what's for you and what's ready (Managers.tsx, spec 14 P3). */}
       <Suspense fallback={null}>
         <GettingStarted recents={recents} onPickFolder={() => setTimeout(() => document.querySelector<HTMLButtonElement>(".cw-drop")?.click(), 0)} />

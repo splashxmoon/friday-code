@@ -4,6 +4,7 @@ import { ASK_AGAIN_MS, cleanMission, doneLine, MISSION_PR_TEXT, MISSION_ROUNDS, 
 import { atOnceOf, branchFor, crewRanked, crewRulesOf, draftOf, planMaxOf, rolePin, triesOf, twinsOn, type CaptainPrefs, type CrewRules } from "./captain-prefs.js";
 import { roleCanon, agentModel, withSpend, DIGEST_HOUR, LOOK_MS, UNSHIPPED_MS, WAITING_MS, dayOf, inQuiet, openAsks, type Notice, keepGoals, goalsAfter, goalLine, sayText, withChat, type Goal, awayLineFor, awayReport, BATCH_MAX, BATCH_MS, IDLE_MS, tidiesIdle, RETRY_MS, RETRY_WINDOW_MS, STUCK_MS, answerText, bigTask, splitsWork, checksWork, clearReady, withMisses, withReady, type ReadyItem, asksWake, batchText, crossoverOf, enqueue, offerOf, readReply, unfinishedOf, wakesLeft, withNotes, countWake, forYouLines, settleForYou, logged, managerBrief, mayWake, nextQueued, saidLine, stepsUp, wakeFor, wakeText, type Manager, type ManagerThread, type ManagerStore, type Wake, pickThreadTool, pickCrewTool, type RankedTool, autonomyOf, doneOf, editTasks, makePlan, newAgent, parsePlan, planSayText, planState, readyTasks, rosterAgent, saveAgent, taskBrief, TASK_TRIES, withBlocked, withPlan, type CaptainAgent, type ChatCard, type Plan, type PlanTask, agentAskText, answerOf, captainNow, checkedOf, withReview, ROUNDS_MAX, criteriaOf, verdictOf, provenVerdict, proveText, withTwins, pickOf, pickTwin, withWin, judgeBrief, notesOf, withNotebook, criteriaChecksOf, criterionParts, type ShipHow, clip, liveStatus, planProgress, replanText, reportText, revisePlan, REVISIONS_MAX, toBring, withMerger, type AgentLive, planTurnHard, putAwayOld, retryTask, skipTask, taskTitle, editPlan } from "./managers.js";
 import { editsOf } from "./thread-edits.js";
+import { policyFlagged, signedOut } from "./limit-reset.js";
 import { spendOf } from "./spend.js";
 import { modelWords } from "./cost-fall.js";
 import { doingNow } from "./activity-line.js";
@@ -2643,7 +2644,11 @@ export function managersRun(d: Deps) {
     // A task's part (a hub's lane): the hub runs, grades, retries and brings it together. Only what it asks is the Captain's.
     const part = isPart(st, lane);
     // On Run, a thread that stopped on an error (not a usage limit) is asked once to try again, with no Captain turn spent.
-    if (!part && ev.body.type === "run.ended" && ev.body.outcome === "error" && m.on && m.level === "run" && !d.limitHit(ev.body.error ?? "")) {
+    // Not a turn a restart cut off: its turn is put back and carries on when its tool reconnects, and the extra "try that again"
+    // ran the same work twice (Arun's edge Captain, 2026-12-04). Nor one its provider's safeguards stopped or one whose tool isn't
+    // signed in: the same message fails the same way, so the Captain hears of it instead (Arun, 2026-12-09: "I want this app to be
+    // so dynamic and agentic and advanced with proper logic").
+    if (!part && ev.body.type === "run.ended" && ev.body.outcome === "error" && !ev.body.cut && !policyFlagged(ev.body.error) && !signedOut(ev.body.error) && m.on && m.level === "run" && !d.limitHit(ev.body.error ?? "")) {
       const k = `${sid}:${lane}`;
       const last = retried.get(k);
       if (last === undefined || now() - last > RETRY_WINDOW_MS) {

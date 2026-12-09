@@ -12,6 +12,8 @@ import { killTree, NON_INTERACTIVE, readBackground, shellLine, startBackground, 
 import { withFridayTrailer } from "../coauthor.js";
 import { applyPatch, baseCopy, toplevel, treeOf, branchesOf, checkpoint, commitAll, compareOf, diffTrees, discardFiles, gitDiffOf, logOf, prDetailJson, prFailures, prFeedback, prStatusJson, publish, pullOf, renameBranchOf, remoteOf, restore, showOf, stageFiles, switchTo, unstageFiles, dropBaseCopy } from "./git.js";
 import { templatedBody } from "./pr-template-read.js";
+import { protectedInPush } from "./eng.js";
+import { logOut } from "./eng-log.js";
 import { abortOf, commitFailure, commitStaged, continueOf, fetchOf, flowStatusOf, GitFlowError, pushOf, syncOf } from "./git-flow.js";
 
 /** A git-flow failure as the Changes tab reads it: the reason, and git's whole answer with what stopped it when there is one. */
@@ -265,7 +267,12 @@ export async function readRepo(root: string, req: RepoRequest): Promise<string> 
   // A failure says git's whole answer and what stopped it, for Show output and Fix it.
   if (req.op === "push" || req.op === "fetch" || req.op === "sync" || req.op === "abort" || req.op === "continue") {
     try {
-      if (req.op === "push") return JSON.stringify(await pushOf(base, !!req.force));
+      if (req.op === "push") {
+        const pushed = await pushOf(base, !!req.force);
+        // In the log of what went out (spec 26, item 12).
+        await logOut({ kind: "push", what: `${req.force ? "Force-pushed" : "Pushed"} ${pushed.branch || "a branch"}`, by: req.auto ? "Friday" : "you" });
+        return JSON.stringify(pushed);
+      }
       if (req.op === "fetch") return JSON.stringify(await fetchOf(base));
       if (req.op === "sync") return JSON.stringify(await syncOf(base));
       if (req.op === "abort") return JSON.stringify(await abortOf(base));
@@ -293,9 +300,20 @@ export async function readRepo(root: string, req: RepoRequest): Promise<string> 
         }
       }
       const [title, ...rest] = (req.message ?? "").split("\n");
+      // A push Friday makes on its own waits for the person when it touches a protected path (spec 26, item 12; Arun, 2026-12-09:
+      // "protected paths wait for you"): migrations, infra, CI, CODEOWNERS and the repo's own .friday/protected.
+      if (req.auto) {
+        const held = await protectedInPush(base).catch(() => []);
+        if (held.length) {
+          const names = held.slice(0, 3).map((h) => h.path).join(", ");
+          await logOut({ kind: "held", what: `Held a push for you: ${names}`, detail: title ?? "", by: "Friday" });
+          return JSON.stringify({ error: `It changes ${names}, a protected path, so it waits for you: push it from the Changes tab when it reads right.`, held: held.map((h) => h.path) });
+        }
+      }
       const published = await publish(base, { pr: !!req.pr, title: title ?? "", body: req.pr ? await templatedBody(base, rest.join("\n").trim(), req.prParts) : rest.join("\n").trim(), ...(req.base ? { base: req.base } : {}), ...(req.pr && req.draft === true ? { draft: true } : {}) });
       // The session's proof clip in the description it was just opened with (Arun, 2026-11-21: "add clips to PRs"): its GIFs onto
       // friday-proof and the proof block added. A clip that can't go in says why beside a pull request that opened all the same.
+      await logOut(published.prCreated ? { kind: "pr", what: `Opened a pull request: ${title ?? ""}`.slice(0, 200), url: published.prUrl ?? "", by: req.auto ? "Friday" : "you" } : { kind: "push", what: `Pushed ${published.branch}`, detail: title ?? "", by: req.auto ? "Friday" : "you" });
       const proof = req.pr && req.proof && published.prCreated && published.prUrl ? await publishedProof(base, published.prUrl, req.proof) : undefined;
       return JSON.stringify({ ...published, ...(proof ? { proof } : {}) });
     } catch (e) {

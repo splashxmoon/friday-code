@@ -221,6 +221,11 @@ export function teamBrief(places: readonly Place[], mates: readonly { id: string
         if (b.status === "done") finished.set(b.id, { lane: b.lane, done: true, line: { lane: m.lane, name: m.name, title, ...(run?.files.length ? { files: run.files.slice(0, 20) } : {}), ...(run?.prs[0] ? { pr: run.prs[0] } : {}), ...where(p.sid), seq: e.seq, ...(proof ? { proof: briefProof(proof) } : {}) } });
         else finished.set(b.id, { lane: b.lane, done: false, line: { lane: m.lane, name: m.name, title, why: clip(b.report, 300), ...where(p.sid), seq: e.seq } });
       }
+      // Done under the mate's overnight trust (overnight.ts): listed for the morning, with Undo where it has one.
+      if (b.type === "goahead.trusted" && b.overnight) {
+        const m = mateOn.get(lane);
+        if (m) (brief.overnight ??= []).push({ lane: m.lane, name: m.name, text: b.overnight.did, rule: b.overnight.rule, id: b.id, ...(b.overnight.undo ? { undo: true as const } : {}), seq: e.seq, ...where(p.sid) });
+      }
       if (b.type === "memory.saved" && e.actor.kind === "agent" && isAssumption(b.key, b.text)) {
         const m = mateOn.get(lane);
         if (m) brief.assumptions.push({ lane: m.lane, name: m.name, text: clip(`${b.text}`, 400), seq: e.seq, ...where(p.sid) });
@@ -292,7 +297,7 @@ function leadLine(events: readonly SessionEvent[], lane: string, r: LaneRun): st
  */
 export const BRIEF_MIN_MS = 10 * 60_000;
 export function briefWorthPosting(b: TeamBrief): boolean {
-  if (b.done.length || b.failed.length || b.waiting.length || b.assumptions.length || b.stops?.length) return true;
+  if (b.done.length || b.failed.length || b.waiting.length || b.assumptions.length || b.stops?.length || b.overnight?.length) return true;
   return b.until - b.since >= BRIEF_MIN_MS && b.usage.some((u) => u.turns > 0 || u.minutes > 0);
 }
 
@@ -300,6 +305,7 @@ export function briefWorthPosting(b: TeamBrief): boolean {
 export function briefLine(b: TeamBrief): string {
   const parts = [
     b.done.length ? `${b.done.length} done` : "",
+    b.overnight?.length ? `${b.overnight.length} allowed overnight` : "",
     b.failed.length ? `${b.failed.length} stopped short` : "",
     b.waiting.length ? `${b.waiting.length} waiting on you` : "",
     b.assumptions.length ? `${b.assumptions.length} assumption${b.assumptions.length === 1 ? "" : "s"} to check` : "",

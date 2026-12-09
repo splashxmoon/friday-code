@@ -1,3 +1,4 @@
+import { SafeRows } from "../eng/SafeRows.js";
 import { useEffect, useState, type ReactNode } from "react";
 import { SettingsGroup } from "@/components/dass";
 import { Icon } from "../icons.js";
@@ -19,6 +20,8 @@ import {
   HelpRows,
   LayoutControl,
   LimitAlertsControl,
+  PhoneDoneControl,
+  BriefSlackControl,
   ReduceMotionControl,
   ResetRow,
   ShortcutsControl,
@@ -39,6 +42,8 @@ import { ChromeSettings } from "../ChromeSettings.js";
 import { ComputersSettings } from "../ComputersSettings.js";
 import { PoolSection, TailnetSection } from "../MachinePool.js";
 import { StorageSection } from "../SettingsStorage.js";
+import { ChannelsSection } from "../SettingsChannels.js";
+import { PhoneSettings } from "../PhoneSettings.js";
 import { BackdropMoreRows, BackdropRow } from "../SettingsBackdrop.js";
 import { ProjectMemory } from "../ProjectMemory.js";
 import { ChecksSettings } from "./ChecksSettings.js";
@@ -113,6 +118,16 @@ export function GeneralPage({ identity }: { identity: Identity }) {
         <SetRow label="A 5-hour limit passes 80%" setting="limit-alerts" help="Once a window, for any coding tool, with when it resets.">
           <LimitAlertsControl />
         </SetRow>
+        {isLocal() && (
+          <SetRow label="Finished work on your phone" setting="phone-done" help="One push for everything that finished, at most this often. Needs the phone app paired.">
+            <PhoneDoneControl identity={identity} />
+          </SetRow>
+        )}
+        {isLocal() && (
+          <SetRow label="Morning brief in Slack" setting="brief-slack" help="Also as a direct message from Friday's Slack app, when Slack is connected.">
+            <BriefSlackControl identity={identity} />
+          </SetRow>
+        )}
       </SetSection>
 
       {/* Voice input (VoiceSettings.tsx): this computer's Friday only. */}
@@ -194,6 +209,12 @@ export function AgentsPage({ identity, solo, onUsage }: { identity: Identity; so
           <CoauthorRow />
         </SetSection>
       )}
+      {/* Spec 26, item 12 (Arun, 2026-12-09): own accounts, protected paths, and the log of what went out as you. */}
+      {isLocal() && (
+        <SetSection id="safe" title="Safe at work">
+          <SafeRows />
+        </SetSection>
+      )}
       {/* Experiments, off until turned on: Freehand (freehand.tsx; Arun, 2026-12-06). */}
       <SetSection id="experimental" title="Experimental">
         <FreehandRow identity={identity} />
@@ -255,6 +276,7 @@ export function ConnectionsPage({ identity }: { identity: Identity }) {
       <SetSection id="connections">
         <GitHubRow identity={identity} />
         {isLocal() && <ChromeRow />}
+        <ChannelsSection identity={identity} />
       </SetSection>
       {/* /friday in pull request comments, under GitHub (pr-commands.ts): on your own computer, where its gh looks. */}
       {isLocal() && <PrCommandsSettings identity={identity} />}
@@ -267,6 +289,8 @@ export function DevicesPage({ identity }: { identity: Identity }) {
   return (
     <>
       <ThisComputerSection identity={identity} />
+      {/* Your phone: get the iPhone app, pair it, its notifications (PhoneSettings.tsx); in both builds since v0.4.15 (Arun, 2026-12-09). */}
+      {isLocal() && <PhoneSettings />}
       {isLocal() && (
         <SetHeading id="other-computers" title="Other computers">
           <ComputersSettings />

@@ -23,21 +23,21 @@ export interface WhatsNewNotes {
 }
 
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
-export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits";
+export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways";
 
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.14",
-  title: "Your crew, always on",
-  summary: "Hand off from any app with ⌘⇧Space. Your crew keeps working with the window closed.",
+  version: "0.4.15",
+  title: "The crew works overnight",
+  summary: "Coding tools that check their own work, Slack and Linear, and Friday on your iPhone.",
   bento: {
-    headline: "Your crew, always on.",
-    also: ["Tables in docs read like tables", "Mates' edits land at once", "Dashboards open as the page", "Remove a room's plan anytime"],
+    headline: "The crew works overnight.",
+    also: ["Mates wake on GitHub, Slack, email", "A morning brief with the costs", "On your plate, under Home's box", "Park a chat, come back to it"],
     tiles: [
-      { art: "box", title: "⌘⇧Space sees what you're on", line: "A terminal's last run, a page or an email goes with the task." },
-      { art: "keep", title: "The crew keeps working", line: "Even with the window closed." },
-      { art: "race", title: "Race, reworked", line: "One row per tool. Keep the best." },
-      { art: "cards", title: "Work as clean cards", line: "One row each in the chat." },
-      { art: "limits", title: "Mates save your limits", line: "The cheapest model first." },
+      { art: "night", title: "The crew works while you sleep", line: "Only what you allow, each step logged with Undo." },
+      { art: "done", title: "Coding tools finish the job", line: "They check before they say done." },
+      { art: "phone", title: "Friday on your iPhone", line: "In public beta. Pair it in Settings." },
+      { art: "chat", title: "Slack and Linear", line: "Mention or assign Friday." },
+      { art: "ways", title: "Knows your repo's ways", line: "Commands, PR template, commits." },
     ],
   },
 };

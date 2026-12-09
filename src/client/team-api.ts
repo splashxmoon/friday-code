@@ -61,7 +61,7 @@ export async function comeBack(identity: Identity): Promise<string> {
 }
 
 /** Whether a brief has anything in it worth a card. */
-export const briefEmpty = (b: Brief) => !b.done.length && !b.failed.length && !b.waiting.length && !b.assumptions.length && !b.stops?.length;
+export const briefEmpty = (b: Brief) => !b.done.length && !b.failed.length && !b.waiting.length && !b.assumptions.length && !b.stops?.length && !b.overnight?.length;
 
 /** The next 8:00 AM from now: away mode's default end (Arun, 2026-10-28: "Away until 8:00 AM"). */
 export function nextEight(now = Date.now()): number {

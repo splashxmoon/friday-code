@@ -10,6 +10,7 @@ import { agentLook } from "./handoff-ui.js";
 import { tabState } from "./agent-tab.js";
 import { Icon } from "./icons.js";
 import { EngineMark } from "./BrandMarks.js";
+import { LinearMark, SlackMark } from "./BrandMarks.js";
 import { ContextMenu, type MenuItem } from "./ui.js";
 import { shortTokens } from "../tool-usage.js";
 import { useNow } from "./presence.js";
@@ -95,7 +96,9 @@ const firstLine = (t: string) => (t.split("\n").find((l) => l.trim()) ?? "").tri
 /** How long an agent's run has taken: at work, so far; done, start to end. */
 const spentOf = (a: HubAgent, now: number): number | null => (toneOf(a) === "work" && a.startedAt ? now - a.startedAt : toneOf(a) === "done" && a.startedAt && a.endedAt ? a.endedAt - a.startedAt : null);
 /** Where an agent stands in a word, at the right of its row. */
-const TONE_WORD: Record<Tone, string> = { work: "Working", need: "Needs you", done: "Done", bad: "Stopped", wait: "Waiting", idle: "Free" };
+// An agent whose run hit an error says Failed, as its reply in the chat does: "Stopped" in red beside "Failed · hit an error" read
+// as two different things, and as if somebody had stopped it (Arun, 2026-12-09: "wrong wording of what's happening" ironed out).
+const TONE_WORD: Record<Tone, string> = { work: "Working", need: "Needs you", done: "Done", bad: "Failed", wait: "Waiting", idle: "Free" };
 /** Done, in the proof's word: a check's own ("Checked", "Check failed", "Checking…"), a check failing, unverified, or done. */
 const doneWord = (said: { text: string; tone?: "bad" | "warn" | "wait"; checked?: true } | null): { text: string; tone: Tone } => {
   const tone: Tone = said?.tone === "bad" ? "bad" : said?.tone === "warn" ? "need" : said?.tone === "wait" ? "idle" : "done";
@@ -193,6 +196,7 @@ export function ThreadCard({ state, events, me, sid, invite, send, identity, onO
   return (
     <aside ref={ref} className={cn("tc", !inTab && !c.wide && "over")} aria-label="This thread">
       <Place state={state} me={me} sid={sid} invite={invite} identity={identity} onOpen={onOpen} />
+      <Origin sid={sid} />
       <Git state={state} events={events} me={me} sid={sid} invite={invite} send={send} onOpen={onOpen} />
       <Agents state={state} events={events} me={me} sid={sid} invite={invite} send={send} identity={identity} onConnect={onConnect} onChanges={() => onOpen("files")} />
       <div className="tc-slot" ref={slot} />
@@ -262,6 +266,39 @@ function Place({ state, me, sid, invite, identity, onOpen }: { state: SessionSta
   );
 }
 
+/**
+ * Where this thread was asked for, when it came from Slack or Linear (channels/, spec 08): one row that opens that thread or
+ * issue, and who asked when it wasn't the person here.
+ */
+function Origin({ sid }: { sid: string }) {
+  const [link, setLink] = useState<{ side: "slack" | "linear"; label: string; url: string | null; by: { name: string; me: boolean } } | null>(null);
+  useEffect(() => {
+    if (!isLocal()) return;
+    let live = true;
+    fetch(`/api/channels/link/${encodeURIComponent(sid)}`, { headers: { "x-friday-local": "1" } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { link?: typeof link } | null) => live && setLink(j?.link ?? null))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [sid]);
+  if (!link) return null;
+  const where = link.side === "slack" ? "Slack" : "Linear";
+  const go = () => link.url && (window.fridayDesktop?.openExternal ? void window.fridayDesktop.openExternal(link.url) : void window.open(link.url, "_blank", "noopener"));
+  return (
+    <div className="tc-sec">
+      <button type="button" className="tc-row" onClick={go} disabled={!link.url} title={link.url ? `Open in ${where}` : undefined}>
+        <span className="tc-ic">{link.side === "slack" ? <SlackMark size={13} /> : <LinearMark size={13} />}</span>
+        <span className="tc-text">
+          From {where}
+          {link.side === "linear" ? <span className="tc-dim"> · {link.label}</span> : null}
+          {!link.by.me ? <span className="tc-dim"> · asked by {link.by.name}</span> : null}
+        </span>
+      </button>
+    </div>
+  );
+}
 
 /** The branch (Branches: switch, new, rename), commit, push and pull request (the git menu), and the changes. */
 function Git({ state, events, me, sid, invite, send, onOpen }: { state: SessionState; events: SessionEvent[]; me: Member; sid: string; invite: string; send: Send; onOpen: (tab: "files") => void }) {
@@ -400,7 +437,7 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
   const stopped = agents.filter((a) => toneOf(a) === "bad").length;
   const done = agents.filter((a) => toneOf(a) === "done").length;
   // One word, the most pressing: the faces' dots say the rest, and the faces how many there are.
-  const word = needs ? { text: `${needs} need${needs > 1 ? "" : "s"} you`, tone: "need" } : working ? { text: `${working} working`, tone: "work" } : stopped ? { text: `${stopped} stopped`, tone: "bad" } : done ? { text: done === agents.length ? (done > 1 ? "all done" : "done") : `${done} done`, tone: "done" } : null;
+  const word = needs ? { text: `${needs} need${needs > 1 ? "" : "s"} you`, tone: "need" } : working ? { text: `${working} working`, tone: "work" } : stopped ? { text: `${stopped} failed`, tone: "bad" } : done ? { text: done === agents.length ? (done > 1 ? "all done" : "done") : `${done} done`, tone: "done" } : null;
   const words: Record<Tone, string> = { work: "working", need: "needs you", done: "done", bad: "stopped", wait: "waiting", idle: "free" };
   const status = agents.map((a) => `${agentNameFor(state, a.lane)} ${words[toneOf(a)]}`).join(", ");
   return (

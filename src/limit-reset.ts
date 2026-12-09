@@ -30,6 +30,17 @@ export function signedOut(error: string | undefined): boolean {
 }
 
 /**
+ * A turn cut short under its tool, which carries on by itself once the tool is back (engine/hub.ts puts its turn back): Friday
+ * restarting mid-turn, the server finding it gone after a restart, or its connection dropping. Nothing failed, so it is never said
+ * in red nor listed as needing you. Only the first was treated so in the chat, the status and the list: the other two read
+ * "Failed · hit an error" while the turn waited to carry on, seven times in Arun's coding sessions from 2026-12-03 to 12-09
+ * (Arun, 2026-12-09: "ironing out any visually or buggy stuff in the coding chats").
+ */
+export function cutShort(error: string | undefined): boolean {
+  return !!error && /^The server restarted in the middle of |lost its connection when the server restarted|disconnected\. It carries on from where it was when it reconnects/.test(error);
+}
+
+/**
  * A turn its model's provider stopped on its usage policy ("API Error: Opus 5.5's safeguards flagged this session … Details:
  * [cyber]"). The flag is on the conversation, so every later message in it is stopped too, whatever it asks (Arun, 2026-11-28).
  * Not a limit and not a sign-in: the conversation is dropped and the task goes to an agent that doesn't run on that provider.

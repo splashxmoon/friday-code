@@ -153,3 +153,18 @@ test("a decision it ended its turn on in prose waits on its person, never Done b
   const on = session({ run: { status: "running", sinceSeq: 15 } as never, decisions } as never);
   assert.equal(heldOn(on, "main"), null);
 });
+
+test("a turn cut short under its tool, by a restart or a dropped connection, is never Hit an error nor needs you: it carries on by itself", () => {
+  // Arun's coding sessions, 2026-12-03 to 12-09: a dropped connection's cut read "Failed · hit an error" while it waited to carry on.
+  for (const error of [
+    "The server restarted in the middle of Ada's Claude Code's turn. It picks this up again when it reconnects.",
+    "Ada's Claude Code lost its connection when the server restarted. It carries on from where it was when it reconnects.",
+    "Ada's Codex disconnected. It carries on from where it was when it reconnects.",
+  ]) {
+    const s = session({ run: { status: "error", sinceSeq: 20, error } as never });
+    assert.notEqual(agentState(s, "main", ADA).phase, "failed", error);
+    assert.ok(!attentionIn(s, ADA).some((a) => a.kind === "stopped"), error);
+  }
+  // A real error still is.
+  assert.equal(agentState(session({ run: { status: "error", sinceSeq: 20, error: "Ada's Codex disconnected in the middle of a turn." } as never }), "main", ADA).phase, "failed");
+});

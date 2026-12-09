@@ -170,7 +170,10 @@ const Spinner = () => (
 const ids = new WeakMap<object, number>();
 let nextId = 1;
 function contentKey(node: ReactNode) {
-  if (!isValidElement(node) || typeof node.type === "string") return 0;
+  // Only a component (a function or a memo/forwardRef object) can key a WeakMap: a Fragment's type is a registered symbol, and
+  // <><CheckIcon /> Checked</> as a button's content threw "Invalid value used as weak map key" and took Settings › Slack down
+  // (2026-12-09 Slack and Linear pass).
+  if (!isValidElement(node) || (typeof node.type !== "function" && (typeof node.type !== "object" || node.type === null))) return 0;
   const type = node.type as object;
   if (!ids.has(type)) ids.set(type, nextId++);
   return ids.get(type)!;

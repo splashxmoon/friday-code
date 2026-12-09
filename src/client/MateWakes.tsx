@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PlusIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { cleanWake, describeWake, inboxOf, MAX_CHECKINS, PAGE_HOURS, paceWords, wakeMarkOf, type CheckIn, type WakeOn } from "../teammate-checkins.js";
+import { cleanWake, describeWake, inboxOf, MAX_CHECKINS, PAGE_HOURS, paceWords, wakeMarkOf, type CheckIn, type LinearWakeEvent, type WakeOn } from "../teammate-checkins.js";
 import type { ConnectionView } from "../runner/connections.js";
 import { api } from "./api.js";
 import { SlackMark } from "./BrandMarks.js";
@@ -24,18 +24,28 @@ import "./mate-wakes.css";
  * (mate-wakes.ts). A Slack mention already reaches the mate through the Slack agent, so it shows here as a row of its own, read only.
  */
 
-type Kind = "email" | "event" | "issue" | "pr" | "ci" | "page" | "folder" | "app";
+type Kind = "email" | "event" | "issue" | "pr" | "ci" | "comment" | "review" | "linear" | "slack" | "page" | "folder" | "app";
 const KIND_LABEL: Record<Kind, string> = {
   email: "an email arrives",
   event: "an event is about to start",
   issue: "an issue is opened",
   pr: "a pull request is opened",
+  comment: "someone comments on GitHub",
+  review: "a pull request is reviewed",
   ci: "a check fails",
+  linear: "in Linear",
+  slack: "a Slack message lands",
   page: "a page changes",
   folder: "a file lands",
   app: "an app has something new",
 };
-type Draft = { kind: Kind; server: string; match: string; repo: string; label: string; url: string; hours: number; path: string; tool: string; text: string };
+const LINEAR_EVENTS: PickerOption<LinearWakeEvent>[] = [
+  { value: "assigned", label: "an issue is assigned to you" },
+  { value: "comment", label: "your issue gets a comment" },
+  { value: "new", label: "an issue is opened" },
+];
+type Draft = { kind: Kind; server: string; match: string; subject: string; repo: string; label: string; url: string; hours: number; path: string; tool: string; linear: LinearWakeEvent; team: string; channel: string; filter: string; text: string };
+const GITHUB_KINDS: Kind[] = ["issue", "pr", "ci", "comment", "review"];
 
 const kindOf = (on: WakeOn): Kind => (on.kind === "github" ? on.event : on.kind === "app" ? (on.preset ?? "app") : on.kind);
 const newId = () => `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
@@ -83,8 +93,10 @@ export default function MateWakes({ identity, lane }: { identity: Identity; lane
     void hostApi<{ servers: ConnectionView[] }>(identity, "/api/runner/connections")
       .then((r) => live && setConns(r.servers.filter((s) => s.enabled)))
       .catch(() => {});
-    // The Slack agent hands "ask <name>" in Slack to the mate already (channels/slack-agent.ts): shown, not set here. Slack is his
-    // build's alone, so the open-source edition never asks for it.
+    // The Slack agent hands "ask <name>" in Slack to the mate already (channels/slack-agent.ts): shown, not set here.
+    void api<{ slack?: { connected?: boolean } }>(identity, "/api/channels", { headers: { "x-friday-local": "1" } })
+      .then((r) => live && setSlack(!!r.slack?.connected))
+      .catch(() => {});
     return () => void (live = false);
   }, [identity]);
   if (!m) return null;
@@ -163,6 +175,7 @@ export default function MateWakes({ identity, lane }: { identity: Identity; lane
           name={m.name}
           start={editing}
           conns={conns}
+          slack={slack}
           isNew={!all.some((x) => x.id === editing.id)}
           onCancel={() => setEditing(null)}
           onSave={(c) => save(all.some((x) => x.id === c.id) ? all.map((x) => (x.id === c.id ? c : x)) : [...all, c]).then(() => setEditing(null))}
@@ -187,22 +200,27 @@ export default function MateWakes({ identity, lane }: { identity: Identity; lane
 function draftOf(c: CheckIn, conns: ConnectionView[]): Draft {
   // A new one starts as an email when an email app is connected, as most wakes are; else as a file landing in its Inbox.
   const on: WakeOn = c.on ?? (conns.some(canEmail) ? { kind: "app", server: conns.find(canEmail)!.name, preset: "email" } : { kind: "folder" });
-  const d: Draft = { kind: kindOf(on), server: "", match: "", repo: "", label: "", url: "", hours: 6, path: "", tool: "", text: c.text };
+  const d: Draft = { kind: kindOf(on), server: "", match: "", subject: "", repo: "", label: "", url: "", hours: 6, path: "", tool: "", linear: "assigned", team: "", channel: "", filter: on.filter ?? "", text: c.text };
   if (on.kind === "github") Object.assign(d, { repo: on.repo, label: on.label ?? "" });
+  if (on.kind === "linear") Object.assign(d, { linear: on.event, team: on.team ?? "" });
+  if (on.kind === "slack") d.channel = on.channel;
   if (on.kind === "page") Object.assign(d, { url: on.url, hours: on.hours });
   if (on.kind === "folder") d.path = on.path ?? "";
-  if (on.kind === "app") Object.assign(d, { server: on.server, match: on.match ?? "", tool: on.tool ?? "" });
+  if (on.kind === "app") Object.assign(d, { server: on.server, match: on.match ?? "", subject: on.subject ?? "", tool: on.tool ?? "" });
   if (!d.server) d.server = conns.find(canEmail)?.name ?? "";
   return d;
 }
 
 /** The trigger a draft says, before it is checked (cleanWake). */
 function onOf(d: Draft): Record<string, unknown> {
-  if (d.kind === "issue" || d.kind === "pr" || d.kind === "ci") return { kind: "github", repo: d.repo, event: d.kind, label: d.label };
-  if (d.kind === "page") return { kind: "page", url: d.url, hours: d.hours };
-  if (d.kind === "folder") return { kind: "folder", path: d.path };
-  if (d.kind === "email" || d.kind === "event") return { kind: "app", server: d.server, preset: d.kind, match: d.kind === "event" ? d.match || "15" : d.match };
-  return { kind: "app", server: d.server, tool: d.tool };
+  const f = { filter: d.filter };
+  if (GITHUB_KINDS.includes(d.kind)) return { kind: "github", repo: d.repo, event: d.kind, label: d.label, ...f };
+  if (d.kind === "linear") return { kind: "linear", event: d.linear, team: d.team, ...f };
+  if (d.kind === "slack") return { kind: "slack", channel: d.channel, ...f };
+  if (d.kind === "page") return { kind: "page", url: d.url, hours: d.hours, ...f };
+  if (d.kind === "folder") return { kind: "folder", path: d.path, ...f };
+  if (d.kind === "email" || d.kind === "event") return { kind: "app", server: d.server, preset: d.kind, match: d.kind === "event" ? d.match || "15" : d.match, ...(d.kind === "email" ? { subject: d.subject } : {}), ...f };
+  return { kind: "app", server: d.server, tool: d.tool, ...f };
 }
 
 /** A field that sits in the sentence: as wide as what is in it, within bounds, so the sentence reads as one. */
@@ -211,7 +229,7 @@ function Slot({ value, onChange, placeholder, label, wide, mono }: { value: stri
   return <Input className={`wk-slot${mono ? " wk-mono" : ""}`} style={{ width: `calc(${ch}ch + 26px)` }} value={value} placeholder={placeholder} aria-label={label} maxLength={500} onChange={(e) => onChange(e.target.value)} />;
 }
 
-function WakeEditor({ name, start, conns, isNew, onCancel, onSave, onDelete, onLook }: { name: string; start: CheckIn; conns: ConnectionView[]; isNew: boolean; onCancel: () => void; onSave: (c: CheckIn) => Promise<void>; onDelete: (c: CheckIn) => Promise<void>; onLook: (c: CheckIn) => void }) {
+function WakeEditor({ name, start, conns, slack, isNew, onCancel, onSave, onDelete, onLook }: { name: string; start: CheckIn; conns: ConnectionView[]; slack: boolean; isNew: boolean; onCancel: () => void; onSave: (c: CheckIn) => Promise<void>; onDelete: (c: CheckIn) => Promise<void>; onLook: (c: CheckIn) => void }) {
   const [d, setD] = useState<Draft>(() => draftOf(start, conns));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -238,9 +256,9 @@ function WakeEditor({ name, start, conns, isNew, onCancel, onSave, onDelete, onL
   const emailers = conns.filter(canEmail);
   const calendars = conns.filter(canEvents);
   const kinds: PickerOption<Kind>[] = (Object.keys(KIND_LABEL) as Kind[]).map((k) => {
-    const none = (k === "email" && !emailers.length) || (k === "event" && !calendars.length) || (k === "app" && !conns.length);
-    const mark = k === "email" ? "app:email" : k === "event" ? "app:event" : k === "app" ? "app" : k === "issue" || k === "pr" || k === "ci" ? "github" : k;
-    return { value: k, label: KIND_LABEL[k], mark: <WakeMark mark={mark} size={13} />, ...(none ? { disabled: true, hint: k === "email" ? "Connect Gmail first" : k === "event" ? "Connect a calendar first" : "Connect an app first" } : {}) };
+    const none = (k === "email" && !emailers.length) || (k === "event" && !calendars.length) || (k === "app" && !conns.length) || (k === "slack" && !slack);
+    const mark = k === "email" ? "app:email" : k === "event" ? "app:event" : k === "app" ? "app" : GITHUB_KINDS.includes(k) ? "github" : k;
+    return { value: k, label: KIND_LABEL[k], mark: <WakeMark mark={mark} size={13} />, ...(none ? { disabled: true, hint: k === "email" ? "Connect Gmail first" : k === "event" ? "Connect a calendar first" : k === "slack" ? "Connect Slack first" : "Connect an app first" } : {}) };
   });
   const pickKind = (k: Kind) => put({ kind: k, server: (k === "email" ? emailers[0] : k === "event" ? calendars[0] : k === "app" ? conns[0] : undefined)?.name ?? d.server, ...(k !== d.kind ? { match: "", tool: "" } : {}) });
   const serverPick = (list: ConnectionView[]) =>
@@ -248,7 +266,7 @@ function WakeEditor({ name, start, conns, isNew, onCancel, onSave, onDelete, onL
   const tools = (conns.find((c) => c.name === d.server)?.status?.names ?? []).filter(reads);
   const on = cleanWake(onOf(d));
   const go = () => {
-    if (!on) return setErr(d.kind === "page" ? "Give the page's address." : d.kind === "issue" || d.kind === "pr" || d.kind === "ci" ? "Give the repository as owner/name." : d.kind === "folder" ? "Give the folder in full, like ~/Downloads." : d.kind === "app" ? "Pick the app and the tool it looks with." : d.kind === "event" ? "Give the minutes as a number." : "Pick the app.");
+    if (!on) return setErr(d.kind === "page" ? "Give the page's address." : GITHUB_KINDS.includes(d.kind) ? "Give the repository as owner/name." : d.kind === "slack" ? "Give the channel's name." : d.kind === "linear" ? "Give the team's key, like ENG, or leave it empty." : d.kind === "folder" ? "Give the folder in full, like ~/Downloads." : d.kind === "app" ? "Pick the app and the tool it looks with." : d.kind === "event" ? "Give the minutes as a number." : "Pick the app.");
     if (!d.text.trim()) return setErr(`Say what ${name} should do then.`);
     setBusy(true);
     // A changed trigger starts over: when it last woke and why a look failed were about the old one.
@@ -263,6 +281,8 @@ function WakeEditor({ name, start, conns, isNew, onCancel, onSave, onDelete, onL
       <>
         <span>from</span>
         <Slot value={d.match} onChange={(v) => put({ match: v })} placeholder="anyone" label="From" />
+        <span>about</span>
+        <Slot value={d.subject} onChange={(v) => put({ subject: v })} placeholder="anything" label="Subject" />
         {serverPick(emailers) && <span>in</span>}
         {serverPick(emailers)}
       </>
@@ -276,7 +296,22 @@ function WakeEditor({ name, start, conns, isNew, onCancel, onSave, onDelete, onL
         {serverPick(calendars)}
       </>
     );
-  else if (d.kind === "issue" || d.kind === "pr" || d.kind === "ci")
+  else if (d.kind === "linear")
+    fields = (
+      <>
+        <Picker label="What in Linear" className="wk-pick" value={d.linear} options={LINEAR_EVENTS} onChange={(v) => put({ linear: v })} />
+        <span>in</span>
+        <Slot value={d.team} onChange={(v) => put({ team: v.toUpperCase() })} placeholder="any team" label="Linear team" mono />
+      </>
+    );
+  else if (d.kind === "slack")
+    fields = (
+      <>
+        <span>in</span>
+        <Slot value={d.channel} onChange={(v) => put({ channel: v.replace(/^#/, "") })} placeholder="#updates" label="Channel" mono />
+      </>
+    );
+  else if (GITHUB_KINDS.includes(d.kind))
     fields = (
       <>
         <span>in</span>
@@ -320,7 +355,7 @@ function WakeEditor({ name, start, conns, isNew, onCancel, onSave, onDelete, onL
       </>
     );
   const app = d.server || "the app";
-  const pace = on ? (d.kind === "email" ? `Checks ${app} every 2 min` : d.kind === "event" ? `Checks ${app} every 2 min` : d.kind === "app" ? `Checks ${app} every 2 min` : d.kind === "folder" ? "Looks every few seconds" : d.kind === "page" ? `Looks every ${d.hours}h, at its words, not its code` : "Checks GitHub every 2 min") : "";
+  const pace = on ? (d.kind === "email" || d.kind === "event" || d.kind === "app" ? `Checks ${app} every 2 min` : d.kind === "folder" ? "Looks every few seconds" : d.kind === "page" ? `Looks every ${d.hours}h, at its words, not its code` : d.kind === "linear" ? "Checks Linear every minute" : d.kind === "slack" ? "Checks Slack every minute" : "Checks GitHub every minute, free when nothing changed") : "";
   return (
     <div
       ref={box}
@@ -336,6 +371,10 @@ function WakeEditor({ name, start, conns, isNew, onCancel, onSave, onDelete, onL
         <span>When</span>
         <Picker label="When" className="wk-pick wk-kind" value={d.kind} options={kinds} onChange={pickKind} />
         {fields}
+      </div>
+      <div className="wk-sentence">
+        <span>mentioning</span>
+        <Slot value={d.filter} onChange={(v) => put({ filter: v })} placeholder="anything" label="Only when it mentions" />
       </div>
       <div className="wk-sentence">
         <span>{name} should</span>
