@@ -15,5 +15,5 @@ const files = named.length ? named : readdirSync("test").filter((f) => f.endsWit
 const tsx = fileURLToPath(import.meta.resolve("tsx/cli"));
 // The open-source edition's tests run on the in-memory Redis it runs on (test/redis-stand-in.mjs), when it has that file.
 const standIn = existsSync("test/redis-stand-in.mjs") ? ["--import", "./test/redis-stand-in.mjs"] : [];
-const r = spawnSync(process.execPath, [tsx, "--import", "./test/css.mjs", ...standIn, "--test", "--test-timeout=600000", "--test-concurrency=6", ...files], { stdio: "inherit" });
+const r = spawnSync(process.execPath, [tsx, "--import", "./test/css.mjs", ...standIn, "--test", "--test-force-exit", "--test-timeout=600000", "--test-concurrency=6", ...files], { stdio: "inherit" });
 process.exit(r.status ?? 1);
