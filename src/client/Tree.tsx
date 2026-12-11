@@ -76,6 +76,17 @@ interface Row {
  * how you like to read the folder, not a fact the room shares.
  */
 const treeKey = (sid: string) => `mpa.tree.${sid}`;
+
+/**
+ * A folder to show in a session's Files: opened down to it and scrolled to (a folder named in the chat, pressed; Arun, 2026-12-10).
+ * Kept until a tree of that session draws, since the press is what opens Files.
+ */
+const REVEAL = "friday:tree-reveal";
+const toReveal = new Map<string, string>();
+export function revealInTree(sid: string, dir: string): void {
+  toReveal.set(sid, dir);
+  dispatchEvent(new CustomEvent(REVEAL));
+}
 function readLayout(sid: string): { open: string[]; tabs: string[]; pick: string | null } {
   try {
     const v = JSON.parse(localStorage.getItem(treeKey(sid)) || "null");
@@ -171,6 +182,34 @@ export function TreePanel({
     setTabs((t) => (t.includes(path) ? t : [...t, path]));
     setPick(path);
   }, []);
+
+  // A folder asked for (revealInTree): every folder down to it opened, the list shown and unfiltered, and its row brought into view.
+  const [shown, setShown] = useState<{ dir: string; at: number } | null>(null);
+  useEffect(() => {
+    const show = () => {
+      const dir = toReveal.get(sid);
+      if (!dir) return;
+      toReveal.delete(sid);
+      const parts = dir.split("/");
+      setOpen((was) => new Set([...was, ...parts.map((_, i) => parts.slice(0, i + 1).join("/"))]));
+      setQ("");
+      setOnlyChanged(false);
+      setListShut(false);
+      setShown({ dir, at: Date.now() });
+    };
+    show();
+    addEventListener(REVEAL, show);
+    return () => removeEventListener(REVEAL, show);
+  }, [sid]);
+  useEffect(() => {
+    if (!shown || !listed) return;
+    const t = setTimeout(() => {
+      const row = [...(rowsEl.current?.querySelectorAll<HTMLElement>("[data-path]") ?? [])].find((e) => e.dataset.path === shown.dir);
+      row?.scrollIntoView({ block: "center" });
+      row?.focus({ preventScroll: true });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [shown, listed]);
 
   const closeFile = (path: string) => {
     const left = tabs.filter((x) => x !== path);

@@ -22,6 +22,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { runClock } from "../step-words.js";
+import { StatusMark } from "./status-mark.js";
 
 export type Presence = "working" | "needs" | "queued" | "done" | "error" | "asleep" | "idle" | "limited";
 
@@ -89,32 +90,33 @@ function useHeldWorking(now: Presence | null): Presence | null {
  */
 export function StateRing({ state: now, title }: { state: Presence | null; title?: string | undefined }) {
   const state = useHeldWorking(now);
-  // Every turning ring on one clock (style.css, .state-ring's comet): one that comes back starts where the others are, not from the
-  // top, and two side by side turn together.
-  const shown = !!state && state !== "idle" && state !== "done" && state !== "asleep";
-  const phase = useRef("");
-  if (!shown) phase.current = "";
-  else if (!phase.current) phase.current = `${-Math.round(performance.now() % 1000)}ms`;
-  if (!shown) return null;
+  if (!state || state === "idle" || state === "done" || state === "asleep") return null;
+  // Out of usage keeps the presence ring (it isn't one of the set's states); every other state is the one mark (status-mark.tsx),
+  // which keeps every working comet on one clock itself.
+  if (state === "limited")
+    return (
+      <span className="state-ring" title={title}>
+        <PresenceRing state="limited" size={8} label={title ?? "Out of usage"}>
+          <span />
+        </PresenceRing>
+      </span>
+    );
+  const mark = state === "error" ? "failed" : state;
   return (
-    <span className="state-ring" title={title} style={{ "--sr-phase": phase.current } as CSSProperties}>
-      <PresenceRing state={state} size={8} label={title ?? { working: "Working", needs: "Needs you", error: "Hit an error", queued: "Waiting", limited: "Out of usage" }[state]}>
-        <span />
-      </PresenceRing>
+    <span className="state-ring">
+      <StatusMark state={mark} title={title} label={title ?? { working: "Working", needs: "Needs you", failed: "Hit an error", queued: "Waiting" }[mark]} />
     </span>
   );
 }
 
 /**
- * A session tab's finished ring (Sidebar.tsx SessionRing): green where the ring turned, the presence ring's own size (10.5px
- * across, a 1.75px line, in the 12px slot), lit while you haven't seen it, quieter once you have.
+ * A finished session or tab: the set's done mark (a green disc with a white tick), lit while you haven't seen it, quieter once you
+ * have (Arun, 2026-12-10, the status-marks sheet: "the finished session in the sidebar becomes the tick").
  */
 export function DoneRing({ fresh = false, title }: { fresh?: boolean; title?: string | undefined }) {
   return (
-    <span className={`state-ring sb-done${fresh ? " new" : ""}`} role="img" aria-label="Finished" title={title ?? (fresh ? "Finished while you were away" : "Finished")}>
-      <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
-        <circle cx="6" cy="6" r="4.375" />
-      </svg>
+    <span className={`state-ring sb-done${fresh ? " new" : ""}`}>
+      <StatusMark state="done" quiet={!fresh} label="Finished" title={title ?? (fresh ? "Finished while you were away" : "Finished")} />
     </span>
   );
 }

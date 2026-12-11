@@ -64,6 +64,27 @@ const vs = <T,>(identity: Identity, op: string, body: object = {}) => hostApi<T>
 const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)) || "Something went wrong.";
 
+type Box = { left: number; top: number; width: number; height: number };
+/**
+ * The IDE's right side bar, as its skin measured it, in Friday's own pixels and inside the IDE's frame. `view` is the IDE page's
+ * size as it counts it and `frame` the frame's as Friday does: the same unless the IDE is drawn at another zoom, when its numbers
+ * are scaled across. A box that still runs past the frame is cut to it. Exported for its test.
+ */
+export function auxFit(box: Box | null, view: { w: number; h: number }, frame: { w: number; h: number }): { box: Box | null; scale: number } {
+  const sx = view.w > 0 && frame.w > 0 ? frame.w / view.w : 1;
+  const sy = view.h > 0 && frame.h > 0 ? frame.h / view.h : 1;
+  const scale = Math.abs(sx - 1) < 0.01 ? 1 : sx;
+  if (!box) return { box: null, scale };
+  const y = Math.abs(sy - 1) < 0.01 ? 1 : sy;
+  let left = Math.round(box.left * scale);
+  let top = Math.round(box.top * y);
+  let width = Math.round(box.width * scale);
+  let height = Math.round(box.height * y);
+  if (frame.w > 0) (left = Math.min(left, Math.max(0, frame.w - 1))), (width = Math.min(width, frame.w - left));
+  if (frame.h > 0) (top = Math.min(top, Math.max(0, frame.h - 1))), (height = Math.min(height, frame.h - top));
+  return { box: width > 0 && height > 0 ? { left, top, width, height } : null, scale };
+}
+
 export function CodeSurface(props: IdeViewProps) {
   const look = useVsStatus(props.identity, true, props.root);
   // Straight into VS Code, with nothing of Friday's in front (Arun, 2026-11-19: "get rid of the screen when you load into IDE for
@@ -273,6 +294,8 @@ function VsCodeWorkspace({ identity, sid, root, agentWorking = null, status, onR
   // then (and with no IDE) the chat is a column beside it, as before.
   const [aux, setAux] = useState<{ left: number; top: number; width: number; height: number } | null | undefined>(undefined);
   const auxShown = useRef<boolean | null>(null);
+  /** Friday's pixels per one of the IDE's (auxFit): 1 unless the IDE is drawn at another zoom. */
+  const auxScale = useRef(1);
   const sized = useRef(false);
   const chatRef = useRef(chat);
   chatRef.current = chat;
@@ -294,7 +317,7 @@ function VsCodeWorkspace({ identity, sid, root, agentWorking = null, status, onR
       if (box) {
         if (!sized.current) {
           sized.current = true;
-          if (Math.abs(box.width - chatRef.current.width) >= 4) frameRef.current?.contentWindow?.postMessage({ fridayVsc: 1, kind: "aux-width", width: chatRef.current.width }, "*");
+          if (Math.abs(box.width - chatRef.current.width) >= 4) frameRef.current?.contentWindow?.postMessage({ fridayVsc: 1, kind: "aux-width", width: Math.round(chatRef.current.width / auxScale.current) }, "*");
         } else if (box.width !== chatRef.current.width) setChat((c) => ({ ...c, width: box.width }));
       }
       // The first word from this IDE: it opens or closes to what Friday had, the person's last choice.
@@ -509,7 +532,12 @@ function VsCodeWorkspace({ identity, sid, root, agentWorking = null, status, onR
       else if (d.kind === "aux") {
         const b = (d as { box?: { left?: unknown; top?: unknown; width?: unknown; height?: unknown } | null }).box;
         const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0);
-        onAux(b && n(b.width) > 0 ? { left: n(b.left), top: n(b.top), width: n(b.width), height: n(b.height) } : null);
+        // The IDE's numbers in Friday's pixels (auxFit): it may be drawn at another zoom, and the chat is never laid past its frame.
+        const view = (d as { view?: { w?: unknown; h?: unknown } }).view;
+        const fr = frameRef.current;
+        const fit = auxFit(b && n(b.width) > 0 ? { left: n(b.left), top: n(b.top), width: n(b.width), height: n(b.height) } : null, { w: n(view?.w), h: n(view?.h) }, { w: fr?.clientWidth ?? 0, h: fr?.clientHeight ?? 0 });
+        auxScale.current = fit.scale;
+        onAux(fit.box);
       }
       else if (d.kind === "editor-box") setEditorBox({ left: Number((d as { left?: unknown }).left) || 0, width: Number((d as { width?: unknown }).width) || 0 });
       else if (d.kind === "typing") typed();

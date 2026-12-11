@@ -463,12 +463,13 @@ test("a remote that refuses a push says why, and only a remote that is ahead say
   await hook(path.join(bare, "hooks", "pre-receive"), "echo 'pushes are frozen today' >&2\nexit 1");
   const refused = await publish(dir, { pr: false, title: "x" }).then(() => null, (e: Error) => e.message);
   assert.match(refused ?? "", /pushes are frozen today|declined/);
-  assert.doesNotMatch(refused ?? "", /Pull first/);
+  assert.doesNotMatch(refused ?? "", /Pull first|Sync brings them in/);
 
   await rm(path.join(bare, "hooks", "pre-receive"));
   run("push", "-q", "origin", "main");
   run("commit", "-q", "--amend", "-m", "rewritten");
-  await assert.rejects(publish(dir, { pr: false, title: "x" }), /Pull first/);
+  // Said as the Sync button does since the 2026-12-10 sweep.
+  await assert.rejects(publish(dir, { pr: false, title: "x" }), /has commits this folder doesn't\. Sync brings them in/);
 });
 
 test("a remote's password never reaches the browser, even one with an @ in it", async (t) => {

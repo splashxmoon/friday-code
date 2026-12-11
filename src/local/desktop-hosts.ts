@@ -76,8 +76,9 @@ export function registerHosts(o: {
       ...(process.platform === "darwin"
         ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 14 } }
         : { titleBarStyle: "hidden" as const, titleBarOverlay: OVERLAY[theme] }),
-      // A jar of its own (persist:hosts): its permissions refused below without touching this computer's own window's.
-      webPreferences: { contextIsolation: true, sandbox: true, webviewTag: true, partition: "persist:hosts", preload: path.join(o.dir, "host-preload.cjs") },
+      // A jar of its own for each host: its permissions refused below without touching this computer's own window's, and one host's
+      // key cookie never sent to another's Friday (they all answer on 127.0.0.1, and shared one jar: security audit 2026-12-11).
+      webPreferences: { contextIsolation: true, sandbox: true, webviewTag: true, partition: `persist:host-${id}`, preload: path.join(o.dir, "host-preload.cjs") },
     });
     windows.set(id, w);
     const own = (u: string) => isOwnUrl(u, h.url);

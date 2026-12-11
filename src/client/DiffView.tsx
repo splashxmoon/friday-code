@@ -341,7 +341,8 @@ function DiffViewDrawn({
       {/* An SVG is code as well: its change stays under the picture. */}
       {open && (!picture || /\.svg$/i.test(path)) && (
         <>
-          <div className={`${styles.diffBody} ${mode === "split" ? "dv-split-body" : ""}`} style={{ maxHeight, overflowY: "auto" }}>
+          {/* The number column as wide as this file's longest number, so short files don't leave a gap before the code (Arun, 2026-12-11). */}
+          <div className={`${styles.diffBody} ${mode === "split" ? "dv-split-body" : ""}`} style={{ maxHeight, overflowY: "auto", ["--dv-ln" as string]: `${String(lines.reduce((n, l) => Math.max(n, l.newLine ?? 0, l.oldLine ?? 0), 0)).length}ch` }}>
             {mode === "split" ? (
               <div className="dv-split">
                 {rows.slice(0, cap).map((r, i) => {

@@ -424,3 +424,7 @@ html.dark { --ia-ring: 0 0 0 var(--hair) rgb(255 255 255 / .1), 0 1px 2px rgb(0 
 .ia-chat .ans-col .ans-code-act { height: 24px; padding: 0 8px; border-radius: var(--r-sm); font: 500 12px/20px var(--font); transition: background-color .14s ease, color .14s ease; }
 .ia-chat .ans-col .ans-code-body { padding: 10px 14px !important; font: 12px/20px var(--mono); }
 .ia-chat .ans-col .ans-code-more { height: 32px; padding: 0 14px; font: 500 12px/20px var(--font); }
+/* The window bar from the IDE under it: one line the whole width, stronger than the IDE's own hairlines, which left the bar and
+   the explorer reading as one surface (Arun, 2026-12-10: "add a more visible horizontal divider to separate the header and the
+   content below it"). Only in the desktop app: a browser has no bar above the IDE. */
+html.desktop .shell.in-code .ix.vsc { box-sizing: border-box; border-top: 1px solid var(--border-strong); }

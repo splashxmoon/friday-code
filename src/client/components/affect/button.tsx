@@ -152,19 +152,7 @@ const hideBroken = (event: SyntheticEvent<HTMLElement>) => {
 };
 
 /** Shown in place of the left icon while loading */
-const Spinner = () => (
-  <svg
-    className="ui-buttonc__spinner"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth={2}
-    strokeLinecap="round"
-  >
-    <circle cx="12" cy="12" r="8.5" opacity={0.2} />
-    <path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5" />
-  </svg>
-);
+const Spinner = () => <span className="ui-buttonc__spinner spinner" aria-hidden="true" />;
 
 /** A stable id per icon component, so swapping e.g. <CopyIcon /> for <CheckIcon /> counts as a change */
 const ids = new WeakMap<object, number>();
@@ -410,9 +398,7 @@ const css = /* css */ `
   opacity: 1;
   animation: ui-buttonc-sweep calc(var(--ui-btnc-load) * 1.6) linear infinite;
 }
-.ui-buttonc__spinner {
-  animation: ui-buttonc-spin 900ms linear infinite;
-}
+.ui-buttonc__spinner { display: inline-block; width: 14px; height: 14px; }
 
 @keyframes ui-buttonc-label-in {
   from {

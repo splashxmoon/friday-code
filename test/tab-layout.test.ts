@@ -300,7 +300,8 @@ test("every side panel view is a tab kind of its own, one of each, named as the 
   assert.equal(VIEW_KIND.preview, "browser");
   // Thread first (Arun, 2026-12-05: "we need to make this very easy to navigate and find!!!!").
   assert.deepEqual([...VIEW_MENU], ["card", "tasks", "changes", "pr", "terminal", "browser", "tree", "check"]);
-  assert.deepEqual(VIEW_MENU.map((k) => KIND_NAME[k as keyof typeof KIND_NAME]), ["Thread", "Tasks", "Changes", "Pull request", "Terminal", "Browser", "Files", "Check"]);
+  // "Details" since 2026-12-09 (the ease-of-use audit's fix 2): "Thread" named the facts tab and the chat both.
+  assert.deepEqual(VIEW_MENU.map((k) => KIND_NAME[k as keyof typeof KIND_NAME]), ["Details", "Tasks", "Changes", "Pull request", "Terminal", "Browser", "Files", "Check"]);
   let l = initial(SID);
   // The browser's pages aside: each its own tab (the band's Browser brings back the one used last).
   for (const k of VIEW_MENU) l = open(l, k === "browser" ? { kind: k } : { kind: k, key: "anything" }, { where: "beside" });
@@ -636,4 +637,13 @@ test("a side panel that showed the browser comes back as its pages, as tabs", ()
   assert.deepEqual(ids(n, "g2"), ["tasks:tasks", "browser:b1", "browser:b2"]);
   assert.equal(n.groups.g2!.active, "browser:b1");
   assert.equal(n.focus, "g1");
+});
+
+test("narrowCard: a Thread tab kept very wide opens at its own width; one dragged a little wider is left as it is", async () => {
+  const { withCard, narrowCard, initial: start, CARD_OPEN } = await import("../src/client/tab-layout.js");
+  const wide = withCard(start("s-narrow"), 860);
+  const root = narrowCard(wide, CARD_OPEN + 160, CARD_OPEN).root as { px: number[] };
+  assert.ok(root.px.includes(CARD_OPEN), `brought back to ${CARD_OPEN}: ${root.px}`);
+  const some = withCard(start("s-narrow"), CARD_OPEN + 100);
+  assert.equal(narrowCard(some, CARD_OPEN + 160, CARD_OPEN), some, "left as it is");
 });

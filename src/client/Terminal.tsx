@@ -224,6 +224,24 @@ function TerminalPanelDrawn({
   // The part with the keyboard in the terminal showing: what a split splits, and whose output the problems and Copy read.
   const shown = active ? paneIdsOf(treeOf(active)) : [];
   const here = paneAt && shown.includes(paneAt) ? paneAt : (shown[shown.length - 1] ?? active);
+  useEffect(() => {
+    if (!shell) return;
+    let tries = 0;
+    let timer = 0;
+    const type = () => {
+      clearTimeout(timer);
+      const text = toType.get(place);
+      const api = shells.api();
+      if (!text || !api || !here) return;
+      // Its shell not drawn yet (the press opened the terminal): a moment more, a few seconds at most.
+      if (!drawnHere.has(here)) return void (tries++ < 40 && (timer = window.setTimeout(type, 150)));
+      toType.delete(place);
+      api.write(here, text);
+    };
+    type();
+    addEventListener(TYPE, type);
+    return () => (removeEventListener(TYPE, type), clearTimeout(timer));
+  }, [place, here, shell]);
   const splitHere = (dir: "row" | "col") => {
     if (!active) return;
     const fresh = newId();
@@ -494,6 +512,28 @@ const KEEP_ON_DISK = 64_000;
 const screens = new Map<string, string>();
 /** The shells this page has drawn since it loaded: one drawn again (its tab moved) is picked up without a note. */
 const drawnHere = new Set<string>();
+
+/**
+ * A command named in the chat, pressed (AnswerParts CommandChip; Arun, 2026-12-10: "everything needs to be dynamic in the coding
+ * sessions"): typed at the prompt of the session's terminal, not run, so Enter runs it and it can be changed first. Kept until that
+ * session's terminal has a shell drawn, since the press is what opens it.
+ */
+const TYPE = "friday:term-type";
+const toType = new Map<string, string>();
+export function typeInTerminal(place: string, command: string): void {
+  const text = typedText(command);
+  if (!text) return;
+  toType.set(place, text);
+  dispatchEvent(new CustomEvent(TYPE));
+}
+/**
+ * Security audit 2026-12-11: what is written at the prompt is letters only. A line break becomes a space, and every other control
+ * character (Ctrl-O runs the line, Escape starts a key sequence) and hidden or direction-turning character is dropped, so a
+ * pressed command is never run by the press. Its own list, a second check after answer-format's commandOf.
+ */
+export function typedText(command: string): string {
+  return command.replace(/[\r\n\u2028\u2029]+/g, " ").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "");
+}
 function screenOf(id: string): string {
   const here = screens.get(id);
   if (here !== undefined) return here;

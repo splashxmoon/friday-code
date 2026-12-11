@@ -89,6 +89,11 @@ function sacred(p: string, home: string): string | null {
   const h = home.replace(/\/$/, "").toLowerCase();
   p = p.toLowerCase();
   if (under(p, `${h}/.ssh`) || under(p, `${h}/.gnupg`) || under(p, `${h}/.aws`) || under(p, `${h}/.kube`)) return "your keys and credentials";
+  // Inside a working copy under ~/.friday/worktrees is a project's files, where a Captain's agents do their work: theirs to change
+  // (Arun, 2026-12-10: "this should be able run on its own"; agents were refused editing their own copies). The folder of copies
+  // itself, and a copy as a whole, stay Friday's.
+  const copies = `${h}/.friday/worktrees/`;
+  if (p.startsWith(copies) && p.slice(copies.length).includes("/")) return null;
   if (under(p, `${h}/.friday`) || under(p, `${h}/library/application support/friday`)) return "Friday's own data";
   if (under(p, `${h}/library/keychains`)) return "your keychain";
   return null;
@@ -107,6 +112,54 @@ function keyFile(p: string, home: string): boolean {
     /\/\.git\/(config|hooks\/)/.test(p)
   );
 }
+
+/**
+ * Friday's own keys and the keys it keeps for the person, by their place: its signing secret, this install's key, the outside
+ * token, its data (the relay's secret is in it), and the connections' and channels' keys. Nothing an agent's work needs, and
+ * what one reads goes to its provider (reported 2026-12-11: an agent listing configuration printed the relay secret). Read on
+ * the whole line, so a script handed to a shell or to another language is covered as a plain `cat` is.
+ */
+const OWN_KEYS = /(?:\.friday|\.friday-host\/data|Application Support\/Friday)\/(?:secret|local-key|outside-token|models\.json|github\.json|sandbox\.env|phone-key\.pem|run\/mcp-[^/\s"']+\.json|(?:data|connections|channels)\.json(?:\.[\w.-]+)?)(?![\w-])/i;
+/** The folder taken whole: everything in it at once (`cat ~/.friday/*.json`), or searched or copied as one. Its working copies are projects, and theirs. */
+const OWN_FOLDER = /\.friday\/\*|\b(?:grep|egrep|rg|ag|ack|tar|zip|cp|rsync|scp|strings)\b[^|;&]*[\s"'=]~?[^\s"']*\.friday\/?(?=[\s"']|$)/i;
+const NO_OWN_KEYS = "It won't read Friday's own keys.";
+
+/**
+ * Why a tool call is refused for reading Friday's own keys, or null. For every agent that asks before it acts, the person's own
+ * included: guardTool holds only a crew's (runner.ts).
+ */
+export function ownKeysRefusal(name: string, input: Record<string, unknown>, at: GuardPlace): string | null {
+  void name;
+  const path = typeof input.file_path === "string" ? input.file_path : typeof input.path === "string" ? input.path : "";
+  // A file of the keys, or the folder itself handed to a tool that reads through it (Grep, Glob, LS).
+  if (path && ownKeyPath(norm(path, at.home, at.cwd ?? at.own[0]), at.home)) return NO_OWN_KEYS;
+  const c = typeof input.command === "string" ? input.command : Array.isArray(input.command) ? (input.command as unknown[]).map((x) => (/^[\w@%+=:,./-]+$/.test(String(x)) ? String(x) : `'${String(x).replace(/'/g, "'\\''")}'`)).join(" ") : "";
+  if (!c) return null;
+  const v = guardCommand(c, at);
+  return v.kind === "never" && v.why === NO_OWN_KEYS ? NO_OWN_KEYS : null;
+}
+
+const KEY_NAMES = ["secret", "local-key", "outside-token", "models.json", "github.json", "sandbox.env", "phone-key.pem", "data.json", "connections.json", "channels.json", "run/mcp-", "run/", "tailnet/"];
+/**
+ * A path, already made whole (norm), as Friday's keys see it: one of the key files, the data folder or a folder of keys taken
+ * whole, or neither. `open` is for a path cut at a wildcard, where what it starts is what counts (`~/.friday/sec*`). The whole-line
+ * pattern above missed the ordinary ways of getting there: `cd ~/.friday && cat secret`, a variable, a wildcard, `find -exec`
+ * (security audit 2026-12-11). Working copies under worktrees/ are projects, and theirs.
+ */
+function ownKeyPath(p: string, home: string, open = false): "file" | "folder" | null {
+  const h = home.replace(/\/$/, "").toLowerCase();
+  const q = p.toLowerCase();
+  for (const root of [`${h}/.friday`, `${h}/.friday-host/data`, `${h}/library/application support/friday`]) {
+    if (q === root || q === `${root}/run` || q === `${root}/tailnet`) return "folder";
+    if (!q.startsWith(`${root}/`)) continue;
+    const rest = q.slice(root.length + 1);
+    if (/^(secret|local-key|outside-token|models\.json|github\.json|sandbox\.env|phone-key\.pem|(data|connections|channels)\.json(\.[\w.-]+)?|run\/mcp-[^/]+\.json|tailnet\/.+)$/.test(rest)) return "file";
+    if (open && KEY_NAMES.some((n) => n.startsWith(rest))) return "file";
+  }
+  return null;
+}
+/** Commands that only look at a folder's names or step into it. */
+const LOOKS_ONLY = /^(ls|cd|pushd|popd|mkdir|stat|du|df|test|\[|pwd|open|code)$/;
 
 /** A file's verdict, for writing it (or deleting it, when `deleting`). */
 export function guardPath(raw: string, at: GuardPlace, deleting = false): Verdict {
@@ -211,13 +264,41 @@ function substitutions(cmd: string): string[] {
   return out.filter((x) => x.trim());
 }
 
+/**
+ * The web piped into python, node, perl or ruby as its script. Not when the script is on the line (`python3 -c "…"`, `node -e`) or in a
+ * file (`python3 parse.py`): then what came down the pipe is the data it reads (Arun, 2026-12-10, a page read by `| python3 -c`).
+ */
+function webIntoInterpreter(whole: string): boolean {
+  for (const m of whole.matchAll(/\b(?:curl|wget)\b[^|]*\|\s*(?:sudo\s+)?(?:python3?|node|perl|ruby)\b([^|;&]*)/g)) {
+    const args = (m[1] ?? "").trim().split(/\s+/).filter(Boolean);
+    const scriptOnLine = args.some((a) => /^-[a-zA-Z]*[ce]$/.test(a) || a === "--eval" || a === "--print" || a === "-p");
+    const scriptFile = args.some((a) => a !== "-" && !a.startsWith("-"));
+    if (!scriptOnLine && !scriptFile) return true;
+  }
+  return false;
+}
+
+/**
+ * A here-document's lines are the shell's only when a shell reads them (`bash <<EOF`); written to a file (`cat > run.sh <<EOF`) or
+ * handed to python or node, they are that file's or that program's, and a `#!/bin/sh` there runs nothing (Arun, 2026-12-10). Their
+ * `$(…)` is still read, by substitutions(), when the word isn't quoted.
+ */
+function dropForeignHeredocs(cmd: string): string {
+  return cmd.replace(/(^|[\n;&|(]\s*)([^\n;&|]*?)<<-?[ \t]*(['"]?)(\w+)\3([^\n]*)\n([\s\S]*?)\n[ \t]*\4[ \t]*(?=\n|$)/g, (all, lead: string, head: string, _q: string, _w: string, rest: string) => {
+    const w = words(head.trim()).filter((x) => !/^\w+=/.test(x) && x !== "sudo" && x !== "env" && x !== "command");
+    const prog = (w[0] ?? "").split("/").pop() ?? "";
+    return SHELL.test(prog) || prog === "ssh" || prog === "eval" ? all : `${lead}${head}${rest}`;
+  });
+}
+
 /** A shell command's verdict: the strictest of its parts. */
 export function guardCommand(cmd: string, at: GuardPlace, depth = 0): Verdict {
   // A shell in a shell in a shell: nothing honest is written that way.
   if (depth > 4) return CANT_READ("Wraps a command in more shells than can be read.");
   const whole = cmd.replace(/\s+/g, " ");
+  if (OWN_KEYS.test(whole) || OWN_FOLDER.test(whole)) return never(NO_OWN_KEYS);
   // The floor, read on the whole line: a pipe into a shell is two pieces.
-  if (/\b(curl|wget|fetch)\b[^|]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b/.test(whole) || /\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(python3?|node|perl|ruby)\b/.test(whole)) return never("It won't pipe something from the web straight into a shell. Download it, read it, then run it.");
+  if (/\b(curl|wget|fetch)\b[^|]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b/.test(whole) || webIntoInterpreter(whole)) return never("It won't pipe something from the web straight into a shell. Download it, read it, then run it.");
   if (/base64\s+(-d|--decode)[^|]*\|\s*(ba|z)?sh\b/.test(whole) || /\beval\s+["']?\$\((curl|wget)/.test(whole)) return never("It won't run code it decoded or downloaded on the fly.");
   if (/:\(\)\s*\{\s*:\|:&\s*\};:/.test(whole)) return never("That's a fork bomb.");
   // A shell handed to another computer (a reverse shell), and the cloud's own credentials address: what Claude Code's auto mode
@@ -234,9 +315,22 @@ export function guardCommand(cmd: string, at: GuardPlace, depth = 0): Verdict {
   }
   // Where each piece runs: a `cd` before it moves what a relative path means (`cd ~/.ssh && echo … >> authorized_keys`).
   let here = at;
-  for (const raw of pieces(cmd)) {
+  // Names set on the line before they're used (`S=/tmp/x && rm -rf $S`): read as what they hold, not as maybe empty (2026-12-10).
+  const vars = new Map<string, string>();
+  for (const raw of pieces(dropForeignHeredocs(cmd))) {
     // A subshell's or a group's brackets are not part of its first and last commands.
     let piece = raw.replace(/^(?:[({]\s*)+/, "").replace(/\s+\}$/, "");
+    if (piece.startsWith("#")) continue;
+    const set = piece.match(/^(\w+)=(\$\(mktemp\b[^()]*\)|\S*)$/);
+    if (set) {
+      const [, name, val] = set as unknown as [string, string, string];
+      const v = val.replace(/^(["'])(.*)\1$/, "$2");
+      if (/^\$\(mktemp\b[^)]*\)$/.test(v)) vars.set(name, "/tmp/mktemp.d");
+      else if (v && !/[$`*?]/.test(v)) vars.set(name, v);
+      else vars.delete(name);
+      continue;
+    }
+    if (vars.size) piece = piece.replace(/\$\{?(\w+)\}?/g, (m, n: string) => vars.get(n) ?? m);
     while (piece.endsWith(")") && piece.split(")").length > piece.split("(").length) piece = piece.slice(0, -1).trimEnd();
     if (!piece) continue;
     const v = guardPiece(piece, here, depth);
@@ -311,6 +405,14 @@ function guardPiece(piece: string, at: GuardPlace, depth = 0): Verdict {
       w = w.slice(1);
       continue;
     }
+    // A package runner in front (`npx wrangler deploy`, `pnpm dlx`, `npm exec --`): what it runs is what is judged. They were
+    // read as `npx`, which ships nothing (security audit 2026-12-11).
+    const runner = /^(npx|bunx|pnpx)$/.test(first) ? 1 : /^(pnpm|yarn|bun)$/.test(first) && /^(dlx|exec|x)$/.test(w[1] ?? "") ? 2 : first === "npm" && /^(exec|x)$/.test(w[1] ?? "") ? 2 : 0;
+    if (runner) {
+      w = w.slice(runner);
+      while (w[0]?.startsWith("-")) w = w.slice(/^(-p|--package|-c|--call)$/.test(w[0]) ? 2 : 1);
+      continue;
+    }
     const takes = WRAPPER_VALUE[first];
     if (!takes) break;
     w = w.slice(1);
@@ -361,6 +463,14 @@ function guardPiece(piece: string, at: GuardPlace, depth = 0): Verdict {
     const script = i >= 0 ? (cmd === "deno" ? args.slice(i + 1).join(" ") : (args[i + 1] ?? "")) : "";
     if (script && STARTS_PROGRAMS.test(script)) return over(CANT_READ(`Runs a ${cmd} script written on the command line that starts other programs, which can't be read ahead.`));
   }
+  // Friday's own keys, by where each word lands once the folder it is in, its variables and its wildcards are taken into account.
+  for (const a of args) {
+    if (a.startsWith("-") && !a.includes("=")) continue;
+    const raw = a.replace(/^-*[\w-]+=/, "");
+    const wild = /[*?[{]/.test(raw);
+    const k = ownKeyPath(norm(wild ? raw.replace(/[*?[{].*$/, "") : raw, at.home, at.cwd), at.home, wild);
+    if (k === "file" || (k === "folder" && (wild || !LOOKS_ONLY.test(cmd)))) return never(NO_OWN_KEYS);
+  }
   // find … -exec CMD … ; runs CMD.
   if (cmd === "find") {
     const i = args.findIndex((a) => /^-(exec|execdir|ok|okdir)$/.test(a));
@@ -372,6 +482,14 @@ function guardPiece(piece: string, at: GuardPlace, depth = 0): Verdict {
   const line = w.join(" ");
 
   // ── the floor ──
+  // Your keys, written by something other than a redirect or a copy (the floor below): a download saved there, an edit in place, a
+  // new key made there (security audit 2026-12-11).
+  if (/^(curl|wget|sed|perl|dd|ssh-keygen|truncate|touch|chmod|chown)$/.test(cmd) && (!/^(curl|wget|sed|perl)$/.test(cmd) || has(/^(-[a-zA-Z]*[oOi]|--output|--output-document|--in-place)/))) {
+    for (const a of args) {
+      const holy = sacred(norm(a.replace(/^-*[\w-]+=/, ""), at.home, at.cwd), at.home);
+      if (holy && !(a.startsWith("-") && !a.includes("="))) return never(`It won't touch ${holy}.`);
+    }
+  }
   if (/^mkfs/.test(cmd) || (cmd === "dd" && has(/^of=\/dev\//)) || (cmd === "diskutil" && /^(erase|zero|reformat|partition)/i.test(sub))) return never("It won't erase or overwrite a disk.");
   if (/^(shutdown|reboot|halt|poweroff)$/.test(cmd) || (cmd === "systemctl" && /^(poweroff|reboot|halt|kexec)$/.test(sub))) return never("It won't restart or shut down your computer.");
   if ((cmd === "pkill" || cmd === "killall") && has(/friday/i)) return never("It won't stop Friday itself.");
@@ -422,8 +540,11 @@ function guardPiece(piece: string, at: GuardPlace, depth = 0): Verdict {
     if (remote && !/^(origin|upstream)$/.test(remote)) return ask("ship", `Pushes to ${clip(remote)}, not this repository's own remote.`);
     if (has(/^(-d|--delete)$/) || args.some((a) => /^:/.test(a))) return RUN;
     if (has(/^--tags$/) || args.some((a) => /^v?\d+\.\d+/.test(a))) return ask("ship", "Pushes release tags.");
-    const named = args.filter((a) => !a.startsWith("-")).slice(1);
-    const target = named.length ? named[named.length - 1]!.split(":").pop()! : (at.branch ?? "");
+    // What is named after `push <remote>`; none, or HEAD, is the branch it is on. (The remote was read as the branch before, and
+    // the runner never said which branch it was on, so a plain push on main ran unasked: security audit 2026-12-11.)
+    const named = args.filter((a) => !a.startsWith("-")).slice(2);
+    const last = named.length ? named[named.length - 1]!.split(":").pop()! : "";
+    const target = !last || last === "HEAD" || last === "@" ? (at.branch ?? "") : last;
     // Landing on main is a merge, which waits for you (Arun, 2026-11-18: "PRs, Merges"); a deploy or release branch ships.
     if (SHARED_BRANCH.test(target.replace(/^refs\/heads\//, ""))) return ask("ship", `Pushes to ${target.replace(/^refs\/heads\//, "")}.`);
     return RUN;
@@ -532,15 +653,17 @@ export function guardTool(name: string, input: Record<string, unknown>, at: Guar
   if (n.startsWith("mcp__friday")) return RUN;
   if (n.startsWith("mcp__")) {
     const verb = n.split("__").slice(2).join("_");
-    if (/(pay|purchase|checkout|buy|charge|order_create|place_order|transfer_funds|refund)/.test(verb)) return ask("money", `Spends money (${name}).`);
+    if (/(pay|purchase|checkout|buy|charge|order_create|place_order|transfer_funds|refund|invoice|subscription|payout)/.test(verb)) return ask("money", `Spends money (${name}).`);
     if (/(password|credential|2fa|mfa|totp|secret|token|permission|share|invite|grant|add_member|collaborator)/.test(verb)) return ask("keys", `Changes access (${name}).`);
     if (/(send|post|reply|comment|message|email|mail|tweet|publish|dm|notify|create_issue|create_pull_request_review|submit_review|react)/.test(verb)) return ask("outside", `Sends something as you (${name}).`);
-    if (/(merge|deploy|release)/.test(verb)) return ask("ship", `Ships (${name}).`);
+    if (/(merge|deploy|release|create_pull_request|push_files|create_or_update_file|delete_file|create_branch|update_ref|update_pull_request_branch)/.test(verb)) return ask("ship", `Ships (${name}).`);
     // Deleting through a connector runs since 2026-11-18 ("it can do anything").
     return RUN;
   }
   const path = typeof input.file_path === "string" ? input.file_path : typeof input.path === "string" ? input.path : typeof input.notebook_path === "string" ? input.notebook_path : "";
-  if (/^(write|edit|multiedit|notebookedit|apply_patch|create|str_replace_based_edit_tool)$/i.test(name) && path) return guardPath(path, at);
+  if (/^(write|edit|multiedit|notebookedit|apply_patch|create|str_replace_based_edit_tool|replace|write_file|create_file|str_replace_editor|patch)$/i.test(name) && path) return guardPath(path, at);
+  // Reading is its own to do anywhere, except Friday's own keys.
+  if (path && ownKeyPath(norm(path, at.home, at.cwd ?? at.own[0]), at.home)) return never(NO_OWN_KEYS);
   if (/^(bash|shell|powershell|run_command|exec_command|local_shell)$/i.test(name)) {
     // A command given as its words (Codex: ["bash", "-lc", "…"]) is put back as a line with each word whole, so a script handed
     // to a shell is still one word.

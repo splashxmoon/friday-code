@@ -28,3 +28,32 @@ export function defaultLabel(tool: EngineTool | undefined, observed?: string): s
   const id = DEFAULT_OF[tool];
   return id ? modelLabel(tool, id) : "";
 }
+
+/**
+ * A local model's file name as a name you can read, up to its size: "Qwen3.8-27B-TBrill-TurboFCFusion-…-Q4_K_M.gguf" → "Qwen3.8
+ * 27B", "qwen2.5-coder:32b-instruct-q4_K_M" → "qwen2.5 coder 32b" (Arun, 2026-12-10: "can we somehow fix this for the local model
+ * names"). A short name is kept as it is; one with no size loses its quantisation and file ending and keeps its first four words.
+ * The whole name stays where it's hovered.
+ */
+export function shortModelName(id: string): string {
+  if (id.length <= 28 && !/\.gguf$/i.test(id)) return id;
+  const base = (id.split(/[\\/]/).pop() ?? id).replace(/\.gguf$/i, "").replace(/-\d{5}-of-\d{5}$/i, "");
+  const parts = base.split(/[-_:\s]+/).filter(Boolean);
+  const size = parts.findIndex((p) => /^(\d+x)?\d+(\.\d+)?[bm]$/i.test(p));
+  if (size > 0) return parts.slice(0, size + (/^a\d+(\.\d+)?b$/i.test(parts[size + 1] ?? "") ? 2 : 1)).join(" ");
+  const kept = parts.filter((p) => !/^(i?q\d\w*|k|m|s|l|xs|f16|bf16|f32|gguf)$/i.test(p));
+  return kept.slice(0, 4).join(" ") || base;
+}
+
+/**
+ * The short name in a list of models: two that shorten to the same words ("…-Q4_K_M" and "…-Q8_0", "…-instruct" and
+ * "…-instruct:free") each keep the rest of their name, so no two rows read alike (the 2026-12-10 sweep). The whole id if even that
+ * is shared.
+ */
+export function shortModelLabel(id: string, all: readonly string[]): string {
+  const short = shortModelName(id);
+  const others = all.filter((o) => o !== id);
+  if (!others.some((o) => shortModelName(o) === short)) return short;
+  const whole = (v: string) => (v.split(/[\\/]/).pop() ?? v).replace(/\.gguf$/i, "").split(/[-_:\s]+/).filter(Boolean).join(" ");
+  return others.some((o) => whole(o) === whole(id)) ? id : whole(id);
+}

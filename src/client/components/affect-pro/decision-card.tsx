@@ -52,6 +52,8 @@ export type Decision = {
   id: string;
   question: string;
   task?: string;
+  /** The task line's full words on hover, when the line itself is kept short */
+  taskHint?: string;
   /** "decision" (default) numbered rows · "pick" preview tiles · "approval" facts with Approve / Decline */
   kind?: DecisionKind;
   /** Three to five, each with a one-line summary */
@@ -402,7 +404,7 @@ export function DecisionCard({ decisions, onDecide, onLater, defaultFolded = fal
               <div ref={boxRef} className="ui-dcc__box" role="group" aria-labelledby={qId} data-pulse={pulse || undefined} onKeyDown={onBoxKey}>
                 <div className="ui-dcc__head">
                   <span className="ui-dcc__badge">{l.needsYou}</span>
-                  <span className="ui-dcc__task" dir="auto">
+                  <span className="ui-dcc__task" dir="auto" title={d.taskHint}>
                     {d.task}
                   </span>
                   <span className="ui-dcc__tools">

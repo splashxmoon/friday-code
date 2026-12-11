@@ -3,7 +3,7 @@ import type { VoiceAsk, VoicePaths, VoiceSays } from "./voice-worker.js";
 
 /**
  * Voice input (Arun, 2026-11-09: "how Claude Code does voice input… build it into the open-source build", design A): talk into
- * any box where you tell an agent what to do. The mic in the box, or ⌥ Space held (Ctrl+Shift+Space on Windows and Linux).
+ * any box where you tell an agent what to do. The mic in the box, or ⌥ Space held (Ctrl+Alt+Space on Windows and Linux).
  *
  * Two ways to make speech into words, chosen in Settings › General › Voice:
  *  - On this computer (the default): Whisper in a worker (voice-worker.ts), its model downloaded once by Friday's server after the

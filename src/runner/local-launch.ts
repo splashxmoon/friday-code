@@ -10,7 +10,7 @@ import { findModelFiles, linkTarget, modelDirs, partsOf, type ModelFile } from "
 import { contextWarning, failureReason, loadProgress, memoryBudget, memoryNeed, pickPort, serverArgs, suggestContext, type StartOptions } from "./local-plan.js";
 import { downloads } from "./hf.js";
 import { own } from "./owned.js";
-import { launchedModel, listOwnModels, onLaunchNeeded, saveOwnModel, upsertLaunched } from "./own-models.js";
+import { launchedModel, listOwnModels, onLaunchNeeded, removeLaunched, saveOwnModel, upsertLaunched } from "./own-models.js";
 
 /**
  * Local models Friday starts itself (Arun, 2026-12-04: "I want to basically be able to spin up local models within Friday instead
@@ -438,13 +438,34 @@ function waitable(e: Entry) {
  */
 export async function startLocal(p: { id: string; opts?: unknown; force?: boolean; wait?: boolean; signal?: AbortSignal }): Promise<LocalRow | { id: string; phase: Phase }> {
   if (p.id.startsWith("ollama:")) return startOllama(p.id.slice(7), p.wait, p.signal);
+  // One start per model at a time: the ones that come while it is beginning wait for that one. Two steps sent at once to a stopped
+  // model (two agents on it, Security's three passes) each passed the "already starting?" look before either had set it, and each
+  // started a llama-server of its own: a model's worth of memory apiece, all but the last untracked and unstoppable from Friday
+  // (the 2026-12-10 sweep).
+  const going = beginning.get(p.id);
+  let e: Entry;
+  if (going) {
+    // Another's start, joined. Refused there for a server outside Friday that this one was told to start beside (force): its own try.
+    const joined = await going.then((x) => x, (err: Error) => (p.force ? null : Promise.reject(err)));
+    if (!joined) return startLocal(p);
+    e = joined;
+  } else {
+    const mine = beginLocal(p);
+    beginning.set(p.id, mine);
+    void mine.then(() => undefined, () => undefined).then(() => beginning.get(p.id) === mine && beginning.delete(p.id));
+    e = await mine;
+  }
+  if (p.wait) await waitFor(e, p.signal);
+  return { id: e.id, phase: e.phase };
+}
+const beginning = new Map<string, Promise<Entry>>();
+
+/** The model's server launched (or found already going): returns once it has begun, not once it answers. */
+async function beginLocal(p: { id: string; opts?: unknown; force?: boolean }): Promise<Entry> {
   const f = (await files()).find((x) => x.id === p.id) ?? (await files(true)).find((x) => x.id === p.id);
   if (!f) throw new Error("That model file isn't here any more.");
   let e = entries.get(f.id);
-  if (e && (e.phase === "starting" || e.phase === "running")) {
-    if (p.wait) await waitFor(e, p.signal);
-    return { id: e.id, phase: e.phase };
-  }
+  if (e && (e.phase === "starting" || e.phase === "running")) return e;
   if (!p.force) {
     const real = await realpath(f.path).catch(() => f.path);
     const out = (await outsideServers()).find((o) => o.modelPath === f.path || o.modelPath === real);
@@ -465,8 +486,7 @@ export async function startLocal(p: { id: string; opts?: unknown; force?: boolea
   e.restarts = 0;
   e.log = [];
   await launch(e, bin);
-  if (p.wait) await waitFor(e, p.signal);
-  return { id: e.id, phase: e.phase };
+  return e;
 }
 
 async function launch(e: Entry, bin: string): Promise<void> {
@@ -781,6 +801,9 @@ export async function removeLocal(p: { id: string }): Promise<{ ok: true; freed:
   }
   filesCache = null;
   entries.delete(f.id);
+  // And its entry in Your models: left, it stayed in every picker as "Start and use", failed with "That model file isn't here
+  // any more", and had to be removed a second time in Settings (the 2026-12-10 sweep).
+  await removeLaunched(f.id).catch(() => {});
   return { ok: true, freed: f.bytes };
 }
 
@@ -795,6 +818,13 @@ export async function stopAllLocal(): Promise<void> {
 // A step sent to a model Friday runs while it's stopped starts it and waits (own-models.ts ownComplete).
 onLaunchNeeded(async (launch, signal) => {
   const e = entries.get(launch);
+  // An Ollama model is only "running" while Ollama still has it loaded: quit or unloaded since, it is started again here. It
+  // used to stay Running for good, and the step failed with "Is Ollama running?" until Stop then Start (the 2026-12-10 sweep).
+  if (e?.phase === "running" && launch.startsWith("ollama:")) {
+    const ps = await getJson(`${OLLAMA()}/api/ps`);
+    if (((ps?.models as { name?: string }[] | undefined) ?? []).some((m) => m.name === launch.slice(7))) return null;
+    e.phase = "stopped";
+  }
   if (e?.phase === "running" && e.port) return launch.startsWith("ollama:") ? null : `http://127.0.0.1:${e.port}/v1`;
   await startLocal({ id: launch, wait: true, force: true, ...(signal ? { signal } : {}) });
   const now = entries.get(launch);

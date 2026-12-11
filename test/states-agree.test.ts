@@ -83,7 +83,7 @@ const failed = { type: "proof.tests", run: 7, by: "friday", runs: [{ command: "n
 
 test("a finished run's summary follows its latest check, in the reply's badge's words, never 'no tests run' over it", () => {
   const plain = changedRun();
-  assert.deepEqual(proofLine(plain.proof, checkStateOf(plain.events, "main", plain.end)), { text: "unverified · 1 file", tone: "warn" });
+  assert.deepEqual(proofLine(plain.proof, checkStateOf(plain.events, "main", plain.end)), { text: "not checked · 1 file", tone: "warn" });
   const checking = changedRun({ type: "proof.status", stage: "testing", tests: true, asked: true, command: "npm test" });
   assert.deepEqual(proofLine(checking.proof, checkStateOf(checking.events, "main", checking.end)), { text: "Checking… · 1 file", checked: true, tone: "wait" });
   const ok = changedRun({ type: "proof.status", stage: "testing", tests: true, asked: true, command: "npm test" }, passed);

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { settled } from "./verdict-read.js";
 import type { Redis } from "ioredis";
 import { ciBrief, ciFixComment, ciGiveUpComment, ciMoved, ciNext, CiStore, cleanCiSettings, failingCommand, firstError, localRerun, mayTouch, trimCiLog, type CiLook, type CiSettings, type CiWatch } from "./ci-fixer.js";
 import { commitPaths } from "./commit-paths.js";
@@ -191,7 +192,10 @@ export function shipLoop(d: ShipDeps) {
       if (!changed) return void (await tickets.put({ ...moved(j, "needs", now, "The agent finished without changing anything. Ask it again, or close the ticket."), actedOn: end.seq }));
       return openOrPush(j, state, events, end.seq, { phase: "unproven", checks: [] });
     }
-    const body = v.body;
+    // As it reads now: a check left at Checking (Friday quit or updated mid-check, the check died) reads as stopped once it has
+    // gone quiet, as it does everywhere else. Read raw, the ticket waited on it for good, with no button and no pull request (the
+    // 2026-12-10 sweep).
+    const body = settled(v.body, v.ts, now);
     const next = afterVerdict(body.phase, !!body.sent);
     if (next === "wait") {
       const st = checkingStage(body.stages);
@@ -339,7 +343,14 @@ export function shipLoop(d: ShipDeps) {
   }
 
   async function tickWatch(w: CiWatch, s: CiSettings, now: number): Promise<void> {
-    if (w.state === "fixing") return fixEnded(w, s, now);
+    if (w.state === "fixing") {
+      // The pull request merged or closed while the fix was under way (Merge on the ticket's card, or on GitHub): nothing is
+      // pushed to it. Unlooked at, the fix was pushed all the same (bringing a deleted branch back) and a "Friday fixed the
+      // failing CI" comment left on a merged pull request (the 2026-12-10 sweep).
+      const seen = await lookAt(w);
+      if (seen && seen.look.pr !== "open") return void (await ci.put(ciMoved(w, "closed", now, { note: `The pull request was ${seen.look.pr} while Friday was fixing it, so nothing was pushed.` })));
+      return fixEnded(w, s, now);
+    }
     const got = await lookAt(w);
     if (!got) return;
     const { look, pr } = got;
@@ -414,6 +425,11 @@ export function shipLoop(d: ShipDeps) {
     if (run === "running" || run === "paused" || run === "waiting_for_human" || state.pendingInstructions.length) return;
     const since = w.fixSeq ?? 0;
     const end = events.findLast((e) => onMain(e) && e.seq > since && e.body.type === "run.ended" && !e.body.cut);
+    // Stopped by its person (Stop or Cancel end a run with no run.ended): it goes to them, not left "fixing" for good, where the
+    // next unrelated run in that session was committed and pushed as the fix.
+    const stoppedAt = !end ? events.findLast((e) => onMain(e) && e.seq > since && (e.body.type === "run.pause" || e.body.type === "run.cancel")) : null;
+    if (stoppedAt && !events.some((e) => onMain(e) && e.seq > stoppedAt.seq && e.body.type === "run.started"))
+      return giveUp(w, { pr: "open", head: w.head ?? "", state: "failing", failing: (w.failing ?? []).map((name) => ({ name })) }, "The fix was stopped before it finished.", now);
     if (!end || end.body.type !== "run.ended") return;
     const look: CiLook = { pr: "open", head: w.head ?? "", state: "failing", failing: (w.failing ?? []).map((name) => ({ name })) };
     const diff = events.findLast((e) => onMain(e) && e.seq > since && e.body.type === "agent.diff" && e.body.files.length > 0);
@@ -497,15 +513,19 @@ export function shipLoop(d: ShipDeps) {
     asks: async () => {
       const out: { id: string; kind: "ticket" | "ci"; title: string; text: string; detail: string; at: number; sid?: string; url?: string }[] = [];
       for (const j of await tickets.list()) if (j.stage === "needs") out.push({ id: `t~${j.id}`, kind: "ticket", title: j.ref.key, text: `${j.ref.key} ${j.title}: ${j.note ?? "it stopped"}`, detail: "Try again tells the agent to carry on; or open the session.", at: j.stageAt, ...(j.sid ? { sid: j.sid } : {}), ...(j.ref.url ? { url: j.ref.url } : {}) });
-      for (const w of await ci.list()) if (w.state === "gave-up") out.push({ id: `c~${w.id}`, kind: "ci", title: `${w.repo} #${w.pr}`, text: `CI is red on ${w.repo} #${w.pr} and Friday couldn't fix it.${w.note ? ` ${w.note}` : ""}`, detail: (w.log ?? "").split("\n").slice(-12).join("\n"), at: w.stateAt, ...(w.sid ? { sid: w.sid } : {}), url: w.url });
+      for (const w of await ci.list()) if (w.state === "gave-up" && !(w.left && w.left === (w.head ?? "left"))) out.push({ id: `c~${w.id}`, kind: "ci", title: `${w.repo} #${w.pr}`, text: `CI is red on ${w.repo} #${w.pr} and Friday couldn't fix it.${w.note ? ` ${w.note}` : ""}`, detail: (w.log ?? "").split("\n").slice(-12).join("\n"), at: w.stateAt, ...(w.sid ? { sid: w.sid } : {}), url: w.url });
       return out;
     },
     answer: async (id: string, ok: boolean) => {
       if (id.startsWith("t~")) return ok ? retry(id.slice(2)) : close(id.slice(2));
       const w = await ci.get(id.slice(2));
       if (!w) throw new Error("That pull request isn't watched any more.");
-      // Try again: a fresh streak on the same commit; Leave it: watched quietly until the commit changes.
-      return ci.put(ok ? ciMoved(w, "watching", Date.now(), { tries: 0, note: "" }) : ciMoved(w, "closed", Date.now()));
+      // Try again with the fixer switched off did nothing and the item vanished: said, so it can be switched on.
+      if (ok && !(await ci.settings()).on) throw new Error("The CI fixer is off. Turn it on in Settings › Connections to try again.");
+      // Try again: a fresh streak on the same commit; Leave it: watched quietly until the commit changes. Left, it stays as it
+      // is with the commit it was left at: closed, a pull request of yours was watched afresh within minutes (CI run again, two
+      // more fixes, the same item back) and one of Friday's was never fixed again after a later push (the 2026-12-10 sweep).
+      return ci.put(ok ? ciMoved(w, "watching", Date.now(), { tries: 0, note: "", left: "" }) : ciMoved(w, "gave-up", Date.now(), { left: w.head ?? "left" }));
     },
   };
 

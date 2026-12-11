@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
 import { powerSaveBlocker } from "electron";
 import { MAC_CSS, THEME_WATCH, WIN_CSS } from "../desktop-chrome.js";
 import { registerNative } from "../desktop-native.js";
@@ -33,6 +33,7 @@ import { watchBorrowed } from "./borrowed.js";
 import { isOwnUrl } from "./own-url.js";
 import { refusesFrameNavigation } from "../frame-guard.js";
 import { startLocal, type Started } from "./start.js";
+import { setVault } from "./vault.js";
 import { KEY_HEADER, keyCookie } from "./local-key.js";
 import { setWindowOpener } from "./window-opener.js";
 import { capturePreview, recordClip, recordWalk } from "../desktop-capture.js";
@@ -229,6 +230,15 @@ function dressSessionWindow(child: BrowserWindow, own: (u: string) => boolean): 
     e.preventDefault();
     if (/^https?:/.test(u)) void shell.openExternal(u);
   });
+  // As the main window: a redirect off Friday goes to the browser, and the window never stays on another site.
+  wc.on("will-redirect", (e) => {
+    if (!e.isMainFrame || own(e.url)) return;
+    e.preventDefault();
+    if (/^https?:/.test(e.url)) void shell.openExternal(e.url);
+  });
+  wc.on("did-navigate", (_e, landed) => {
+    if (!own(landed) && /^https?:/i.test(landed) && friday) void wc.loadURL(friday.url);
+  });
   wc.on("will-frame-navigate", (e) => {
     if (refusesFrameNavigation({ isMainFrame: e.isMainFrame, url: e.url, frameUrl: e.frame?.url, frameOrigin: e.frame?.origin, own })) e.preventDefault();
   });
@@ -336,6 +346,16 @@ function open(url: string) {
     if (own(u)) return;
     e.preventDefault();
     if (/^https?:/.test(u)) void shell.openExternal(u);
+  });
+  // A server's redirect doesn't pass will-navigate: one that leaves Friday goes to the browser, and a window that shows another
+  // site anyway goes back to Friday rather than keep the bridge there (security audit 2026-12-11; the product's shell had this).
+  win.webContents.on("will-redirect", (e) => {
+    if (!e.isMainFrame || own(e.url)) return;
+    e.preventDefault();
+    if (/^https?:/.test(e.url)) void shell.openExternal(e.url);
+  });
+  win.webContents.on("did-navigate", (_e, landed) => {
+    if (!own(landed) && /^https?:/i.test(landed) && friday) void win?.loadURL(friday.url);
   });
   // A page drawn from text in a frame with no origin of its own (a Work session's page an agent made, a live visual in the chat)
   // never leaves for another address: will-navigate above hears the window's own page only, and a frame's script could carry
@@ -446,6 +466,14 @@ async function begin(): Promise<boolean> {
     // The preview check's pictures and proof clips, taken by this app's own offscreen windows: Friday's runner runs in this process, so
     // it is handed them rather than asking over a channel (runner/screenshot.ts; Arun, 2026-11-21: "not working....").
     useInProcessCapture({ capture: (shot) => capturePreview(shot), clip: (ask) => recordClip(ask), walk: (ask) => recordWalk(ask) });
+    // Friday's own secrets are sealed with the system's store (vault.ts): the Keychain, Windows' data protection, a Linux keyring.
+    // Not Linux's "basic_text", which is a fixed password and seals nothing.
+    try {
+      if (safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text"))
+        setVault({ seal: (t) => safeStorage.encryptString(t).toString("base64"), open: (s) => safeStorage.decryptString(Buffer.from(s, "base64")) });
+    } catch (e) {
+      console.error("[friday] no system store for its secrets:", (e as Error).message);
+    }
     friday = await startLocal({ atComputer: () => powerMonitor.getSystemIdleTime() < 120 });
     await letIn(friday);
   } catch (e) {

@@ -531,6 +531,17 @@ function ChangesView({ m, list, fill, sel, onPick, together = false }: { m: Mana
   );
 }
 
+/**
+ * One task's changes or its cost (the task page's tabs, Arun 2026-12-10: "I like this"): its agents' lanes only, from when it
+ * started. `pick` opens on one agent's work (a step's See its changes).
+ */
+export function TaskWork({ identity, m, view, lanes, since, pick = null }: { identity: Identity; m: ManagerView; view: "changes" | "cost"; lanes: string[]; since: number; pick?: string | null }) {
+  const all = useAgentLogs(identity, m);
+  const [sel, setSel] = useState<string | null>(pick);
+  const list = all && all.filter((t) => !!t.lane && lanes.includes(t.lane)).map((t) => ({ ...t, edits: since ? t.edits.filter((e) => (t.start ?? 0) + e.at * 1000 >= since) : t.edits, turns: since ? t.turns.filter((x) => (x.end ?? Date.now()) >= since) : t.turns }));
+  return view === "changes" ? <ChangesView m={m} list={list} fill={false} sel={sel} onPick={(id) => setSel(sel === id ? null : id)} /> : <CostView m={m} list={list} sel={null} />;
+}
+
 export function CaptainCost({ identity, m }: { identity: Identity; m: ManagerView; open?: (sid: string) => void }) {
   return <CostView m={m} list={useAgentLogs(identity, m)} sel={null} />;
 }

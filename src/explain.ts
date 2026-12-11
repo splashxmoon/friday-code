@@ -76,10 +76,15 @@ export function explainRun(input: {
   return out;
 }
 
-/** "Done · tests passed", "Done · unverified": one word on the agent's "done", so it never means two things. */
+/**
+ * One word for a finished turn that changed files, so "done" never means two things: Checked (its tests passed), Tests failed, or
+ * Not checked, which is also the way to check it (check-badge.tsx). It was "Done · tests passed" / "Done · unverified", beside a
+ * Checking…, an Unverified and a Test it for the same turn (Arun, 2026-12-09: "I need this product to be so easy to use and
+ * navigate"; the audit's fix 9).
+ */
 export function doneVerdict(changed: number, tests: "pass" | "fail" | null): { text: string; tone: "pass" | "fail" | "none" } | null {
   if (!changed) return null;
-  if (tests === "pass") return { text: "Done · tests passed", tone: "pass" };
-  if (tests === "fail") return { text: "Done · tests failed", tone: "fail" };
-  return { text: "Done · unverified", tone: "none" };
+  if (tests === "pass") return { text: "Checked", tone: "pass" };
+  if (tests === "fail") return { text: "Tests failed", tone: "fail" };
+  return { text: "Not checked", tone: "none" };
 }

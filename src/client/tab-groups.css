@@ -253,6 +253,9 @@ html.desktop-mac[data-band="session"][data-tabs] #band-slot :is(button, a, [role
    never a word cut to "Chan…" (TabGroups.tsx shortBar). The name stays for screen readers. */
 .tg-bar[data-short] .tg-tab[data-view]:not(.on) { flex: none; min-width: 0; padding: 0 10px; }
 .tg-bar[data-short] .tg-tab[data-view]:not(.on) .tg-name { max-width: 0; padding: 0; margin-right: -7px; }
+/* No × on one of these: at 33px wide the × that hover draws sat over the icon, so a press on the tab to open it closed it (Arun's
+   sweep, 2026-12-10). It closes once in front, by its menu, or by a middle click. */
+.tg-bar[data-short] .tg-tab[data-view]:not(.on) .tg-x { display: none; }
 /* The tab in front keeps its name even then: a bar of bare marks left no way to tell which view was open (2026-12-06). */
 /* It doesn't give way to the tabs beside it (the bar scrolls to it instead: giving way, it went to a letter, or 19px with its × over
    its icon, 2026-12-07), but it is never wider than the bar's room for tabs, its name cut and its × kept: held wider it ran under
@@ -282,6 +285,9 @@ html.desktop-mac[data-band="session"][data-tabs] #band-slot :is(button, a, [role
    gone ("Q…", "H…", one tab only its ×). Past this the strip scrolls and All threads lists them (threads.tsx useOverflow; the
    live-session walk at 420px, 2026-12-07). */
 .tg-bar .thr-tab { min-width: 104px; }
+/* Three thread tabs at most now (threads.tsx tabbedThreads; the 2026-12-09 audit's fix 6), so each keeps room for its name: a dozen
+   letters or so before the strip scrolls. */
+.tg-bar .thr-tab { min-width: min(160px, 100%); }
 .tg-bar .thr-name { flex: 1 1 auto; white-space: nowrap; }
 .tg-bar[data-short] .tg-tab[data-view]:not(.on) { width: auto; max-width: none; }
 /* The Thread tab is one of the bar's equal tabs too, giving way last: never under its mark, name and count (max-content: a fixed

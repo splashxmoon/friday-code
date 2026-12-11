@@ -57,6 +57,10 @@ export type ToolCallCardProps = {
   className?: string;
   /** The call drawn as what it is (a diff, a terminal, test counts: client/RichSteps.tsx StepBody), in place of its raw arguments and result. */
   body?: ReactNode;
+  /** The word for a red result, in place of "Failed": Security's attack that worked says "It worked" (SecurityPage.tsx). */
+  errorLabel?: string;
+  /** In place of the status icon and its word: what the call came to, as a pill, before its timing (Security's "403 · held"). */
+  side?: ReactNode;
 };
 
 export type ToolCallGroupProps = {
@@ -72,6 +76,8 @@ export type ToolCallGroupProps = {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   className?: string;
+  /** The word after the count of red cards, in place of "failed" (Security: "worked"). */
+  failedWord?: string;
 };
 
 /* ---------- Card ---------- */
@@ -94,6 +100,8 @@ export function ToolCallCard({
   maxCodeHeight = 220,
   className,
   body,
+  errorLabel,
+  side,
 }: ToolCallCardProps) {
   const id = useId();
   const [openState, setOpenState] = useState(defaultOpen);
@@ -162,6 +170,12 @@ export function ToolCallCard({
             </span>
           )}
         </span>
+        {side ? (
+          <span className="ui-tclc__status ui-tclc__status--side" key={status}>
+            {side}
+            {ms != null && <span className="ui-tclc__time">{formatMs(ms, status === "running")}</span>}
+          </span>
+        ) : (
         <span className="ui-tclc__status" key={status}>
           {status === "running" && <Spinner />}
           {status === "success" && (
@@ -172,9 +186,10 @@ export function ToolCallCard({
           )}
           {status === "error" && <ErrorIcon />}
           <span className="ui-tclc__time">
-            {status === "error" ? "Failed" : ms != null ? formatMs(ms, status === "running") : null}
+            {status === "error" ? (errorLabel ?? "Failed") : ms != null ? formatMs(ms, status === "running") : null}
           </span>
         </span>
+        )}
         <Chevron />
       </button>
 
@@ -229,6 +244,7 @@ export function ToolCallGroup({
   open: openProp,
   onOpenChange,
   className,
+  failedWord = "failed",
 }: ToolCallGroupProps) {
   const id = useId();
   const [openState, setOpenState] = useState(defaultOpen);
@@ -265,7 +281,7 @@ export function ToolCallGroup({
         {css}
       </style>
       <span className="ui-tclc-sr" role="status" aria-live="polite">
-        {running ? runningLabel : `${count}${failed ? `, ${failed} failed` : ""}`}
+        {running ? runningLabel : `${count}${failed ? `, ${failed} ${failedWord}` : ""}`}
       </span>
 
       <button
@@ -289,7 +305,7 @@ export function ToolCallGroup({
           <span className={running ? "ui-tclc-group__label ui-tclc__shine" : "ui-tclc-group__label"} data-text={title}>
             {title}
           </span>
-          {!running && failed > 0 && <span className="ui-tclc-group__failed">· {failed} failed</span>}
+          {!running && failed > 0 && <span className="ui-tclc-group__failed">· {failed} {failedWord}</span>}
           {ms != null && <span className="ui-tclc-group__time">· {formatMs(ms, running)}</span>}
         </span>
         <Chevron />
@@ -384,12 +400,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 }
 
 function Spinner() {
-  return (
-    <svg className="ui-tclc__spinner" viewBox="0 0 16 16" aria-hidden="true">
-      <circle cx="8" cy="8" r="6" />
-      <path d="M8 2a6 6 0 0 1 6 6" />
-    </svg>
-  );
+  return <span className="ui-tclc__spinner spinner" aria-hidden="true" />;
 }
 
 function ErrorIcon() {
@@ -670,7 +681,7 @@ const css = /* css */ `
 .ui-tclc__status > svg { width: 14px; height: 14px; flex: none; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .ui-tclc__spinner circle { stroke: var(--ui-tclc-line); stroke-width: 1.6; }
 .ui-tclc__spinner path { stroke: var(--ui-tclc-accent); stroke-width: 1.6; }
-.ui-tclc__spinner { animation: ui-tclc-spin 800ms linear infinite; }
+.ui-tclc__spinner { display: inline-block; width: 14px; height: 14px; }
 /* Done: a solid blue dot whose white check draws itself */
 .ui-tclc__ok { animation: ui-tclc-pop 460ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
 .ui-tclc__ok circle { fill: var(--ui-tclc-accent); }
@@ -865,7 +876,9 @@ const css = /* css */ `
 .ui-tclc__retry:active svg { transform: rotate(-60deg); transition: transform 200ms var(--ui-tclc-ease); }
 
 /* Group: one quiet line with the tool icons stacked on small white tiles, the cards below */
-.ui-tclc-group { display: grid; }
+/* One column that never grows past the group: a card's long name and summary give way (truncate) before its status does. */
+.ui-tclc-group { display: grid; grid-template-columns: minmax(0, 1fr); }
+.ui-tclc__status--side { color: var(--ui-tclc-muted) !important; font-weight: 400 !important; }
 .ui-tclc-group__head {
   all: unset;
   box-sizing: border-box;
@@ -912,7 +925,8 @@ const css = /* css */ `
 .ui-tclc-group__label.ui-tclc__shine { color: var(--ui-tclc-muted); }
 .ui-tclc-group__failed { flex: none; color: var(--ui-tclc-red); }
 .ui-tclc-group__time { flex: none; color: var(--ui-tclc-faint); font-variant-numeric: tabular-nums; }
-.ui-tclc-group__list { display: grid; gap: 8px; padding: 6px 0 2px; }
+.ui-tclc-group__list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 6px 0 2px; }
+.ui-tclc-group__list > * { min-width: 0; }
 
 /* A soft light sweeping over "Using tools…" */
 .ui-tclc__shine::after {

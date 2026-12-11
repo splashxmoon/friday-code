@@ -30,6 +30,7 @@ import { PromptInput, PromptInputBody, PromptInputFooter, PromptInputSubmit, Pro
 import { askShort, clockOf, forYouOf, managerFor, progressOf, readyFacts, ManagerFace, ProgressRing, StatusChip, type LiveView, type ManagedProject, type ManagerView, type ManagersApi } from "./Managers.js";
 import { BlobFace } from "./teammate-face.js";
 import { api } from "./api.js";
+import { StatusMark } from "./status-mark.js";
 
 /** One of Run's options as a small on/off chip: a switch to a screen reader, its words always showing. */
 function RunChip({ on, onChange, label, children }: { on: boolean; onChange: (v: boolean) => void; label: string; children: ReactNode }) {
@@ -42,7 +43,7 @@ function RunChip({ on, onChange, label, children }: { on: boolean; onChange: (v:
 }
 /** A status icon whose shape says the state without its colour (managers.css .mgr-si); here, not in Managers.tsx, which loads first. */
 type StatusTone = "working" | "needs" | "done" | "failed" | "idle" | "queued";
-const StatusIcon = ({ s }: { s: StatusTone }) => <span className={`mgr-si ${s}`} aria-hidden />;
+const StatusIcon = ({ s }: { s: StatusTone }) => (s === "idle" ? <span className="mgr-si idle" aria-hidden /> : <StatusMark state={s} label="" />);
 
 /**
  * What it did while you were away (managers.ts awayReport, here because that file reaches for node modules): what it decided for

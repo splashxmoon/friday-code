@@ -353,9 +353,7 @@ export function ApprovalCard({
       >
         {approveLabel}
         {busy ? (
-          <svg className="ui-apc__spinner" viewBox="0 0 16 16" aria-hidden="true">
-            <circle cx="8" cy="8" r="6" />
-          </svg>
+          <span className="ui-apc__spinner spinner" aria-hidden="true" />
         ) : (
           shortcuts && (
             <kbd className="ui-apc__kbd" aria-hidden="true">
@@ -717,7 +715,7 @@ const css = /* css */ `
   color: color-mix(in srgb, var(--ui-apc-on-primary) 72%, transparent);
   background: color-mix(in srgb, var(--ui-apc-on-primary) 14%, transparent);
 }
-.ui-apc__spinner { width: 14px; height: 14px; margin: 0 3px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-dasharray: 26 38; animation: ui-apc-spin 0.8s linear infinite; }
+.ui-apc__spinner { display: inline-block; width: 14px; height: 14px; margin: 0 3px; --spin-c: currentColor; }
 
 /* Resolved row */
 .ui-apc__resolved {
@@ -766,7 +764,6 @@ const css = /* css */ `
 @media (prefers-reduced-motion: reduce) {
   .ui-apc, .ui-apc *, .ui-apc *::before, .ui-apc *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; animation-delay: 0ms !important; }
   .ui-apc__pending[data-leaving] { display: none; }
-  .ui-apc .ui-apc__spinner { animation: ui-apc-spin 1.6s linear infinite !important; }
 }
 
 /* Dark mode without the kit's variables: a .dark class or data-theme="dark" on any ancestor */

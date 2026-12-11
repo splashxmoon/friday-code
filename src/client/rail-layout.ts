@@ -22,6 +22,8 @@ export interface RailLayout {
   hidden: RailPlace[];
 }
 
+// Security left the app (Arun, 2026-12-11: "get rid of the security page on my build and everything linked to it"); a layout
+// kept with it drops it as it is read (isPlace).
 const PLACES: RailPlace[] = ["sessions", "agents", "automations", "review", "board", "customize", "deepdive"];
 export const RAIL_DEFAULT: RailLayout = { order: [...PLACES], hidden: [] };
 /** The layout's version: 2 since the ⋯ went. */

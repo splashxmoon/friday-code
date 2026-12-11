@@ -37,6 +37,11 @@ if (process.env.FAKE_GH_DIR) {
   else if (args[0] === "issue" && args[1] === "list") process.stdout.write(read("issues.json") ?? "[]");
   // Watching for failing checks (gh.watch "ci"): the default branch, and the workflow runs on it in runs.json, newest first.
   else if (args[0] === "repo" && args[1] === "view") process.stdout.write("main\n");
+  // The person's repos (Security's new-scan screen): repos.json, or the one in repo.txt.
+  else if (args[0] === "repo" && args[1] === "list") {
+    const one = (read("repo.txt") ?? "").trim();
+    process.stdout.write(read("repos.json") ?? JSON.stringify(one ? [{ nameWithOwner: one, url: `https://github.com/${one}`, description: "", isPrivate: false, updatedAt: new Date().toISOString() }] : []));
+  }
   else if (args[0] === "run" && args[1] === "list") process.stdout.write(read("runs.json") ?? "[]");
   // /friday in pull request comments (pr-commands.ts): the comments in pr-comments.json, permissions in perm-<login>.txt, and the
   // reactions and replies Friday posts, kept in posted.json for the spec to read.

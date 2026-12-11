@@ -1112,7 +1112,9 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       if (b.on) addPr(s, b.prUrl);
       break;
     case "pr.shepherd.ended":
-      if (b.outcome === "merged" && (s.pr || s.shepherd)) s.pr = { url: s.pr?.url ?? s.shepherd!.prUrl, merged: true };
+      // The one that was seen through, and only that one: with a second pull request opened since from the same session, the open
+      // one was marked merged, shown as Merged in its panel and dropped from Today and Ready (the 2026-12-10 sweep).
+      if (b.outcome === "merged" && (s.pr || s.shepherd) && (!s.pr || !s.shepherd || s.pr.url === s.shepherd.prUrl)) s.pr = { ...(s.pr ?? { url: s.shepherd!.prUrl }), merged: true };
       s.shepherd = null;
       break;
     case "resume.scheduled":
@@ -1565,6 +1567,12 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
         t.resolved = true;
         if (b.auto) t.auto = b.auto;
       }
+      break;
+    }
+
+    case "thread.edited": {
+      const t = s.threads.find((x) => x.id === b.id);
+      if (t && !t.sent && !t.resolved) t.text = b.text;
       break;
     }
 

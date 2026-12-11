@@ -3,6 +3,20 @@ import { MAIN_LANE, type SessionEvent } from "../../types.js";
 
 const n = (x: number) => x.toLocaleString("en-US");
 
+/**
+ * Security audit 2026-12-11: Friday's own address is never a "preview". A frame of it would be Friday's page again, with its
+ * cookies. By origin, and by port on this computer too, since localhost, 127.0.0.1 and [::1] all reach the same server.
+ */
+export function isOwnPage(url: string, here: { origin: string; port: string } | undefined = typeof location === "undefined" ? undefined : location): boolean {
+  if (!here) return false;
+  try {
+    const u = new URL(url);
+    return u.origin === here.origin || (u.port === here.port && /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/i.test(u.hostname));
+  } catch {
+    return true; // not an address a frame could show
+  }
+}
+
 /** The shelf's items (ADE frame 7), read from the session's log: kept apart so the chat's card and the side panel share them. */
 /** Everything the agents made in this session, newest last: pages, drawings and diagrams they wrote, test runs, long logs, data, live pages, files. */
 export function madeIn(events: readonly SessionEvent[]): MadeItem[] {
@@ -28,7 +42,7 @@ export function madeIn(events: readonly SessionEvent[]): MadeItem[] {
       if (cmd && isLong(c.output, c.full)) out.push({ id: `log:${c.id}`, kind: "log", title: cmd.length > 36 ? `${cmd.slice(0, 35)}…` : cmd, facts: `${n(c.full?.lines ?? c.output.split("\n").length)} lines`, lane, seq, source: cmd });
       if (cmd && isDataCommand(cmd) && tableIn(c.output)) out.push({ id: `data:${c.id}`, kind: "data", title: tableIn(c.output)!.columns.slice(0, 3).join(", "), facts: `${tableIn(c.output)!.rows.length} rows`, lane, seq, source: cmd });
       const dev = cmd ? devServerOf(cmd, c.output) : null;
-      if (dev) out.push({ id: `preview:${dev.url}`, kind: "preview", title: dev.url.replace(/^https?:\/\//, ""), facts: "Live page", lane, seq, source: dev.url });
+      if (dev && !isOwnPage(dev.url)) out.push({ id: `preview:${dev.url}`, kind: "preview", title: dev.url.replace(/^https?:\/\//, ""), facts: "Live page", lane, seq, source: dev.url });
       if (/^(write|write_file|create_file)$/i.test(c.name) && !c.failed && typeof c.args.file_path === "string") out.push({ id: `file:${c.id}`, kind: "file", title: String(c.args.file_path).split(/[\\/]/).pop()!, facts: String(c.args.file_path), lane, seq });
     }
   }

@@ -136,6 +136,17 @@ interface Cached {
  * 512MB in all.
  */
 const DEFAULT_BUDGET = Number(process.env.SESSION_CACHE_BYTES ?? 32 * 1024 * 1024);
+
+/**
+ * The budget on a person's own computer, which has far more room than the hosted server's 512MB: a 64th of its memory, 64MB to
+ * 256MB. At 32MB one long session of Arun's (46MB, 45,000 events) never fit, so its events were dropped two minutes after every
+ * read and read whole again by the next, half a second with every session's stream stopped: 332 times in his app's log by
+ * 2026-12-10 ("make coding sessions 100x faster and smoother").
+ */
+export function ownComputerBudget(totalBytes: number): number {
+  if (process.env.SESSION_CACHE_BYTES) return DEFAULT_BUDGET;
+  return Math.min(256, Math.max(64, Math.round(totalBytes / 64 / 1024 / 1024))) * 1024 * 1024;
+}
 // ponytail: a session count, not a size, caps the states; count their bytes if one state can grow large.
 const MAX_SESSIONS = 5000;
 /**

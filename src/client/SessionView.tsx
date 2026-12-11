@@ -24,7 +24,7 @@ let faviconText: Promise<string | null> | null = null;
 const faviconSvg = () => (faviconText ??= fetch("/favicon.svg").then((r) => (r.ok ? r.text() : null)).catch(() => null));
 import { AgentState, agentNameFor, jumpTo } from "./Activity.js";
 import { leftOff } from "../left-off.js";
-import { project, sessionPr } from "../session/projection.js";
+import { project, sessionPr, sessionPrs } from "../session/projection.js";
 import type { Plan } from "../plan-types.js";
 import type { McpPublic } from "../mcp-types.js";
 import { can, questionsTo, requestsTo, runOf, type SessionState } from "../session/projection.js";
@@ -55,8 +55,6 @@ import { md } from "./markdown.js";
 /** This session's workspace, Solo or Team (Team.tsx): the hosted Friday's question. Every session in the local edition is Solo. */
 const sessionWorkspace: { useSessionPlan: (sid: string, invite?: string, member?: string) => SessionPlan | null } = { useSessionPlan: () => null };
 import { loadRecents, type Identity, type RecentSession, type RepoUse } from "./storage.js";
-import { useNeedSids } from "./need-sids.js";
-import { TreeMark } from "./tree-mark.js";
 import { Check, ActionNote, InlineEdit, MenuButton, Segmented, SessionSkeleton, ShownText, Switch, inBand, isTyping, onBand, useConfirm, useDismiss, type MenuItem } from "./ui.js";
 import { getMode, IdeChatContext, openInCode, registerIdeTaker } from "./ide/mode.js";
 import { visibleComposer } from "./prefill.js";
@@ -67,6 +65,7 @@ import { FocusContext, herePublisher } from "./focusStore.js";
 import { MateHeaderTitle, mateOn, RoomMenu, TeamFaces, teamTitle, threadLaneOf } from "./Teammates.js";
 import { setMateTab, useMateTab } from "./mate-tab.js";
 const TeamPlan = lazy(() => import("./TeamPlan.js"));
+const CommitPeek = lazy(() => import("./CommitPeek.js").then((m) => ({ default: m.CommitPeek })));
 const RememberOffer = lazy(() => import("./RememberOffer.js"));
 // Rewind in Code's column (ide/rewind-column.tsx): only mounted there.
 const ColumnRewind = lazy(() => import("./ide/rewind-column.js"));
@@ -183,6 +182,8 @@ export function SessionView({
   const [replayAt, setReplayAt] = useState<number | null>(null);
   /** The history panel, beside the conversation. It and the workbench share the right-hand side, so only one is open. */
   const [history, setHistory] = useState(false);
+  /** A commit named in the chat, pressed: shown over the session until closed (CommitPeek.tsx). */
+  const [peek, setPeek] = useState<{ commit: string; lane: string } | null>(null);
   /** Bumped by "Play it back": the History panel starts playing from the beginning. */
   const [playback, setPlayback] = useState(0);
   // The invite is the onboarding. Somebody here for the first time, with a history to catch up on, lands on the first
@@ -362,11 +363,33 @@ export function SessionView({
           break;
         }
       }
+      // A whole path that is in none of the agents' folders (a file elsewhere on this computer, "~/…" or "/…"): your own editor
+      // has it, at its line; Friday's file view reads only the session's folders.
+      if (/^(~\/|\/)/.test(at)) {
+        // "~" as the folders here spell home (/Users/name/…, /home/name/…).
+        const home = /^(\/(?:Users|home)\/[^/]+)\//.exec(dir ?? "")?.[1];
+        const whole = at.startsWith("~/") && home ? `${home}${at.slice(1)}` : at;
+        for (const [id, eng] of Object.entries(stateRef.current?.engines ?? {})) {
+          const root = (eng.cwd ?? "").replace(/\/+$/, "");
+          if (root && whole.startsWith(`${root}/`)) {
+            at = whole.slice(root.length + 1);
+            where ??= id;
+            break;
+          }
+        }
+        if (/^(~\/|\/)/.test(at)) {
+          if (!window.fridayDesktop?.openIn || whole.startsWith("~")) return void dispatchEvent(new CustomEvent("friday:notice", { detail: `${at} is outside this session's folders, so Friday can't show it here.` }));
+          return void preferredEditor().then((ed) => (ed ? openIn(ed, whole, line) : "No editor found on this computer.")).then((err) => err && dispatchEvent(new CustomEvent("friday:notice", { detail: String(err) })));
+        }
+      }
       // A coding thread's tab groups take it: a tab beside the chat, in italics until it is kept (TabGroups.tsx; Arun, 2026-12-05).
       // Kept for them when they haven't drawn yet (their chunk still loading as the page opens), or the file was lost to an empty Files.
       const st = stateRef.current;
       const groups = isLocal() && !!st && !st.options.team && !work && !inCodeColumn;
-      if (!where || where === MAIN_LANE) if (openTab({ sid, spec: { kind: "file", key: at, ...(line ? { line } : {}) }, where: "beside", preview: true, queue: groups })) return;
+      // One named by another agent of the thread too, read from that agent's own folder: it used to skip the tabs for a side panel
+      // this layout no longer has, so the press did nothing (Arun, 2026-12-10: "when i click on the outputs readme thing the side
+      // panel doesnt open to the files view").
+      if (openTab({ sid, spec: { kind: "file", key: at, ...(line ? { line } : {}), ...(where && where !== MAIN_LANE ? { lane: where } : {}) }, where: "beside", preview: true, queue: groups })) return;
       setOpenFile({ path: at, ...(line ? { line } : {}), at: Date.now() });
       setFileLane(where ?? null);
       setTab("tree");
@@ -374,12 +397,69 @@ export function SessionView({
       setHistory(false);
     };
     window.addEventListener("friday:open-file", on);
+    // A folder named in the chat, pressed (AnswerParts FolderChip): Files beside the chat, opened down to it. A Work session's
+    // rail has no tree, and a thread drawn beside another leaves it to that one.
+    const onFolder = (e: Event) => {
+      const d = (e as CustomEvent<{ path: string; from?: Element | null }>).detail;
+      if (beside || inCodeColumn || stateRef.current?.options.work || (d.from && rootEl.current && !rootEl.current.contains(d.from))) return;
+      e.preventDefault();
+      void import("./Tree.js").then((m) => m.revealInTree(sid, d.path));
+      if (viewsRef.current && openTab({ sid, spec: { kind: "tree" }, where: "beside", queue: true })) return;
+      setTab("tree");
+      setBench(true);
+      setHistory(false);
+    };
+    window.addEventListener("friday:open-folder", onFolder);
+    // A commit or a command named in the chat, pressed (AnswerParts AskChip): what the commit changed, read from the folder of the
+    // agent that named it; the command typed at the terminal's prompt, for the person to run. Only with a folder on this computer.
+    const mine = (d: { from?: Element | null }) => !beside && !inCodeColumn && !stateRef.current?.options.work && !(d.from && rootEl.current && !rootEl.current.contains(d.from)) && Object.values(stateRef.current?.engines ?? {}).some((x) => x.cwd);
+    const onCommit = (e: Event) => {
+      const d = (e as CustomEvent<{ ref: string; lane?: string; from?: Element | null }>).detail;
+      if (!mine(d)) return;
+      e.preventDefault();
+      setPeek({ commit: d.ref, lane: d.lane ?? MAIN_LANE });
+    };
+    const onCommand = (e: Event) => {
+      const d = (e as CustomEvent<{ command: string; from?: Element | null }>).detail;
+      if (!mine(d) || !isLocal()) return;
+      e.preventDefault();
+      void import("./Terminal.js").then((m) => m.typeInTerminal(sid, d.command));
+      if (viewsRef.current && openTab({ sid, spec: { kind: "terminal" }, where: "beside", queue: true })) return;
+      setTab("terminal");
+      setBench(true);
+      setHistory(false);
+    };
+    // A pull request or an issue named in the chat, pressed (AnswerParts RefLink): this thread's own pull request opens beside
+    // the chat; any other on the project's GitHub, by the folder's own remote (the runner's `remote`).
+    const onRef = (e: Event) => {
+      const d = (e as CustomEvent<{ n: number; from?: Element | null }>).detail;
+      if (beside || inCodeColumn || (d.from && rootEl.current && !rootEl.current.contains(d.from))) return;
+      e.preventDefault();
+      const own = sessionPrs(eventsRef.current).find((p) => new RegExp(`/pull/${d.n}(?:$|[/?#])`).test(p.url));
+      if (own && viewsRef.current && openTab({ sid, spec: { kind: "pr" }, where: "beside", queue: true })) return;
+      if (own) return void window.open(own.url, "_blank", "noopener");
+      // Opened at once, so the press is what opens it (a window opened after a wait is blocked), and sent on once the remote is read.
+      // The desktop app hands a new window's address to your browser, and blocks nothing: opened there once the address is known.
+      const tab = window.fridayDesktop ? null : window.open("about:blank", "_blank");
+      const remote = fetch(`/api/sessions/${encodeURIComponent(sid)}/repo?op=remote&invite=${encodeURIComponent(invite)}`)
+        .then((x) => x.json() as Promise<{ output?: string }>)
+        .then((x) => JSON.parse(x.output ?? "{}") as { github?: string | null })
+        .catch(() => null);
+      void remote.then((r) => {
+        if (r?.github) return void (tab ? (tab.location.href = `https://github.com/${r.github}/pull/${d.n}`) : window.open(`https://github.com/${r.github}/pull/${d.n}`, "_blank", "noopener"));
+        tab?.close();
+        dispatchEvent(new CustomEvent("friday:notice", { detail: `#${d.n}: this project's folder has no GitHub remote to open it on.` }));
+      });
+    };
+    window.addEventListener("friday:open-ref", onRef);
+    window.addEventListener("friday:open-commit", onCommit);
+    window.addEventListener("friday:type-command", onCommand);
     // The IDE is on offer for a file named here when this is the session in view and has a folder (the chip's menu reads it).
     const off = registerIdeTaker(() => {
       const st = stateRef.current;
       return isLocal() && !inCodeColumn && !beside && !st?.options.work && !!Object.values(st?.engines ?? {}).some((x) => x.cwd) && getMode() === "agents" && !!rootEl.current?.getClientRects().length;
     });
-    return () => (window.removeEventListener("friday:open-file", on), off());
+    return () => (window.removeEventListener("friday:open-file", on), window.removeEventListener("friday:open-folder", onFolder), window.removeEventListener("friday:open-ref", onRef), window.removeEventListener("friday:open-commit", onCommit), window.removeEventListener("friday:type-command", onCommand), off());
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // A crew artifact pressed in the chat opens in the side panel's Work (Work.tsx ArtifactCards; artifacts-client.ts showArtifact).
   useEffect(() => {
@@ -840,7 +920,7 @@ export function SessionView({
     act("md-copy", "Copy this session as Markdown", "copy", () => void exportMarkdown("copy"));
     act("md-save", "Save this session as Markdown", "download", () => void exportMarkdown("save"));
     act("ask", "Write to the agent", "message", () => visibleComposer()?.focus(), "/");
-    // The terminal view (its header switch is the project overview's button now, 2026-11-27), the overview, and the settings its
+    // The terminal view, the project's audit log, and the settings its
     // gear used to open. Back to chat hands every agent of yours open in its own screen back to Friday once its tool is done with
     // what it is doing there, never in the middle of it (Arun, 2026-10-30: "dont make the thing stop when witching from GUI to TUI").
     if (isLocal() && !st.options.work && !st.options.team) {
@@ -849,7 +929,8 @@ export function SessionView({
         setTuiOn(false);
         for (const l of Object.keys(st.terminals ?? {}).filter((l) => st.engines[l]?.hostId === who.id)) handBackWhenDone(sid, invite, l, { unless: tuiIsOn });
       });
-      act("overview", "Project overview", "board", () => dispatchEvent(new CustomEvent("friday:project-overview", { detail: { sid } })), "⌘⇧O");
+      // The project's audit log, which the project overview's bar held until the overview went (Arun, 2026-12-10).
+      act("audit", "Audit log", "list", () => dispatchEvent(new CustomEvent("friday:audit", { detail: { sid } })));
       act("settings", "Session settings", "settings", () => dispatchEvent(new Event("friday:session-settings")));
       // The rest handed on to your crew or a crew room, from the session's own menu (Code and Crew, connected, 2026-11-13): this
       // edition's sessions have no People menu, so it is here, beside the session's settings.
@@ -1501,6 +1582,11 @@ export function SessionView({
       </div>
       {/* And shown, small, beside what was pressed: a failed Rewind or a Sign in said nothing anyone could see (ui.tsx ActionNote). */}
       <ActionNote text={s.toast} />
+      {peek && (
+        <Suspense fallback={null}>
+          <CommitPeek sid={sid} invite={invite} lane={peek.lane} commit={peek.commit} onClose={() => setPeek(null)} />
+        </Suspense>
+      )}
     </div>
     </FocusContext.Provider>
     </AgentsContext.Provider>
@@ -1983,7 +2069,6 @@ function TopBar({
         {/* One button for the room, on every plan: who is in it, its invite and watch links, and its settings. Share had the same
             links in a second button beside it (Arun, 2026-10-24: "get rid of the share button in the header and add the dropdown
             content in the people's dropdown"); on Solo it was the only way to them, so the People panel is there on Solo too. */}
-        {/* The terminal view's switch in a hosted Code session too, beside the people (the local edition keeps it in SessionMenu). */}
         {/* The thread card's button (ThreadCard.tsx), with the agents' faces while it is closed: before the terminal switch (Arun,
             2026-11-16: "swap placements with the terminal button thing"). */}
         {/* The team's tasks are at the top of the side panel's Tasks tab now, with their controls (TaskBoard.tsx; Arun, 2026-11-18:
@@ -2000,9 +2085,7 @@ function TopBar({
         {/* The local edition's in its place: this session's settings, and the line about Friday Team (SessionMenu). */}
         {isLocal() && gear && (
           <SessionMenu button={!!state.options.work} settings={owner ? <SettingsBody solo invite={invite} state={state} send={send} meter={{ on: meterOn, set: (v) => (setMeterOn(v), localStorage.setItem("mpa.meter", v ? "1" : "0")) }} /> : undefined}>
-            {/* The project overview where the terminal switch was (Arun, 2026-11-27: "get rid of the terminal button in the header and
-                replace it some other button for this view"); the terminal view stays in ⌘K ("Terminal view"). */}
-            {!state.options.work && <OverviewButton sid={sid} />}
+            {/* No project overview button (Arun, 2026-12-10: "get rid of this completely"); the terminal view stays in ⌘K ("Terminal view"). */}
           </SessionMenu>
         )}
         {/* A room's settings with the header's other buttons, where a Code session has its gear, rather than an "…" beside its name (Arun, 2026-10-27: "place the edit room button somewhere better"). */}
@@ -2379,7 +2462,7 @@ const VIEWS: { tab: Tab; icon: IconName; label: string }[] = [
   { tab: "pr", icon: "gitPullRequest", label: "Pull request" },
   { tab: "tree", icon: "folderOpen", label: "Files" },
   { tab: "terminal", icon: "terminalSquare", label: "Terminal" },
-  { tab: "preview", icon: "play", label: "Preview" },
+  { tab: "preview", icon: "play", label: "Browser" },
   ...(isLocal() ? [] : [{ tab: "usage" as Tab, icon: "usage" as IconName, label: "Usage" }]),
 ];
 
@@ -2671,30 +2754,6 @@ function SplitRail({ sid, state, events, me, shown, active, room }: { sid: strin
         </button>
       )}
     </div>
-  );
-}
-
-/**
- * The project overview's button in the header, with ⌘⇧O: opens its page (App route "overview", ProjectOverview.tsx), every thread
- * of this session's project and its agents as a map. An amber dot while any thread of the project waits on you (need-sids.ts).
- */
-function OverviewButton({ sid }: { sid: string }) {
-  const needs = useNeedSids();
-  const recents = loadRecents();
-  const me = recents.find((r) => r.sid === sid);
-  const repo = me?.repos?.[0]?.name;
-  const waiting = recents.some((r) => (me?.projectId ? r.projectId === me.projectId : repo ? !r.projectId && r.repos?.[0]?.name === repo : r.sid === sid) && needs.has(r.sid));
-  const open = useCallback(() => dispatchEvent(new CustomEvent("friday:project-overview", { detail: { sid } })), [sid]);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && e.shiftKey && e.code === "KeyO" && (e.preventDefault(), open());
-    addEventListener("keydown", key);
-    return () => removeEventListener("keydown", key);
-  }, [open]);
-  return (
-    <button type="button" className="panel-tab icon pov-btn" aria-label={`Project overview${waiting ? ", something needs you" : ""}`} title="Project overview · ⌘⇧O" onClick={open}>
-      <TreeMark size={18} />
-      {waiting && <i className="panel-tab-dot pov-btn-dot" />}
-    </button>
   );
 }
 

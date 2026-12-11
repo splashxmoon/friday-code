@@ -11,6 +11,7 @@
  */
 import { useEffect, useState } from "react";
 import { api } from "./api.js";
+import { isLocal } from "./edition.js";
 import type { Identity } from "./storage.js";
 
 export interface ProofClips {
@@ -45,7 +46,8 @@ export function useProofClips(identity: Identity): ProofClips | null {
     listeners.add(setP);
     // Asked again until one read succeeds: a read made before the person is known (no id yet) fails, and keeping its default would
     // show the switches wrong until a restart.
-    if (!current && identity.id && !asking)
+    // Kept by the open-source edition only: the hosted one has no such setting to read, and asking logged a 404 per card.
+    if (!current && identity.id && !asking && isLocal())
       asking = api<ProofClips>(identity, "/api/proof-clips")
         .then(
           (r) => ((current = { ...PROOF_CLIPS_DEFAULT, ...r }), listeners.forEach((l) => l(current!))),

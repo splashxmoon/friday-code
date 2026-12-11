@@ -3,7 +3,7 @@ import { stopCommand } from "./stop-command.js";
 import { realpathSync } from "node:fs";
 import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { NO_WRITE, objectShape, readJson, updateJson } from "../safe-file.js";
-import { GO_AHEAD_WORDS, guardTool, type GoAhead, type GuardPlace, type Verdict } from "../guardrails.js";
+import { GO_AHEAD_WORDS, guardTool, ownKeysRefusal, type GoAhead, type GuardPlace, type Verdict } from "../guardrails.js";
 import { askTarget } from "../overnight.js";
 import { commandRule, keptOut, type CrewRules } from "../captain-prefs.js";
 import { CLASS_LABEL } from "../command-class.js";
@@ -2612,7 +2612,8 @@ ${prompt}`;
   private guardPlace(): GuardPlace {
     const cwd = this.opts.cwd;
     const mine = !!this.opts.copyOf || /[\\/]Friday[\\/]teammates[\\/]/.test(cwd);
-    return { own: mine ? [cwd] : [], given: [...(mine ? [] : [cwd]), ...(this.opts.copyOf ? [this.opts.copyOf] : []), ...(this.opts.dirs ?? [])], home: homedir(), cwd };
+    // The branch it is on, so a plain `git push` there is judged by where it lands (security audit 2026-12-11).
+    return { own: mine ? [cwd] : [], given: [...(mine ? [] : [cwd]), ...(this.opts.copyOf ? [this.opts.copyOf] : []), ...(this.opts.dirs ?? [])], home: homedir(), cwd, ...(this.repo?.branch ? { branch: this.repo.branch } : {}) };
   }
 
   /** What this computer knows of commands it asks about that their text doesn't say (ask-facts.ts): none when it can't be read. */
@@ -2709,7 +2710,7 @@ ${prompt}`;
         if (this.mode === "full") {
           // A teammate is held to the go-ahead list (guardrails.ts): most of what it does runs, a few things are asked of the
           // person, and the floor is refused outright with the reason, so it does it another way.
-          const above = this.appRefusal(out.tool);
+          const above = this.appRefusal(out.tool) ?? ownKeysRefusal(out.tool, out.input, this.guardPlace());
           let v: Verdict = above ? { kind: "never", why: above } : this.guarded && out.tool !== "AskUserQuestion" ? guardTool(out.tool, out.input, this.guardPlace()) : { kind: "run" };
           // Then its Captain's rules, which only ever make it stricter.
           const ruled = v.kind !== "never" && this.opts.rules && out.tool !== "AskUserQuestion" ? ruleVerdict(out.tool, out.input, this.opts.rules) : null;

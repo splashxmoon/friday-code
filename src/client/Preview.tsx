@@ -1470,7 +1470,7 @@ function PreviewPanelDrawn({
                   className={place}
                   {...(rework && frameStyle && i === at ? { style: frameStyle } : {})}
                   src={t.url || src}
-                  title="Preview"
+                  title="Browser"
                   sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
                   onLoad={(e) => {
                     // Friday's own "Nothing answered" page on this origin can be read; on a preview site of its own it says so once
@@ -1985,10 +1985,10 @@ function PreviewPanelDrawn({
     );
 
   return (
-    <aside className="doc-panel preview-panel" aria-label="Preview">
+    <aside className="doc-panel preview-panel" aria-label="Browser">
       <div className="doc-head">
         <Icon name="play" size={15} />
-        <span className="doc-title">Preview</span>
+        <span className="doc-title">Browser</span>
         <span className="doc-actions">
           {info && (
             <>

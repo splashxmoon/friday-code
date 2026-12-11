@@ -150,7 +150,7 @@ export function TriesLine({ v, events, lane, agent }: { v: VerdictBody; events: 
 /** Who reviews, offered where the review is: for the session's owner, on this computer (ReviewWith.tsx). */
 type ReviewPick = { invite: string; onError?: ((msg: string) => void) | undefined };
 
-export function EvidenceCard({ v, events, lane, sid, invite, agent, onCheckPage, onFix, pick, startOpen = false }: {
+export function EvidenceCard({ v, events, lane, sid, invite, agent, onCheckPage, onFix, pick, startOpen = false, details = true }: {
   v: VerdictBody;
   /** Open from the start: the lane's newest run, the head of its one card under the reply (2026-12-05 mock). Older ones fold. */
   startOpen?: boolean;
@@ -169,6 +169,8 @@ export function EvidenceCard({ v, events, lane, sid, invite, agent, onCheckPage,
   onFix?: (() => void) | undefined;
   /** Review with: the invite to ask with, for the session's owner on this computer. */
   pick?: ReviewPick | undefined;
+  /** Its Details (the session's check panel); off where no session view is there to open it (the Captains page, 2026-12-10). */
+  details?: boolean;
 }) {
   const id = useId();
   const [open, setOpen] = useState(startOpen);
@@ -211,9 +213,11 @@ export function EvidenceCard({ v, events, lane, sid, invite, agent, onCheckPage,
         </svg>
       </button>
       {/* The whole check, in the side panel (it was "Open check" at the card's foot). */}
-      <button type="button" className="evc-details" onClick={() => openPanel()}>
-        Details
-      </button>
+      {details && (
+        <button type="button" className="evc-details" onClick={() => openPanel()}>
+          Details
+        </button>
+      )}
       </div>
       {v.phase === "checking" && steps.length > 0 && (
         <div className="evc-bar" aria-hidden="true">

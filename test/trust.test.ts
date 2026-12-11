@@ -32,10 +32,10 @@ test("the diff in three sentences: what changed, why, and where to look first", 
   assert.deepEqual(explainRun({ files: [] }), []);
 });
 
-test("done means one thing: checked, failed, or unverified; and nothing when nothing changed", () => {
-  assert.deepEqual(doneVerdict(3, "pass"), { text: "Done · tests passed", tone: "pass" });
-  assert.deepEqual(doneVerdict(3, "fail"), { text: "Done · tests failed", tone: "fail" });
-  assert.deepEqual(doneVerdict(3, null), { text: "Done · unverified", tone: "none" });
+test("done means one thing, in one word: Checked, Tests failed, or Not checked; and nothing when nothing changed", () => {
+  assert.deepEqual(doneVerdict(3, "pass"), { text: "Checked", tone: "pass" });
+  assert.deepEqual(doneVerdict(3, "fail"), { text: "Tests failed", tone: "fail" });
+  assert.deepEqual(doneVerdict(3, null), { text: "Not checked", tone: "none" });
   assert.equal(doneVerdict(0, "pass"), null);
 });
 

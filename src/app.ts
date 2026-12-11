@@ -1,5 +1,5 @@
 import { coauthorFile, coauthorOn, forgetCoauthor, FRIDAY_COAUTHOR } from "./coauthor.js";
-import { crewRulesOf, type CaptainPrefs, type CrewRules } from "./captain-prefs.js";
+import { crewRulesOf, CREW_STATION_MAX, type CaptainPrefs, type CrewRules } from "./captain-prefs.js";
 import { editsOf } from "./thread-edits.js";
 import { turnsOf } from "./cost-fall.js";
 import { Terminals, type TermIn } from "./runner/terminals.js";
@@ -71,7 +71,9 @@ import { doneLine, overnightSince, timelineRow, type HeldLike, type Timeline } f
 import { backOff, linearWithKey, lookOnce, sigOf, type LookDeps, type WakeSeen } from "./mate-wakes.js";
 import { startToolUpdates } from "./runner/tool-updates.js";
 import { joinCommand, joinScript, joinSshResult, logTailScript, SSH_HOST, sshConfigHosts } from "./local/add-computer.js";
-import { copyIncluded, statusOf as gitStatusOf, unpushedOf, worktreeChange } from "./runner/git.js";
+import { copyIncluded, githubSlug, statusOf as gitStatusOf, unpushedOf, worktreeChange } from "./runner/git.js";
+import { untrusted } from "./untrusted.js";
+import { reorder as reorderQueue, type IntakeNew } from "./line-intake.js";
 import { planFolderMove } from "./folder-move.js";
 import { setupStack, stackFor } from "./runner/stack.js";
 import { folderOwnDb } from "./runner/environment.js";
@@ -115,6 +117,7 @@ import { AgentRuntime } from "./agent/runtime.js";
 import { defaultTools, type AgentTool } from "./agent/tools.js";
 import { SESSION_COOKIE, SESSION_MAX_AGE_S, clearSessionCookie, readCookie, sessionCookie, signActor, signInvite, signSession, verifyActor, verifyInvite, verifySession, signReplay, verifyReplay } from "./auth.js";
 import { hideSecrets, hideSecretsIn } from "./secrets.js";
+import { putOff } from "./agent/announced.js";
 import { applyPrStatus, boardCards, putOffCards, reviewFacts, sortCards, summaryOf, waitingOn, weekFacts, weekOf, weekStats, type BoardCard, type SessionSummary, type WeekFacts } from "./board.js";
 import { checkStateOf, checkWords } from "./check-state.js";
 import { explainRun } from "./explain.js";
@@ -184,7 +187,7 @@ import type { Attachment, Thinking } from "./types.js";
 import { laneName, SessionCore, type Command } from "./session/core.js";
 import { buildDigest } from "./session/digest.js";
 import { can, canDriveLane, driverOf, pendingFor, project, roleOf, runOf, type SessionState } from "./session/projection.js";
-import { SessionStore, WorkspaceClosing } from "./session/store.js";
+import { ownComputerBudget, SessionStore, WorkspaceClosing } from "./session/store.js";
 import type { DiffFile, ImportedTurn, Member, PresenceMember, RepoCall, SessionEvent } from "./types.js";
 import { whoseWork } from "./own-plan.js";
 import { NoLinks } from "./local/no-links.js";
@@ -218,6 +221,7 @@ import { heldByPerson, runnableQueue } from "./held.js";
 import { hopBehind, mergeOrder, taskBranch } from "./agent-mesh.js";
 import { mkdir as mkdirAt, open as openAt, rename as renameAt, writeFile as writeFileAt } from "node:fs/promises";
 import { ownModelId } from "./own-model-id.js";
+import { shortModelName } from "./model-label.js";
 import { handoffBrief } from "./handoff.js";
 import { ENGINE_MODEL_INFO } from "./types.js";
 import { hubOf, type HubAgent } from "./agents-hub.js";
@@ -241,7 +245,7 @@ import { crewCarry, type CrewCarry } from "./crew-carry.js";
 import type { MateRun, TeamAway } from "./teammates.js";
 import type { TeamBrief } from "./types.js";
 import { execFile as execFileCb, spawn as spawnChild } from "node:child_process";
-import { homedir as osHome, hostname, tmpdir as osTmp } from "node:os";
+import { homedir as osHome, hostname, tmpdir as osTmp, totalmem } from "node:os";
 import { TeamWorkflows } from "./team-workflows.js";
 import { AutoFlows } from "./auto-flows.js";
 import { agentsOf as flowAgents, autoChecks, isFlow, stepsOf } from "./auto-flow-model.js";
@@ -266,7 +270,7 @@ import { slackNewAppUrl } from "./channels/slack.js";
 import { openInTerminal } from "./runner/terminal.js";
 import { rankTools, taskTier } from "./routing.js";
 import { reposOf } from "./session-repos.js";
-import { bigTask, ManagerStore, NEAR_LIMIT, recordText, askLane, askOfLane, cleanManager, enqueue, inQuiet, deleteChat, logged, newChat, openAsks, openChat, type Manager } from "./managers.js";
+import { hireAgent, letGo, type CaptainAgent, bigTask, ManagerStore, NEAR_LIMIT, recordText, askLane, askOfLane, cleanManager, enqueue, inQuiet, deleteChat, logged, newChat, openAsks, openChat, type Manager } from "./managers.js";
 import { managersRun, newSid } from "./managers-run.js";
 import { folderKey } from "./folder-key.js";
 import { cutOff } from "./ide-restore.js";
@@ -593,7 +597,7 @@ export async function createApp(o: AppOptions) {
     conn.on("ready", () => (redisDown = false));
   }
   const archive = null;
-  const store = new SessionStore(redis, o.prefix, undefined, archive);
+  const store = new SessionStore(redis, o.prefix, o.local ? ownComputerBudget(totalmem()) : undefined, archive);
   // On someone's own computer, the sessions that had something going are kept on a list, for the next start (app.ts restored).
   if (o.local) store.liveIndex = `${o.prefix}live`;
   if (o.presenceTtlMs) store.presenceTtlMs = o.presenceTtlMs;
@@ -938,6 +942,7 @@ export async function createApp(o: AppOptions) {
   let shipHear: ((sid: string, ev: SessionEvent) => void) | null = null;
   /** /friday jobs hearing their sessions' ends (set below, with pr-commands.ts's store). */
   let prCommandsHear: ((sid: string, ev: Pick<SessionEvent, "lane" | "body">) => void) | null = null;
+  /** Security (spec 27): a pull request Friday opens is attacked, and a fixing session's turn is checked again. */
   /** Automations hearing a session's events (set below, once the automations are). */
   let automationsHear: ((sid: string, ev: Pick<SessionEvent, "lane" | "body">) => void) | null = null;
   /** A coding-tool automation's workflow run hearing its session's board (auto-flows.ts). */
@@ -2292,6 +2297,13 @@ export async function createApp(o: AppOptions) {
     // The walk planned for this run, walked again as it was (a chained try's own path).
     await walkStage(sid, lane, v, { files: diff.body.files, said: "", chained: was.walk?.yaml ? ({ ...was } as VerdictBody) : null, ...(video !== undefined ? { video } : {}) }, keep);
     if (process.env.FRIDAY_PROOF_DEBUG) console.log("[proof] walk again", JSON.stringify({ video, stage: v.stages.find((x) => x.key === "walk"), walks: ((v.walks ?? []) as WalkResult[]).map((w) => ({ ok: w.ok, why: w.why, video: !!w.video, steps: w.steps.length })) }));
+    // It couldn't be walked again (the dev server has stopped since, walks were turned off): the earlier walk stands. Dropped, a
+    // failed walk became "Proven. Nothing left to check." on the strength of a walk that never ran (the 2026-12-10 sweep).
+    if (v.walks === undefined && was.walks) {
+      v.walks = [...was.walks];
+      const had = was.stages.find((x) => x.key === "walk");
+      if (had) v.stages = [...v.stages.filter((x) => x.key !== "walk"), { ...had }];
+    }
     const claims = v.claim ? [{ kind: v.claim.kind, words: v.claim.words }] : [];
     const d = decide({ claims, agent: v.checks.filter((c) => c.by === "agent"), friday: v.checks.filter((c) => c.by === "friday"), tries: v.try, review: v.review, walks: v.walks });
     v.phase = d.phase;
@@ -2768,7 +2780,8 @@ export async function createApp(o: AppOptions) {
     }
     if (done.met || !mayKeepGoing(state, events, lane)) return null;
     const ev = turnEvidence(events, state, lane, startEv.seq);
-    if (ev.waiting) return null;
+    // Waiting on a job it left running, with when it looks again: nothing to carry on with until then (announced.ts putOff).
+    if (ev.waiting || putOff(ev.answer)) return null;
     // At most three of these a run: past that, the verdict and the person have it.
     if (events.filter((e) => e.seq > startEv.seq && onLane(e) && e.body.type === "instruction" && !!e.body.keepGoing && e.body.text.startsWith("Keep going: the task isn't done yet")).length >= 3) return null;
     if (!(await agenticCall())) return null;
@@ -2951,14 +2964,16 @@ export async function createApp(o: AppOptions) {
         // A conflict the agent settled: it merged the base in and committed the merge itself (conflictsText), so there's nothing
         // left for Friday to commit. That's the fix, not a failure: its push is made sure of and the watch goes on (Arun,
         // 2026-11-20: autopilot stopped on "There's nothing to commit — the folder matches the last commit" after a resolved conflict).
-        if (!c?.sha && act.reason === "conflicts" && /nothing to commit/i.test(c?.error ?? "")) {
+        // The same for failing checks or review comments an agent committed itself, as many are told to: it stopped on "couldn't
+        // commit the fix: nothing to commit" with the fix committed (the 2026-12-10 sweep).
+        if (!c?.sha && /nothing to commit/i.test(c?.error ?? "")) {
           const out = (await openFolder(sid, { op: "publish", message, pr: false, approved: true, auto: true, ...(by ? { approvedBy: by } : {}) }, lane)).output;
           const pushed = asJson(out) as { pushed?: boolean; error?: string } | null;
           if (!pushed?.pushed && !/up.to.date|nothing to (push|commit)/i.test(pushed?.error ?? out ?? "")) {
-            await say({ type: "pr.shepherd.ended", outcome: "stopped", text: `The agent resolved the conflict, but Friday couldn't push it${pushed?.error ? `: ${pushed.error.replace(/\.$/, "")}` : ""}. A person needs to look.` });
+            await say({ type: "pr.shepherd.ended", outcome: "stopped", text: `The agent ${act.reason === "conflicts" ? "resolved the conflict" : "committed its fix"}, but Friday couldn't push it${pushed?.error ? `: ${pushed.error.replace(/\.$/, "")}` : ""}. A person needs to look.` });
             return "stopped";
           }
-          await say({ type: "pr.shepherd.step", step: "pushed", text: "The agent merged the base in and resolved the conflict; it's pushed. Waiting for the checks." });
+          await say({ type: "pr.shepherd.step", step: "pushed", text: act.reason === "conflicts" ? "The agent merged the base in and resolved the conflict; it's pushed. Waiting for the checks." : "The agent committed its fix itself; it's pushed. Waiting for the checks." });
           return "pushed";
         }
         if (!c?.sha) {
@@ -6926,7 +6941,7 @@ export async function createApp(o: AppOptions) {
           const st = await store.state(sid);
           if (!hasUiChange(st.diffs?.[lane]?.files ?? [])) return false;
           const me = await localNamed();
-          void proveRun({ sid, lane, owner: { id: me.id, name: me.name }, folder: "", key: `${o.prefix}clip-plan:${key}${how.asked ? `:${Date.now()}` : ""}`, ...(how.asked ? { asked: true } : {}), captain: { ...(how.summary ? { summary: how.summary } : {}) } }).catch((e) => console.error("[managers] proof clip", e));
+          void proveRun({ sid, lane, owner: { id: me.id, name: me.name }, folder: "", key: `${o.prefix}clip-plan:${key}${how.asked ? `:${Date.now()}` : ""}`, ...(how.asked ? { asked: true } : {}), captain: { ...(how.summary ? { summary: how.summary } : {}), ...(how.plan ? { plan: how.plan } : {}) } }).catch((e) => console.error("[managers] proof clip", e));
           return true;
         },
         // A finished goal out as its Captain's settings say: only the crew's files committed to its friday/ branch in the project
@@ -6940,8 +6955,13 @@ export async function createApp(o: AppOptions) {
             }
           };
           const message = `${how.title}\n\n${how.body}`;
-          const c = parse((await openFolder(sid, { op: "commit", message, branch: how.branch, only: how.only }, lane)).output) as { sha?: string; branch?: string; error?: string };
-          if (!c.sha) return { error: c.error || "Couldn't commit it." };
+          // Committed already (a goal sent on after it finished on its branch): onto that branch, then pushed from there.
+          if (how.have) {
+            const sw = parse((await openFolder(sid, { op: "switch", branch: how.have.branch }, lane)).output) as { error?: string };
+            if (sw.error) return { ...how.have, error: sw.error };
+          }
+          const c = how.have ? how.have : (parse((await openFolder(sid, { op: "commit", message, branch: how.branch, only: how.only }, lane)).output) as { sha?: string; branch?: string; error?: string });
+          if (!c.sha) return { error: ("error" in c && c.error) || "Couldn't commit it." };
           const at = { sha: c.sha, branch: c.branch || how.branch };
           if (how.how === "branch") return at;
           const p = parse((await openFolder(sid, { op: "publish", message, pr: how.how === "pr", approved: true, auto: true, ...(how.draft ? { draft: true } : {}), ...(how.base ? { base: how.base } : {}) }, lane)).output) as { pushed?: boolean; prUrl?: string; error?: string };
@@ -6975,6 +6995,22 @@ export async function createApp(o: AppOptions) {
           if (!repo) return;
           const lessons = lines.map((text) => ({ key: text.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40), kind: "fact" as const, text: text.slice(0, 400) }));
           await brain.learn(repo.key, repo.name, lessons, { tool: m.tool, name: `${m.project.name}'s Captain`, ...(m.sid ? { sid: m.sid } : {}), title: "Captain", surface: "code" });
+        },
+        // The Line's Intake (line-intake.ts): its repo's open issues through this computer's gh, and its proven Security findings
+        // that nobody is fixing. An issue's words are someone else's, so they go to the agent marked as such.
+        intake: async (m, from) => {
+          const me = await localNamed();
+          const f = ((await callHost("describe", { path: m.project.folder }, hostCtx(me))) as { folder: { path: string; remote?: string } }).folder;
+          const out: IntakeNew[] = [];
+          const slug = f.remote ? githubSlug(f.remote) : null;
+          if (from.includes("issues") && slug) {
+            const look = (await callHost("gh.watch", { repo: slug, event: "issue" }, hostCtx(me))) as GithubLook | { error: string };
+            if ("error" in look) throw new Error(look.error);
+            for (const i of look.issues)
+              // The title is the issue's author's words too: named as an issue's on the first line, and inside the fence with the body.
+              out.push({ key: `issue:${slug}#${i.number}`, from: "issues", title: i.title, ref: `#${i.number}`, url: i.url, labels: i.labels, trusted: i.trusted === true, text: `GitHub issue #${i.number}: ${i.title}\n\nGitHub issue ${slug}#${i.number} (${i.url}), opened by ${i.author}${i.trusted ? "" : ", who is not a collaborator on this repository"}:\n${untrusted("github issue", `${i.title}\n\n${i.body.slice(0, 1500)}`)}` });
+          }
+          return out;
         },
       })
     : null;
@@ -7135,6 +7171,11 @@ export async function createApp(o: AppOptions) {
   const channels = o.local?.channels
     ? (() => {
         const config = new ChannelsConfig(o.local!.channels!);
+        try {
+          config.sealKept();
+        } catch (e) {
+          console.error("[channels] couldn't seal the kept tokens:", (e as Error).name);
+        }
         const bridge = new ChannelBridge({
           store,
           handle: (sid, actor, cmd) => core.handle(sid, actor, cmd),
@@ -7790,7 +7831,7 @@ export async function createApp(o: AppOptions) {
    * Who a clip is for and where it was made: the session, the lane that worked, its person (whose Settings decide), and the folder.
    * `key` is where Today keeps it (a queued task's chat) or null for a clip only the chat shows.
    */
-  type ClipJob = { sid: string; lane: string; owner: { id: string; name: string }; folder: string; key: string | null; /** Pressed for (Record a proof clip): made whatever the mode, but off. */ asked?: boolean; /** A team's board finished: the lead sends it, saying what the team did. */ team?: { lead: string; name: string; summary: string; files: string[] }; /** A Captain's plan finished (or its Recap's Record): in its own hidden session, on whenever proof clips are on in Settings, with what the plan did. */ captain?: { summary?: string }; /** A recording the proof model decided on (proof-offer.ts: pressed on the offer line, asked for in the message, or Record without asking): made in any kind of session, Never having been ruled out already. */ forced?: true };
+  type ClipJob = { sid: string; lane: string; owner: { id: string; name: string }; folder: string; key: string | null; /** Pressed for (Record a proof clip): made whatever the mode, but off. */ asked?: boolean; /** A team's board finished: the lead sends it, saying what the team did. */ team?: { lead: string; name: string; summary: string; files: string[] }; /** A Captain's plan finished (or its Recap's Record): in its own hidden session, on whenever proof clips are on in Settings, with what the plan did, and which plan. */ captain?: { summary?: string; plan?: string }; /** A recording the proof model decided on (proof-offer.ts: pressed on the offer line, asked for in the message, or Record without asking): made in any kind of session, Never having been ruled out already. */ forced?: true };
   const proveRun = async (j: ClipJob): Promise<void> => {
     // Off in Settings: nothing recorded (and nothing kept, so turning it back on later doesn't leave a hole saying why).
     // How the session takes clips: off records nothing; "when I ask" only what was asked for (j.asked: Record a proof clip); automatic,
@@ -7810,7 +7851,7 @@ export async function createApp(o: AppOptions) {
     let said = false;
     const say = (stage: "server" | "recording" | "saving" | "failed", why?: string): Promise<unknown> => {
       said = true;
-      const append = () => store.append(j.sid, { id: "friday", name: "Friday", kind: "system" }, { type: "proof.status", stage, ...(why ? { why: why.slice(0, 200) } : {}), ...(j.asked ? { asked: true as const } : {}) }, { lane: j.lane });
+      const append = () => store.append(j.sid, { id: "friday", name: "Friday", kind: "system" }, { type: "proof.status", stage, ...(j.captain?.plan ? { plan: j.captain.plan } : {}), ...(why ? { why: why.slice(0, 200) } : {}), ...(j.asked ? { asked: true as const } : {}) }, { lane: j.lane });
       // Its end has to land, or the card stays on the step before it for ever (proof-end.ts); the steps on the way are only news.
       return stage === "failed" ? appendSurely(append, "A clip's end") : append().catch(() => {});
     };
@@ -7870,7 +7911,7 @@ export async function createApp(o: AppOptions) {
       const ev = await proofClipBody(j.sid, done, "queued", j.lane);
       // A team's: from its lead, in the lead's lane, with what the whole team did rather than the last agent's words.
       if (ev && j.team) await store.append(j.sid, { id: `agent:${j.team.lead}`, name: j.team.name, kind: "agent" }, { ...ev, summary: j.team.summary, ...(j.team.files.length ? { files: j.team.files } : {}) }, { lane: j.team.lead });
-      else if (ev) await store.append(j.sid, { id: "friday", name: "Friday", kind: "system" }, { ...ev, ...(j.captain?.summary ? { summary: j.captain.summary.slice(0, 400) } : {}) }, { lane: j.lane });
+      else if (ev) await store.append(j.sid, { id: "friday", name: "Friday", kind: "system" }, { ...ev, ...(j.captain?.summary ? { summary: j.captain.summary.slice(0, 400) } : {}), ...(j.captain?.plan ? { plan: j.captain.plan } : {}) }, { lane: j.lane });
       // Its file gone before it could be shown: the card said "Keeping the clip", and ends here rather than staying on it.
       else if (said) await say("failed", "The clip was made but couldn't be kept.");
     } catch (e) {
@@ -9466,6 +9507,10 @@ export async function createApp(o: AppOptions) {
       // A model's window or context choices changed in Settings: every own model's window is asked again before its next step.
       if (method === "models.own.context.save" || method === "models.own.save" || method === "models.local.start") runtime.forgetWindows();
       const params: Record<string, unknown> = req.method === "POST" ? ((await readJson(req)) as Record<string, unknown>) : Object.fromEntries(url.searchParams);
+      // A pull request acted on (merged, closed, approved): where it stood a minute ago is not where it stands, so the kept answer
+      // goes, in every workspace. A Board card kept "Ready to merge" and its Merge button for a minute after the merge, and a
+      // second press got GitHub's error (the 2026-12-10 sweep).
+      if (method === "pr.act" && typeof params.url === "string") for (const k of [...prCache.keys()]) if (k.endsWith(`|${params.url}`)) prCache.delete(k);
       // Your other computers (local/computers.ts): a session's agent is started and stopped again only on the computer it runs on,
       // whatever computer the page has picked for new work. Opening a session whose agent was on another computer used to start
       // it again here, in this computer's copy of the same path (2026-11-04 linking test).
@@ -9709,6 +9754,23 @@ export async function createApp(o: AppOptions) {
       // quietly (no pull request, no folder) leaves the session as an ordinary one.
       if (r.ok && body.shepherd === true) await core.handle(sid, { id: user.id, name: user.name }, { type: "pr.shepherd", on: true }).catch(() => null);
       return r.ok ? json(res, 201, { seq: r.seq }) : json(res, 400, { error: r.error ?? "Could not send that." });
+    }
+
+    /**
+     * Merge into main, from Code Review's ready branches (Arun, 2026-12-09: "I need this product to be so easy to use and navigate"; the
+     * audit's fix 13): a folder with no remote to push to ends there, by the session's own folder.git merge, the driver's or an owner's.
+     */
+    const mergeRoute = url.pathname.match(/^\/api\/sessions\/([\w-]+)\/merge$/);
+    if (mergeRoute && req.method === "POST") {
+      const sid = mergeRoute[1]!;
+      const inv = verifyInvite(o.secret, url.searchParams.get("invite"));
+      if (!inv || inv.sid !== sid) return json(res, 403, { error: "Invalid invite for this session" });
+      const user = await identity(req);
+      if (!user) return json(res, 401, { error: "Missing user identity" });
+      const body = (await readJson(req)) as { lane?: unknown };
+      const lane = str(body.lane, 40);
+      const r = await core.handle(sid, { id: user.id, name: user.name }, { type: "folder.git", action: "merge", ...(lane ? { lane } : {}) });
+      return r.ok ? json(res, 201, { seq: r.seq }) : json(res, 400, { error: r.error ?? "Couldn't merge it." });
     }
 
     /**
@@ -10924,7 +10986,7 @@ export async function createApp(o: AppOptions) {
      * come from the client, and each is checked against the person's membership before anything about it is read.
      * What a session's cards say only changes when its log does, so they are remembered by the last event.
      */
-    // The project overview (client/ProjectOverview.tsx; Arun, 2026-11-27: "a agent overview of thread(s) in one view for a project"):
+    // Each thread of a project, for Land it (client/LandPage.tsx; first made for the project overview, which went 2026-12-10):
     // each thread asked for, with its agents as the thread card has them (agents-hub.ts hubOf) and the subagents each sent off.
     if (req.method === "POST" && url.pathname === "/api/overview") {
       const me = await identity(req);
@@ -11599,7 +11661,7 @@ export async function createApp(o: AppOptions) {
           if (made.on) void managerRun.ensure(made).catch((e: Error) => console.error(`[managers] ${made.project.name}: ${e.message}`));
           return all();
         }
-        const m = url.pathname.match(/^\/api\/managers\/([\w-]+)(?:\/(queue|answer|next|ready|away|say|goals|chat|missions|plans|agents|clips|forget)(?:\/([\w-]+))?(?:\/(start|cancel|pause|edit|save|merge|seen|proof|record|answer))?(?:\/tasks\/([\w-]+)\/(retry|skip))?)?$/);
+        const m = url.pathname.match(/^\/api\/managers\/([\w-]+)(?:\/(queue|answer|next|ready|away|say|goals|chat|missions|plans|agents|clips|proof|forget)(?:\/([\w-]+))?(?:\/(start|cancel|pause|edit|save|merge|seen|ship|proof|record|answer|say))?(?:\/tasks\/([\w-]+)\/(retry|skip|hand|bring))?)?$/);
         if (!m) return json(res, 404, { error: "Not found." });
         const had = await managers.get(m[1]!);
         if (!had) return json(res, 404, { error: "That Captain isn't there any more." });
@@ -11614,12 +11676,12 @@ export async function createApp(o: AppOptions) {
         }
         // The person speaks to it: {text}. Its reply comes back in its conversation (m.chat); on Run, work asked for becomes a goal.
         if (m[2] === "say" && req.method === "POST") {
-          const body = (await readJson(req)) as { text?: unknown; done?: unknown; parallel?: unknown; budgetUsd?: unknown; prs?: unknown };
+          const body = (await readJson(req)) as { text?: unknown; done?: unknown; parallel?: unknown; budgetUsd?: unknown; prs?: unknown; wait?: unknown };
           const text = typeof body.text === "string" ? body.text.trim() : "";
           if (!text) return json(res, 400, { error: "Say something to it." });
           if (!had.on) return json(res, 409, { error: "Turn it on first." });
           // On Run, work it's asked for is a mission (one way in): what done means, if said, and the box's settings for it.
-          const opts = { ...(typeof body.done === "string" ? { done: body.done } : {}), ...(Number(body.parallel) > 0 ? { parallel: Number(body.parallel) } : {}), ...(Number(body.budgetUsd) > 0 ? { budgetUsd: Number(body.budgetUsd) } : {}), ...(body.prs === true ? { prs: true } : {}) };
+          const opts = { ...(body.wait === true ? { wait: true } : {}), ...(typeof body.done === "string" ? { done: body.done } : {}), ...(Number(body.parallel) > 0 ? { parallel: Number(body.parallel) } : {}), ...(Number(body.budgetUsd) > 0 ? { budgetUsd: Number(body.budgetUsd) } : {}), ...(body.prs === true ? { prs: true } : {}) };
           if (!(await managerRun.sayTo(had, text, opts))) return json(res, 502, { error: "It couldn't be reached just now. Try again." });
           return all();
         }
@@ -11717,6 +11779,14 @@ export async function createApp(o: AppOptions) {
           return json(res, 200, { file, text });
         }
         // The Recap page's clips: its own session's proof clips and how the one being made is going, newest last.
+        // Its crew's proof for the task page (Arun, 2026-12-10: "the proof needs to be more detailed and informative and shown"):
+        // each lane's checks, tests and clips, and the runs and asks the check card reads to say which try and what was asked.
+        if (m[2] === "proof" && !m[3] && req.method === "GET") {
+          if (!had.sid) return json(res, 200, { sid: null, events: [] });
+          const keep = new Set(["proof.verdict", "proof.tests", "proof.clip", "proof.status", "run.started", "run.ended", "instruction"]);
+          const evs = (await store.events(had.sid).catch(() => [] as SessionEvent[])).filter((e) => keep.has(e.body.type));
+          return json(res, 200, { sid: had.sid, events: evs.slice(-1500) });
+        }
         if (m[2] === "clips" && !m[3] && req.method === "GET") {
           if (!had.sid) return json(res, 200, { sid: null, clips: [] });
           const evs = await store.events(had.sid).catch(() => [] as SessionEvent[]);
@@ -11725,16 +11795,60 @@ export async function createApp(o: AppOptions) {
           const clips = evs.filter((e) => e.body.type === "proof.clip" || (e.body.type === "proof.status" && (e.lane ?? MAIN_LANE) === own)).slice(-40);
           return json(res, 200, { sid: had.sid, clips });
         }
+        // A finished goal sent on: {how: "branch" | "push" | "pr"} (managers-run.ts shipNow).
+        if (m[2] === "plans" && m[3] && m[4] === "ship" && req.method === "POST") {
+          const b = (await readJson(req).catch(() => ({}))) as { how?: unknown };
+          const how = b.how === "branch" || b.how === "push" || b.how === "pr" ? b.how : null;
+          if (!how) return json(res, 400, { error: "Say how: branch, push or pr." });
+          const err = await managerRun.shipNow(had, m[3], how);
+          if (err) return json(res, 409, { error: err });
+          return all();
+        }
         // Its finished work looked over: no longer "Ready for you".
         if (m[2] === "plans" && m[3] && m[4] === "seen" && req.method === "POST") {
           if (!(await managerRun.seenPlan(had, m[3]))) return json(res, 404, { error: "That plan isn't there any more." });
           return all();
         }
         // An agent's go-ahead answered on the Captain's page: {approve: boolean}.
+        // A word from the person to one of its agents: {text} (the task page's Message).
+        if (m[2] === "agents" && m[3] && m[4] === "say" && req.method === "POST") {
+          const body = (await readJson(req).catch(() => ({}))) as { text?: unknown };
+          if (typeof body.text !== "string") return json(res, 400, { error: "Say something to it." });
+          const r = await managerRun.tellAgent(had, m[3], body.text);
+          if (!r.ok) return json(res, 409, { error: r.error });
+          return all();
+        }
         if (m[2] === "agents" && m[3] && m[4] === "answer" && req.method === "POST") {
           const body = (await readJson(req)) as { approve?: unknown };
           if (typeof body.approve !== "boolean") return json(res, 400, { error: "Say approve: true or false." });
           if (!(await managerRun.answerAgent(had, m[3], body.approve))) return json(res, 409, { error: "That agent isn't waiting on a go-ahead now." });
+          return all();
+        }
+        // A crew mate hired onto the roster, on a station of the Line when one is named: {tool, role?, model?, station?}.
+        if (m[2] === "agents" && !m[3] && req.method === "POST") {
+          const body = (await readJson(req)) as Record<string, unknown>;
+          const tool = typeof body.tool === "string" && (ENGINE_TOOLS as readonly string[]).includes(body.tool) ? (body.tool as EngineTool) : null;
+          if (!tool) return json(res, 400, { error: "Pick a coding tool for the crew mate." });
+          const station = body.station === "check" ? "check" : body.station === "build" ? "build" : null;
+          const role = typeof body.role === "string" && body.role.trim() ? body.role.trim().slice(0, 40) : station === "check" ? "Code Reviewer" : "Software Engineer";
+          let made: CaptainAgent | null = null;
+          await managers.update(had.id, (cur) => {
+            if ((cur.agents?.filter((a) => a.saved).length ?? 0) >= 24) return null;
+            const r = hireAgent(cur, { role, tool, ...(typeof body.model === "string" && body.model ? { model: body.model.slice(0, 80) } : {}) }, Date.now());
+            made = r.agent;
+            if (!station) return r.m;
+            const crew = { ...(r.m.prefs?.crew ?? {}) };
+            const ids = [...(crew[station] ?? []), r.agent.id].slice(-CREW_STATION_MAX);
+            return { ...r.m, prefs: { ...(r.m.prefs ?? {}), crew: { ...crew, [station]: ids } } };
+          });
+          if (!made) return json(res, 409, { error: "The roster is full. Let someone go first." });
+          return all();
+        }
+        // A saved crew mate let go: off the roster and its stations. One at work finishes first.
+        if (m[2] === "agents" && m[3] && !m[4] && req.method === "DELETE") {
+          let ok = false;
+          await managers.update(had.id, (cur) => ((x) => ((ok = !!x), x))(letGo(cur, m[3]!)));
+          if (!ok) return json(res, 409, { error: "They're at work. Let them finish first." });
           return all();
         }
         if (m[2] === "agents" && m[3] && m[4] === "save" && req.method === "POST") {
@@ -11743,7 +11857,10 @@ export async function createApp(o: AppOptions) {
         }
         // A plan's failed (or held-up) step run again on a fresh agent with its last error, or skipped by the person.
         if (m[2] === "plans" && m[3] && m[5] && m[6] && req.method === "POST") {
-          const r = await managerRun.redoTask(had, m[3], m[5], m[6] as "retry" | "skip");
+          // Hand: {tool}, the coding tool that takes the step (the task page's Hand to).
+          const hb = m[6] === "hand" ? ((await readJson(req).catch(() => ({}))) as { tool?: unknown }) : {};
+          const tool = typeof hb.tool === "string" && (ENGINE_TOOLS as string[]).includes(hb.tool) ? (hb.tool as EngineTool) : undefined;
+          const r = m[6] === "bring" ? await managerRun.bringAgain(had, m[3], m[5]) : await managerRun.redoTask(had, m[3], m[5], m[6] as "retry" | "skip" | "hand", tool);
           if (!r.ok) return json(res, 409, { error: r.error });
           return all();
         }
@@ -11806,6 +11923,22 @@ export async function createApp(o: AppOptions) {
           }
           if (req.method === "DELETE" && m[3]) {
             await managers.update(had.id, (cur) => ({ ...cur, queue: cur.queue.filter((t) => t.id !== m[3]) }));
+            return all();
+          }
+          // The Line's Intake: {accept: true} lets one that waited for the person's nod start; {order: [ids]} is the order they
+          // dragged the queue to.
+          if (req.method === "PATCH" && m[3]) {
+            const body = (await readJson(req)) as { accept?: unknown };
+            if (body.accept !== true) return json(res, 400, { error: "Accept it?" });
+            const next = await managers.update(had.id, (cur) => (cur.queue.some((t) => t.id === m[3] && t.nod) ? { ...cur, queue: cur.queue.map((t) => (t.id === m[3] ? (({ nod: _n, ...rest }) => rest)(t) : t)) } : null));
+            if (next) void managerRun.startQueued(next).catch(() => {});
+            return all();
+          }
+          if (req.method === "PUT" && !m[3]) {
+            const body = (await readJson(req)) as { order?: unknown };
+            const ids = Array.isArray(body.order) ? body.order.filter((x): x is string => typeof x === "string").slice(0, 60) : null;
+            if (!ids) return json(res, 400, { error: "Which order?" });
+            await managers.update(had.id, (cur) => ({ ...cur, queue: reorderQueue(cur.queue, ids) }));
             return all();
           }
           return json(res, 405, { error: "POST a task, or DELETE one." });
@@ -14703,7 +14836,7 @@ export function forkKind(state: SessionState, mine: boolean): { options: Session
 // only the agent's files, pushed or with a pull request only when they chose it. A merge was already the phone's (pr.act).
 // board.task: the person's say over the task board (start a proposed team, or have the lead do it all; hand on, retry, drop a task),
 // as the desktop's board gives it (Arun, 2026-11-22: "See no thing is appearing for me to start the team").
-const PHONE_COMMANDS = new Set(["board.task", "folder.commit", "instruct", "suggest", "say", "react", "approval.answer", "plan.approve", "run.pause", "run.resume", "run.cancel", "run.interrupt", "instruction.withdraw", "control.request", "control.claim", "control.yield", "control.deny", "resume.at", "resume.cancel", "thread.reply", "thread.send", "thread.open", "thread.resolve", "thread.reopen"]);
+const PHONE_COMMANDS = new Set(["board.task", "folder.commit", "instruct", "suggest", "say", "react", "approval.answer", "plan.approve", "run.pause", "run.resume", "run.cancel", "run.interrupt", "instruction.withdraw", "control.request", "control.claim", "control.yield", "control.deny", "resume.at", "resume.cancel", "thread.reply", "thread.send", "thread.open", "thread.resolve", "thread.reopen", "thread.edit"]);
 
 let appVersion: Promise<string> | undefined;
 /** This Friday's version, as its package.json says. */

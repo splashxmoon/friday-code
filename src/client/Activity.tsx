@@ -233,6 +233,8 @@ const KitApprovalCard = lazy(() => import("@/components/affect-pro/approval-card
 // Cards an agent draws, loaded with the first one a chat has: most chats have none (GenUI.tsx).
 import { artifactsOfReply } from "../artifact-presence.js";
 const GenCard = lazy(() => import("./GenUI.js").then((m) => ({ default: m.GenCard })));
+// The next step on a commit's line (fix 13), with the git flow it reads: loaded once a commit is in the chat.
+const CommitNext = lazy(() => import("./GitFlow.js").then((m) => ({ default: m.CommitNext })));
 // The crew's Work (Work.tsx) and the room's plan (crew-plan.tsx), loaded only where a crew has them: never with a session's first draw.
 const ArtifactCards = lazy(() => import("./work-embeds.js").then((m) => ({ default: m.ArtifactCards })));
 const AppAskCards = lazy(() => import("./mate-apps.js").then((m) => ({ default: m.AppAskCards })));
@@ -301,10 +303,31 @@ import { summarySections } from "../agent/compact.js";
 import { agentState, approvers, lowerWord, phaseRing, plainError, PHASE_WORD, saysItAll, steersLane, type AgentRing } from "../agent-state.js";
 import { askIosPreview, isLocalUrl, lookOf, openInPreview, pageAppears, servedUrlIn, setPageLooker } from "./previewBus.js";
 import { failedWords, latestTests, prefillComposer, ReviewCard, secondReviewOf, testsIn, type TestRun } from "./RunReview.js";
+import { visibleComposer } from "./prefill.js";
 import { CLASS_LABEL, headlineClass, mayApprove } from "../command-class.js";
 import { plainRisk } from "../plain-risk.js";
 import { checkpointsByMessage, isRedo, isSetAside, reversedBy, rewindImpact, rewindsIn, undoneRuns, type Rewind } from "../rewind.js";
 import { Check, ContextMenu, MenuButton, Picker, SkeletonRows, useConfirm, type MenuItem, relTime } from "./ui.js";
+// The note box comes with the first + on a line, not with the session screen (its first-load budget, client-bundle.test.ts).
+const ThreadViewLazy = lazy(() => import("./diff-notes.js").then((m) => ({ default: m.ThreadView })));
+const NotesBarLazy = lazy(() => import("./diff-notes.js").then((m) => ({ default: m.NotesBar })));
+const NotesBar = (p: Parameters<typeof import("./diff-notes.js").NotesBar>[0]) => (
+  <Suspense fallback={null}>
+    <NotesBarLazy {...p} />
+  </Suspense>
+);
+const NoteDraftLazy = lazy(() => import("./diff-notes.js").then((m) => ({ default: m.NoteDraft })));
+// The notes on the diff (diff-notes.tsx) come with the first note, not with the session screen (its budget, client-bundle.test.ts).
+const ThreadView = (p: Parameters<typeof import("./diff-notes.js").ThreadView>[0]) => (
+  <Suspense fallback={null}>
+    <ThreadViewLazy {...p} />
+  </Suspense>
+);
+const NoteDraft = (p: Parameters<typeof import("./diff-notes.js").NoteDraft>[0]) => (
+  <Suspense fallback={null}>
+    <NoteDraftLazy {...p} />
+  </Suspense>
+);
 import { RuleForm, RuleHow, RuleText } from "./RuleForm.js";
 import type { RuleCheck } from "../rules.js";
 import { hostApi, installedOn, useMachine } from "./local.js";
@@ -691,6 +714,7 @@ const HIDDEN = new Set<string>([
   "pin.removed",
   "thread.sent",
   "thread.replied",
+  "thread.edited",
   "thread.resolved",
   "thread.reopened",
   "handover.offered",
@@ -1526,7 +1550,7 @@ function ActivityFeed({
     const fresh = eventsAfter(events, seenFollow.current);
     seenFollow.current = events.at(-1)?.seq ?? seenFollow.current;
     if (pin || !fresh.length) return;
-    const typing = !!(document.getElementById("composer-input") as HTMLTextAreaElement | null)?.value.trim();
+    const typing = !!visibleComposer(tabsEl.current)?.value.trim();
     const next = followTarget({ target, me: me.id, state, fresh, typing, pickedAt: pickedAt.current, now: Date.now(), mayWrite: (l) => reviewVia(state, me, l) === "instruct", name: (l) => agentNameFor(state, l) });
     if (!next) return;
     setTarget(next.lane);
@@ -1547,7 +1571,7 @@ function ActivityFeed({
       if (!lane) return;
       pick(lane);
       setLaneFilter(lane);
-      requestAnimationFrame(() => document.getElementById("composer-input")?.focus());
+      requestAnimationFrame(() => visibleComposer(tabsEl.current)?.focus());
     };
     window.addEventListener("friday:focus-lane", on);
     return () => window.removeEventListener("friday:focus-lane", on);
@@ -1559,6 +1583,8 @@ function ActivityFeed({
     if (b.type === "tool.result") x.results.set(b.callId, e as Ev<"tool.result">);
     else if (b.type === "agent.question") x.questions.set(b.callId, e as Ev<"agent.question">);
     else if (b.type === "instructions.delivered" || b.type === "run.started") for (const q of deliveredIn([e])) x.delivered.add(q);
+    // Put back in the queue (the tool couldn't take it mid-turn): waiting again, so the queue shows it with Send now.
+    else if (b.type === "instructions.requeued") for (const q of b.seqs) x.delivered.delete(q);
     return x;
   });
   /**
@@ -3152,6 +3178,8 @@ const StopFilled = ((props: React.ComponentProps<typeof SquareIcon>) => <SquareI
 
 /** The seq of the newest commit that opened a pull request: the one a "see it through" offer goes on. */
 const newestPr = (events: SessionEvent[]): number | undefined => events.findLast((e) => e.body.type === "folder.committed" && !!e.body.prUrl && !!e.body.prCreated)?.seq;
+/** The newest commit in the session, where the commit line offers what comes next (fix 13). */
+const newestCommit = (events: SessionEvent[]): number | undefined => events.findLast((e) => e.body.type === "folder.committed")?.seq;
 
 function Notice({ ev, icon: I, tone = "", children }: { ev: SessionEvent; icon: LucideIcon; tone?: string; children: ReactNode }) {
   return (
@@ -3706,6 +3734,9 @@ export function deliveredIn(events: readonly SessionEvent[]): Set<number> {
   for (const e of events) {
     if (e.body.type === "instructions.delivered") e.body.seqs.forEach((s) => out.add(s));
     else if (e.body.type === "run.started") out.add(e.body.causedBy);
+    // Handed over and refused (the tool takes nothing before its first output): back in the queue, so not delivered. It showed
+    // "Agent picked this up" for a whole turn with no queue row and no Send now (the 2026-12-10 sweep).
+    else if (e.body.type === "instructions.requeued") e.body.seqs.forEach((s) => out.delete(s));
   }
   return out;
 }
@@ -3938,7 +3969,7 @@ function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggestion">; c
     // Handed to its turn mid-step but not come to yet (steer-wait.ts): said so, with Send now, for its author or the lane's driver.
     const stepWait = status === "seen" && (mine || driving) ? steerWaitsOf(ctx.events, said).find((w) => w.seq === ev.seq) : undefined;
     if (stepWait) {
-      footer = <SendNowRow send={send} notify={ctx.notify} lane={said} cut={stepWait.cut} blocked={sendNowBlocked(state, said, me.id)} mine={mine} shortcut={SEND_NOW_KEYS} />;
+      footer = <SendNowRow send={send} notify={ctx.notify} lane={said} cut={stepWait.cut} handed={!!stepWait.handed} blocked={sendNowBlocked(state, said, me.id)} mine={mine} shortcut={SEND_NOW_KEYS} />;
     } else footer = (
       <div className={cn("delivery", status, mine && "justify-end")}>
         {status === "queued" && (
@@ -4591,7 +4622,7 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
   }, [chatty, ctx.events.length, lane, item.key, ctx.me.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // The files its message names that it made this turn, however it wrote them (made-files.tsx useNamedFiles).
   const named = useNamedFiles(ctx.sid, ctx.invite, lane, chatty && item.ended ? namedPaths(msgs.map((m) => m.body.text)) : [], item.startedTs ?? msgs[0]?.ts, chatty && !!item.ended && !ctx.replaying);
-  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState<boolean | null>(null);
   // About how long is left while it works (runForecast.ts): asked before the folded return, so the hooks run in the same order.
   // When its live clock starts: the press that sent it, when this page sent it.
   const since = active ? liveSince(ctx.sid, lane, item.startedTs ?? msgs[0]?.ts) : undefined;
@@ -5097,6 +5128,8 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
   // Only where it is shown: every card read back through the log for it on every event (spec 13).
   const branchNow = () => branchAt(ofTypes(ctx.events, BRANCH_EVENTS, ctx.sid), lane, item.ended?.seq ?? Infinity) ?? ctx.state.engines[lane]?.branch;
   const reviewable = chatty && !!review && !ctx.state.options.work && !!branchNow();
+  // The coding session's Review and Commit card, open under the newest such reply (fix 8); a press folds it, or opens an older one's.
+  const reviewShown = reviewable && (reviewOpen ?? latest);
   // A finished run of a crew mate's, asked by a person: offered again as a routine (AGAIN).
   const againMate = chatty && !!item.ended && ended?.outcome === "done" && !active && !!item.ask?.text?.trim() && !/^\[(Check-in|Friday)\]/.test(item.ask.text) ? mateOn(lane) : undefined;
   const againable = !!againMate && ctx.me.role !== "viewer" && (againMate.checkins?.length ?? 0) < 12;
@@ -5172,7 +5205,12 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
   const checkable = isLocal() && latest && !active && !!item.ended && ctx.me.role !== "viewer" && !ctx.replaying && !!clipMode && clipMode !== "off" && soonNeeded;
   // (In this edition a crew mate's reply is chatty, so a reply here that isn't chatty is never a teammate's result card.)
   const badgeChecks = verdict?.tone === "none" && !!finalMsg && !chatty && checkable;
-  const clipable = isLocal() && latest && !active && !!item.ended && ended?.outcome === "done" && clipMode !== "off" && !!laneDiff?.files.length && !badgeChecks && !proven();
+  // Not beside a finished turn's own word (Checked, Not checked · Check it, Checking…): one status per turn (the 2026-12-09 audit's fix 9).
+  const chipShown = !!verdict && !!finalMsg && !chatty && !checkedV;
+  const clipable = isLocal() && latest && !active && !!item.ended && ended?.outcome === "done" && clipMode !== "off" && !!laneDiff?.files.length && !badgeChecks && !chipShown && !checkSoon && !proven();
+  // The chip's own action, "Not checked · Check it": Check it where proof is set up, else Test it's way (the tests it ran, or the
+  // project's), for a change that wants checking; a docs-only change reads Done.
+  const chipChecks = checkable || (isLocal() && latest && !active && !!item.ended && ended?.outcome === "done" && clipMode !== "off" && !!laneDiff?.files.length && ctx.me.role !== "viewer" && !ctx.replaying && soonNeeded && !proven());
   const nextActions =
     changed.length > 0 || stillFailing.length > 0 || rewindIcon || (keepGoing && !handBar) || roomActs || againable || sendable || clipable ? (
       <>
@@ -5218,8 +5256,8 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
           />
         )}
         {reviewable && (
-          <button type="button" className="rsp-text-btn" aria-expanded={reviewOpen} onClick={() => setReviewOpen((o) => !o)}>
-            {reviewOpen ? "Hide the changes" : "Review changes"}
+          <button type="button" className="rsp-text-btn" aria-expanded={reviewShown} onClick={() => setReviewOpen(!reviewShown)}>
+            {reviewShown ? "Hide the changes" : "Review changes"}
           </button>
         )}
         {rewindIcon && (
@@ -5268,6 +5306,21 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
   // about download numbers). A file it named that changed in its turn still shows (useNamedFiles), however it wrote it.
   const mine = (path: string) => [...touched].some((t) => t === path || t.endsWith(`/${path}`) || path.endsWith(`/${t}`));
   const made = chatty ? withNamed(madeFilesOf(turnFiles.filter((f) => mine(f.path)), wrote), named) : [];
+  // Where a crew mate's changes went, in words under its reply (Arun, 2026-12-09: "I need this product to be so easy to use and
+  // navigate"; the audit's fix 8: Kit edited a README in its own folder, said Done, and the project was never touched): "Edited
+  // README.md in Kit's folder", or in the project it works in.
+  const whereWords = (() => {
+    if (!chatty || !teamDone || !item.ended || ctx.state.options.work) return "";
+    const own = turnFiles.filter((f) => mine(f.path));
+    if (!own.length) return "";
+    const cwd = ctx.state.engines[lane]?.copyOf || ctx.state.engines[lane]?.cwd || "";
+    const leaf = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? p;
+    const m = mateOn(lane);
+    const inOwn = !!m && !!cwd && leaf(cwd) === leaf(m.folder) && /[\\/]Friday[\\/]teammates[\\/]/.test(cwd);
+    const where = inOwn ? `${m!.name}'s folder` : cwd ? leaf(cwd).replace(/-[0-9a-f]{8}$/, "") : "";
+    const what = own.length === 1 ? leaf(own[0]!.path) : `${own.length} files`;
+    return where ? `Changed ${what} in ${where}` : "";
+  })();
   // Not hooks: past the folded return above.
   // Its Work cards as each make, edit or note lands, not only once the whole turn is over: a question asked mid-turn is answered
   // on its card while the mate goes on (a call without its result yet is left out by artifactsOfReply).
@@ -5385,6 +5438,7 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
 
       {/* What its steps showed it (a screenshot it took, a picture it read), in the chat as well as in the step (Arun, 2026-11-18). */}
       {pictures.length > 0 && <PictureStrip pictures={pictures} max={5} />}
+      {whereWords && <p className="rsp-where">{whereWords}</p>}
       {made.length > 0 && <MadeFiles files={made} lane={lane} {...(ctx.onOpen ? { onMore: () => ctx.onOpen!("tree") } : {})} />}
       {/* What it made or changed in the room's Work (Work.tsx): a card each, opening there. */}
       {/* A server's own screen for what its tool did (MCP Apps), on this computer, where its connections are. */}
@@ -5408,7 +5462,7 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
           we load the decision card in the chat too"). */}
       {active && ((q) => (q ? pinned ? <PinnedLine sid={ctx.sid} kind="question" lane={lane} seq={q.seq} who={agentNameFor(ctx.state, lane)} what="a question" /> : <div className="rsp-ask-inline" data-needs={lane} data-ask={q.seq}><ChatQuestion ctx={ctx} q={q} /></div> : null))(questionsTo(ctx.state, ctx.me.id).find((x) => x.lane === lane))}
       {typing && typing !== "waiting" && <LiveStream sid={ctx.sid} lane={lane} {...(!runLog && since !== undefined ? { since } : {})} />}
-      {/* "Done · unverified" is the way to check it, not a label (spec 13): Check it, Checking…, then how the tests went, Fix it. */}
+      {/* "Not checked · Check it" is the way to check it, not a label (spec 13): Checking…, then how the tests went, Fix it. */}
       {checkSoon && (
         <span className="rsp-check" role="status">
           <span className="rsp-verdict none checking" title="Friday is checking the work">
@@ -5425,7 +5479,8 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
           lane={lane}
           endSeq={endSeq}
           events={ctx.events}
-          canCheck={checkable}
+          canCheck={chipChecks}
+          needed={soonNeeded}
           notify={ctx.notify}
         />
       )}
@@ -5691,7 +5746,7 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
           ))}
         </ul>
       )}
-      {reviewable && reviewOpen && <div className="change-set mr-review">{review}</div>}
+      {reviewShown && <div className="change-set mr-review">{review}</div>}
       </div>
     </div>
     </RunFacts.Provider>
@@ -6710,9 +6765,10 @@ export function DiffCard({
    * room could not see it, a refresh lost it, and nobody could answer one
    * remark without answering all of them.
    */
-  const postComment = async (c: LineComment, text: string, ask = false) => {
+  const postComment = async (c: LineComment, text: string, ask = false, now = false) => {
     if (!review) return;
     const r = await review.send({
+      ...(now ? { send: true, ...(review.lane ? { lane: review.lane } : {}) } : {}),
       type: "thread.open",
       path: c.path,
       line: c.line,
@@ -6722,7 +6778,8 @@ export function DiffCard({
       ...(ask ? { ask: true } : {}),
       text,
     });
-    if (!r.ok) review.notify?.("Could not post that note");
+    if (!r.ok) review.notify?.(r.error || "Could not post that note");
+    else if (now) review.notify?.(`Sent to ${review.agent ?? "the agent"}`);
   };
   /** The rows a note's lines are, for marking them: by number on the side the note is about. */
   const rowsOf = (lines: DiffLine[], c: { line: number; endLine?: number | undefined; removed: boolean }) =>
@@ -6846,7 +6903,11 @@ export function DiffCard({
           <SkeletonRows rows={Math.max(1, Math.min(files.length || 3, 5))} />
         </div>
       )}
-      {!shut && via && !compact && !(hideTitle && !panel) && <p className="diff-review-hint">Hover a line and press + to leave a note for the agent; shift-click another line for a block.</p>}
+      {!shut && via && !compact && !panel && !hideTitle && <p className="diff-review-hint">Hover a line and press + to leave a note for the agent; shift-click another line for a block.</p>}
+      {/* Notes kept for later, sent together as one message, above the files (the approved mock, Arun 2026-12-11). One sends from its own card. */}
+      {!shut && via && pending.length > 1 && (
+        <NotesBar count={pending.length} agent={review?.agent ?? "the agent"} instruct={via === "instruct"} sending={sending} onSend={() => void sendReview()} />
+      )}
       {!shut && (() => {
         // Riskiest first, formatting-only folded at the end (reviewOrder): where a careful reader would start.
         const risky = ordered.filter((r) => r.risks.length).length;
@@ -6898,19 +6959,14 @@ export function DiffCard({
           if (path !== f.path || !n.editing) continue;
           for (const id of rowsOf(lines, n.comment)) marked.add(id);
           annotations[lineId] = (
-            <CommentBox
+            <NoteDraft
               initial={n.comment.text}
-              {...(n.comment.endLine ? { label: `Lines ${n.comment.line}–${n.comment.endLine}` } : {})}
-              placeholder={n.comment.endLine ? "Note for the agent about these lines" : "Note for the agent: what should change here?"}
-              save="Add note"
+              where={n.comment.endLine ? `on lines ${n.comment.line}–${n.comment.endLine}` : `on line ${n.comment.line}`}
+              {...(via === "instruct" ? { agent: review?.agent ?? "the agent" } : {})}
               onCancel={() => put(key, null)}
-              onSave={(text) => {
+              onSave={(text, now) => {
                 put(key, null);
-                if (text.trim()) void postComment(n.comment, text.trim());
-              }}
-              onAsk={(text) => {
-                put(key, null);
-                if (text.trim()) void postComment(n.comment, text.trim(), true);
+                if (text.trim()) void postComment(n.comment, text.trim(), false, now);
               }}
             />
           );
@@ -7007,140 +7063,12 @@ export function DiffCard({
           </>
         );
       })()}
-      {via && pending.length > 0 && (
-        <div className="diff-review-bar">
-          <span>
-            {pending.length} note{pending.length === 1 ? "" : "s"} for {review?.agent ?? "the agent"}
-          </span>
-          <button type="button" className="btn primary small" disabled={sending} onClick={() => void sendReview()}>
-            {sending ? "Sending…" : via === "instruct" ? `Send ${pending.length === 1 ? "the note" : "the notes"}` : "Suggest to driver"}
-          </button>
-        </div>
-      )}
     </div>
   );
 }
 
-/**
- * One remark and the conversation under it.
- *
- * The thread belongs to the session, so everybody sees the same one: what was
- * said, who said it, what came back, and whether the code has answered it.
- * Resolving is the only state it has — a comment is either still true of the
- * code or it is not.
- */
-function ThreadView({ thread, me, send, agent = "the agent", canSend = false, lane }: { thread: Thread; me: string; send?: Send; agent?: string; canSend?: boolean; lane?: string }) {
-  const [replying, setReplying] = useState(false);
-  /**
-   * A refusal from the server, shown here.
-   *
-   * These commands used to be fired with `void`, so a reply the server turned
-   * down vanished without a word: the box closed, nothing appeared, and the
-   * only way to know was to read the log by hand.
-   */
-  const [failed, setFailed] = useState("");
-  const mine = thread.by.id === me;
 
-  const run = async (cmd: Record<string, unknown>) => {
-    if (!send) return;
-    const r = await send(cmd);
-    setFailed(r.ok ? "" : r.error || "That did not go through.");
-  };
 
-  const who = (id: string, name: string) => (id === me ? "You" : name);
-
-  return (
-    <div className={`diff-thread ${thread.resolved ? "is-resolved" : ""}`}>
-      <div className="diff-thread-msg">
-        <Avatar name={thread.by.name} id={thread.by.id} size={20} />
-        <div className="diff-thread-body">
-          <div className="diff-thread-meta">
-            <span className="diff-thread-who">{who(thread.by.id, thread.by.name)}</span>
-            {thread.resolved && (
-              <span className="diff-thread-done">
-                <Icon name="check" size={11} />
-                {thread.auto ? "Closed by the change" : "Resolved"}
-              </span>
-            )}
-            {thread.endLine && thread.endLine > thread.line && (
-              <span className="diff-thread-range" title="The note is about this block of lines">
-                lines {thread.line}–{thread.endLine}
-              </span>
-            )}
-            {!thread.resolved && thread.sent && (
-              <span className="diff-thread-with">
-                <span className="pulse-dot" /> With {agent}
-              </span>
-            )}
-            {/* A question for the agent that nobody has passed on yet: the driver passes it with one press. */}
-            {!thread.resolved && !thread.sent && thread.ask && (
-              <span className="diff-thread-ask" title={canSend ? "Pass it to the agent and it answers here" : "Waiting for the driver to pass it on"}>
-                <Icon name="help" size={11} /> Question for {agent}
-              </span>
-            )}
-          </div>
-          <p className="diff-thread-text">{thread.text}</p>
-        </div>
-      </div>
-
-      {thread.replies.map((r) => (
-        <div key={r.seq} className="diff-thread-msg is-reply">
-          <Avatar name={r.by.name} id={r.by.id} size={20} />
-          <div className="diff-thread-body">
-            <div className="diff-thread-meta">
-              <span className="diff-thread-who">{who(r.by.id, r.by.name)}</span>
-            </div>
-            <p className="diff-thread-text">{r.text}</p>
-          </div>
-        </div>
-      ))}
-
-      {failed && <p className="diff-thread-failed">{failed}</p>}
-
-      {send &&
-        !thread.resolved &&
-        (replying ? (
-          <div className="diff-thread-reply-box">
-            <CommentBox
-              initial=""
-              placeholder="Reply"
-              save="Reply"
-              onCancel={() => setReplying(false)}
-              onSave={(text) => {
-                setReplying(false);
-                if (text.trim()) void run({ type: "thread.reply", id: thread.id, text: text.trim() });
-              }}
-            />
-          </div>
-        ) : (
-          <div className="diff-thread-actions">
-            <button type="button" className="thread-btn" onClick={() => setReplying(true)}>
-              <Icon name="message" size={12} />
-              Reply
-            </button>
-            {canSend && !thread.sent && (
-              <button type="button" className="thread-btn is-send" title={`Give this to ${agent} as a task. It closes when the change lands.`} onClick={() => void run({ type: "thread.send", id: thread.id, ...(lane && lane !== MAIN_LANE ? { lane } : {}) })}>
-                <Icon name="send" size={12} />
-                {thread.ask ? `Pass to ${agent}` : `Send to ${agent}`}
-              </button>
-            )}
-            <button type="button" className="thread-btn is-resolve" onClick={() => void run({ type: "thread.resolve", id: thread.id })}>
-              <Icon name="check" size={12} />
-              Resolve
-            </button>
-          </div>
-        ))}
-      {send && thread.resolved && (thread.auto || mine) && (
-        <div className="diff-thread-actions">
-          <button type="button" className="thread-btn" title={thread.auto ? "The change didn't answer it? Open it again." : "Open it again"} onClick={() => void run({ type: "thread.reopen", id: thread.id })}>
-            <Icon name="refresh" size={12} />
-            Reopen
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
 
 /**
  * "I'd do this differently", raised at one step of a run.
@@ -7515,7 +7443,8 @@ function useAskKeys(on: boolean): { card: React.RefObject<HTMLDivElement | null>
     const onKey = (e: KeyboardEvent) => {
       const yes = e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
       if ((e.key !== "Escape" && !yes) || e.defaultPrevented || e.isComposing) return;
-      const cards = document.querySelectorAll(".apv[data-needs], .mp[data-needs]");
+      // The kit's card too (.apv-kit, the one in use since 2026-11-28): left out, Esc and ⌘↵ from the feed never reached it.
+      const cards = document.querySelectorAll(".apv[data-needs], .mp[data-needs], .apv-kit[data-needs]");
       if (cards[cards.length - 1] !== card.current || document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
       const at = document.activeElement as HTMLElement | null;
       if (at && card.current?.contains(at)) return;
@@ -7928,7 +7857,7 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
     case "preview.asked":
       return (
         <Notice ev={ev} icon={PlayIcon} tone="control">
-          {ev.actor.name} opened {b.ios ? "the iOS app" : <span className="mono">{(b.url ?? "").replace(/^https?:\/\//, "").replace(/\/$/, "")}</span>} in the Preview{b.newTab ? ", in a new tab" : ""}
+          {ev.actor.name} opened {b.ios ? "the iOS app" : <span className="mono">{(b.url ?? "").replace(/^https?:\/\//, "").replace(/\/$/, "")}</span>} in the Browser{b.newTab ? ", in a new tab" : ""}
         </Notice>
       );
     case "thread.started":
@@ -8053,6 +7982,14 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
           {b.prUrl && b.base && !/^(main|master|trunk|develop)$/.test(b.base) ? ` · stacked on ${b.base}` : ""}
           {b.pushed && !b.prUrl && " · pushed"}
           {b.error && ` · not pushed: ${b.error}`}
+          {/* The one next step, on the newest commit: Merge into main with no remote, else Push or Create pull request (fix 13). */}
+          {!b.prUrl && !b.prOnly && !b.error && isLocal() && newestCommit(ctx.events) === ev.seq && (
+            <span className="cp-acts">
+              <Suspense fallback={null}>
+                <CommitNext state={state} events={ctx.events} me={me} sid={ctx.sid} invite={ctx.invite} send={ctx.send} lane={lane} {...(ctx.onOpen ? { onChanges: () => ctx.onOpen!("files") } : {})} />
+              </Suspense>
+            </span>
+          )}
           {b.prUrl && !done && (
             <span className="cp-acts">
               <a className="link-btn" href={b.prUrl} target="_blank" rel="noreferrer">
@@ -8312,7 +8249,7 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
       );
     case "folder.git":
       return (
-        <Notice ev={ev} icon={b.action === "pull" ? CheckIcon : Undo2Icon} tone="control">
+        <Notice ev={ev} icon={b.action === "pull" || b.action === "merge" ? CheckIcon : Undo2Icon} tone="control">
           {b.action === "pull"
             ? `${who} pulled the upstream's new commits${b.note ? `: ${b.note.split("\n").find((l) => /files? changed|Already up to date|Fast-forward/.test(l)) ?? ""}` : ""}`
             : b.action === "sync"
@@ -8323,6 +8260,8 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
                   ? `${who} aborted the ${b.note || "merge"}`
                   : b.action === "continue"
                     ? `${who} finished the ${b.note || "merge"}`
+                    : b.action === "merge"
+                      ? `${who} merged: ${b.note || "the branch went into main"}`
                     : `${who} threw away the changes to ${b.paths?.length === 1 ? b.paths[0] : `${b.paths?.length ?? 0} files`} in the Git panel`}
         </Notice>
       );
@@ -8602,7 +8541,8 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
           <Notice ev={ev} icon={SparklesIcon}>
             <details className="routed">
               <summary>
-                Auto picked <b>{name(b.model)}</b> · {b.why}
+                {/* "Smart", as the pill names routing (fix 14): it said Auto here, Smart there and Smart routing on the crew. */}
+                Smart picked <b>{name(b.model)}</b> · {b.why}
               </summary>
               <RouteWhy
                 tier={b.tier}
@@ -8657,7 +8597,7 @@ const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent; ctx: 
           {e.machine ? ` on ${e.machine}` : ""}
           {/* "auto" as a model is Smart routing's pick ("Smart" on the pill): beside the mode, "auto · … · manual" read as two
               contradicting modes (2026-10-28 QA). The mode says it is one. */}
-          {e.model ? ` · ${e.model === "auto" ? "Smart model" : e.model}` : ""}
+          {e.model ? ` · ${e.model === "auto" ? "Smart" : e.model}` : ""}
           {e.account ? ` · ${e.account.label} account` : ""} · <span className="mono">{shortPath(e.cwd)}</span>
           {e.branch ? ` on ${e.branch}` : ""}
           {MODE_LABEL[e.mode] ? ` · ${MODE_LABEL[e.mode]} mode` : ""}
@@ -9023,6 +8963,17 @@ function QueuedInstructions({ ctx, events, lane = MAIN_LANE }: { ctx: Ctx; event
   const { state, me, send } = ctx;
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
+  // The message being edited went to its agent mid-edit (the step ended): the half-written words go to the message box, said,
+  // not gone with the row (the 2026-12-10 sweep).
+  const editGone = editing !== null && !stillPending(state, lane, ctx.delivered).includes(editing);
+  useEffect(() => {
+    if (!editGone) return;
+    if (draft.trim()) {
+      window.dispatchEvent(new CustomEvent("friday:put-in-box", { detail: { sid: ctx.sid, text: draft } }));
+      ctx.notify("That message went to the agent as it was. Your edit is in the message box.");
+    }
+    setEditing(null);
+  }, [editGone]); // eslint-disable-line react-hooks/exhaustive-deps
   const [sendingNow, setSendingNow] = useState(false);
   // Folds to its header line, and stays folded until it is opened again (Arun, 2026-10-24: "make the instructions/queued panel
   // collapsable"): the count, what it waits for and Send now stay in sight.
@@ -9915,15 +9866,27 @@ const restartBody = (ctx: Ctx, lane: string, e: EngineInfo, over: { model?: stri
   return JSON.stringify({ sid: ctx.sid, invite: ctx.invite, ...(tool ? { tool } : {}), cwd: e.cwd, mode, ...(e.handMode && !over.mode ? { handMode: e.handMode } : {}), ...(over.mode === "full" && !e.guarded ? { fullAccess: true } : {}), lane, ...(model ? { model } : {}), ...(e.account ? { account: e.account.id } : {}), ...(e.copyOf ? { copyOf: e.copyOf } : {}), ...(e.shared ? { share: true } : {}) });
 };
 
-/** A change that restarts the agent, picked while it works: kept, and made once the run ends ("after this run"). */
-function useAfterRun<T>(running: boolean, lane: string, apply: (v: T) => void): [T | undefined, (v: T | undefined) => void] {
-  const [queued, setQueued] = useState<T | undefined>(undefined);
-  useEffect(() => setQueued(undefined), [lane]);
+/**
+ * A change that restarts the agent, picked while it works: kept, and made once the run ends ("after this run"). Kept outside the
+ * box, by session, lane and what it changes: held in the box's own state, the pick was dropped without a word when the box
+ * followed another agent or the person opened another thread, and the next run was still on the old access (the 2026-12-10 sweep).
+ * It is made when the run has ended and a box for that lane is showing, which is at once if one is.
+ */
+const afterRunPicks = new Map<string, unknown>();
+function useAfterRun<T>(running: boolean, key: string, apply: (v: T) => void): [T | undefined, (v: T | undefined) => void] {
+  const [held, setHeld] = useState<{ key: string; v: T | undefined }>(() => ({ key, v: afterRunPicks.get(key) as T | undefined }));
+  useEffect(() => setHeld({ key, v: afterRunPicks.get(key) as T | undefined }), [key]);
+  const queued = held.key === key ? held.v : undefined;
+  const setQueued = (v: T | undefined) => {
+    if (v === undefined) afterRunPicks.delete(key);
+    else afterRunPicks.set(key, v);
+    setHeld({ key, v });
+  };
   useEffect(() => {
     if (queued === undefined || running) return;
     setQueued(undefined);
     apply(queued);
-  }, [running, queued]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [running, queued, key]); // eslint-disable-line react-hooks/exhaustive-deps
   return [queued, setQueued];
 }
 
@@ -9947,7 +9910,7 @@ function useLaneChipModel(ctx: Ctx, lane: string, events: SessionEvent[]): MenuM
   // An agent on one of your own models moves to another on the same folder and lane; Friday Code itself changes the session's model.
   const applyFriday = (id: string) => (laneModel ? isOwnModel(id) && id !== laneModel && void restart(id, "") : void send({ type: "settings.update", model: id }));
   // Friday Code's pick while it works: made once the run ends.
-  const [queued, setQueued] = useAfterRun(running, lane, applyFriday);
+  const [queued, setQueued] = useAfterRun(running, `${ctx.sid}|${lane}|model`, applyFriday);
   // The run ended with a pick still waiting: the runner starts again on it, so the engine's own model says it from then on.
   const healed = useRef("");
   useEffect(() => {
@@ -10010,7 +9973,7 @@ function useLaneChipReach(ctx: Ctx, lane: string): MenuReach | null {
     void hostApi(identity, "/api/runner/start", { method: "POST", body: restartBody(ctx, lane, engine, { mode: m }) }).catch((e) => notify(`Couldn't change what it may do: ${(e as Error).message}`));
   };
   // Changing it restarts the agent on the same folder, which would cut a turn off in the middle: it waits for the run to end.
-  const [queued, setQueued] = useAfterRun(running, lane, apply);
+  const [queued, setQueued] = useAfterRun(running, `${ctx.sid}|${lane}|access`, apply);
   // Freehand (freehand.tsx): the session's own switch, else the person's default; not in a crew's room or Work.
   const freeDefault = useFreehandDefault(identity);
   if (!engine) return null;
@@ -10184,7 +10147,9 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
   // What was being typed, kept per session on this computer, so switching away and back, or quitting Friday, doesn't lose it
   // (Arun, 2026-11-03, after Orca's drafts: it was this tab's only, gone with the app). Not saved until it has been read back:
   // the empty box on mount used to delete it before the effect below could restore it.
-  const draftKey = `mpa.draft.${sid}`;
+  // A column's box keeps its own: two agents side by side shared one draft, so each box opened with the other's words and sending
+  // from one left a copy in the other for Enter to send to the second agent (the 2026-12-10 sweep).
+  const draftKey = `mpa.draft.${sid}${locked ? `.${lane}` : ""}`;
   const draftRead = useRef(false);
   // Kept once typing pauses rather than on every key (a synchronous storage write the key waited on), and whatever is still
   // waiting is written when the page is left or the session closes.
@@ -10221,6 +10186,33 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
   // A key in the draft: held back, and said so under the box, until it's edited or sent without the key.
   const [keyNotice, setKeyNotice] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  // A send whose answer was lost with the connection, its words put back: when the log shows it landed after all and the box is
+  // still exactly those words, the box is cleared and it says so. Left, the person compared by hand and an Enter by habit sent
+  // it twice (the 2026-12-10 sweep).
+  const maybeLanded = useRef<{ text: string; box: string; after: number } | null>(null);
+  useEffect(() => {
+    const w = maybeLanded.current;
+    if (!w || !events?.some((e) => e.seq > w.after && e.body.type === "instruction" && e.actor.id === ctx.me.id && e.body.text.slice(0, 8000) === w.text.slice(0, 8000))) return;
+    maybeLanded.current = null;
+    const el = textarea.current;
+    if (!el || el.value !== w.box) return;
+    el.value = "";
+    setTyped("");
+    ctx.notify("That message went through, so the box is clear.");
+  }, [events]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Words handed to the box from elsewhere on the page (a queue edit whose message went mid-edit): over what is typed, kept.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ sid?: string; text?: string }>).detail;
+      const el = textarea.current;
+      if (!el || d?.sid !== sid || !d.text) return;
+      el.value = el.value.trim() ? `${d.text}\n${el.value}` : d.text;
+      setTyped(el.value);
+      el.focus();
+    };
+    window.addEventListener("friday:put-in-box", on);
+    return () => window.removeEventListener("friday:put-in-box", on);
+  }, [sid]); // eslint-disable-line react-hooks/exhaustive-deps
   // The box's width, for a placeholder that fits it (a textarea's placeholder can't end in "…"): the column's, not the window's.
   // Not a render per width: the sidebar's slide resizes the box every frame, and a render per frame put every pane's box back in
   // the sidebar toggle's cost (465 components a toggle in the long session, over the 400 local-perf-session allows). The
@@ -10252,7 +10244,7 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
       left = sessionStorage.getItem(k) ?? "";
       if (left) sessionStorage.removeItem(k);
       // Otherwise what was left half-typed here (this tab's, from before drafts outlived it).
-      else left = localStorage.getItem(`mpa.draft.${sid}`) ?? sessionStorage.getItem(`mpa.draft.${sid}`) ?? "";
+      else left = localStorage.getItem(draftKey) ?? sessionStorage.getItem(draftKey) ?? "";
     } catch {
       /* nothing kept, nothing to pick up */
     }
@@ -10315,6 +10307,7 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
   // this agent works on tell Whisper the words to expect.
   const voice = useVoice({
     box: textarea,
+    anywhere: true,
     onText: (v) => {
       if (textarea.current) textarea.current.value = v;
       setTyped(v);
@@ -10740,12 +10733,17 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
     if (toPeople) {
       if (!text) return;
       if (msg.files.length) {
+        // Its words back in the box, as the box and as React hold them: the box had been emptied, and they were gone.
+        if (textarea.current) textarea.current.value = msg.text;
+        setTyped(msg.text);
         notify("An aside can't carry files. Send them to an agent, or share a link.");
         throw new Error("files in an aside");
       }
       const r = await send({ type: "say", text, quiet: true });
       if (!r.ok) {
         if (textarea.current) textarea.current.value = msg.text;
+        // And as React holds it: "It's back in the box: try again" with Send off and Enter doing nothing (the 2026-12-10 sweep).
+        setTyped(msg.text);
         notify(r.error ?? "That didn't send. It's back in the box: try again.");
         throw new Error("aside not sent");
       }
@@ -10818,6 +10816,8 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
         el.focus();
       }
       if (held.length) setQuotes((qs) => [...held, ...qs.filter((q) => !held.includes(q))]);
+      // The connection went before the answer: it may have landed. Watched for below, so the box clears itself when it did.
+      if (el && own && text && /connection dropped/i.test(why)) maybeLanded.current = { text, box: el.value, after: state.lastSeq };
       notify(why);
       throw new Error(why);
     };
@@ -11251,7 +11251,10 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
               />
             )}
             {(mode !== "view" || toPeople) && <VoiceButton v={voice} kind="prompt" />}
-            {stopMode ? (
+            {/* Stop only while the box holds nothing to send, a file included: with a screenshot dropped in and nothing typed, the
+                button was Stop, so a press ended the run and sent nothing (the 2026-12-10 sweep). */}
+            <WithAttachments>
+              {(n) => stopMode && !n ? (
               <PromptInputSubmit
                 type="button"
                 status={allStopping ? "submitted" : "streaming"}
@@ -11266,14 +11269,15 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
                     return setStopAt({ x: r.right, y: r.top - 6 });
                   }
                   stopLanes.forEach(stopOf);
-                  requestAnimationFrame(() => document.getElementById("composer-input")?.focus());
+                  // This pane's own box, found from the button just pressed: the window's first box took the correction typed next.
+                  const pressed = document.activeElement;
+                  requestAnimationFrame(() => visibleComposer(pressed)?.focus());
                 }}
               />
             ) : (
               // Files alone are a message (onSubmit sends them, and the server takes them): Send was off until something was typed
               // beside them (2026-10-28 QA; Arun: "TEST EVERYTHING… EVERY INTERACTION"). Not for an aside, which can't carry files.
-              <WithAttachments>
-                {(n) => {
+              (() => {
                   const empty = !typed.trim() && (toPeople || !n);
                   return (
                     <PromptInputSubmit
@@ -11285,9 +11289,9 @@ function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin, plan, 
                       {busy ? undefined : <ArrowUpIcon className="size-4" />}
                     </PromptInputSubmit>
                   );
-                }}
-              </WithAttachments>
+                })()
             )}
+            </WithAttachments>
           </div>
         </PromptInputFooter>
       </PromptInput>

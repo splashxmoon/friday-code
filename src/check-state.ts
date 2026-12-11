@@ -87,9 +87,9 @@ export function checkWords(st: CheckState): { text: string; tone: "pass" | "fail
     case "failed":
       return { text: `Check failed${st.failing > 1 ? ` · ${st.failing} tests` : ""}`, tone: "fail" };
     case "couldnt":
-      return { text: "Done · couldn't check", tone: "none" };
+      return { text: "Couldn't check", tone: "none" };
     case "clip":
-      return { text: "Done · shown in a clip", tone: "none" };
+      return { text: "Shown in a clip", tone: "none" };
     default:
       return null;
   }

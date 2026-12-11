@@ -2,7 +2,7 @@ import { flushSync } from "react-dom";
 import { modelStatus, Recorder, startDownload, transcribeWithKey, whisper, type ModelStatus } from "./voice.js";
 import { isTalkRelease, platformOf, talkLabel } from "./voice-keys.js";
 import { voicePrefs, type VoicePrefs } from "./voice-prefs.js";
-import { autoSends, cleanText, cutOff, cutOffLine, insertAt, joinParts, micRefusedLine, promptFor, quietestCut, RATE, SPEAKING } from "./voice-text.js";
+import { autoSends, cleanText, cutOff, cutOffLine, insertAt, joinParts, livePause, micRefusedLine, namesOnPage, promptFor, quietestCut, RATE, SPEAKING } from "./voice-text.js";
 import type { VoicePhase } from "./VoiceMic.js";
 
 /**
@@ -45,14 +45,18 @@ export interface VoiceEngine {
   release(e: KeyboardEvent): boolean;
   cancel(): void;
   download(): void;
+  /** The model loaded ahead of the first word, when it is on this computer and already here: nothing asked, nothing shown. */
+  warm(): void;
   dispose(): void;
 }
 
 const METER = 7;
 const STILL = Array<number>(METER).fill(0);
 
+/** When voice last put words in a box: a person who talks has the model loaded as they reach for the box (VoiceMic.tsx). */
+export const USED = "mpa.voice.used";
 /** A live pass on the words so far, this often (Whisper takes 2 seconds or so a pass; one runs at a time). */
-const LIVE_MS = 1500;
+const LIVE_MS = 600;
 /** Whisper hears 30 seconds at a time: a longer recording is cut, at a quiet moment, before this. */
 const WINDOW = 28 * RATE;
 
@@ -70,6 +74,8 @@ interface Run {
   parts: Promise<string>[];
   known: string[];
   lastPass: number;
+  /** How long after a live pass began the next may (voice-text.ts livePause). */
+  gap: number;
   ready: boolean;
   byKey: boolean;
   /** Let go of the key (or pressed Stop) before the microphone had opened. */
@@ -166,6 +172,11 @@ export function voiceEngine(host: VoiceHost): VoiceEngine {
     if (el.value !== put.value) el.value = put.value;
     el.focus();
     el.setSelectionRange(put.caret, put.caret);
+    try {
+      localStorage.setItem(USED, String(Date.now()));
+    } catch {
+      // Storage blocked: nothing is warmed ahead next time.
+    }
     if (autoSends(text, r.prefs.send)) h.send();
   };
 
@@ -217,11 +228,14 @@ export function voiceEngine(host: VoiceHost): VoiceEngine {
       void part.then((t) => void r.known.push(t), () => {});
       r.from = cut;
     }
-    if (whisper.busy || elapsed - r.lastPass < LIVE_MS || !rec.spoke(r.from)) return;
+    // The next pass a little after the last one finished: on a fast computer the words follow the voice closely, on a slow one
+    // passes don't pile up (they took 1.5 s apart whatever the computer, the first words 4 s after the mic; 2026-12-10).
+    if (whisper.busy || elapsed - r.lastPass < r.gap || !rec.spoke(r.from)) return;
     r.lastPass = elapsed;
+    const began = performance.now();
     void whisper
       .transcribe(rec.slice(r.from), r.prefs.language, joinParts([r.prompt, ...r.known]))
-      .then((t) => !r.over && !r.stopping && h.live(joinParts([...r.known, cleanText(t)])))
+      .then((t) => ((r.gap = livePause(performance.now() - began)), !r.over && !r.stopping && h.live(joinParts([...r.known, cleanText(t)]))))
       .catch(() => {});
   };
 
@@ -233,7 +247,8 @@ export function voiceEngine(host: VoiceHost): VoiceEngine {
     const value = el?.value ?? "";
     const r: Run = {
       prefs: p,
-      prompt: promptFor({ ...h.context(), text: value }),
+      prompt: promptFor({ ...h.context(), text: value, words: namesOnPage(document) }),
+      gap: LIVE_MS,
       rec: null,
       t0: performance.now(),
       quietMs: 0,
@@ -328,6 +343,10 @@ export function voiceEngine(host: VoiceHost): VoiceEngine {
       return false;
     },
     release,
+    warm: () => {
+      if (run || voicePrefs().engine !== "here") return;
+      void modelStatus().then((m) => void (m.ready && whisper.load(m)), () => {});
+    },
     cancel,
     download: () => void startDownload().then(follow, (e: Error) => show({ kind: "note", text: e.message, bad: true })),
     dispose: () => {

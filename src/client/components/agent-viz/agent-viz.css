@@ -79,8 +79,6 @@ html.glass .viz { --viz-card: var(--float-solid, var(--glass-float, var(--card))
 .viz-px[data-working] > i.on { animation: viz-pixel 1.2s ease-in-out infinite; animation-delay: var(--d); }
 @keyframes viz-pixel { 0%, 100% { opacity: 1; } 50% { opacity: .2; } }
 
-.viz-spin { flex: none; color: var(--live); animation: viz-spin .9s linear infinite; }
-@keyframes viz-spin { to { transform: rotate(360deg); } }
 
 /* Chips: 18 tall, radius 4 with their 12px mark, 11/500/16; the colour of the state on a tint of it. Working in the live colour
    on its tint, as the approved mock draws it (managers.css .mgr-st.working). */
@@ -403,12 +401,10 @@ html.glass .viz { --viz-card: var(--float-solid, var(--glass-float, var(--card))
 /* Motion off (the system's setting or the app's): nothing moves or blurs, switches are instant; the spinner keeps turning. */
 @media (prefers-reduced-motion: reduce) {
   .viz *, .viz-pop, .viz-mon, .viz-mon-bar { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; }
-  .viz .viz-spin { animation-duration: .9s !important; }
   .viz-px[data-working] > i.on, .viz-pill > i, .viz-mon-cap, .viz-light, .viz-floor { animation: none !important; }
   .viz-light, .viz-floor { display: none; }
 }
 html.reduce-motion .viz *, html.reduce-motion .viz-pop { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; }
-html.reduce-motion .viz .viz-spin { animation-duration: .9s !important; }
 html.reduce-motion .viz-px[data-working] > i.on, html.reduce-motion .viz-pill > i, html.reduce-motion .viz-light, html.reduce-motion .viz-floor { animation: none !important; display: none; }
 html.reduce-motion .viz-pill > i { display: block; }
 

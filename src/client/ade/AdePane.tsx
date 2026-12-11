@@ -146,7 +146,7 @@ function PinBoard({ sid, invite, events, state }: { sid: string; invite: string;
       <div className="adep-b">
         <div className="stats">
           <div className="stat"><span className="l">Cards</span><span className="v">{pins.length}</span></div>
-          <div className="stat"><span className="l">Run again on save</span><span className="v">{pins.filter((p) => rerunPolicy(p.command, p.ms) === "auto").length}</span></div>
+          <div className="stat"><span className="l">Rerun on save</span><span className="v">{pins.filter((p) => rerunPolicy(p.command, p.ms) === "auto").length}</span></div>
           <div className="stat"><span className="l">Out of date</span><span className="v">{pins.filter((p) => (p.at ?? 0) < lastSave && rerunPolicy(p.command, p.ms) !== "auto").length}</span></div>
         </div>
         {pins.map((p) => {
@@ -261,7 +261,13 @@ function Shelf({ sid, invite, pick, state, events, send }: { sid: string; invite
                 <button type="button" className="ab line" onClick={() => showCanvas(sid, { kind: "ade", id: item.id, label: item.kind === "test" ? "Test log" : "Log", view: { type: "log", call: item.id.split(":")[1]!, lane: item.lane, title: item.source ?? item.title } })}><SquareTerminalIcon />Open its output</button>
               ) : null}
               {item.kind === "data" && ((t) => (t ? <><LineChart t={t} /><DataTableView t={t} /></> : null))(tableIn(callIn(events, item.lane, item.id.split(":")[1]!).call?.output ?? ""))}
-              {item.kind === "preview" && <iframe title={item.title} src={item.source} sandbox="allow-scripts allow-forms allow-same-origin" />}
+              {/* Security audit 2026-12-11: a dev server's page never rides Friday's cookies. Its own cookie jar in the desktop app, as the chat's
+                  preview card (AdeCards PreviewCard); in a plain browser a frame without allow-same-origin, so no cookie is sent or read. */}
+              {item.kind === "preview" && (typeof window !== "undefined" && window.fridayDesktop ? (
+                <webview src={item.source} partition="persist:preview" style={{ display: "flex", width: "100%", height: 420, background: "#fff" }} />
+              ) : (
+                <iframe title={item.title} src={item.source} sandbox="allow-scripts allow-forms" />
+              ))}
               {item.kind === "file" && <button type="button" className="ab line" onClick={() => dispatchEvent(new CustomEvent("friday:open-file", { detail: { path: item.facts }, cancelable: true }))}><FileIcon />Open {item.title}</button>}
             </div>
             <div className="doc-f">

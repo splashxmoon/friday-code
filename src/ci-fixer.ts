@@ -93,6 +93,8 @@ export interface CiWatch {
   failing?: string[];
   /** The trimmed log of the first failing job. */
   log?: string;
+  /** Left as it is by its person (Leave it), at this head commit: not asked about again until the commit changes. */
+  left?: string;
   /** Friday's last fix, pushed. */
   pushed?: string;
   /** The line on the pull request's card. */

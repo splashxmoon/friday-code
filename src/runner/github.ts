@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { childPath } from "./adapters.js";
+import { hasVault, isSealed, seal, unseal } from "../local/vault.js";
 
 /**
  * This computer's GitHub login: finding the one it has, and connecting one when it has none.
@@ -77,18 +78,32 @@ export function ghBin(): Promise<string | null> {
   return ghPath;
 }
 
-async function readSaved(): Promise<Saved | null> {
+/** Exported for its test (test/sealed-stores.test.ts), as writeSaved is. */
+export async function readSaved(): Promise<Saved | null> {
   try {
     const j = JSON.parse(await readFile(RECORD(), "utf8")) as Saved;
-    return j && typeof j.login === "string" ? j : null;
+    if (!j || typeof j.login !== "string") return null;
+    if (typeof j.token === "string" && j.token) {
+      // Security audit 2026-12-11: the token is kept sealed with the system's store when there is one (local/vault.ts). One kept
+      // plain by an earlier version is sealed as it is first read; one that can't be opened is as if there were none, so GitHub
+      // shows as needing connecting again.
+      const kept = j.token;
+      const plain = unseal(kept);
+      if (plain === null) delete j.token;
+      else {
+        j.token = plain;
+        if (!isSealed(kept) && hasVault()) await writeSaved(j).catch(() => {});
+      }
+    }
+    return j;
   } catch {
     return null;
   }
 }
 
-async function writeSaved(s: Saved): Promise<void> {
+export async function writeSaved(s: Saved): Promise<void> {
   await mkdir(path.dirname(RECORD()), { recursive: true });
-  await writeFile(RECORD(), JSON.stringify(s), { mode: 0o600 });
+  await writeFile(RECORD(), JSON.stringify(s.token ? { ...s, token: seal(s.token) } : s), { mode: 0o600 });
   await chmod(RECORD(), 0o600).catch(() => {});
 }
 

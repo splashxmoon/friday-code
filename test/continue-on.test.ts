@@ -111,6 +111,9 @@ test("where it goes, why it can't, and what the agent there is told", () => {
   assert.match(moveTask({ fromName: "a", toName: "b", branch: "", changed: 0, unpushed: 0, working: false, brief: "" }), /wait for the next message/);
   assert.equal(movedName("Claude Code", "Mac mini"), "Claude Code · moved to Mac mini");
   assert.equal(movedName("Claude Code · moved to Mac mini", "MacBook"), "Claude Code · moved to MacBook");
+  // A long computer name stays whole within the 40 a lane's name is kept to: the agent's part gives way (the 2026-12-10 sweep).
+  assert.equal(movedName("Claude Code", "Aruns-Mac-Studio-2"), "Claude Co… · moved to Aruns-Mac-Studio-2");
+  assert.equal(movedName("Claude Code", "Aruns-Mac-Studio-in-the-office"), "Moved to Aruns-Mac-Studio-in-the-office");
 });
 
 test("a computer without the repo clones it from the same remote: the remote as the clone takes it", () => {

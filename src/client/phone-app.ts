@@ -33,6 +33,16 @@ export const markGotApp = (): void => write(GOT, "1");
 export const cardHidden = (): boolean => read(CARD) === "hidden";
 export const hideCard = (): void => write(CARD, "hidden");
 
+/**
+ * The card is retired after the first session started once it was seen (Arun, 2026-12-09: "I need this product to be so easy to use
+ * and navigate"; the audit's fix 12: it stayed on Home after the person had started working). When it first showed is kept here.
+ */
+const SEEN = "friday.phone.cardSeen";
+export const cardSeenAt = (): number | null => Number(read(SEEN)) || null;
+export const markCardSeen = (): void => void (!read(SEEN) && write(SEEN, String(Date.now())));
+/** Retired: a session of their own started after the card was first seen. Never seen yet: not retired. */
+export const phoneCardRetired = (seenAt: number | null, sessionsStartedAt: readonly number[]): boolean => seenAt !== null && sessionsStartedAt.some((t) => t > seenAt);
+
 /** A device as /api/phone lists it. */
 export interface PhoneDevice {
   id: string;

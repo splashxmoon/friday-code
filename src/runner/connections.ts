@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -7,6 +8,7 @@ import type { AcpMcpServer } from "./mcp-servers.js";
 import { builtInApp, providerOf } from "./builtin-apps.js";
 import { NO_WRITE, readJson, updateJson } from "../safe-file.js";
 import { blockedTools, hintOf, type AppLevel, type MateApps, type ToolHint } from "../mate-apps.js";
+import { hasVault, isSealed, seal, unseal } from "../local/vault.js";
 
 /**
  * MCP servers set up once on this computer and handed to every coding tool Friday runs here (Arun, 2026-11-17: "Yes, build it",
@@ -119,16 +121,117 @@ const storeFile = () => path.join(stateDir(), "connections.json");
 /** Names that are Friday's own, or its tools': refused, so a pasted server can't stand in for them. */
 const RESERVED = new Set(["friday", "claude", "codex", "computer", "browser"]);
 
+/**
+ * The servers' keys are kept sealed with the system's store when there is one (local/vault.ts; security audit 2026-12-11): every
+ * value of a server's env and headers, and its sign-in's tokens and client secret. The file was plain, so a copy of it, or a
+ * program that read it, had keys that work from any computer. Sealed and opened here only, where the file is read and written
+ * (storeShape, and the store's own toJSON, which is what updateJson writes), so the rest of this module sees plain values. What
+ * is handed to a tool for it to read (claudeMountFile) stays plain: the tool couldn't open it.
+ *
+ * A value that can't be opened (the keyring gone, Friday started without one beside a desktop app that sealed it) reads as empty,
+ * and a sign-in as not there, so the server says it needs its key or signing in again. It is written back as it was until a new
+ * one is given: a start without the vault never wipes what the desktop app kept.
+ */
+interface Lost {
+  env?: Record<string, string>;
+  headers?: Record<string, string>;
+  oauth?: OAuth;
+}
+const lost = new WeakMap<Connection, Lost>();
+const OAUTH_SECRETS = ["accessToken", "refreshToken", "clientSecret"] as const;
+
+function openValues(c: Connection, where: "env" | "headers"): void {
+  const kept = c[where];
+  if (!kept || typeof kept !== "object") return;
+  for (const [k, v] of Object.entries(kept)) {
+    if (typeof v !== "string") continue;
+    const plain = unseal(v);
+    if (plain !== null) kept[k] = plain;
+    else {
+      const l = lost.get(c) ?? {};
+      (l[where] ??= {})[k] = v;
+      lost.set(c, l);
+      kept[k] = "";
+    }
+  }
+}
+
+function opened(c: Connection): Connection {
+  if (!c || typeof c !== "object") return c;
+  openValues(c, "env");
+  openValues(c, "headers");
+  const o = c.oauth;
+  if (o && typeof o === "object") {
+    const plain: OAuth = { ...o };
+    let ok = true;
+    for (const f of OAUTH_SECRETS) {
+      const v = o[f];
+      if (typeof v !== "string" || !v) continue;
+      const p = unseal(v);
+      if (p === null) ok = false;
+      else plain[f] = p;
+    }
+    if (ok) c.oauth = plain;
+    else {
+      lost.set(c, { ...(lost.get(c) ?? {}), oauth: o });
+      delete c.oauth;
+    }
+  }
+  return c;
+}
+
+const sealValues = (now: Record<string, string>, was?: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(now).map(([k, v]) => [k, typeof v !== "string" ? v : v ? seal(v) : (was?.[k] ?? v)]));
+
+/** A server as the file keeps it. One kept plain by an earlier version is sealed by the first write after. */
+function sealed(c: Connection): Connection {
+  if (!c || typeof c !== "object") return c;
+  const was = lost.get(c);
+  const out: Connection = { ...c };
+  if (c.env) out.env = sealValues(c.env, was?.env);
+  if (c.headers) out.headers = sealValues(c.headers, was?.headers);
+  if (c.oauth) {
+    const o: OAuth = { ...c.oauth };
+    for (const f of OAUTH_SECRETS) if (typeof o[f] === "string" && o[f]) o[f] = seal(o[f]!);
+    out.oauth = o;
+  } else if (was?.oauth) out.oauth = was.oauth;
+  return out;
+}
+
+/** The store with how it is written: JSON.stringify asks toJSON, so whatever writes it writes it sealed. */
+function sealing(s: Store): Store {
+  Object.defineProperty(s, "toJSON", { enumerable: false, value: function (this: Store) { return { ...this, servers: this.servers.map(sealed) }; } });
+  return s;
+}
+
 /** The file as a store, or null when it isn't one (then it is set aside before anything is written: safe-file.ts updateJson). */
 const storeShape = (j: unknown): Store | null => {
   if (!j || typeof j !== "object" || Array.isArray(j)) return null;
   const x = j as Partial<Store>;
-  return { servers: Array.isArray(x.servers) ? x.servers : [], ...(x.claudeCode ? { claudeCode: true } : {}) };
+  return sealing({ servers: Array.isArray(x.servers) ? x.servers.map(opened) : [], ...(x.claudeCode ? { claudeCode: true } : {}) });
 };
+const emptyStore = (): Store => sealing({ servers: [] });
 
 /** For reading. A change goes through updateStore, never a read here written back: one unreadable would be written over as empty. */
+/**
+ * Sealed now, as Friday starts with a vault, if any secret in the file is still plain (kept by an earlier version). Otherwise it
+ * stayed plain until something next wrote the file, which for a set-up connection can be weeks (security audit 2026-12-11).
+ */
+export async function sealKept(): Promise<void> {
+  if (!hasVault()) return;
+  let raw: { servers?: { env?: Record<string, unknown>; headers?: Record<string, unknown>; oauth?: Record<string, unknown> }[] };
+  try {
+    raw = JSON.parse(await readFile(storeFile(), "utf8"));
+  } catch {
+    return;
+  }
+  const plain = (v: unknown) => typeof v === "string" && !!v && !isSealed(v);
+  const any = (raw.servers ?? []).some((s) => Object.values(s?.env ?? {}).some(plain) || Object.values(s?.headers ?? {}).some(plain) || ["accessToken", "refreshToken", "clientSecret"].some((k) => plain(s?.oauth?.[k])));
+  if (any) await updateStore(() => undefined);
+}
+
 export function readStore(): Promise<Store> {
-  return readJson(storeFile(), storeShape, () => ({ servers: [] }));
+  return readJson(storeFile(), storeShape, emptyStore);
 }
 
 /**
@@ -137,7 +240,7 @@ export function readStore(): Promise<Store> {
  * person can read it, as it holds the servers' keys: written before as 0644 by something else, it is made private again.
  */
 function updateStore<R>(change: (s: Store) => R | Promise<R>): Promise<R> {
-  return updateJson(storeFile(), { shape: storeShape, empty: () => ({ servers: [] }), mode: 0o600, forceMode: true }, change);
+  return updateJson(storeFile(), { shape: storeShape, empty: emptyStore, mode: 0o600, forceMode: true }, change);
 }
 
 export function viewOf(c: Connection): ConnectionView {
@@ -800,6 +903,35 @@ export async function claudeMountFile(servers: Mounted[], key: string): Promise<
   return file;
 }
 
+/**
+ * Amp: its --mcp-config as a file only this person can read, beside Claude Code's (security audit 2026-12-11: the JSON itself
+ * was on Amp's command line, keys and all, where another account on the computer reads it with ps). Amp's flag takes "JSON
+ * configuration or file path". Named by what it holds, so a turn started the same way writes the same file; those older than a
+ * week are cleared. Null when it can't be written: the caller then leaves the servers out rather than put keys on the command line.
+ */
+export function ampMountFile(config: Record<string, unknown>): string | null {
+  try {
+    const dir = path.join(stateDir(), "run");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const text = JSON.stringify(config);
+    const file = path.join(dir, `mcp-amp-${createHash("sha256").update(text).digest("hex").slice(0, 20)}.json`);
+    writeFileSync(file, text, { mode: 0o600 });
+    if (process.platform !== "win32") chmodSync(file, 0o600);
+    for (const f of readdirSync(dir)) {
+      if (!/^mcp-amp-[0-9a-f]{20}\.json$/.test(f)) continue;
+      const other = path.join(dir, f);
+      try {
+        if (other !== file && Date.now() - statSync(other).mtimeMs > 7 * 86_400_000) unlinkSync(other);
+      } catch {
+        // Cleared next time.
+      }
+    }
+    return file;
+  } catch {
+    return null;
+  }
+}
+
 const toml = (v: string | string[] | Record<string, string>): string =>
   typeof v === "string" ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map((x) => JSON.stringify(x)).join(", ")}]` : `{${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)} = ${JSON.stringify(x)}`).join(", ")}}`;
 
@@ -807,10 +939,35 @@ const toml = (v: string | string[] | Record<string, string>): string =>
 const envName = (server: string, key: string) => `FRIDAY_MCP_${`${server}_${key}`.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`;
 
 /**
+ * What the person's own Codex setup says of its shell's environment (config.toml's [shell_environment_policy]): the names it
+ * already keeps out, and whether it uses `filters`, which Codex refuses beside `exclude`. Read as text, best effort: a profile's
+ * own policy isn't looked for.
+ */
+export function codexShellPolicy(): { exclude: string[]; filters: boolean } {
+  let text = "";
+  try {
+    text = readFileSync(path.join(process.env.CODEX_HOME || path.join(homedir(), ".codex"), "config.toml"), "utf8");
+  } catch {
+    // No setup of its own.
+  }
+  const table = /^\s*\[shell_environment_policy\]\s*$([\s\S]*?)(?=^\s*\[|(?![\s\S]))/m.exec(text)?.[1] ?? "";
+  const list = /^\s*exclude\s*=\s*\[([^\]]*)\]/m.exec(table)?.[1] ?? /^\s*shell_environment_policy\.exclude\s*=\s*\[([^\]]*)\]/m.exec(text)?.[1] ?? "";
+  return { exclude: [...list.matchAll(/"([^"\\]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2]!), filters: /^\s*filters\s*=/m.test(table) || /^\s*(?:\[\[?shell_environment_policy\.filters\b|shell_environment_policy\.filters\s*=)/m.test(text) };
+}
+
+/** Names a shell can't do without: never kept from it, whatever a server's env names. */
+const SHELL_NEEDS = /^(?:PATH|HOME|USER|LOGNAME|SHELL|TERM|PWD|TMPDIR|TEMP|TMP|LANG|LC_\w+|SYSTEMROOT|COMSPEC|PATHEXT|USERPROFILE|APPDATA|LOCALAPPDATA)$/i;
+
+/**
  * Codex: `-c mcp_servers.<name>.*` before the subcommand, with every key in Codex's own environment, named on the command line
  * only (env_vars, env_http_headers), so no key is on it. The older SSE transport Codex doesn't take is left out.
+ *
+ * Security audit 2026-12-11: the keys being in Codex's environment, every command its shell tool ran had them too (`env`, a
+ * script that prints its environment), which no other tool's mount allows. Each name set here is kept from the shell with
+ * `shell_environment_policy.exclude`, beside what the person's own setup already keeps out (a -c value takes the place of
+ * theirs). Left as it is when their setup uses `filters`, which Codex won't start with beside `exclude`.
  */
-export function codexMount(servers: Mounted[], held?: Record<string, Held>, /** A crew mate's: the servers of the person's own Codex setup, turned off for it. */ off: readonly string[] = []): { args: string[]; env: Record<string, string> } {
+export function codexMount(servers: Mounted[], held?: Record<string, Held>, /** A crew mate's: the servers of the person's own Codex setup, turned off for it. */ off: readonly string[] = [], own = codexShellPolicy): { args: string[]; env: Record<string, string> } {
   const args: string[] = [];
   const mounted = new Set(servers.map((m) => m.name));
   for (const n of off) if (/^[\w-]+$/.test(n) && !mounted.has(n)) args.push("-c", `mcp_servers.${n}.enabled=false`);
@@ -838,6 +995,13 @@ export function codexMount(servers: Mounted[], held?: Record<string, Held>, /** 
     // A crew mate's at Read or Draft: only the tools within it, by Codex's own allow list for a server.
     const h = held?.[m.name];
     if (h && h.level !== "act" && (m.transport === "stdio" || m.transport === "http")) args.push("-c", `${k}.enabled_tools=${toml(h.allowed)}`);
+  }
+  // A name the person's own environment already has (GH_TOKEN, GITHUB_TOKEN for git and gh in the shell) is theirs, and stays:
+  // only what a connection brought is kept from the shell.
+  const kept = Object.keys(env).filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n) && !SHELL_NEEDS.test(n) && process.env[n] === undefined);
+  if (kept.length) {
+    const theirs = own();
+    if (!theirs.filters) args.push("-c", `shell_environment_policy.exclude=${toml([...new Set([...theirs.exclude, ...kept])])}`);
   }
   return { args, env };
 }

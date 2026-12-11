@@ -775,7 +775,9 @@ export function FilesPanel({
               <ChangedFiles
                 key={current ?? "none"}
                 files={d.files}
-                diff={(f) => <DiffCard files={[f]} compact panel hideTitle attribution={attribution} {...(ship && current ? { review: { send: ship.send, via: reviewVia(state, ship.me, current), lane: current } } : {})} />}
+                dir={e?.root ?? e?.cwd}
+                // The session's notes on these lines come back to it, so a note written here shows under its line (it used to post and vanish).
+                diff={(f) => <DiffCard files={[f]} compact panel hideTitle attribution={attribution} threads={state.threads} {...(ship?.me ? { me: ship.me.id } : {})} {...(ship && current ? { review: { send: ship.send, via: reviewVia(state, ship.me, current), lane: current, agent: laneLabel(state, current) } } : {})} />}
               />
             )}
           </WithSymbols>

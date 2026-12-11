@@ -43,4 +43,14 @@ export function moveTask(o: { fromName: string; toName: string; branch: string; 
 }
 
 /** The old lane's new name: what it was, and where it went. */
-export const movedName = (name: string, toName: string): string => `${name.replace(/ · moved to .*$/, "")} · moved to ${toName}`.slice(0, 60);
+/** A lane's name is kept to 40 characters (session/core.ts lane.rename). */
+const LANE_NAME_MAX = 40;
+// The computer's name whole, the agent's shortened to make room: cut at 60 here and at 40 by the rename, a long computer name lost
+// its end ("Claude Code · moved to Aruns-Mac-Studio-"), so the lane didn't say where it went (the 2026-12-10 sweep).
+export const movedName = (name: string, toName: string): string => {
+  const base = name.replace(/ · moved to .*$/, "");
+  const tail = ` · moved to ${toName}`;
+  const room = LANE_NAME_MAX - tail.length;
+  if (base.length <= room) return base + tail;
+  return room >= 4 ? `${base.slice(0, room - 1).trimEnd()}…${tail}` : `Moved to ${toName}`.slice(0, LANE_NAME_MAX);
+};

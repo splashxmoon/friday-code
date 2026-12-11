@@ -20,10 +20,14 @@ import { rememberAsk, walkAsks } from "./askHistory.js";
 import { NoMachine, connectThisComputer, hostApi, useMachine } from "./local.js";
 import { RunsOn } from "./Computers.js";
 import { HeroTitle } from "./HeroTitle.js";
-import { HeroMascot } from "./HeroMascot.js";
+import { HeroMascot, heroFor } from "./HeroMascot.js";
 import "./home.css";
 import { MachineBadge } from "./MachineBadge.js";
 import type { Identity, RecentSession } from "./storage.js";
+import { homeFolderCandidates, pickLastOn } from "./home-folder.js";
+import { cardSeenAt, phoneCardRetired } from "./phone-app.js";
+import { defaultModelOf, startModel } from "./default-models.js";
+import { recentProjects } from "./projects-api.js";
 import { InBand, MenuButton, Switch, useDismiss } from "./ui.js";
 import { preferredAccount, useAccountChoice } from "./Accounts.js";
 import { EngineMark } from "./BrandMarks.js";
@@ -52,6 +56,23 @@ const openBrief = () => dispatchEvent(new CustomEvent("friday:brief", { detail: 
 import { markOwnFolder } from "./gs-marks.js";
 import { takePendingModel } from "./localModelStore.js";
 import { useVoice, VoiceBar, VoiceButton, VoiceLive } from "./VoiceMic.js";
+
+/** A choice kept for one folder on this computer (the dirty-folder answer, the base of a new branch). */
+const DIRTY_USE = "cw.dirtyUse.";
+const BASE_OF = "cw.base.";
+const keptFor = (key: string, folder: string): string => {
+  try {
+    return localStorage.getItem(key + folder) ?? "";
+  } catch {
+    return "";
+  }
+};
+const keepFor = (key: string, folder: string, v: string): void => {
+  try {
+    if (v) localStorage.setItem(key + folder, v);
+    else localStorage.removeItem(key + folder);
+  } catch {}
+};
 // Only Code's column shows it: loaded when it is drawn, not with the first screen (test/client-bundle.test.ts).
 // Auto in the tool picker, all of it (ide/auto-tool.tsx).
 const AutoTool = lazy(() => import("./ide/auto-tool.js"));
@@ -78,6 +99,11 @@ const linkRepoOf = (preset?: { repo?: string } | null) => preset?.repo ?? "";
 
 /** What was being typed here, kept for this tab, so going to a session and back doesn't lose a half-written task. */
 const DRAFT = "mpa.draft.home";
+/** owner/repo of a GitHub remote, lowercased, to tell whether a folder is the repository a link names. */
+const originSlug = (remote?: string): string => {
+  const m = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(remote ?? "");
+  return m ? `${m[1]}/${m[2]}`.toLowerCase() : "";
+};
 
 /**
  * Starting a coding run.
@@ -188,7 +214,10 @@ export function Code({
   recents = [],
   onOpenBoard,
   resumeLink,
+  busyIn,
 }: {
+  /** The threads at work in a folder itself now (home-folder.ts busyInFolder): a new one there works in a copy of it. */
+  busyIn?: (path: string) => string[];
   /** A `?resume=<tool>:<id>&cwd=<path>` link (resume-link.ts): its folder is picked, with that conversation to continue. */
   resumeLink?: ResumeLink;
   /** The sessions this browser knows, for "Right now" under the box. */
@@ -216,7 +245,15 @@ export function Code({
   const draftKey = quiet ? `mpa.draft.code-quiet:${quiet.id}` : inColumn ? `mpa.draft.code:${preset?.folder ?? ""}` : DRAFT;
   const [goal, setGoal] = useState(() => {
     if (quiet) return quiet.text;
-    if (preset?.brief) return preset.brief;
+    // A brief arriving (Skills' Use, Code Review's "work on this") goes after what was half-written here, never over it: the draft
+    // was gone from the box, and from where it is kept a moment later (the 2026-12-10 sweep).
+    if (preset?.brief) {
+      let kept = "";
+      try {
+        kept = sessionStorage.getItem(draftKey) ?? "";
+      } catch {}
+      return kept.trim() && !kept.includes(preset.brief) ? `${kept.trimEnd()}\n\n${preset.brief}` : preset.brief;
+    }
     try {
       return sessionStorage.getItem(draftKey) ?? "";
     } catch {
@@ -332,7 +369,8 @@ export function Code({
   // default and the pick was lost (Arun, 2026-10-28: "iron everything and ensure we are good… any logic errors and fixes").
   const pickedModel = useRef("");
   // A model belongs to its CLI: another CLI starts on its own default, or on Auto when smart routing is on and it can route.
-  useEffect(() => setModel(engine && smartRoutingOn() && canRoute(engine) ? "auto" : ""), [engine]);
+  // Or the default set for it in Settings › Coding tools (default-models.ts; the 2026-12-09 audit's fix 14).
+  useEffect(() => setModel(engine ? startModel(engine, defaultModelOf(engine), smartRoutingOn(), canRoute(engine)) : ""), [engine]);
   // How hard it thinks, for a tool that takes a level; Auto (null) is the tool's own default. Another tool starts on Auto.
   const [effort, setEffort] = useState<EngineEffort | null>(null);
   useEffect(() => setEffort(null), [engine]);
@@ -377,17 +415,21 @@ export function Code({
    * A GitHub issue link in the box is the task: the issue's title and text go to the agent with whatever else was
    * typed, and the branch and pull request are named after it. Read once per link, a moment after it stops changing.
    */
+  /** The link being read from GitHub just now, by kind: Send waits for it, so a link sent at once is not started as plain words. */
+  const reading = useRef({ pr: "", issue: "" });
   const [issue, setIssue] = useState<Issue | null>(null);
   useEffect(() => {
     const ref = parseIssueUrl(goal);
-    if (!ref) return void setIssue(null);
+    if (!ref) return void ((reading.current.issue = ""), setIssue(null));
     if (issue?.url === ref.url) return;
+    reading.current.issue = ref.url;
+    const done = () => void (reading.current.issue === ref.url && (reading.current.issue = ""));
     const t = setTimeout(() => {
       // The server reads it with the workspace's GitHub connection; a private repo it can't see, this computer's own login can.
       api<{ issue: Issue }>(identity, `/api/github/issue?url=${encodeURIComponent(ref.url)}`)
         .catch(() => hostApi<{ issue: Issue }>(identity, `/api/runner/github.item?url=${encodeURIComponent(ref.url)}`))
-        .then((r) => setIssue(r.issue))
-        .catch(() => setIssue(null));
+        .then((r) => (done(), setIssue(r.issue)))
+        .catch(() => (done(), setIssue(null)));
     }, 300);
     return () => clearTimeout(t);
   }, [goal]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -399,15 +441,25 @@ export function Code({
    * than a new one, so reviewing or carrying on happens where the change lives.
    */
   const [pr, setPr] = useState<Pr | null>(null);
+  /** "New branch" was on until a pull request link turned it off. */
+  const prTookBranch = useRef(false);
   useEffect(() => {
     const ref = parsePrLink(goal);
-    if (!ref) return void setPr(null);
+    if (!ref) {
+      reading.current.pr = "";
+      // The link taken out again: "New branch" back on where the link was what turned it off, or the next task went onto whatever
+      // branch the folder was on, main included (the 2026-12-10 sweep).
+      if (prTookBranch.current) (prTookBranch.current = false), setNewBranch(true);
+      return void setPr(null);
+    }
     if (pr?.url === ref.url) return;
+    reading.current.pr = ref.url;
+    const done = () => void (reading.current.pr === ref.url && (reading.current.pr = ""));
     const t = setTimeout(() => {
       api<{ pr: Pr }>(identity, `/api/github/pr?url=${encodeURIComponent(ref.url)}`)
         .catch(() => hostApi<{ pr: Pr }>(identity, `/api/runner/github.item?url=${encodeURIComponent(ref.url)}`))
-        .then((r) => (setPr(r.pr), setNewBranch(false)))
-        .catch(() => setPr(null));
+        .then((r) => (done(), setPr(r.pr), setNewBranch((on) => (on && (prTookBranch.current = true), false))))
+        .catch(() => (done(), setPr(null)));
     }, 300);
     return () => clearTimeout(t);
   }, [goal]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -533,17 +585,43 @@ export function Code({
       (e: Error) => inColumn && setErr(`Couldn't open ${p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p}: ${e.message}`),
     );
   }, [hasMachine]); // eslint-disable-line react-hooks/exhaustive-deps
+  // No folder named by anything: the project worked in last, rather than a new folder of its own (Arun, 2026-12-09: "I need this
+  // product to be so easy to use and navigate"; the audit's fix 3: a first task ran in a throwaway folder unless the small pill under
+  // the box was found). Not once the folder is taken off by hand, nor in Code's column or a ⌘K edit, which have their own.
+  const tookOff = useRef(false);
+  /** The folder that default chose, by path: a link that names another repository replaces it; one picked by hand is left. */
+  const defaulted = useRef("");
+  useEffect(() => {
+    if (!hasMachine || !isLocal() || inColumn || quiet || picked || tookOff.current || preset?.folder || resumeLink || pr || issue || linkRepoOf(preset) || !pickLastOn()) return;
+    const tries = homeFolderCandidates(recentProjects());
+    if (!tries.length) return;
+    let live = true;
+    void (async () => {
+      for (const at of tries) {
+        const r = await hostApi<{ folder: FolderInfo }>(identity, `/api/runner/describe?path=${encodeURIComponent(at)}`).catch(() => null);
+        if (!live) return;
+        if (r?.folder) return void (!tookOff.current && setPicked((p) => p ?? ((defaulted.current = r.folder.path), { folder: r.folder })));
+      }
+    })();
+    return () => void (live = false);
+  }, [hasMachine]); // eslint-disable-line react-hooks/exhaustive-deps
   const wantRepo = pr?.repo ?? issue?.repo ?? linkRepo;
   const [repoMissing, setRepoMissing] = useState("");
+  // The last project, picked by default, gives way to the repository a link names: a pull request or issue link for another repo
+  // started in the last project, on a branch named after that pull request, made there (the 2026-12-10 sweep). The link's own
+  // folder when this computer has it; none otherwise, so the card offers to clone it.
+  const stoodIn = !!picked && defaulted.current === picked.folder.path && !!wantRepo && originSlug(picked.folder.remote) !== wantRepo.toLowerCase();
   useEffect(() => {
-    if (!wantRepo || !hasMachine || picked) return;
+    if (!wantRepo || !hasMachine || (picked && !stoodIn)) return;
     let live = true;
+    const was = stoodIn ? picked!.folder.path : "";
+    const put = (f: FolderInfo | null) => setPicked((p) => (p && p.folder.path !== was ? p : f ? { folder: f } : null));
     void hostApi<{ folder: FolderInfo | null }>(identity, `/api/runner/repo.local?repo=${encodeURIComponent(wantRepo)}`).then(
-      (r) => live && (r.folder ? setPicked((p) => p ?? { folder: r.folder! }) : setRepoMissing(wantRepo)),
-      () => live && setRepoMissing(wantRepo),
+      (r) => live && (put(r.folder), r.folder || setRepoMissing(wantRepo)),
+      () => live && (put(null), setRepoMissing(wantRepo)),
     );
     return () => void (live = false);
-  }, [wantRepo, hasMachine]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [wantRepo, hasMachine, stoodIn]); // eslint-disable-line react-hooks/exhaustive-deps
   // The link's tool, once this computer has said what it has: chosen when it is here, left alone otherwise.
   useEffect(() => {
     const t = preset?.tool;
@@ -574,6 +652,12 @@ export function Code({
       live = false;
     };
   }, [folder?.path, hasMachine]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The base picked for a new branch in this folder, picked again: a start leaves the folder on its thread's branch, so the next
+  // new branch came off the last thread's unless main was picked from the menu every time (the 2026-12-10 sweep).
+  useEffect(() => {
+    const kept = folder && branches && newBranch && !pickBranch ? keptFor(BASE_OF, folder.path) : "";
+    if (kept && kept !== folder!.branch && branches!.some((b) => b.name === kept && !b.elsewhere)) setPickBranch(kept);
+  }, [folder?.path, branches, newBranch]); // eslint-disable-line react-hooks/exhaustive-deps
   const canPickBranch = !!folder?.isRepo && !!branches && !picked?.resume && !(pr && !pr.fork);
   // The branch picked, when it isn't the one the folder is on.
   const pickedBranch = canPickBranch && pickBranch && pickBranch !== folder?.branch ? pickBranch : undefined;
@@ -606,12 +690,20 @@ export function Code({
     try {
       const r = await hostApi<{ opened?: boolean; command: string; url?: string }>(identity, "/api/runner/login", { method: "POST", body: JSON.stringify({ tool: engine }) });
       setSigning(r.url ? { url: r.url } : r.opened ? {} : { command: r.command });
-      // The machine is looked at again until it says signed in (useMachine), which takes the notice away by itself.
-      setTimeout(refresh, 4000);
+      // The machine is looked at again until it says signed in (useMachine), which takes the notice away by itself: every few
+      // seconds for three minutes (the effect below). One look after 4 s was over before a browser sign-in is, and the box
+      // went on saying signed out with Send held (the 2026-12-10 sweep).
     } catch (e) {
       setSigning({ error: (e as Error).message });
     }
   };
+  const waitingSignIn = !!signing && !signing.busy && !signing.error;
+  useEffect(() => {
+    if (!waitingSignIn) return;
+    let left = 45;
+    const t = setInterval(() => (left-- > 0 && document.visibilityState === "visible" ? refresh() : left <= 0 && clearInterval(t)), 4000);
+    return () => clearInterval(t);
+  }, [waitingSignIn, engine]); // eslint-disable-line react-hooks/exhaustive-deps
   // Shown once Enter was pressed, and gone by itself once the reason is (blockedWhy is "" then).
   const [nudged, setNudged] = useState(false);
 
@@ -640,6 +732,8 @@ export function Code({
 
   // A first visit: nobody has a session of their own yet (the Crew room is Friday's).
   const firstRun = !recents.some((r) => !isTeamSid(r.sid));
+  // The headline's line, before HeroTitle draws it: "What should we build?" to someone new (HeroMascot.tsx heroFor).
+  heroFor(firstRun);
 
   // What each coding agent's row says about the computer it would run on. Nothing is ruled out before a machine has told us what it has.
   const toolState = (t: EngineTool) => {
@@ -681,6 +775,11 @@ export function Code({
     if (goal.trim().toLowerCase() === "/brief") return void (setGoal(""), openBrief());
     if (blocked && goal.trim()) return setNudged(true);
     if (!goal.trim() || busy || blocked) return;
+    // A link pasted and sent before GitHub answered about it: started now, it was a plain task on a new dated branch in whatever
+    // folder was picked, with no pull request or issue on it (the 2026-12-10 sweep). A link that couldn't be read still goes as words.
+    const prLink = parsePrLink(goal);
+    const issueLink = parseIssueUrl(goal);
+    if ((prLink && pr?.url !== prLink.url && reading.current.pr === prLink.url) || (issueLink && issue?.url !== issueLink.url && reading.current.issue === issueLink.url)) return setErr("Still reading the link. Send again in a moment.");
     rememberAsk(goal);
     rememberStart(goal, folder?.path);
     askAt.current = -1;
@@ -698,7 +797,13 @@ export function Code({
     // A new branch starts from the one picked, rather than whatever the folder is on.
     const branchFrom = newBranchName && pickedBranch && target === newBranchName ? branchRef(branches?.find((b) => b.name === pickedBranch), pickedBranch) : undefined;
     // Set when the folder's uncommitted work keeps it where it is: the agent works in a copy on this branch instead.
-    let aside: { branch: string; base?: string } | undefined;
+    let aside: { branch: string; base?: string; fetch?: boolean } | undefined;
+    // The pull request's own branch is followed, not switched to: fetched from origin and moved onto as origin has it. Switched to,
+    // a head this folder hadn't fetched yet became a new branch of that name cut from wherever the folder stood, the pull request's
+    // name on none of its commits (the 2026-12-10 sweep).
+    const prHead = !!pr?.head && !pr.fork && target === pr.head;
+    // Why, when it isn't the folder's uncommitted work: said under the box as it starts.
+    let asideWhy = "";
     setBusy(true);
     setErr("");
     setDirtyOn(null);
@@ -716,7 +821,8 @@ export function Code({
         const dirty = !!now?.folder.dirty;
         const canAside = !!now?.folder.canAside;
         // A pull request's branch, or the one a conversation ended on, is somebody else's work to stand on.
-        if (dirty && canAside && target && target !== newBranchName && now!.folder.branch !== target && target !== resumeBranch) aside = { branch: target };
+        // A pull request's own branch is fetched first (fetch): one only pushed since this folder last fetched wasn't here to copy.
+        if (dirty && canAside && target && target !== newBranchName && now!.folder.branch !== target && target !== resumeBranch) aside = { branch: target, ...(prHead ? { fetch: true } : {}) };
         else if (dirty && target && target !== newBranchName && now!.folder.branch !== target) {
           setErr(`${folder.name} has uncommitted changes on ${now!.folder.branch ?? "its current branch"}, so it won't be switched to ${target}${pr ? ", where the pull request is" : target === pickedBranch ? "" : ", where that conversation is"}. Commit or stash them, then send again.`);
           setAttachNote("");
@@ -734,10 +840,29 @@ export function Code({
           // From where the folder is, as a new branch here would have been (its own copy, so nothing in the folder moves).
           aside = { branch: name, base: now!.folder.branch || "HEAD" };
         }
+        // Another thread at work in the folder itself: this one works in a copy, on its own branch, so the folder isn't moved from under
+        // it (the audit's fix 7: Home's box is the one new-thread screen now, and ⌘N's old popover started such a thread in a worktree).
+        const busyHere = !aside && canAside && !pr ? (busyIn?.(folder.path) ?? []) : [];
+        if (busyHere.length) {
+          const here = now!.folder.branch;
+          if (target && target !== newBranchName && target !== here) aside = { branch: target };
+          else {
+            // A name nobody has: the minute's default is often the busy thread's own, and the branch list read when the folder was
+            // picked can be behind, so a taken name gets a short suffix of its own rather than -2 (git refused "already exists").
+            const stem = newBranchName || here || "work";
+            let name = stem;
+            if (name === here || branches?.some((b) => b.name === name)) name = `${stem}-${Date.now().toString(36).slice(-5)}`;
+            aside = { branch: name, base: branchFrom ?? (here || "HEAD") };
+          }
+          asideWhy = `${busyHere[0]} is at work in ${folder.name}`;
+        }
         if (dirty && !aside && target && target === newBranchName && !branchFrom && now!.folder.branch && now!.folder.branch !== target) {
-          setDirtyOn(now!.folder.branch);
           setAttachNote("");
           setBusy(false);
+          // Chosen for this folder before (Use that branch): done again without the stop, the pill saying where it works. Asked
+          // on every new thread, uncommitted work cost two presses each time (the 2026-12-10 sweep).
+          if (keptFor(DIRTY_USE, folder.path) === "1") return void (setNewBranch(false), setPickBranch(""), setAgain((n) => n + 1));
+          setDirtyOn(now!.folder.branch);
           return;
         }
         // Nor moved to another branch to start a new one from it: the changes would go with it, onto a branch they weren't made on.
@@ -749,7 +874,7 @@ export function Code({
           return;
         }
       }
-      setAttachNote(aside ? `${folder!.name} has uncommitted changes, so this works in a separate copy on ${aside.branch}. Your changes stay where they are.` : "Creating the session…");
+      setAttachNote(aside ? (asideWhy ? `${asideWhy}, so this works in a separate copy on ${aside.branch}.` : `${folder!.name} has uncommitted changes, so this works in a separate copy on ${aside.branch}. Your changes stay where they are.`) : "Creating the session…");
       const r = await api<{ sessionId: string; invites: Record<string, string> }>(identity, "/api/sessions", {
         method: "POST",
         body: JSON.stringify({
@@ -809,7 +934,7 @@ export function Code({
               ...((ac) => (engine && tool?.accounts?.some((a) => a.id === ac) ? { account: ac } : {}))(account || (engine ? preferredAccount(engine, tool?.accounts) : "default")),
               // A pull request's own branch, when that is what the session is about; never a copy of the folder unasked.
               // Or, with uncommitted work in the folder, a copy of it on that branch (local-api start's `aside`).
-              ...(folder ? (aside ? { worktree: "lane", copyName: engine || "friday", aside } : { branch: target }) : {}),
+              ...(folder ? (aside ? { worktree: "lane", copyName: engine || "friday", aside } : prHead ? { followBranch: target } : { branch: target }) : {}),
               ...(branchFrom && !aside ? { branchFrom } : {}),
               // Continuing a past conversation belongs to the CLI that had it.
               // Switching to Friday Code keeps the folder — that is a place,
@@ -896,8 +1021,11 @@ export function Code({
   // caller (the box is out of sight, so nobody would read it here).
   const quietSent = useRef(false);
   useEffect(() => {
-    if (!quiet || quietSent.current || !hasMachine || !folder || !engine || blocked || busy || !goal.trim()) return;
+    if (!quiet || quietSent.current || !hasMachine || !folder || !engine || busy || !goal.trim()) return;
     quietSent.current = true;
+    // The tool can't run here (signed out, not installed): said to the caller, and the edit dropped. Held, it sat out of sight and
+    // started by itself whenever the tool was next signed in, minutes or hours on (the 2026-12-10 sweep).
+    if (blocked) return quiet.done(blockedWhy || "That coding tool can't run on this computer yet.");
     void submit();
   }, [quiet, hasMachine, folder?.path, engine, blocked, busy, goal]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -935,7 +1063,7 @@ export function Code({
                         {canPickBranch && (
                           <>
                             <span className="ws-branch-from">from</span>
-                            <FolderBranchPick branches={branches!} current={folder?.branch} value={pickBranch} onChange={(v) => (setPickBranch(v), setErr(""))} asBase />
+                            <FolderBranchPick branches={branches!} current={folder?.branch} value={pickBranch} onChange={(v) => (setPickBranch(v), folder && keepFor(BASE_OF, folder.path, v && v !== folder.branch ? v : ""), setErr(""))} asBase />
                           </>
                         )}
                       </>
@@ -1225,10 +1353,10 @@ export function Code({
               <span className="cw-dirty-text">
                 Uncommitted changes on {dirtyOn ? <code title={dirtyOn}>{shortBranch(dirtyOn)}</code> : "its branch"}
               </span>
-              <button type="button" className="btn small" title="Commit or stash them in the folder, then send again" onClick={() => (setDirtyOn(null), input.current?.focus())}>
+              <button type="button" className="btn small" title="Commit or stash them in the folder, then send again" onClick={() => (setDirtyOn(null), folder && keepFor(DIRTY_USE, folder.path, ""), input.current?.focus())}>
                 Commit them first
               </button>
-              <button type="button" className="btn small primary" title={`Work on ${dirtyOn || "the branch it is on"}, with the changes, instead of a new branch`} onClick={() => (setDirtyOn(null), setNewBranch(false), setPickBranch(""), setAgain((n) => n + 1))}>
+              <button type="button" className="btn small primary" title={`Work on ${dirtyOn || "the branch it is on"}, with the changes, instead of a new branch`} onClick={() => (setDirtyOn(null), folder && keepFor(DIRTY_USE, folder.path, "1"), setNewBranch(false), setPickBranch(""), setAgain((n) => n + 1))}>
                 Use that branch
               </button>
             </div>
@@ -1381,7 +1509,7 @@ export function Code({
                   branch={branchChoice}
                   onChangeFolder={(from) => window.dispatchEvent(new CustomEvent(PICK_FOLDER, { detail: { from } }))}
                   clear={
-                    <button type="button" className="cw-clear" aria-label={picked?.resume ? "Remove this session and folder" : "Remove this folder"} title="Remove this folder" onClick={() => (setPicked(null), setBranch(""), setNewBranch(true), setPickBranch(""))}>
+                    <button type="button" className="cw-clear" aria-label={picked?.resume ? "Remove this session and folder" : "Remove this folder"} title="Remove this folder" onClick={() => ((tookOff.current = true), setPicked(null), setBranch(""), setNewBranch(true), setPickBranch(""))}>
                       <Icon name="x" size={12} />
                     </button>
                   }
@@ -1528,7 +1656,8 @@ export function Code({
       {/* Today (Today.tsx): last night's queue, work found in your repos, and Tonight, with the box's coding tool. Local edition only: it runs on this computer. */}
       {/* Friday is on iPhone: the TestFlight code and the way to pair, until a phone pairs or it is put away (PhoneAppCard.tsx). In
           both builds since v0.4.15 (Arun, 2026-12-09: "set everything even the phone stuff so users can use it"). */}
-      {isLocal() && (
+      {/* Retired after the first session started once it was seen (phone-app.ts phoneCardRetired; the 2026-12-09 audit's fix 12). */}
+      {isLocal() && !phoneCardRetired(cardSeenAt(), recents.filter((r) => !isTeamSid(r.sid)).map((r) => r.openedAt)) && (
         <Suspense fallback={null}>
           <PhoneAppCard />
         </Suspense>
@@ -1536,7 +1665,7 @@ export function Code({
       {isLocal() && <TodayCard hide={plateUrls} identity={identity} tool={engine || ""} mode={mode} fullAccess={mode === "full"} model={model} box={{ account, accounts: tool?.accounts, effort, levels: effortLevels }} />}
       {/* Each project's Captain: how its project stands, what's for you and what's ready (Managers.tsx, spec 14 P3). */}
       <Suspense fallback={null}>
-        <GettingStarted recents={recents} onPickFolder={() => setTimeout(() => document.querySelector<HTMLButtonElement>(".cw-drop")?.click(), 0)} />
+        <GettingStarted recents={recents} onPickFolder={() => setTimeout(() => document.querySelector<HTMLButtonElement>(".cw-where .cw-drop")?.click(), 0)} />
       </Suspense>
       {/* The morning brief or evening wrap-up across everything, then what happened in each session while you were away. */}
       <Suspense fallback={null}>

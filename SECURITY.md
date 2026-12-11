@@ -4,7 +4,7 @@ Friday runs on your own computer, listens on `127.0.0.1` only, and drives coding
 
 ## Reporting a problem
 
-Please don't put the details in a public issue. Email **security@tryfridaywork.com** with what you found and how to reproduce it. We'll answer within three working days and keep you posted until it's fixed.
+Please don't put the details in a public issue. Email **arun@tryfridaywork.com** with what you found and how to reproduce it. We'll answer within three working days and keep you posted until it's fixed.
 
 ## What counts
 

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { FULL_MAX, headTail, keepFull, LOG_MAX, pruneOutputs, redact } from "../src/runner/output-keep.js";
+import { ownSecret } from "../src/secrets.js";
 
 // A step's output kept end to end (ADE redesign, frame 9): the log keeps the head and the tail, the whole is a file, bounded.
 
@@ -49,4 +50,27 @@ test("pruned: older than two weeks, then the oldest until the folder is under it
   utimesSync(old, new Date(now - 20 * 86_400_000), new Date(now - 20 * 86_400_000));
   pruneOutputs(dir, now, true);
   assert.deepEqual(readdirSync(dir).sort(), ["other.txt", "out-bbbbbbbbbbbbbbbbbbbb.log"]);
+});
+
+// Security audit 2026-12-11: the kept file goes through the secret shield too, and is this person's alone.
+test("the whole output passes the secret shield as well as its own masks, in a file and folder only this person can read", () => {
+  const dir = path.join(mkdtempSync(path.join(os.tmpdir(), "outshield-")), "outputs");
+  // One of Friday's own secrets (no shape a pattern knows), and a password in a connection string: only the shield hides these.
+  const own = "Zq9" + "wLm3RtY7uPa5XcVb2NdK";
+  const pass = "pa55" + "-Wd9xQ2";
+  ownSecret(own);
+  const kept = keepFull(`relay ${own}\npostgres://app:${pass}@db.internal:5432/app\n${"x".repeat(30_000)}\nend`, "c9", dir)!;
+  const text = readFileSync(kept.file, "utf8");
+  assert.ok(!text.includes(own) && !text.includes(pass), "neither is in the file");
+  assert.ok(text.endsWith("end"));
+  if (process.platform !== "win32") {
+    assert.equal(statSync(kept.file).mode & 0o777, 0o600);
+    assert.equal(statSync(dir).mode & 0o777, 0o700);
+    // Made wider by an earlier version: narrowed by the next output kept.
+    chmodSync(dir, 0o755);
+    chmodSync(kept.file, 0o644);
+    keepFull(`relay ${own}\npostgres://app:${pass}@db.internal:5432/app\n${"x".repeat(30_000)}\nend`, "c9", dir);
+    assert.equal(statSync(kept.file).mode & 0o777, 0o600);
+    assert.equal(statSync(dir).mode & 0o777, 0o700);
+  }
 });

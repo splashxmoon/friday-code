@@ -110,7 +110,7 @@ export type Tab =
   ;
 
 export const TAB_LABEL: Record<Tab, string> = {
-  agents: "Agents", mate: "Profile", room: "Profile", thread: "Thread", screen: "Screen", canvas: "Canvas", verify: "Checks", overview: "Tasks", tree: "Files", files: "Changes", git: "Git", pr: "Pull request", terminal: "Terminal", preview: "Preview", usage: "Usage", rules: "Rules",
+  agents: "Agents", mate: "Profile", room: "Profile", thread: "Thread", screen: "Screen", canvas: "Canvas", verify: "Checks", overview: "Tasks", tree: "Files", files: "Changes", git: "Git", pr: "Pull request", terminal: "Terminal", preview: "Browser", usage: "Usage", rules: "Rules",
   ...(isLocal() ? { preview: "Browser" } : {}), // the agents browse in it too (local/desktop-browser.ts)
 };
 /** The panels in the side panel's card, in the order people reach for them. */

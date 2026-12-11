@@ -238,8 +238,12 @@ const KEY = (p: string) => `friday:phone:${p}`;
 /** A code to type, from letters nobody misreads, and how long it lasts. */
 const CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_TTL_MS = 10 * 60_000;
-/** Wrong codes before the one on screen stops working, and pairings tried a minute from anywhere. */
-const CODE_TRIES = 5;
+/**
+ * Wrong codes, from everywhere together, before the one on screen stops working, and pairings tried a minute from one address.
+ * It was five: anyone on the network could send five wrong codes and cancel every code as it was shown, so nobody could pair
+ * (security audit 2026-12-11). The limit per address is the brake; fifty guesses at 8 letters from 31 find nothing.
+ */
+const CODE_TRIES = 50;
 const sameCode = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const PAIRS_PER_MINUTE = 10;
 /** Tries at the port paired computers know, at a start, before saying it is taken: the last Friday may still be letting go of it. */
@@ -388,7 +392,7 @@ export class PhoneAccess {
 
   /** What a phone needs to find this computer through the relay, while that's on. */
   private async route(): Promise<{ id: string; relay: string } | null> {
-    const r = await this.reach.state();
+    const r = await this.reach.state(true);
     return r.on && r.id && r.relay ? { id: r.id, relay: r.relay } : null;
   }
 
@@ -424,6 +428,17 @@ export class PhoneAccess {
   async resume(): Promise<void> {
     if ((await this.phoneOn()) || (await this.hasComputer())) await this.listen().catch((e) => (this.error = (e as Error).message));
     if (await this.phoneOn()) await this.reach.resume().catch(() => {});
+    else await this.forgetReach();
+  }
+
+  /**
+   * With phone access off and no phone paired, nothing needs the relay's id and secret: they are removed, so none sits in the
+   * data of someone who never turned phone access on, and turning it on again makes new ones (reported 2026-12-11). A paired
+   * phone keeps them, since its link carries the id and it comes back with phone access.
+   */
+  private async forgetReach(): Promise<void> {
+    const phones = Object.values(await this.o.kv.hgetall(KEY("devices"))).some((v) => (JSON.parse(v) as Device).kind !== "computer");
+    if (!phones) await this.reach.forget().catch(() => {});
   }
 
   async setOn(on: boolean): Promise<PhoneState> {
@@ -437,6 +452,7 @@ export class PhoneAccess {
       this.reach.stop();
       await this.dropPhones();
       await this.settle();
+      await this.forgetReach();
     }
     if (on) await this.reach.resume().catch(() => {});
     return this.state();
@@ -497,7 +513,9 @@ export class PhoneAccess {
   /** This computer's names on the network, when they can be had (never more than a few, never a hang). */
   private async names(): Promise<string[]> {
     const got = await (this.o.names?.() ?? Promise.resolve([])).catch(() => [] as string[]);
-    return [...new Set(got.filter((n) => /^[\w.-]{1,64}$/.test(n)))].slice(0, 3);
+    // Without a certificate, only Tailscale's name, as only its addresses are offered (addresses): the .local name is the Wi-Fi,
+    // where plain HTTP shows the token, and a linked computer went on to dial it (security audit 2026-12-11).
+    return [...new Set(got.filter((n) => /^[\w.-]{1,64}$/.test(n) && (this.secure || /\.ts\.net$/i.test(n))))].slice(0, 3);
   }
 
   /** A computer's own name for itself, its system, address or version, kept with its pairing (computers.ts, /phone/hello). */
@@ -537,6 +555,16 @@ export class PhoneAccess {
     };
     if (gone?.kind === "computer" && sockets.length) setTimeout(() => void cut().catch(() => {}), 1000).unref?.();
     else await cut();
+    // A phone removed: a new relay id and secret, so the removed phone, or a pairing QR it was shown, no longer names this
+    // computer at the relay (anyone who knows the id can keep its streams busy). The phones that stay hear the new id from
+    // /phone/hello on Wi-Fi. With phone access off, nothing is made: the id goes when the last phone does (forgetReach).
+    // (security audit 2026-12-11)
+    if (gone && gone.kind !== "computer") {
+      if (await this.phoneOn()) {
+        await this.reach.forget().catch(() => {});
+        await this.reach.resume().catch(() => {});
+      } else await this.forgetReach();
+    }
     return this.state();
   }
 
@@ -640,6 +668,8 @@ export class PhoneAccess {
     const handler = (req: http.IncomingMessage, res: http.ServerResponse) => void this.handle(req, res).catch(() => !res.headersSent && end(res, 500, { error: "Something went wrong." }));
     const server = tls ? https.createServer({ key: tls.key, cert: tls.cert }, handler) : http.createServer(handler);
     server.on("upgrade", (req, socket, head) => void this.upgrade(req, socket as net.Socket, head).catch(() => socket.destroy()));
+    // A TLS handshake that failed (not TLS at all, or given up on): its connection closed, whoever opened it (security audit 2026-12-11).
+    if (tls) server.on("tlsClientError", (_e, socket) => socket.destroy());
     const saved = Number(await this.o.kv.get(KEY("port"))) || 0;
     const first = this.addresses()[0]?.address ?? "";
     const host = tls ? "0.0.0.0" : first && this.o.viaHelper?.(first) ? "127.0.0.1" : first;
@@ -705,23 +735,37 @@ export class PhoneAccess {
     if (s) await new Promise<void>((resolve) => (s.close(() => resolve()), (s as http.Server).closeAllConnections?.()));
   }
 
+  /** Whether a connection came through the relay (reach.ts opens those from this computer, and notes their ports). */
+  private relayed(socket: net.Socket): boolean {
+    return relayedPorts.has(socket.remotePort ?? 0) && /^(::ffff:)?127\.|^::1$/.test(socket.remoteAddress ?? "");
+  }
+
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://phone");
     res.setHeader("Cache-Control", "no-store");
     // Not a page for a browser: nothing here may be framed or read by one.
     res.setHeader("X-Content-Type-Options", "nosniff");
-    if (req.headers.origin) return end(res, 403, { error: "Phones only." });
+    // Through the relay, a request that shows no token (or a wrong code) is the last on its connection: answered, then closed,
+    // so a stream anyone with the relay id can open isn't held open asking again and again (security audit 2026-12-11).
+    const refuse = (status: number, body: object) => {
+      if (this.relayed(req.socket)) {
+        res.setHeader("Connection", "close");
+        res.once("finish", () => setTimeout(() => req.socket.destroy(), 2_000).unref?.());
+      }
+      return end(res, status, body);
+    };
+    if (req.headers.origin) return refuse(403, { error: "Phones only." });
     if (req.method === "POST" && url.pathname === "/phone/pair") {
       const body = await readBody(req, 4096).catch(() => null);
       const b = (body ? safeJson(body) : null) as { code?: unknown; name?: unknown; kind?: unknown; machine?: unknown; push?: unknown } | null;
-      const got = typeof b?.code === "string" ? await this.pair(b.code, typeof b.name === "string" ? b.name : "", req.socket.remoteAddress ?? "", b.kind === "computer" ? "computer" : "phone", typeof b.machine === "string" ? b.machine : "", pushOf(b.push), relayedPorts.has(req.socket.remotePort ?? 0) && /^(::ffff:)?127\.|^::1$/.test(req.socket.remoteAddress ?? "")) : null;
-      if (!got) return end(res, 401, { error: "That code didn't work. Make a new one in Friday on your computer." });
+      const got = typeof b?.code === "string" ? await this.pair(b.code, typeof b.name === "string" ? b.name : "", req.socket.remoteAddress ?? "", b.kind === "computer" ? "computer" : "phone", typeof b.machine === "string" ? b.machine : "", pushOf(b.push), this.relayed(req.socket)) : null;
+      if (!got) return refuse(401, { error: "That code didn't work. Make a new one in Friday on your computer." });
       return end(res, 200, { token: got.token, device: got.id, computer: this.o.computer });
     }
     const device = await this.deviceOf(req);
-    if (!device) return end(res, 401, { error: "This phone isn't connected to Friday on this computer. Pair it again." });
+    if (!device) return refuse(401, { error: "This phone isn't connected to Friday on this computer. Pair it again." });
     // Open for another computer while phone access is off: a phone is refused (audit REST-1).
-    if (device.kind !== "computer" && !(await this.phoneOn())) return end(res, 401, { error: "Phone access is off in Friday on this computer." });
+    if (device.kind !== "computer" && !(await this.phoneOn())) return refuse(401, { error: "Phone access is off in Friday on this computer." });
     if (url.pathname === "/phone/hello" && req.method === "GET") {
       // The relay route too, so a phone paired before the relay was always on learns it without pairing again.
       const relay = device.kind !== "computer" && this.secure ? await this.route() : null;
@@ -774,7 +818,9 @@ export class PhoneAccess {
     // A phone's session feed; a computer's link and its agents' runners (computers.ts).
     const device = found && (found.kind === "computer" ? COMPUTER_SOCKETS.has(url.pathname) : phoneAllowed("GET", url.pathname) && (await this.phoneOn())) ? found : null;
     if (!device) {
-      socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+      // Through the relay, gone as soon as it is answered (handle's refuse; security audit 2026-12-11).
+      const relayed = this.relayed(socket);
+      socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n", () => relayed && socket.destroy());
       return;
     }
     const mine = this.sockets.get(device.id) ?? new Set<net.Socket>();

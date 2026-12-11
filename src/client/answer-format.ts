@@ -7,6 +7,49 @@
  */
 
 /** A file the answer names: `src/x.ts`, `ml/tune_model.py:42`, `README.md`. Null for anything that only looks a bit like one. */
+/**
+ * A folder of the project named in an answer ("outputs/", "src/client/"), by its path without the last slash, or null. Only what
+ * ends in a slash and reads as a place in the repository: pressed, Files opens on it (Arun, 2026-12-10: "the file and folder and
+ * stuff needs to be dynamic").
+ */
+export function folderOf(raw: string): string | null {
+  let s = raw.trim();
+  if (s.length < 3 || s.length > 200 || !s.endsWith("/") || /[\s`'"()<>{}[\]*?$|;,=&!^%@\\:]/.test(s)) return null;
+  if (s.startsWith("./")) s = s.slice(2);
+  s = s.replace(/\/+$/, "");
+  if (!s || s.startsWith("/") || s.startsWith("~") || s.startsWith("-") || s.includes("//")) return null;
+  const parts = s.split("/");
+  if (parts.some((p) => !p || p === ".." || p === ".")) return null;
+  // A word with a slash after it that is no folder: "and/", "n/a" never get here (no trailing slash), a lone "a/" is too short.
+  return /[A-Za-z0-9]/.test(s) ? s : null;
+}
+
+/** A commit named in an answer: seven to forty hex digits with a letter and a digit among them ("220cc17", never "1234567" or "deadbeef"). */
+export function commitOf(raw: string): string | null {
+  const s = raw.trim();
+  return /^[0-9a-f]{7,40}$/.test(s) && /[a-f]/.test(s) && /\d/.test(s) ? s : null;
+}
+
+/** A command named in an answer, by the program it starts with: one line, something a person would type at a prompt. */
+const PROGRAMS = /^(?:npm|npx|pnpm|yarn|bun|node|deno|git|gh|python3?|pip3?|uv|pytest|ruff|docker|make|cargo|go|tsc|tsx|bash|sh|zsh|curl|brew|kubectl|ollama|cd|ls|cat|rg|grep|\.\/[\w./-]+)(?:\s|$)/;
+/**
+ * Security audit 2026-12-11: characters no command a person would type holds. A control character is a key press to the shell
+ * (Ctrl-O runs the line in zsh and bash, as Enter does), and the hidden ones make a command read as another one.
+ */
+export const UNTYPEABLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/;
+export function commandOf(raw: string): string | null {
+  const s = raw.trim();
+  if (s.length < 3 || s.length > 300 || /…/.test(s) || UNTYPEABLE.test(s) || !PROGRAMS.test(s)) return null;
+  // The program's name alone ("npm", "git") is a word in a sentence, not something to run.
+  return /\s/.test(s) || s.startsWith("./") ? s : null;
+}
+
+/** A web address written as code: itself, when it is one whole http(s) address. */
+export function addressOf(raw: string): string | null {
+  const s = raw.trim();
+  return /^https?:\/\/[^\s<>"'`]+$/i.test(s) ? s : null;
+}
+
 export function pathOf(raw: string): { path: string; line?: number } | null {
   let s = raw.trim();
   if (s.length < 3 || s.length > 200 || /[\s`'"()<>{}[\]*?$|;,=&!^%@\\]/.test(s) || s.includes("://")) return null;
@@ -283,6 +326,56 @@ export function rehypeFileChips() {
  * ~/shots/a.png, C:\shots\a.png), which a path in backticks isn't taken as (pathOf is for places in the repository).
  */
 export const PICTURE_PATH = /(^|[\s("'“‘])((?:~|[A-Za-z]:)?[\\/]?(?:[\w@+%.-]+[\\/])*[\w@+%.-]*[\w-]\.(?:png|jpe?g|gif|webp|svg|avif|mp4|mov|webm|m4v))(?=$|[\s.,;:!?)"'”’])/gi;
+
+/**
+ * A pull request or an issue named in the words ("PR #47", "issue #12", or a bare "#47" of two digits or more): made inline code
+ * marked with its number, which the answer draws as a link to it on the project's GitHub (AnswerParts RefLink; Arun, 2026-12-10:
+ * "everything needs to be dynamic"; 607 of these in a week of his sessions were plain text). Never inside a link, code or a heading.
+ */
+const REF = /(^|[\s(\["'“‘])((?:(?:PRs?|pull requests?|issues?)\s+)?#(\d{1,6}))(?=$|[\s.,;:!?)\]"'”’])/gi;
+export function rehypeRefs() {
+  return (tree: Node) => {
+    const walk = (n: Node) => {
+      const kids = n.children ?? [];
+      for (let i = 0; i < kids.length; i++) {
+        const c = kids[i]!;
+        if (c.type === "element") {
+          if (!["a", "code", "pre", "button", "svg", "h1", "h2", "h3", "h4", "h5", "h6"].includes(c.tagName ?? "")) walk(c);
+          continue;
+        }
+        if (c.type !== "text" || !c.value || !c.value.includes("#")) continue;
+        const parts: Node[] = [];
+        let last = 0;
+        for (const m of c.value.matchAll(REF)) {
+          const words = m[2]!;
+          // A bare "#1" is as often a rank or a step as a pull request: taken only with the word before it, or from #10 up.
+          if (words.startsWith("#") && m[3]!.length < 2) continue;
+          const at = m.index! + m[1]!.length;
+          if (at > last) parts.push({ type: "text", value: c.value.slice(last, at) });
+          parts.push({ type: "element", tagName: "code", properties: { dataRef: m[3]! }, children: [{ type: "text", value: words }] });
+          last = at + words.length;
+        }
+        if (!parts.length) continue;
+        if (last < c.value.length) parts.push({ type: "text", value: c.value.slice(last) });
+        kids.splice(i, 1, ...parts);
+        i += parts.length - 1;
+      }
+    };
+    walk(tree);
+  };
+}
+
+/** A whole path on this computer to a file ("/Users/me/x/server.ts:12", "~/Friday/notes.md"), outside or inside the project. */
+export function absFileOf(raw: string): { path: string; line?: number } | null {
+  let s = raw.trim();
+  if (s.length > 300 || /[\s`'"<>|;,=&!^%*?]/.test(s) || !/^(~\/|\/)/.test(s)) return null;
+  const at = s.match(/:(\d+)(?::\d+)?(?:-\d+)?$/);
+  if (at) s = s.slice(0, at.index);
+  const parts = s.split("/").filter(Boolean);
+  // A route ("/api/sessions") or a folder is not a file: two parts at least, the last with an extension.
+  if (parts.length < 2 || !/\.[A-Za-z0-9]{1,8}$/.test(parts.at(-1)!) || parts.some((p) => p === "..")) return null;
+  return { path: s, ...(at ? { line: Number(at[1]) } : {}) };
+}
 
 /** A whole path on a computer to a picture: one MediaChip shows from there, as a path in the folders is shown. */
 export const pictureAbs = (s: string): boolean => /^(\/|~\/|[A-Za-z]:[\\/]|file:\/\/)/.test(s) && /\.(png|jpe?g|gif|webp|svg|avif|mp4|mov|webm|m4v)$/i.test(s) && !/\s/.test(s);

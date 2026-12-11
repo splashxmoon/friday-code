@@ -18,6 +18,8 @@ export interface PrStatus {
   source: "github" | "gh";
   /** When it merged, from GitHub: the chat's merged card says so (MergedCard), not when Friday noticed. */
   mergedAt?: number;
+  /** The commit this was read for: a Merge sends it, so GitHub refuses when somebody pushed since (the 2026-12-10 sweep). */
+  head?: string;
 }
 
 type Source = () => Promise<PrStatus | null>;
@@ -52,7 +54,7 @@ const mergedAt = (v: unknown): number | undefined => ((t) => (Number.isFinite(t)
 
 /** `gh pr view --json state,isDraft,reviewDecision,statusCheckRollup,mergeable`. */
 export function fromGh(j: unknown): PrStatus | null {
-  const o = j as { state?: string; isDraft?: boolean; reviewDecision?: string; statusCheckRollup?: { status?: string; conclusion?: string | null; state?: string }[]; mergeable?: string; mergedAt?: string; error?: string } | null;
+  const o = j as { state?: string; isDraft?: boolean; reviewDecision?: string; statusCheckRollup?: { status?: string; conclusion?: string | null; state?: string }[]; mergeable?: string; mergedAt?: string; headRefOid?: string; error?: string } | null;
   if (!o || o.error || !o.state) return null;
   const state = o.state.toUpperCase() === "MERGED" ? "merged" : o.state.toUpperCase() === "CLOSED" ? "closed" : "open";
   const decision = (o.reviewDecision ?? "").toUpperCase();
@@ -65,11 +67,12 @@ export function fromGh(j: unknown): PrStatus | null {
     mergeable: o.mergeable === "MERGEABLE" ? true : o.mergeable === "CONFLICTING" ? false : null,
     source: "gh",
     ...(mergedAt(o.mergedAt) ? { mergedAt: mergedAt(o.mergedAt)! } : {}),
+    ...(typeof o.headRefOid === "string" && o.headRefOid ? { head: o.headRefOid } : {}),
   };
 }
 
 /** GitHub's REST pieces for one pull request: the PR, its reviews, and the check runs on its head commit. */
-export function fromApi(pr: { state?: string; merged?: boolean; draft?: boolean; mergeable?: boolean | null; merged_at?: string | null }, reviews: { user?: { login?: string } | null; state?: string }[], runs: { status?: string; conclusion?: string | null }[]): PrStatus {
+export function fromApi(pr: { state?: string; merged?: boolean; draft?: boolean; mergeable?: boolean | null; merged_at?: string | null; head?: { sha?: string } }, reviews: { user?: { login?: string } | null; state?: string }[], runs: { status?: string; conclusion?: string | null }[]): PrStatus {
   // Each reviewer's last say counts: an approval after a change request clears it.
   const last = new Map<string, string>();
   for (const r of reviews) {
@@ -85,6 +88,7 @@ export function fromApi(pr: { state?: string; merged?: boolean; draft?: boolean;
     mergeable: typeof pr.mergeable === "boolean" ? pr.mergeable : null,
     source: "github",
     ...(mergedAt(pr.merged_at) ? { mergedAt: mergedAt(pr.merged_at)! } : {}),
+    ...(pr.head?.sha ? { head: pr.head.sha } : {}),
   };
 }
 

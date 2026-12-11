@@ -771,7 +771,6 @@ h3.mgr-p-label { margin: 0 0 4px; font-size: 12px; line-height: 18px; letter-spa
 .mgr-crow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--ink); }
 .mgr-crow.off .mgr-crow-name { color: var(--text-muted); font-weight: 400; }
 .mgr-crow-r { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.mgr-crow-r .state-ring { width: 12px; height: 12px; }
 .mgr-crow-pill { height: 20px; padding: 0 7px; border-radius: var(--r-sm); display: inline-flex; align-items: center; font-size: 12px; font-weight: 500; }
 .mgr-crow-pill.needs { background: color-mix(in srgb, var(--needs, var(--amber)) 15%, transparent); color: var(--needs, var(--amber)); }
 .mgr-crow-pill.ready { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); }
@@ -821,15 +820,8 @@ h3.mgr-p-label { margin: 0 0 4px; font-size: 12px; line-height: 18px; letter-spa
    state without its colour, one status chip on the right, buttons and chips as rounded squares, never pills; colour only for state.
    The app's tokens only, so dark, light and glass all follow (glass's see-through card shows through the icons' cut-outs). ── */
 .mgr-si { position: relative; display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; }
-.mgr-si.working { border: 1.75px solid color-mix(in srgb, var(--live) 22%, transparent); border-top-color: var(--live); animation: spin .9s linear infinite; }
-.mgr-si.needs { border: 1.75px solid var(--amber); }
-.mgr-si.needs::after { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--amber); }
 /* Done and failed: a filled disc with the mark cut out of it, so the mark is whatever the disc lies on, in every look. */
-.mgr-si.done, .mgr-si.failed { -webkit-mask: var(--m) center / 9px 9px no-repeat, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: var(--m) center / 9px 9px no-repeat exclude, linear-gradient(#000 0 0); }
-.mgr-si.done { background: var(--green); --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.3l2.3 2.3 4.7-5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
-.mgr-si.failed { background: var(--red); --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M6 2.6v4.2M6 9.3v.01' fill='none' stroke='%23000' stroke-width='2.1' stroke-linecap='round'/%3E%3C/svg%3E"); }
 .mgr-si.idle { border: 1.5px dashed var(--border-hover); }
-.mgr-si.queued { border: 1.5px dashed var(--amber); }
 /* The status chip: a rounded square with a small mark; working is a ring, never blue words (style.css: --live is a ring, not text). */
 .mgr-st { display: inline-flex; align-items: center; gap: 5px; flex: none; height: 20px; padding: 0 7px; border-radius: var(--r-sm); background: var(--hover); color: var(--text-muted); font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mgr-st > i { width: 6px; height: 6px; border-radius: 2px; background: currentColor; }
@@ -839,7 +831,7 @@ h3.mgr-p-label { margin: 0 0 4px; font-size: 12px; line-height: 18px; letter-spa
 .mgr-st.ready { background: color-mix(in srgb, var(--green) 13%, transparent); color: var(--green); }
 .mgr-st.ready-n { background: var(--acc-soft); color: var(--acc-text); }
 .mgr-st.failed { background: color-mix(in srgb, var(--red) 12%, transparent); color: var(--red); }
-@media (prefers-reduced-motion: reduce) { .mgr-si.working, .mgr-st-ring { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .mgr-st-ring { animation: none; } }
 .mgr-add { color: var(--green); font-family: var(--mono); font-size: .95em; }
 .mgr-del { color: var(--red); font-family: var(--mono); font-size: .95em; }
 /* Small buttons: the accent one ends its row; the plain one a hairline square. */

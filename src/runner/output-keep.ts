@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { hideSecrets } from "../secrets.js";
 
 /**
  * A step's output kept end to end (ADE redesign, frame 9; Arun, 2026-12-06). The log used to keep the first 20,000 characters of a
@@ -93,12 +94,18 @@ export function pruneOutputs(dir = outputsDir(), now = Date.now(), force = false
  */
 export function keepFull(output: string, callId: string, dir = outputsDir()): { file: string; bytes: number; lines: number } | null {
   if (output.length <= LOG_MAX) return null;
-  const text = redact(output.length > FULL_MAX ? headTail(output, FULL_MAX, Math.floor(FULL_MAX / 4)) : output);
+  // Security audit 2026-12-11: the file went past the secret shield (secrets.ts), which every other event goes through, so a key
+  // only the shield knows (Friday's own secrets, a password in a connection string) was kept here in full. Both run now.
+  // The shield first: its marks are left alone by the masks here, where a mask would be taken by the shield for a value.
+  const text = redact(hideSecrets(output.length > FULL_MAX ? headTail(output, FULL_MAX, Math.floor(FULL_MAX / 4)) : output).text);
   try {
-    mkdirSync(dir, { recursive: true });
+    // This person's alone, as the log is: the folder 0700 and each file 0600, and one made wider before is narrowed.
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (process.platform !== "win32" && (statSync(dir).mode & 0o077) !== 0) chmodSync(dir, 0o700);
     pruneOutputs(dir);
     const file = path.join(dir, `out-${createHash("sha256").update(`${callId}\0${output.length}\0${output.slice(0, 256)}`).digest("hex").slice(0, 20)}.log`);
-    writeFileSync(file, text);
+    writeFileSync(file, text, { mode: 0o600 });
+    if (process.platform !== "win32" && (statSync(file).mode & 0o077) !== 0) chmodSync(file, 0o600);
     return { file, bytes: Buffer.byteLength(output), lines: (output.match(/\n/g) ?? []).length + 1 };
   } catch {
     return null;

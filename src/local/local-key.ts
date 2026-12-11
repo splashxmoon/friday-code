@@ -58,6 +58,12 @@ export function hasKey(req: Pick<http.IncomingMessage, "headers">, key: string, 
   if (!key) return false;
   const header = req.headers[KEY_HEADER];
   if (typeof header === "string" && same(header, key)) return true;
+  // The cookie goes to every server on 127.0.0.1 and comes back with any request a page on another port starts here (cookies
+  // are kept by host, not port, so SameSite doesn't part them). Taken only from Friday's own page, or a page being opened: a
+  // request another site's or another port's page started is not let in by it (security audit 2026-12-11).
+  const site = String(req.headers["sec-fetch-site"] ?? "");
+  // "same-site" is exactly that: another port here. Another site's page never has the cookie at all (SameSite=Strict).
+  if (site === "same-site" && req.headers["sec-fetch-mode"] !== "navigate") return false;
   const name = keyCookie(port);
   for (const part of String(req.headers.cookie ?? "").split(";")) {
     const at = part.indexOf("=");

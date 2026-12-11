@@ -1,3 +1,4 @@
+import { putOff } from "./agent/announced.js";
 import { ownPlan, whoseWork } from "./own-plan.js";
 import { repeatsWithin } from "./crew-dupes.js";
 import { localEdition } from "./local-edition.js";
@@ -1379,12 +1380,19 @@ export class AgentMesh {
     }
     // Up to a day (Arun, 2026-11-27, agents that start themselves): "look again tomorrow morning" is a wake too. Kept in Redis and the
     // session, so it outlasts a restart; while Friday is closed it goes off once it runs again.
-    if (req.minutes) on.at = Date.now() + Math.round(Math.min(WAKE_MAX_MINUTES, Math.max(1, req.minutes)) * 60_000);
+    // A timer of its own choosing that keeps finding nothing is spaced out (pollFloor): never one the person asked for.
+    let minutes = req.minutes ? Math.min(WAKE_MAX_MINUTES, Math.max(1, req.minutes)) : 0;
+    const floor = minutes && !on.lane && !on.task ? pollFloor(await this.store.events(sid), lane, req.then) : 0;
+    const stretched = floor > minutes;
+    if (stretched) minutes = floor;
+    if (minutes) on.at = Date.now() + Math.round(minutes * 60_000);
     if (!on.lane && !on.task && !on.at) return { output: "Say what to wake you on: agent, task or minutes.", isError: true };
     const then = clip(req.then.trim() || "Carry on with the task.", 600);
     await this.store.append(sid, agentActor(laneName(state, lane)), { type: "wake.set", id: randomBytes(5).toString("hex"), on, then }, { lane });
     const what = [on.lane ? `${laneName(state, on.lane)} finishes its turn` : "", on.task ? `the board task "${on.task}" lands` : "", on.at ? `${Math.round((on.at - Date.now()) / 60_000)} minutes pass` : ""].filter(Boolean).join(", or ");
-    return { output: `Friday wakes you when ${what}, with what you said you'd do then. End your turn now; don't wait here.` };
+    return {
+      output: `Friday wakes you when ${what}, with what you said you'd do then.${stretched ? ` That is longer than the ${Math.round(req.minutes)} you asked for: your last checks on a timer found nothing to do, and each one is a turn of the person's usage. If an agent or a board task will report what you wait on, wake on that instead.` : ""} End your turn now; don't wait here.`,
+    };
   }
 
   /**
@@ -1489,7 +1497,8 @@ export class AgentMesh {
    * A turn that ended waiting ("waiting on Codex", "I'll act when it finishes", "once their hashes arrive") without asking to be
    * woken: Friday sets the wake itself, on the agent it names, or a board task, or a time, so nobody has to come back and ask.
    * Not for one waiting on a person, ending on a question, or whose reports wake it anyway (the lead with tasks out, the board's
-   * poster), and backing off: ten minutes, then twenty, forty…, five times at most before a person writes to it again.
+   * poster), and backing off: ten minutes (or the time it named), then thirty, ninety, three times at most before a person writes to
+   * it again; and never again after a wake it answered without looking at anything.
    */
   private async autoWake(sid: string, lane: string, now = Date.now()): Promise<void> {
     const [state, events] = await Promise.all([this.store.state(sid), this.store.events(sid)]);
@@ -1498,26 +1507,31 @@ export class AgentMesh {
     if (end?.body.type !== "run.ended" || end.body.outcome !== "done") return;
     const start = events.findLast((e) => e.seq < end.seq && e.body.type === "run.started" && (e.lane ?? MAIN_LANE) === lane);
     const said = start ? answerFrom(events, lane, start.seq, end.seq) : "";
-    const waitLine = waitingOn(said);
+    // Waiting in so many words, or its next step put off until something happens or a time comes (announced.ts putOff).
+    const waitLine = waitingOn(said) || putOff(said);
     if (!waitLine || said.trim().endsWith("?")) return;
+    // "Next: nothing until a thread reports a stop": it has nothing to look at, and what it names wakes it when it comes.
+    if (/\b(?:nothing|none)\b[^.;]{0,30}\b(?:until|for now|to do)\b/i.test(waitLine)) return;
     // On hold as a person said: waiting for them is the point, and theirs to end (held.ts).
     if (heldByPerson(events, lane)) return;
     // Waiting on a person is theirs to answer.
-    const people = Object.values(state.members ?? {}).map((m) => (m as { name?: string }).name ?? "").filter(Boolean);
-    // By first name, or the whole name run together as a handle is ("arundass" for Arun Dass).
-    const calls = people.flatMap((p) => [p.split(/\s+/)[0]!, p.replace(/\s+/g, "")]).filter((p) => p.length > 1);
-    if (/\b(?:you|your)\b/i.test(waitLine) || calls.some((p) => new RegExp(`\\b${escapeRe(p)}\\b`, "i").test(waitLine))) return;
+    if (waitsOnPerson(waitLine, Object.values(state.members ?? {}).map((m) => (m as { name?: string }).name ?? "").filter(Boolean))) return;
+    // Woken by the last of these and it looked at nothing (no tool ran, in a turn of seconds): another wake only gets "still
+    // waiting" again, each one a turn of the person's usage and a line in their chat (Arun, 2026-12-10). The chain ends here.
+    if (start && wokenIdle(events, lane, start.seq, end.seq)) return;
     // Reports wake it anyway: tasks it handed out, or the board it posted.
     if (Object.values(meshOf(state).asks).some((a) => a.task && a.fromLane === lane && !a.reply) || (state.board?.fromLane === lane && boardBusy(state))) return;
     // Counted since its current task began (a person's word, a task handed to it, a board task), and within a day: counted from
     // the person's last word, a teammate working a night's tasks spent its five wakes on the first (Arun, 2026-10-28).
     const taskFrom = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && (e.actor.kind === "human" || e.body.mesh?.kind === "task" || !!e.body.mesh?.board))?.seq ?? 0;
     const tries = events.filter((e) => e.seq > taskFrom && e.ts > now - 86_400_000 && e.body.type === "wake.set" && e.body.auto && (e.lane ?? MAIN_LANE) === lane).length;
-    if (tries >= 5) return;
+    // Three at most, further apart each time (10, 30, 90 minutes), where it was five (10 to 120): the fourth and fifth, hours in,
+    // found nothing new in every session looked at.
+    if (tries >= 3) return;
     const named = lanesOf(state).filter((l) => l !== lane && new RegExp(`\\b${escapeRe(laneName(state, l))}\\b`, "i").test(waitLine));
     const busy = named.filter((l) => runOf(state, l).status === "running" || pendingFor(state, l).length);
     const task = state.board?.tasks.find((t) => t.status !== "done" && t.status !== "cancelled" && (waitLine.includes(`"${t.id}"`) || waitLine.toLowerCase().includes(t.title.toLowerCase())));
-    const on: { lane?: string; task?: string; at?: number } = { at: now + Math.min(120, 10 * 2 ** tries) * 60_000 };
+    const on: { lane?: string; task?: string; at?: number } = { at: now + (statedMinutes(waitLine) || 10 * 3 ** tries) * 60_000 };
     if (busy[0]) on.lane = busy[0];
     if (task) on.task = task.id;
     await this.store.append(sid, FRIDAY, { type: "wake.set", id: randomBytes(5).toString("hex"), on, then: clip(waitLine, 400), auto: true }, { lane });
@@ -3934,16 +3948,120 @@ export function ranTask(events: SessionEvent[], lane: string, start: number, end
 }
 
 /** "in 2 hours", "in 40 minutes": how long until the limit lifts, as said to the agent taking over. */
+/**
+ * The fewest minutes a timer the agent sets for itself may wait, or 0 for whatever it asked (Arun, 2026-12-10: "think in the user's
+ * standpoint"). What the person wants: to hear when something happens, not to pay for a look every five minutes at a job that
+ * takes an hour. In a week of his sessions 137 wakes were timers agents set themselves, 100 of them set straight back after a look
+ * of a few seconds. So a look that took under a minute and a half and set a timer for the same look again counts as finding nothing:
+ * after two in a row the next waits at least 10 minutes, then 15, 20, and 30 at most (longer would hold up the person's work when
+ * the thing does land). A look that turned into work (a longer turn), the person
+ * writing to it, or a wake on an agent or a task starts the count again. And never when the person asked for the pace themselves
+ * ("update me every 10 minutes", "hourly"): that is theirs to set, and it is kept to the minute.
+ */
+const QUICK_LOOK_MS = 90_000;
+const PACE = /\bevery\s+(?:\d+|few|couple(?: of)?|half an?|an?|other)?\s*-?\s*(?:min(?:ute)?s?|hours?|hrs?)\b|\b\d+\s*-?\s*(?:min(?:ute)?|hour|hr)s?\s+(?:updates?|check-?ins?|wakes?|reports?|intervals?|status)\b|\bhourly\b|\beach (?:minute|hour)\b/i;
+/** The words of what it will do then, numbers and short words aside: two timers for the same look share most of them. */
+const thenWords = (s: string) => new Set(s.toLowerCase().replace(/[^a-z\s]+/g, " ").split(/\s+/).filter((w) => w.length > 3));
+const sameLook = (a: Set<string>, b: Set<string>) => {
+  if (!a.size || !b.size) return false;
+  let both = 0;
+  for (const w of a) if (b.has(w)) both++;
+  return both / Math.min(a.size, b.size) >= 0.35;
+};
+export function pollFloor(events: readonly SessionEvent[], lane: string, then: string, now = Date.now()): number {
+  // A time of day in what it will do ("~23:00Z: start the next stage"): a plan run to the clock, kept to the minute.
+  if (/(?<!\d)\d{1,2}:\d{2}(?!\d)/.test(then)) return 0;
+  const looking = thenWords(then);
+  // The pace is the person's: said in the session in the last day, on any thread (a lead passes it on to the others).
+  if (events.some((e) => e.ts > now - 86_400_000 && e.body.type === "instruction" && e.actor.kind === "human" && !e.body.mesh && PACE.test(e.body.text))) return 0;
+  const sets = new Map<string, SessionEvent>();
+  for (const e of events) if (e.body.type === "wake.set") sets.set(e.body.id, e);
+  let streak = 0;
+  let until = now;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if ((e.lane ?? MAIN_LANE) !== lane) continue;
+    // The person wrote to it since: what it does next is their task, not a poll.
+    if (e.body.type === "instruction" && e.actor.kind === "human") break;
+    if (e.body.type !== "wake.fired" || e.ts > until) continue;
+    const set = sets.get(e.body.id);
+    const on = set?.body.type === "wake.set" ? set.body : null;
+    // Woken by a timer it set itself, and back on a timer within a quick look: one more that found nothing.
+    // For the same look, too: a plan of different steps at set times (a test's stages, each at its minute) is a schedule, kept.
+    if (!set || !on || on.auto || on.on.lane || on.on.task || !on.on.at || until - e.ts > QUICK_LOOK_MS || !sameLook(looking, thenWords(on.then))) break;
+    streak++;
+    until = set.ts;
+  }
+  return streak < 2 ? 0 : Math.min(30, 5 * streak);
+}
+
+/** Whether the turn from `start` to `end` on `lane` was started by one of Friday's own wakes (autoWake) and ran no tool. */
+export function wokenIdle(events: SessionEvent[], lane: string, start: number, end: number): boolean {
+  let woken = false;
+  const bySeq = new Map(events.map((e) => [e.seq, e]));
+  for (const e of events) {
+    if (e.seq < start || e.seq > end || (e.lane ?? MAIN_LANE) !== lane) continue;
+    if (e.body.type === "tool.result") return false;
+    if (e.body.type === "agent.message" && e.body.toolCalls.length) return false;
+    const seqs = e.body.type === "instructions.delivered" ? e.body.seqs : e.body.type === "run.started" ? [e.body.causedBy] : [];
+    for (const q of seqs) {
+      const i = q === undefined ? undefined : bySeq.get(q);
+      if (i?.body.type === "instruction" && i.actor.id === FRIDAY.id && i.body.text.includes("Your last turn ended waiting:")) woken = true;
+      // Something else came with it (a person, another agent): the turn was theirs too.
+      else if (i?.body.type === "instruction") return false;
+    }
+  }
+  return woken;
+}
+
 /** Text for a RegExp that matches `s` as written. */
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** A turn's last words saying it is waiting on something (another agent, a job it left running): that sentence, or "". */
-const WAITING = /\b(?:waiting (?:on|for)|until .{0,80}?\b(?:finish(?:es)?|commits?|lands?|is done|are done|arrives?|comes? (?:in|back)|reports?|is ready|are ready)|once .{0,80}?\b(?:finish(?:es)?|lands?|arrives?|is done|are done|commits?|come in|is in|are in|is ready|are ready)|when .{0,60}?\b(?:finish(?:es)?|is done|are done|lands?|completes?)\b.{0,40}?\bI(?:'| wi)ll|still (?:running|going|being (?:checked|reviewed))|(?:running|going) in the background|haven't come in|hasn't come in)/i;
+/**
+ * A turn's last words saying it is waiting on something (another agent, a job it left running): that sentence, or "".
+ *
+ * Read narrowly (Arun, 2026-12-10: "more smarter and not just spam"): in a week of his sessions half the wakes this set went to
+ * an agent that had said it was NOT waiting ("I'm not waiting on anything", "none is waiting on me"), or that only described
+ * something ("it passes once those are installed", "until it is committed the job will fail"). A sentence that says no, or an
+ * until/once with nothing the agent itself will do then, is not a wait.
+ */
+const WAIT_VERB = /\bwaiting (?:on|for)\b/i;
+const WAIT_THEN = /\b(?:until|once) .{0,80}?\b(?:finish(?:es)?|commits?|lands?|is done|are done|arrives?|comes? (?:in|back)|reports?|is ready|are ready|is in|are in)\b/i;
+const WAIT_WHEN = /\bwhen .{0,60}?\b(?:finish(?:es)?|is done|are done|lands?|completes?)\b.{0,40}?\bI(?:'| wi)ll\b/i;
+const WAIT_RUNNING = /\b(?:is|are|'s|'re) still (?:running|going|being (?:checked|reviewed))|\b(?:running|going) in the background|\bhaven't come in|\bhasn't come in/i;
+const NOT_WAITING = /\b(?:not|no longer|none|nothing|nobody|no one|never|neither|nor|isn't|aren't|wasn't|weren't)\b[^.;:]{0,60}\bwaiting\b|\bno (?:further |more |other )?wake/i;
+/** Something the agent itself does once the wait is over: "I'll run…", "then I can…". */
+const I_WILL = /\bI(?:'ll| will| can| can't| cannot| won't)\b|\bthen I\b|\bI'm holding\b/;
 export function waitingOn(said: string): string {
   const text = said.replace(/\s+/g, " ").trim();
   if (!text) return "";
   const sentences = text.split(/(?<=[.!])\s+(?=[A-Z*`"(])/);
-  return sentences.find((s) => WAITING.test(s))?.trim() ?? "";
+  return (
+    sentences
+      .find((s) => !NOT_WAITING.test(s) && (WAIT_VERB.test(s) || WAIT_WHEN.test(s) || WAIT_RUNNING.test(s) || (WAIT_THEN.test(s) && I_WILL.test(s))))
+      ?.trim() ?? ""
+  );
+}
+
+/**
+ * Whether what a turn waits on is a person: named (by first name, handle, or the start of a handle: "Arun" for "arundass"), "you",
+ * or theirs to give (a go, an answer, an approval). Theirs to end: Friday doesn't wake an agent to look at a person's silence.
+ */
+const THEIRS = /\b(?:you|your)\b|\b(?:the|a) (?:person|user|owner)\b|(?:'s|\bthe|\ba|\bhis|\bher|\btheir) (?:go(?:-ahead)?|say-so|ok(?:ay)?|yes|answer|reply|approval|decision|sign-?off|permission|confirmation)\b/i;
+export function waitsOnPerson(line: string, people: string[]): boolean {
+  if (THEIRS.test(line)) return true;
+  const handles = people.flatMap((p) => [p.split(/\s+/)[0]!, p.replace(/\s+/g, "")]).map((p) => p.toLowerCase()).filter((p) => p.length > 2);
+  if (!handles.length) return false;
+  return (line.match(/\b[A-Z][a-z]{2,}\b/g) ?? []).some((w) => handles.some((h) => h === w.toLowerCase() || (w.length >= 3 && h.startsWith(w.toLowerCase()))))
+    || handles.some((h) => new RegExp(`\\b${escapeRe(h)}\\b`, "i").test(line));
+}
+
+/** "in 30 minutes", "in an hour", "in half an hour" in a waiting line, as minutes (5 to 120); 0 when it names no time. */
+export function statedMinutes(line: string): number {
+  const m = /\bin (?:about |around )?(\d{1,3}|an?|half an?) ?(min(?:ute)?s?|hours?)\b/i.exec(line);
+  if (!m) return 0;
+  const n = /^half/i.test(m[1]!) ? 0.5 : /^an?$/i.test(m[1]!) ? 1 : Number(m[1]);
+  return Math.min(120, Math.max(5, Math.round(n * (/^h/i.test(m[2]!) ? 60 : 1))));
 }
 
 /** A path from the project's root, with equivalent in-root spellings sharing one custody key. */

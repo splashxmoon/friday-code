@@ -74,11 +74,15 @@ export interface FlowStatus extends RepoStatus {
   origin: boolean;
   /** owner/repo, when origin is on GitHub. */
   github: string | null;
+  /** The branch work merges into here, of main, master, trunk and develop the first the folder has; null with none of them. */
+  base: string | null;
+  /** Commits on this branch that `base` doesn't have yet: 0 once it is merged, null on `base` itself or without one. */
+  unmerged: number | null;
 }
 
 export async function flowStatusOf(cwd: string): Promise<FlowStatus> {
   const root = await toplevel(cwd);
-  const [base, staged, unstaged, raw, remote, midway] = await Promise.all([
+  const [base, staged, unstaged, raw, remote, midway, trunks] = await Promise.all([
     statusOf(root),
     run(root, ["diff", "--cached", "--numstat", "--no-renames", "-z"]),
     run(root, ["diff", "--numstat", "--no-renames", "-z"]),
@@ -86,6 +90,9 @@ export async function flowStatusOf(cwd: string): Promise<FlowStatus> {
     // The URL as configured, before any url.<base>.insteadOf rewrite: a mirror or a local path stood in for GitHub is still GitHub.
     run(root, ["config", "--get", "remote.origin.url"]),
     midwayOf(root),
+    // The branch a finished one merges into here, for "Merge into main" where there is no origin to push to (the 2026-12-09 audit's
+    // fix 13).
+    run(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads/main", "refs/heads/master", "refs/heads/trunk", "refs/heads/develop"]),
   ]);
   const counts: Record<string, [number, number]> = {};
   const numstat = (out: string, kind: string) => {
@@ -102,7 +109,11 @@ export async function flowStatusOf(cwd: string): Promise<FlowStatus> {
     if (k && e.length > 3) clash[e.slice(3)] = k;
   }
   const url = remote.code === 0 ? remote.out.trim() : "";
-  return { ...base, counts, clash, midway, origin: !!url, github: url ? githubSlug(url) : null };
+  const trunkList = trunks.code === 0 ? trunks.out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
+  const trunk = ["main", "master", "trunk", "develop"].find((b) => trunkList.includes(b)) ?? null;
+  // What Merge into main would bring, so it isn't offered again once merged (the 2026-12-09 audit's fix 13).
+  const unmerged = trunk && base.branch && base.branch !== trunk ? Number((await run(root, ["rev-list", "--count", `${trunk}..HEAD`])).out.trim()) || 0 : null;
+  return { ...base, counts, clash, midway, origin: !!url, github: url ? githubSlug(url) : null, base: trunk, unmerged };
 }
 
 /** The folder's own git directory (a worktree's, not the shared one), where git keeps MERGE_HEAD and its rebase. */
@@ -199,6 +210,83 @@ export async function fetchOf(cwd: string): Promise<{ fetched: true }> {
   const r = await run(root, ["fetch", "--prune", "origin"], await authEnv(), 120_000);
   if (r.code !== 0) throw new GitFlowError(/could not read|Authentication|terminal prompts/i.test(r.out) ? "git couldn't sign in to the remote from this machine. Fetch once from a terminal there so it remembers the login." : lastLines(r.out), tail(r.out), "fetch");
   return { fetched: true };
+}
+
+/** The branch work merges into here: of main, master, trunk and develop, the first the folder has. */
+export async function trunkOf(root: string): Promise<string | null> {
+  const r = await run(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads/main", "refs/heads/master", "refs/heads/trunk", "refs/heads/develop"]);
+  const has = r.code === 0 ? r.out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
+  return ["main", "master", "trunk", "develop"].find((b) => has.includes(b)) ?? null;
+}
+
+/** The folder that has this branch checked out, when one does (git worktree list). */
+async function holderOf(root: string, branch: string): Promise<string | null> {
+  const r = await run(root, ["worktree", "list", "--porcelain"]);
+  if (r.code !== 0) return null;
+  let at = "";
+  for (const line of r.out.split(/\r?\n/)) {
+    if (line.startsWith("worktree ")) at = line.slice(9);
+    else if (line === `branch refs/heads/${branch}` && at) return at;
+  }
+  return null;
+}
+
+/**
+ * Merge into main, for a repository with no remote to push to (Arun, 2026-12-09: "I need this product to be so easy to use and
+ * navigate"; the audit's fix 13: the only ending offered was a push that couldn't happen). The folder stays on its branch: main moves
+ * forward to it when main hasn't moved, else the merge is made in a short-lived worktree of main, so nothing checked out changes
+ * under the agents. A clash stops it with main as it was, the clashing files named.
+ */
+export async function mergeOf(cwd: string): Promise<{ merged: true; into: string; branch: string; output: string } | { error: string; clashed?: string[] }> {
+  const root = await toplevel(cwd);
+  const st = await statusOf(root);
+  if (st.staged.length || st.unstaged.length || st.conflicted.length) return { error: "Commit the changes first, then merge." };
+  const branch = (await must(root, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
+  const into = await trunkOf(root);
+  if (!into) return { error: "There's no main or master branch here to merge into." };
+  if (!branch || branch === "HEAD" || branch === into) return { error: `This folder is on ${into} already.` };
+  const ahead = Number((await must(root, ["rev-list", "--count", `${into}..${branch}`])).trim()) || 0;
+  if (!ahead) return { error: `${into} has everything on ${branch} already.` };
+  // main is checked out in a folder of its own (the usual shape: the project on main, the agent in its own copy on a branch): git
+  // moves no branch another folder holds, so the merge is made there, where main is. Every press failed on "cannot force update the
+  // branch 'main' used by worktree at …" (the 2026-12-10 sweep). That folder must have nothing uncommitted for it to change under.
+  const held = await holderOf(root, into);
+  if (held) {
+    const dirty = (await run(held, ["status", "--porcelain", "--untracked-files=no"])).out.trim();
+    if (dirty) return { error: `${into} is open in ${held} with uncommitted changes. Commit or stash them there, then merge.` };
+    const who = (await run(held, ["config", "user.email"])).out.trim() ? [] : ["-c", "user.name=Friday", "-c", "user.email=friday@localhost"];
+    const forward = (await run(root, ["merge-base", "--is-ancestor", into, branch])).code === 0;
+    const m = await run(held, forward ? ["merge", "--ff-only", branch] : [...who, "merge", "--no-ff", "--no-edit", "-m", `Merge ${branch} into ${into}`, branch], {}, 300_000);
+    if (m.code !== 0) {
+      const clashed = (await run(held, ["diff", "--name-only", "--diff-filter=U"])).out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (!forward) await run(held, ["merge", "--abort"]);
+      if (!clashed.length) return { error: lastLines(m.out) || `Couldn't merge into ${into}.` };
+      return { error: `${branch} and ${into} both changed the same lines in ${clashed.slice(0, 3).join(", ")}: sync ${into} into this branch and settle it here first.`, clashed };
+    }
+    return { merged: true, into, branch, output: forward ? `${into} moved forward to ${branch} (${ahead} commit${ahead === 1 ? "" : "s"}).` : `Merged ${branch} into ${into}.` };
+  }
+  // main hasn't moved since the branch left it: main simply moves forward to it.
+  if ((await run(root, ["merge-base", "--is-ancestor", into, branch])).code === 0) {
+    const ff = await run(root, ["branch", "-f", into, branch]);
+    if (ff.code !== 0) return { error: lastLines(ff.out) || `Couldn't move ${into}.` };
+    return { merged: true, into, branch, output: `${into} moved forward to ${branch} (${ahead} commit${ahead === 1 ? "" : "s"}).` };
+  }
+  // main moved on too: a merge commit, made in a worktree of main of its own.
+  const tmp = path.join(path.dirname(root), `.friday-merge-${path.basename(root)}-${Date.now().toString(36)}`);
+  const add = await run(root, ["worktree", "add", "--quiet", tmp, into]);
+  if (add.code !== 0) return { error: lastLines(add.out) || `Couldn't open ${into} to merge into.` };
+  try {
+    const who = (await run(root, ["config", "user.email"])).out.trim() ? [] : ["-c", "user.name=Friday", "-c", "user.email=friday@localhost"];
+    const m = await run(tmp, [...who, "merge", "--no-ff", "--no-edit", "-m", `Merge ${branch} into ${into}`, branch], {}, 300_000);
+    if (m.code !== 0) {
+      const clashed = (await run(tmp, ["diff", "--name-only", "--diff-filter=U"])).out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      await run(tmp, ["merge", "--abort"]);
+      return { error: `${branch} and ${into} both changed the same lines${clashed.length ? ` in ${clashed.slice(0, 3).join(", ")}` : ""}: sync ${into} into this branch and settle it here first.`, ...(clashed.length ? { clashed } : {}) };
+    }
+  } finally {
+    await run(root, ["worktree", "remove", "--force", tmp]);
+  }
+  return { merged: true, into, branch, output: `Merged ${branch} into ${into}.` };
 }
 
 /**

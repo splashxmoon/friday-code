@@ -435,7 +435,7 @@ export function TasksPanel({
         {/* The address it is serving: a thing to press, which opens the page in
             the Preview browser beside this. */}
         {i.link && (
-          <button type="button" className="task-link" onClick={i.link.open} title="Open in the Preview browser">
+          <button type="button" className="task-link" onClick={i.link.open} title="Open in the Browser">
             <Icon name="globe" size={12} />
             {i.link.label}
             <Icon name="external" size={11} />

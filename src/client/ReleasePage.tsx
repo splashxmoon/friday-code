@@ -96,10 +96,10 @@ export default function ReleasePage({ identity, root: asked, recents, onPick }: 
 
   if (!root)
     return (
-      <div className="page lr-page">
+      <div className="page lr-page lr-none">
         <div className="page-inner lr-inner">
           <h1 className="sr-only">Release</h1>
-          <EmptyState title="No project yet" text="Start a session in a folder and its release checklist shows here." tall />
+          <EmptyState bare tall title="No project yet" text="Start a session in a folder and its release checklist shows here." action={<Button variant="primary" onClick={() => dispatchEvent(new Event("friday:new-thread"))}>New thread</Button>} />
         </div>
       </div>
     );

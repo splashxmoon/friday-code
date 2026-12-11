@@ -5,12 +5,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { SessionEvent } from "../../../types.js";
 import { api } from "../../api.js";
+import { clipOfPlan } from "../../captains-model.js";
 import { Icon } from "../../icons.js";
 import { md } from "../../markdown.js";
 import type { ManagersApi, ManagerView } from "../../Managers.js";
 import { ProofClipCard, ProofStatusCard } from "../../ProofClipCard.js";
 import type { Identity } from "../../storage.js";
-import { CaptainRecap } from "./captain-places.js";
 import "./captain-recap-page.css";
 
 type Task = { id: string; text: string; status: string; started?: number; ended?: number; files?: string[]; added?: number; removed?: number; applied?: boolean };
@@ -37,16 +37,18 @@ const span = (ms: number) => {
 };
 const STATUS: Record<string, [string, string]> = { running: ["Working", "run"], done: ["Done", "done"], cancelled: ["Stopped", "stop"], draft: ["Waiting for your Start", "wait"] };
 
-export default function CaptainRecapPage({ identity, m, a, open, onBack }: { identity: Identity; m: ManagerView; a: ManagersApi; open: (sid: string) => void; onBack: () => void }) {
+export default function CaptainRecapPage({ identity, m, a, open, onBack, pid }: { identity: Identity; m: ManagerView; a: ManagersApi; open: (sid: string) => void; onBack: () => void; /** The task being looked at: its plan, not the newest. */ pid?: string | undefined }) {
   const plans = useMemo(() => [...(((m as unknown as { plans?: Plan[] }).plans ?? []))].filter((p) => p.status !== "draft").sort((x, y) => y.at - x.at), [m]);
-  const plan = plans.find((p) => p.status === "running") ?? plans[0];
+  const plan = (pid ? plans.find((p) => p.id === pid) : undefined) ?? plans.find((p) => p.status === "running") ?? plans[0];
   const title = plan ? (m.goals?.find((g) => g.id === plan.goal)?.title ?? "The plan") : "";
   const [clips, setClips] = useState<{ sid: string | null; clips: SessionEvent[] } | null>(null);
   const [err, setErr] = useState("");
   const [asking, setAsking] = useState(false);
   const read = useCallback(() => api<{ sid: string | null; clips: SessionEvent[] }>(identity, `/api/managers/${m.id}/clips`).then(setClips).catch(() => {}), [identity, m.id]);
   // The clips this plan made, and how the one being made is going: read on opening, and every few seconds while one is being made.
-  const mine = (clips?.clips ?? []).filter((e) => plan && e.ts >= plan.at);
+  // Its own only (the audit, 2026-12-10: a later task's clips showed here): by its plan id, an older one by its time up to the next
+  // plan of its goal (clipOfPlan; the bug sweep, 2026-12-10: any later plan hid the clip its Record made).
+  const mine = (clips?.clips ?? []).filter((e) => !!plan && clipOfPlan(e, plan, plans));
   const made = mine.filter((e) => e.body.type === "proof.clip" && (e.body as { by?: string }).by !== "check").reverse();
   const status = mine.filter((e) => e.body.type === "proof.status").at(-1);
   const making = !!status && !mine.some((e) => e.seq > status.seq) && (status.body as { stage?: string }).stage !== "failed" && Date.now() - status.ts < 10 * 60_000;
@@ -404,9 +406,8 @@ export default function CaptainRecapPage({ identity, m, a, open, onBack }: { ide
             </ul>
           </section>
         )}
-        <section className="crp-sec crp-what" aria-label="What happened">
-          <CaptainRecap m={m} api={a} open={open} close={onBack} />
-        </section>
+        {/* No "Today" block of Needs you, Failed and Done (Arun, 2026-12-10: "get rid of this"): the Captain's list and a task's
+            own page say the same. */}
       </div>
     </div>
   );

@@ -26,6 +26,9 @@ export type TreeNode = {
   disabled?: boolean;
   /** Its children – any list (even an empty one) makes it a branch that opens and closes */
   children?: TreeNode[];
+  /** Friday's addition to the kit's tree: content under the row, inside its item, e.g. a changed file's diff under its name
+   *  (changes-tree.tsx). The tree's keys leave it alone: a press in it focuses it, not the row. */
+  below?: ReactNode;
 };
 
 export type TreeViewProps = {
@@ -279,6 +282,11 @@ export function TreeView({
               </span>
             )}
           </div>
+          {e.node.below != null && (
+            <div role="none" className="ui-tvc__below" tabIndex={-1}>
+              {e.node.below}
+            </div>
+          )}
           {branch && (
             <div className="ui-tvc__fold" data-open={isOpen || undefined}>
               <ul role="group" className="ui-tvc__group" style={{ ["--ui-tvc-d" as string]: e.depth + 1 }}>
@@ -384,6 +392,7 @@ const css = /* css */ `
 .ui-tvc *, .ui-tvc *::before, .ui-tvc *::after { box-sizing: border-box; }
 .ui-tvc__group { position: relative; min-height: 0; margin: 0; padding: 0; list-style: none; overflow: hidden; }
 .ui-tvc__item { display: block; margin: 0; padding: 0; }
+.ui-tvc__below { min-width: 0; outline: none; }
 
 /* A row: chevron, glyph, name, meta – one fixed height; deeper levels indent (at most to 45% of the width) */
 .ui-tvc__row {

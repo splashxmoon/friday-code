@@ -79,3 +79,26 @@
 .cps-hd > [data-testid="cset-keep"] { flex: none; white-space: nowrap; }
 /* The crew's one tool can't be turned off, but it is on: drawn on at full strength, not washed out as if off-limits. */
 .ui-swc.cset-tool-kept[data-disabled] .ui-swc__row { opacity: 1; }
+
+/* Setting up the Line (LineSetupPage): the steps as the settings nav, one line under each title, Back and Next at the foot. */
+.lsu .set-nav-group { list-style: none; margin: 0; padding: 0; }
+.lsu-lead { margin: -6px 0 18px; color: var(--ink-2); font-size: 13.5px; max-width: 560px; }
+.lsu-foot { display: flex; align-items: center; gap: 8px; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border); }
+.lsu-tools { display: inline-flex; align-items: center; gap: 4px; }
+.lsu-row .set-row-meta, .lsu-row [class*=meta] { color: var(--ink-2); }
+.lsu-val { color: var(--ink-2); font-size: 13px; text-align: right; display: inline-flex; align-items: center; gap: 6px; }
+.lsu-gap { display: inline-block; width: 68px; }
+.lsu-label { width: 160px; }
+.lsu-rule .set-row-label { font-weight: 400; }
+
+/* New Captain's steps (2026-12-09): steps behind you ticked in green, those ahead greyed on the project step. */
+.lsu .set-nav-item[data-done] svg { color: var(--green, #16a34a); }
+.lsu .set-nav-item:disabled:not([data-active]):not([data-done]) { opacity: .5; cursor: default; }
+.lsu .set-nav-item:disabled:not([data-active]):hover { background: none; }
+.lsu-pick .cps-pcards { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+/* The steps' and Captain settings' labels are short: a narrow rail, the page close beside it (Arun, 2026-12-09: "move the right content closer", "fix the layout of this as well"). */
+:root .set-page.cset .set-shell { grid-template-columns: 150px minmax(0, 1fr); gap: 32px; max-width: 880px; }
+/* Plans tasks: the tool and model, and what it steps up to, side by side (Arun, 2026-12-09: "put these side by side"). */
+.cset .mgr-runs { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 8px; width: 100%; }
+.cset .mgr-runs > .mgr-runs-pick, .cset .mgr-runs > .mgr-runs-up { min-width: 0; width: 100%; }
+@media (max-width: 560px) { .cset .mgr-runs { grid-template-columns: minmax(0, 1fr); } }

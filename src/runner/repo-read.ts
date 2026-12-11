@@ -14,7 +14,7 @@ import { applyPatch, baseCopy, toplevel, treeOf, branchesOf, checkpoint, commitA
 import { templatedBody } from "./pr-template-read.js";
 import { protectedInPush } from "./eng.js";
 import { logOut } from "./eng-log.js";
-import { abortOf, commitFailure, commitStaged, continueOf, fetchOf, flowStatusOf, GitFlowError, pushOf, syncOf } from "./git-flow.js";
+import { abortOf, commitFailure, commitStaged, continueOf, fetchOf, flowStatusOf, GitFlowError, pushOf, mergeOf, syncOf } from "./git-flow.js";
 
 /** A git-flow failure as the Changes tab reads it: the reason, and git's whole answer with what stopped it when there is one. */
 const flowError = (e: Error) => (e instanceof GitFlowError ? { error: e.message, output: e.output, stage: e.stage } : { error: e.message });
@@ -110,7 +110,7 @@ const envNames = (text: string) => [...envVars(text).values()].map((n) => `${n}=
 
 export type RepoOp = RepoCall["op"];
 /** What each op needs the host to have allowed. Anything above it is refused. */
-const NEEDS: Record<RepoOp, EngineMode> = { tree: "plan", read: "plan", search: "plan", symbol: "plan", write: "edits", edit: "edits", shell: "full", baseline: "full", checkpoint: "edits", restore: "edits", commit: "edits", publish: "full", remote: "plan", branches: "plan", switch: "edits", prcomments: "plan", prstatus: "plan", prchecks: "plan", prdetail: "plan", preview: "full", ios: "full", environment: "plan", context: "plan", bgstart: "full", bgread: "plan", bgstop: "plan", diff: "plan", commands: "plan", terminal: "plan", apply: "edits", status: "plan", log: "plan", show: "plan", gitdiff: "plan", compare: "plan", stage: "edits", unstage: "edits", hunk: "edits", discard: "edits", pull: "edits", renamebranch: "edits", push: "full", fetch: "full", sync: "full", abort: "edits", continue: "edits" };
+const NEEDS: Record<RepoOp, EngineMode> = { tree: "plan", read: "plan", search: "plan", symbol: "plan", write: "edits", edit: "edits", shell: "full", baseline: "full", checkpoint: "edits", restore: "edits", commit: "edits", publish: "full", remote: "plan", branches: "plan", switch: "edits", prcomments: "plan", prstatus: "plan", prchecks: "plan", prdetail: "plan", preview: "full", ios: "full", environment: "plan", context: "plan", bgstart: "full", bgread: "plan", bgstop: "plan", diff: "plan", commands: "plan", terminal: "plan", apply: "edits", status: "plan", log: "plan", show: "plan", gitdiff: "plan", compare: "plan", stage: "edits", unstage: "edits", hunk: "edits", discard: "edits", pull: "edits", renamebranch: "edits", push: "full", fetch: "full", sync: "full", abort: "edits", continue: "edits", merge: "edits" };
 const RANK: Record<EngineMode, number> = { plan: 0, edits: 1, full: 2 };
 
 export interface RepoRequest extends RepoCall {
@@ -265,6 +265,14 @@ export async function readRepo(root: string, req: RepoRequest): Promise<string> 
   }
   // The Changes tab's flow (git-flow.ts): push, publish or force push with lease, fetch, sync, and a merge's Abort and Continue.
   // A failure says git's whole answer and what stopped it, for Show output and Fix it.
+  // Merge into main, with no remote to push to (fix 13): the folder stays on its branch.
+  if (req.op === "merge") {
+    try {
+      return JSON.stringify(await mergeOf(base));
+    } catch (e) {
+      return JSON.stringify(flowError(e as Error));
+    }
+  }
   if (req.op === "push" || req.op === "fetch" || req.op === "sync" || req.op === "abort" || req.op === "continue") {
     try {
       if (req.op === "push") {
@@ -361,13 +369,35 @@ async function walk(base: string, dir: string, out: string[], depth: number, max
   }
 }
 
+/**
+ * The listing's walk, with the room shared out: a folder's own files first, then what is left split evenly over its folders,
+ * what one doesn't use going to the ones after it. Walked first come first served, one folder of thousands (a project's data/)
+ * took the whole listing, and every folder after it in the alphabet (the code and its tests among them) was missing from the
+ * Files panel with nothing to say so (Arun, 2026-12-10: "only this is how much is appearing in the files panel").
+ */
+async function fairWalk(base: string, dir: string, out: string[], depth: number, room: number, cut: { any: boolean }): Promise<number> {
+  if (room <= 0 || depth < 0) return void (cut.any = true), 0;
+  const entries = (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter((e) => !SKIP.has(e.name) && (!e.name.startsWith(".") || e.name === ".env.example")).sort((a, b) => a.name.localeCompare(b.name));
+  const files = entries.filter((e) => !e.isDirectory());
+  const dirs = entries.filter((e) => e.isDirectory());
+  let used = 0;
+  for (const e of files.slice(0, room)) out.push(path.relative(base, path.join(dir, e.name)).split(path.sep).join("/")), used++;
+  if (files.length > room) cut.any = true;
+  for (let i = 0; i < dirs.length; i++) {
+    const share = Math.ceil((room - used) / (dirs.length - i));
+    used += await fairWalk(base, path.join(dir, dirs[i]!.name), out, depth - 1, share, cut);
+  }
+  return used;
+}
+
 async function tree(base: string, rel: string): Promise<string> {
   const dir = within(base, rel);
   if (!dir) return "That path is outside the folder this agent is working in.";
   const files: string[] = [];
-  await walk(base, dir, files, 8);
+  const cut = { any: false };
+  await fairWalk(base, dir, files, 8, MAX_FILES, cut);
   if (!files.length) return "(no files)";
-  const more = files.length >= MAX_FILES ? `\n\n[listing stopped at ${MAX_FILES} files]` : "";
+  const more = cut.any ? `\n\n[listing stopped at ${MAX_FILES} files: big folders are cut short, read one by its path for the rest]` : "";
   return `${files.length} files under ${rel || "the repository root"}:\n${files.join("\n")}${more}`;
 }
 

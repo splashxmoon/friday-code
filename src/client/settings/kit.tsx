@@ -190,9 +190,9 @@ export function SetMore({ label = "More", count, children, open: startOpen }: { 
 }
 
 /** A page's title, with a status beside it (Coding tools' "7 ready"). No line under it. */
-export function PageTitle({ title, badge, titleRef }: { title: ReactNode; badge?: ReactNode; titleRef?: React.Ref<HTMLHeadingElement> }) {
+export function PageTitle({ title, badge, crumb, titleRef }: { title: ReactNode; badge?: ReactNode; /** Its group in Settings' list, small over it. */ crumb?: string | undefined; titleRef?: React.Ref<HTMLHeadingElement> }) {
   return (
-    <header className="set-page-head">
+    <header className="set-page-head" data-crumb={crumb}>
       <h2 className="set-page-title" ref={titleRef} tabIndex={-1}>
         {title}
       </h2>

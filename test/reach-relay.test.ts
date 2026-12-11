@@ -124,15 +124,35 @@ test("a phone away from home reaches the computer through the relay, which sees 
   const passed = await viaRelay(base, id, fp, get("/api/sessions/mine", token));
   assert.ok("status" in passed && passed.status === 200 && passed.body.includes("/api/sessions/mine"));
 
-  // Removed in Settings: refused through the relay as on Wi-Fi.
+  // A request with no token is the last on its stream: answered, then the stream closed by the computer, so one opened by
+  // anyone who knows the id isn't held open (security audit 2026-12-11). HTTP/1.1, which would otherwise be kept alive.
+  const stray = new WebSocket(`${base}/reach/${id}`);
+  const strayClosed = new Promise<boolean>((r) => (stray.on("close", () => r(true)), setTimeout(() => r(false), 4_000)));
+  await new Promise((r) => stray.on("open", r));
+  const strayTls = tls.connect({ socket: createWebSocketStream(stray), rejectUnauthorized: false });
+  strayTls.on("error", () => {});
+  let strayText = "";
+  strayTls.on("data", (c) => (strayText += c));
+  strayTls.on("secureConnect", () => strayTls.write("GET /phone/hello HTTP/1.1\r\nHost: friday\r\n\r\n"));
+  assert.equal(await strayClosed, true, "closed after its one answer");
+  assert.match(strayText, /^HTTP\/1\.1 401 /);
+  stray.terminate();
+
+  // Removed in Settings: the relay id is made again, so the removed phone (or the QR it scanned) no longer names this computer
+  // at the relay, and the phones that stay hear the new one from hello (security audit 2026-12-11).
   await phone.forget(device);
-  const gone = await viaRelay(base, id, fp, get("/phone/hello", token));
+  await until(async () => (await phone.state()).reach?.connected === true);
+  const id2 = (await phone.state()).reach!.id!;
+  assert.ok(/^[0-9a-f]{32}$/.test(id2) && id2 !== id, "a new id");
+  assert.deepEqual(await viaRelay(base, id, fp, get("/phone/hello", token)), { closed: CLOSE.offline }, "nothing at the old id");
+  // And its token is refused through the new one, as on Wi-Fi.
+  const gone = await viaRelay(base, id2, fp, get("/phone/hello", token));
   assert.ok("status" in gone && gone.status === 401);
 
   // Phone access off: the relay link closes, and the computer can't be reached at all.
   await phone.setOn(false);
   await until(() => reach.linked === 0);
-  const off = await viaRelay(base, id, fp, get("/phone/hello", token));
+  const off = await viaRelay(base, id2, fp, get("/phone/hello", token));
   assert.deepEqual(off, { closed: CLOSE.offline });
 });
 
@@ -269,4 +289,41 @@ test("a relay somebody runs themselves keeps its claims across a restart, in a f
   const reach = new ReachRelay({ claims: again });
   t.after(() => reach.close());
   assert.equal(await (reach as unknown as { owns(id: string, secret: string, from: string): Promise<boolean | "limited"> }).owns("a".repeat(32), "x".repeat(40), "1.2.3.4"), false);
+});
+
+// security audit 2026-12-11: the relay kept in memory whatever one end sent while the other wasn't reading.
+test("an end that stops reading has its stream closed as busy, rather than the relay holding what the other sends", async (t) => {
+  const reach = new ReachRelay({ maxBuffered: 256 * 1024 });
+  const server = relayServer(new PushRelay(null), { reach });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  t.after(() => (reach.close(), server.close()));
+  const base = `ws://127.0.0.1:${(server.address() as { port: number }).port}/api/relay`;
+  const id = "f".repeat(32);
+  const secret = { headers: { "x-friday-secret": "s".repeat(40) } };
+  const home = new WebSocket(`${base}/home?id=${id}`, secret);
+  const asked = new Promise<string>((r) => home.on("message", (d) => r((JSON.parse(String(d)) as { open: string }).open)));
+  await new Promise((r) => home.on("open", r));
+  const phone = new WebSocket(`${base}/reach/${id}`);
+  phone.on("error", () => {});
+  const stream = new WebSocket(`${base}/stream/${await asked}?id=${id}`, secret);
+  stream.on("error", () => {});
+  t.after(() => [home, phone, stream].forEach((w) => w.terminate()));
+  await new Promise((r) => stream.on("open", r));
+  // A little passes as it should.
+  const got = new Promise<number>((r) => phone.once("message", (d) => r((d as Buffer).length)));
+  stream.send(Buffer.alloc(1024), { binary: true });
+  assert.equal(await got, 1024);
+  // Then the phone stops reading, and the computer keeps sending: far more than the network between them holds.
+  (phone as unknown as { _socket: { pause(): void } })._socket.pause();
+  const closed = new Promise<number>((r) => stream.on("close", (code) => r(code)));
+  const chunk = Buffer.alloc(512 * 1024);
+  let sent = 0;
+  const pump = setInterval(() => {
+    if (stream.readyState !== WebSocket.OPEN || sent >= 256) return clearInterval(pump);
+    stream.send(chunk, { binary: true });
+    sent++;
+  }, 5);
+  t.after(() => clearInterval(pump));
+  assert.equal(await closed, CLOSE.busy, "the sender is told busy");
+  assert.ok(sent < 256, `stopped after ${sent / 2} MB, not held without end`);
 });

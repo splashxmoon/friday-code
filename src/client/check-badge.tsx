@@ -1,5 +1,5 @@
 /**
- * "Done · unverified" as the way to check the work (spec 13, "Where it sits still" 3; working-clock audit 3): the badge under a
+ * "Not checked · Check it" (was "Done · unverified" with a Check it beside it) as the way to check the work (spec 13, "Where it sits still" 3; working-clock audit 3): the badge under a
  * finished run that changed files and ran no test is also its one action. Check it asks Friday to test the lane's finished work
  * (proof-clips.ts testWork: the tests the run ran, else the project's own, and a clip when it changed a page), the same as Test it
  * under a reply, which this replaces for such a run. While that runs the badge turns and reads "Checking…"; once the tests are in
@@ -16,7 +16,7 @@ import { testWork } from "./proof-clips.js";
 export { checkStateOf, fixFirstText, fixItText, type CheckState } from "../check-state.js";
 import { checkStateOf } from "../check-state.js";
 
-export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, canCheck, notify }: {
+export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, canCheck, needed = true, notify }: {
   verdict: { text: string; tone: "pass" | "fail" | "none" };
   /** The test command the run ran, for the badge's tip. */
   title?: string | undefined;
@@ -28,6 +28,8 @@ export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, 
   events: readonly SessionEvent[];
   /** Whether Check it is offered: the lane's latest run, someone who can ask, in the edition that runs it. */
   canCheck: boolean;
+  /** Whether what it changed wants checking (check-need.ts): a docs-only change reads Done, with nothing to do. */
+  needed?: boolean;
   notify: (text: string) => void;
 }) {
   const [asked, setAsked] = useState(false);
@@ -58,7 +60,7 @@ export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, 
     return (
       <span className="rsp-check">
         <span className="rsp-verdict none" title={st.why}>
-          <Icon name="help" size={12} /> Done · couldn't check
+          <Icon name="help" size={12} /> Couldn't check
         </span>
         <span className="rsp-check-note" title={st.why}>{st.why.length > 90 ? `${st.why.slice(0, 89)}…` : st.why}</span>
       </span>
@@ -67,30 +69,34 @@ export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, 
     return (
       <span className="rsp-check">
         <span className="rsp-verdict none" title="No tests: the page it changed is recorded below">
-          <Icon name="help" size={12} /> Done · shown in a clip
+          <Icon name="help" size={12} /> Shown in a clip
         </span>
       </span>
     );
-  return (
-    <span className="rsp-check">
-      <span className="rsp-verdict none" title={title ?? "No test command ran in this run"}>
-        <Icon name="help" size={12} /> {verdict.text}
-      </span>
-      {canCheck && (
+  // Not checked is the chip and its action at once, "Not checked · Check it" (the 2026-12-09 audit's fix 9): one word for the turn,
+  // not a badge with a button beside it.
+  if (canCheck)
+    return (
+      <span className="rsp-check">
         <button
           type="button"
-          className="test-it"
+          className="rsp-verdict none rsp-verdict-act"
           title="Friday runs the tests this needs (the project's own when the run ran none), and records the page when it changed one"
           onClick={() => {
             setAsked(true);
             void testWork(sid, invite, lane).catch((e: Error) => (setAsked(false), notify(e.message || "Couldn't start the check. Try again.")));
           }}
         >
-          <Icon name="check" size={13} />
-          Check it
+          <Icon name="help" size={12} /> {verdict.text} <span className="rsp-verdict-go">· Check it</span>
         </button>
-      )}
-      {/* No grey note beside it (kit experiment, "less secondary text"): the badge's own title says no test ran. */}
+      </span>
+    );
+  // Nothing in it wants checking (docs, comments): Done, plainly. Else Not checked, for someone who can't ask for a check.
+  return (
+    <span className="rsp-check">
+      <span className="rsp-verdict none" title={needed ? (title ?? "No test command ran in this run") : "Nothing here needs a check"}>
+        <Icon name={needed ? "help" : "check"} size={12} /> {needed ? verdict.text : "Done"}
+      </span>
     </span>
   );
 }

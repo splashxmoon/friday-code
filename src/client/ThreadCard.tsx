@@ -17,7 +17,8 @@ import { useNow } from "./presence.js";
 import { useProofClips } from "./proof-clips.js";
 import { BranchButton } from "./Branches.js";
 import { GitMenu } from "./github-menu.js";
-import { FlowRow } from "./GitFlow.js";
+import { FlowRow, useFlow } from "./GitFlow.js";
+import { checkNeed } from "../check-need.js";
 import { changeTotals } from "./change-totals.js";
 import { EnvironmentPanel } from "./Environment.js";
 import { openIn, openInItems, openTargets, preferredEditor, type OpenTarget } from "./openIn.js";
@@ -33,6 +34,7 @@ import type { Identity } from "./storage.js";
 import type { Send } from "./useSession.js";
 import type { HubAgent } from "../agents-hub.js";
 import { isLocal } from "./edition.js";
+import { ideCanOpen, openInCode } from "./ide/mode.js";
 import { api } from "./api.js";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { fileUrl } from "./api.js";
@@ -103,7 +105,8 @@ const TONE_WORD: Record<Tone, string> = { work: "Working", need: "Needs you", do
 const doneWord = (said: { text: string; tone?: "bad" | "warn" | "wait"; checked?: true } | null): { text: string; tone: Tone } => {
   const tone: Tone = said?.tone === "bad" ? "bad" : said?.tone === "warn" ? "need" : said?.tone === "wait" ? "idle" : "done";
   if (said?.checked) return { text: said.text.split(" · ")[0]!, tone };
-  return { text: said?.tone === "bad" ? "Failing" : said?.tone === "warn" ? "Unverified" : "Done", tone };
+  // "Not checked", the chat's own word for it (the 2026-12-09 audit's fix 9): it said "Unverified" here and "Done · unverified" there.
+  return { text: said?.tone === "bad" ? "Failing" : said?.tone === "warn" ? "Not checked" : "Done", tone };
 };
 /** A subagent's line: its kind when the tool names one, and what it is doing, else what it was sent to do. */
 const subWords = (t: SubTask) => `${t.agentType === "workflow" ? "Workflow" : t.agentType && t.agentType !== "general-purpose" ? t.agentType : "Subagent"} · ${t.doing ?? t.description}`;
@@ -240,6 +243,12 @@ function Place({ state, me, sid, invite, identity, onOpen }: { state: SessionSta
             {folder && <span className="tc-dim"> · {folder}</span>}
           </span>
         </button>
+        {/* The folder in Friday's own IDE, a press from the thread (Arun, 2026-12-10: "add a button here or something to open IDE as well"). */}
+        {cwd && isLocal() && ideCanOpen() && (
+          <button type="button" className="tc-end-btn" aria-label={`Open ${folder} in the IDE`} title="Open in the IDE" onClick={() => openInCode(undefined, undefined, { folder: cwd })}>
+            <Icon name="code" size={14} />
+          </button>
+        )}
         {files && cwd && (
           <button type="button" className="tc-end-btn" aria-label={`Show ${folder} in ${files.label}`} title={`Show it in ${files.label}`} onClick={() => go(files)}>
             <Icon name="folderOpen" size={14} />
@@ -332,7 +341,7 @@ function Git({ state, events, me, sid, invite, send, onOpen }: { state: SessionS
           </span>
         )}
       </button>
-      <IntakeRow state={state} />
+      <IntakeRow state={state} events={events} me={me} sid={sid} invite={invite} send={send} />
     </div>
   );
 }
@@ -341,12 +350,16 @@ function Git({ state, events, me, sid, invite, send, onOpen }: { state: SessionS
  * Issues on GitHub with the project's label start threads by themselves (issue-intake.ts): turned on for the project this
  * thread is in, with this thread's coding tool. The project is the folder, not a worktree of it.
  */
-function IntakeRow({ state }: { state: SessionState }) {
+function IntakeRow({ state, events, me, sid, invite, send }: { state: SessionState; events: SessionEvent[]; me: Member; sid: string; invite: string; send: Send }) {
   const intakes = useIntakes();
+  const flow = useFlow({ state, events, me, sid, invite, send });
   const engine = state.engines[mainLane(state)];
   const path = engine?.copyOf || engine?.cwd || "";
   if (!path || !engine?.tool) return null;
   const on = intakes[path];
+  // Only once it can mean something: the folder is on GitHub, or it is on already (Arun, 2026-12-09: "I need this product to be so
+  // easy to use and navigate"; the audit's fix 15: it showed from the first run, in a folder with no remote).
+  if (!on && !flow.s?.github) return null;
   const name = (path.split(/[\\/]/).filter(Boolean).pop() ?? path).replace(/-[0-9a-f]{8}$/, "");
   const label = on?.label ?? "friday";
   return (
@@ -509,9 +522,18 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
               const line = firstLine(a.line);
               // Done: what proves it (Arun, 2026-11-16, "Do 3": proof before done), else its last words.
               const proof = tone === "done" ? lastProof(events, a.lane, name, state.id) : null;
-              const soon = !!proof && verifies && proof.check.phase === "none" && proof.run.done && proof.run.changes && Date.now() - proof.run.at < CHECK_SOON_MS;
+              // Whether what it changed wants checking at all (check-need.ts): a docs-only change doesn't, and the reply says Done for it,
+              // not Checking… then Not checked (the 2026-12-09 audit's fix 9: the card and the chat said different things).
+              // A run whose own change set hasn't landed yet (it comes a moment after the run ends) goes by what the lane has changed so
+              // far, as the reply does: a fix sent back by a review said "Done" here beside a reply already saying "Checking…" (the
+              // 2026-12-10 sweep; local-check-live had caught it).
+              const standing = state.diffs[a.lane]?.files ?? [];
+              const touched = proof?.changed.files.length ? proof.changed.files.map((f) => ({ path: f.path, additions: f.add, deletions: f.del })) : standing.map((f) => ({ path: f.path, additions: f.additions, deletions: f.deletions }));
+              const needed = !!proof && checkNeed({ files: touched, claims: [], hasTests: true }).need !== "none";
+              const soon = !!proof && needed && verifies && proof.check.phase === "none" && proof.run.done && (proof.run.changes || standing.length > 0) && Date.now() - proof.run.at < CHECK_SOON_MS;
               // Said as the reply's badge says it, a check after it included (check-state.ts): never "no tests run" over "Checked".
-              const said = proof ? proofLine(proof, soon ? { phase: "checking" } : proof.check) : null;
+              const told = proof ? proofLine(proof, soon ? { phase: "checking" } : proof.check) : null;
+              const said = told && !needed && told.tone === "warn" && !told.checked ? (((t): { text: string; tone?: "bad" | "warn" | "wait"; checked?: true } | null => (t ? { text: t } : null))(told.text.replace(/^not checked(?: · )?/, ""))) : told;
               const sub = tone === "done" ? (said ? (said.checked ? said.text : `Done · ${said.text}`) : line ? `Done · ${line.replace(/^done[:.\s—-]*/i, "")}` : "Done") : line || a.now.word;
               const ms = spentOf(a, now);
               const time = ms == null ? "" : clock(ms);
@@ -722,7 +744,7 @@ export function proofLine(p: Proof, check?: CheckState): { text: string; tone?: 
   if (!ran.length && !files && !p.page?.file) return null;
   // "tests passed" only when a test ran: a build or a linter passing is a check.
   const tested = ran.some((c) => TEST_CMD.test(c.command));
-  const parts = [failed.length ? `${failed.length === 1 ? "a check" : `${failed.length} checks`} failing` : ran.length ? (tested ? "tests passed" : "checks passed") : files ? "unverified" : "", ...tail].filter(Boolean);
+  const parts = [failed.length ? `${failed.length === 1 ? "a check" : `${failed.length} checks`} failing` : ran.length ? (tested ? "tests passed" : "checks passed") : files ? "not checked" : "", ...tail].filter(Boolean);
   return { text: parts.join(" · "), ...(failed.length ? { tone: "bad" as const } : !ran.length && files ? { tone: "warn" as const } : {}) };
 }
 

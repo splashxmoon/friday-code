@@ -87,13 +87,7 @@ const ListIcon = () => (
     <circle className="ui-plc__dot" cx="3.25" cy="11.5" r=".6" />
   </svg>
 );
-const Spinner = () => (
-  <svg className="ui-plc__spinner" viewBox="0 0 16 16">
-    {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
-      <line key={i} x1="8" y1="1.75" x2="8" y2="4.75" transform={`rotate(${i * 45} 8 8)`} style={{ animationDelay: `${(i - 8) * 100}ms` }} />
-    ))}
-  </svg>
-);
+const Spinner = () => <span className="ui-plc__spinner spinner" aria-hidden="true" />;
 const RetryIcon = () => (
   <svg viewBox="0 0 16 16" aria-hidden="true">
     <path d="M13 8a5 5 0 1 1-1.6-3.7" />

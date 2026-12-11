@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { StatusMark } from "../../status-mark.js";
 
 /**
  * Agent Progress — a multi-step plan, while the agent works through it.
@@ -27,38 +28,13 @@ export interface ProgressStep {
 }
 
 /** The ring on the header and the active step: one turn, shared timing. */
-function Spinner({ size = 14 }: { size?: number }) {
-  return (
-    <svg className="ap-ring" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
-      <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.6" opacity="0.2" />
-      <path d="M8 1.5a6.5 6.5 0 0 1 6.5 6.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
+// The set's marks (status-mark.tsx): one design for a step's state everywhere (Arun, 2026-12-10).
+function Spinner() {
+  return <StatusMark state="working" label="" />;
 }
 
 function Mark({ status }: { status: ProgressStatus }) {
-  if (status === "completed")
-    return (
-      <svg className="ap-mark done" width={14} height={14} viewBox="0 0 16 16" aria-hidden>
-        <circle cx="8" cy="8" r="7" fill="currentColor" opacity="0.18" />
-        <path d="m4.8 8.2 2.2 2.2 4.2-4.6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    );
-  if (status === "cancelled")
-    return (
-      <svg className="ap-mark skipped" width={14} height={14} viewBox="0 0 16 16" aria-hidden>
-        <circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.5" />
-        <path d="M5.4 8h5.2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-      </svg>
-    );
-  if (status === "active") return <Spinner />;
-  // Not started: dotted, so it reads as an outline of work rather than a thing
-  // that has failed to happen.
-  return (
-    <svg className="ap-mark todo" width={14} height={14} viewBox="0 0 16 16" aria-hidden>
-      <circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2 2.2" />
-    </svg>
-  );
+  return <StatusMark state={status === "completed" ? "done" : status === "cancelled" ? "skipped" : status === "active" ? "working" : "queued"} label="" />;
 }
 
 /** "3 steps left", or what to say when there is nothing left to do. */

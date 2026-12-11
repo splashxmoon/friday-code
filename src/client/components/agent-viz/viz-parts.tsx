@@ -3,6 +3,7 @@
 // status chip, the spinner and the shared clock. Every one of them is drawn in Friday's tokens (agent-viz.css).
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { tickEvery } from "../../presence.js";
+import { StatusMark } from "../../status-mark.js";
 
 /** Where an agent stands, the one word every picture goes by. */
 export type VizStatus = "working" | "needs" | "done" | "idle" | "failed" | "queued";
@@ -28,12 +29,7 @@ export const statusWord = (s: VizStatus, words?: Partial<Record<VizStatus, strin
 
 /** The 0.9s turning arc of anything at work, in the live colour. */
 export function VizSpinner({ size = 12 }: { size?: number }) {
-  return (
-    <svg className="viz-spin fi" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
-      <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeOpacity=".22" />
-      <path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="currentColor" strokeLinecap="round" />
-    </svg>
-  );
+  return <StatusMark state="working" size={size >= 12 ? "md" : "sm"} label="" className="fi" />;
 }
 
 const ICON: Partial<Record<VizStatus, ReactNode>> = {

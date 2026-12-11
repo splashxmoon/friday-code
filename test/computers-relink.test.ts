@@ -258,3 +258,23 @@ test("setup over SSH installs first and pairs after, checks git itself, finds No
   const changed = joinSshResult(255, "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.", "oldbox");
   assert.ok(!changed.ok && /identity has changed/.test(changed.error));
 });
+
+test("over plain HTTP a linked computer keeps only the addresses Tailscale encrypts: never the other one's .local name or Wi-Fi address", async (t) => {
+  // The other computer, as far as hello goes: where it says it is now (security audit 2026-12-11).
+  const there = http.createServer((_q, res) => (res.writeHead(200, { "content-type": "application/json" }), res.end(JSON.stringify({ addresses: ["192.168.1.180", "studio.local", "100.88.1.2", "studio.tail1234.ts.net"], version: "9.9.9" }))));
+  await new Promise<void>((r) => there.listen(0, "127.0.0.1", () => r()));
+  t.after(() => there.close());
+  const port = (there.address() as net.AddressInfo).port;
+  const hello = async (scheme: "http" | "https", addresses: string[]) => {
+    const kv = memKV();
+    const hub = { name: "Studio", addresses, port, scheme, token: "t" };
+    await kv.set("friday:join:hub", JSON.stringify(hub));
+    const join = new JoinHub({ kv, name: "This Mac" });
+    // Dialled at 127.0.0.1 in plain HTTP either way: the stand-in has no certificate, and what is kept goes by the link's scheme.
+    await (join as unknown as { hello(h: object, address: string): Promise<void>; reach(h: object, a: string): Promise<{ url: string }> }).hello.call(Object.assign(join, { reach: async () => ({ url: `http://127.0.0.1:${port}`, host: "127.0.0.1", port }) }), hub, "127.0.0.1");
+    return (JSON.parse((await kv.get("friday:join:hub"))!) as { addresses: string[] }).addresses;
+  };
+  // One merged before the fix (studio.local) goes too.
+  assert.deepEqual(await hello("http", ["127.0.0.1", "studio.local"]), ["100.88.1.2", "studio.tail1234.ts.net", "127.0.0.1"]);
+  assert.deepEqual(await hello("https", ["127.0.0.1"]), ["192.168.1.180", "studio.local", "100.88.1.2", "studio.tail1234.ts.net", "127.0.0.1"], "with the certificate pinned, all of them, as before");
+});

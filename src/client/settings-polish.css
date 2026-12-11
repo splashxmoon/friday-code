@@ -320,3 +320,10 @@
 :root .settings-page .brain-kind { background: var(--sp-f6); color: var(--ink-2); }
 :root .settings-page .brain-kind.k-pitfall { background: color-mix(in srgb, var(--amber) 14%, transparent); color: var(--amber); }
 :root .settings-page .brain-kind.k-correction { background: color-mix(in srgb, var(--red) 12%, transparent); color: var(--red); }
+
+/* An older titled group (components/dass.tsx SettingsGroup: Coding tools' Editor) inside Settings v2 (the polish pass, 2026-12-10):
+   its title above the card as every v2 section's, not a grey bar inside it; its rows on the same ringed card. */
+:root .settings-page .tray.tray-group:not(.tray-danger) { gap: 10px; padding: 0; border: 0 !important; background: none; box-shadow: none !important; overflow: visible; }
+:root .settings-page .tray.tray-group:not(.tray-danger) > .tray-head { display: flex; align-items: center; gap: 8px; min-height: 24px; padding: 0 2px; border: 0; background: none; }
+:root .settings-page .tray.tray-group:not(.tray-danger) > .tray-head > h3 { font-size: 13px; font-weight: 600; line-height: 18px; }
+:root .settings-page .tray.tray-group:not(.tray-danger) > .tray-in { padding: 0 16px; border: 0; border-radius: var(--r-lg); background: var(--card); box-shadow: var(--sp-ring); }

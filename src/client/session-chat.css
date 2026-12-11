@@ -24,7 +24,7 @@
 .feed-toolbar.agent-switch .lane-tab:first-child { padding: 0 12px; }
 .feed-toolbar.agent-switch .lane-tab:hover:not(.on) { background: var(--hover); color: var(--ink); }
 .feed-toolbar.agent-switch .lane-tab.on { --tab-ground: var(--hover-strong); background: var(--hover-strong) !important; color: var(--ink); box-shadow: none; }
-.feed-toolbar.agent-switch .lane-tab.needs:not(.on) { color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-queued, var(--amber)) 55%, transparent); }
+.feed-toolbar.agent-switch .lane-tab.needs:not(.on) { color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 55%, transparent); }
 .feed-toolbar.agent-switch .lane-tab:focus-visible, .feed-toolbar.agent-switch :is(.lane-add, .lane-more, .lane-view):focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus-ring); }
 .feed-toolbar.agent-switch .lane-tab-text { flex-direction: row; line-height: 1; }
 .feed-toolbar.agent-switch .lane-tab-name { max-width: 128px; }
@@ -100,3 +100,10 @@
 /* Check it and Fix it are Test it's own button (proof-clip-card.css .test-it); Fix it in red. */
 .rsp-check > .test-it { height: 24px; margin: 0; }
 .rsp-check > .test-it.danger { border-color: color-mix(in srgb, var(--red) 45%, transparent); color: var(--red); }
+/* "Not checked · Check it": the chip is the button (check-badge.tsx; the 2026-12-09 audit's fix 9). */
+.rsp-verdict-act { border: 0; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color var(--t-hover, 120ms) var(--ease-out, ease); }
+.rsp-verdict-act:hover { background: var(--hover-strong); color: var(--ink); }
+.rsp-verdict-act:focus-visible { outline: 2px solid var(--acc-text); outline-offset: 1px; }
+.rsp-verdict-act .rsp-verdict-go { color: var(--acc-text); font-weight: 500; }
+/* Where a crew mate's changes went, one quiet line under its reply (Activity.tsx whereWords; the 2026-12-09 audit's fix 8). */
+.rsp-where { margin: 6px 0 0; color: var(--text-muted); font-size: 12.5px; line-height: 18px; }

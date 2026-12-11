@@ -469,3 +469,13 @@ test("a lesson remembered mid-run is no row in the chat, and closes nothing: the
   assert.equal(runs[0]!.ended !== null, true);
   assert.ok(!items.some((i) => i.kind === "event" && i.ev.body.type === "brain.remembered"), "no Remembered row");
 });
+
+test("a follow-up the tool couldn't take mid-turn is waiting again: put back in the queue, it is not \"picked up\" (the 2026-12-10 sweep)", async () => {
+  const { deliveredIn, stillPending } = await import("../src/client/Activity.js");
+  const ev = (seq: number, body: unknown) => ({ seq, ts: seq, actor: { id: "s", name: "Friday", kind: "system" }, lane: "main", body }) as unknown as SessionEvent;
+  const log = [ev(6, { type: "instructions.delivered", seqs: [5] }), ev(7, { type: "instructions.requeued", seqs: [5] })];
+  const state = { pendingInstructions: [5], lanePending: {}, run: { status: "running" }, laneRuns: {}, openQuestions: {}, approvals: {} } as unknown as Parameters<typeof stillPending>[0];
+  assert.deepEqual(stillPending(state, "main", deliveredIn(log)), [5], "the queue shows it, with Send now");
+  // Handed over again when the turn ends: read.
+  assert.deepEqual(stillPending(state, "main", deliveredIn([...log, ev(9, { type: "instructions.delivered", seqs: [5] })])), []);
+});

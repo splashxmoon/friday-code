@@ -207,6 +207,8 @@ test("trail: turns with their files, the failed try, the question, and bringing 
   assert.equal(full[2]!.title, "Carried on");
   assert.equal(full[2]!.state, "running");
   assert.ok(!full.some((s) => s.title === "elsewhere"), "a turn before the task started isn't its");
+  const briefed = trailOf(m, t3, { turns: [{ ask: '[Captain] You\'re Tess, the Backend Engineer on "shop". You build and fix the server side.', start: at(-20), end: at(-14), state: "done", steps: 6 }], now: NOW });
+  assert.equal(briefed[1]!.title, "Read the brief and started", "a Captain's brief isn't the turn's title");
   const t1 = trailOf(m, m.plans![0]!.tasks[0]!, { now: NOW });
   assert.ok(t1.some((s) => s.id === "proof" && s.state === "done"));
   assert.ok(!t1.some((s) => s.id === "bring"), "already in the project folder");

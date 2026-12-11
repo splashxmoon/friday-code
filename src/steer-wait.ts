@@ -14,6 +14,8 @@ import { driverOf, runOf, type SessionState } from "./session/projection.js";
 export interface SteerWait {
   seq: number;
   cut: boolean;
+  /** Handed over by the queue's Send now (its press is logged just before): the row says it is with the agent, and what a second press does. */
+  handed?: true;
 }
 
 export function steerWaiting(events: readonly SessionEvent[], lane: string): SteerWait[] {
@@ -22,14 +24,17 @@ export function steerWaiting(events: readonly SessionEvent[], lane: string): Ste
   if (start < 0) return [];
   const humans = new Set(events.flatMap((e) => (e.body.type === "instruction" && e.actor.kind === "human" && !e.body.mesh && !e.body.peer ? [e.seq] : [])));
   let out: SteerWait[] = [];
+  // The last thing on the lane was a Send now press: the delivery right after it is that press's.
+  let pressed = false;
   for (const e of mine.slice(start + 1)) {
     const b = e.body;
     if (b.type === "run.ended") return [];
     if (b.type === "instructions.delivered" && b.steer) {
-      for (const seq of b.seqs) if (humans.has(seq) && !out.some((w) => w.seq === seq)) out.push({ seq, cut: false });
+      for (const seq of b.seqs) if (humans.has(seq) && !out.some((w) => w.seq === seq)) out.push({ seq, cut: false, ...(pressed ? { handed: true as const } : {}) });
     } else if (b.type === "agent.message") out = [];
     else if (b.type === "instructions.requeued") out = out.filter((w) => !b.seqs.includes(w.seq));
     else if (b.type === "run.interrupt") out = out.map((w) => ({ ...w, cut: true }));
+    pressed = b.type === "run.interrupt";
   }
   return out;
 }

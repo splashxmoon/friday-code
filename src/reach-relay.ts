@@ -97,6 +97,13 @@ export const REACH_LIMITS: ReachLimits = { streams: 24, bytesPerDay: 4 * 1024 **
 /** Close codes a phone or computer reads. */
 export const CLOSE = { offline: 4404, busy: 4429, refused: 4401, idle: 4408, ended: 4000 } as const;
 
+/**
+ * Bytes that may wait here for one end of a stream that isn't reading. Past it the stream is closed: the relay passed whatever
+ * came and kept it all in memory, so a phone (or anyone with a relay id) that stopped reading had the relay hold as much as the
+ * other end sent, up to the day's bytes for every stream (security audit 2026-12-11).
+ */
+export const MAX_BUFFERED = 4 * 1024 * 1024;
+
 export const ID = /^[0-9a-f]{32}$/;
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -122,8 +129,12 @@ export class ReachRelay {
   private wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
 
   constructor(
-    private o: { prefix?: string; claims?: ClaimStore; limits?: Partial<ReachLimits>; log?: (line: string) => void } = {},
+    private o: { prefix?: string; claims?: ClaimStore; limits?: Partial<ReachLimits>; /** MAX_BUFFERED, or a test's own. */ maxBuffered?: number; log?: (line: string) => void } = {},
   ) {}
+
+  private get buffered(): number {
+    return this.o.maxBuffered ?? MAX_BUFFERED;
+  }
 
   private get prefix() {
     return (this.o.prefix ?? "/api/relay").replace(/\/+$/, "");
@@ -290,6 +301,9 @@ export class ReachRelay {
       const b = toBuffer(data);
       poke();
       if (!count(b.length)) return closeBoth();
+      // The other end isn't reading: both told "busy", and the one that is stuck cut, as its close would wait behind what it
+      // hasn't read (MAX_BUFFERED).
+      if (to.bufferedAmount > this.buffered) return (closeBoth(), to.terminate());
       if (to.readyState === WebSocket.OPEN) to.send(b, { binary: true });
     };
     let closed = false;

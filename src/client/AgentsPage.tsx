@@ -106,7 +106,7 @@ export default function AgentsPage({ identity, onOpen, needs = [] }: { identity:
   return (
     <div className="ap ap-page">
       <header className="ap-head">
-        <h1>Agents</h1>
+        <h1>Crew</h1>
         <span className="ap-count">{mates.length} on your crew</span>
         <CrewHomeChip identity={identity} home={home} reload={reloadHome} />
         {mates.length > 0 && (!home || home.where === "here") && (
@@ -230,7 +230,8 @@ export default function AgentsPage({ identity, onOpen, needs = [] }: { identity:
               const line = s.state === "waiting" ? said.replace(/^needs you:\s*/i, "") : said;
               const chip = roleWord(m.role ?? "");
               // What it runs on, as a coding tool and its model (Arun, 2026-11-03: "coding agent | model (reasoning level)").
-              const runs = m.tool === "friday" ? modelLabel(m.tool, m.model) : `${ENGINE_NAMES[m.tool] ?? m.tool}${m.model ? ` · ${modelLabel(m.tool, m.model)}` : ""}`;
+              // Tool · model, as everywhere (fix 14).
+              const runs = m.tool === "friday" ? modelLabel(m.tool, m.model) : `${ENGINE_NAMES[m.tool] ?? m.tool} · ${modelLabel(m.tool, m.model)}`;
               // At work, the approved mock's blue Working chip with its turning ring (as the Captain screens' chip), beside the face's
               // ring and the shining line; needing you, stopped or out of usage, its own chip; free, none.
               const flag = s.state === "working" ? { tone: "info" as const, word: "Working" } : s.state === "waiting" ? { tone: "warning" as const, word: "Needs you" } : s.state === "stopped" ? { tone: "danger" as const, word: "Stopped" } : s.state === "limited" ? { tone: "warning" as const, word: "Out of usage" } : null;

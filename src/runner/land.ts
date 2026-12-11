@@ -245,6 +245,8 @@ async function mergeAll(j: Job): Promise<boolean> {
   if (s.state !== "run") begin(j, "merge");
   const id = await who(j.dir);
   for (const b of j.order.slice(j.merged.length)) {
+    // Stopped between branches: no more are merged.
+    if (j.done) return false;
     s.detail = `Merging ${shortBranch(b)}`;
     const title = j.titles[b] ? `: ${j.titles[b]}` : "";
     const msg = `Land ${b}${title}\n\nLanded by Friday onto ${j.target} (${j.order.length} branch${j.order.length === 1 ? "" : "es"}, none pushed).`;
@@ -350,11 +352,16 @@ async function drive(j: Job): Promise<void> {
   try {
     if (j.at === "merge") {
       if (!(await mergeAll(j))) {
-        if (!j.conflict) finish(j, false, `The merge stopped: nothing moved. The landing is in ${j.dir}.`);
+        if (!j.conflict && !j.done) finish(j, false, `The merge stopped: nothing moved. The landing is in ${j.dir}.`);
         return;
       }
+      // Stop pressed while a step that isn't a command ran (the merge, a lockfile remade, moving the build): it had said
+      // "Stopped: nothing moved" and the landing went on through the checks and moved the target all the same (the 2026-12-10
+      // sweep, shown by running it). Looked at before each step from here, and last of all before anything moves.
+      if (j.done) return;
       j.at = "types";
     }
+    if (j.done) return;
     if (j.at === "types") {
       if (j.run.types) {
         const r = await command(j, "types", "npx tsc --noEmit -p .");
@@ -365,6 +372,7 @@ async function drive(j: Job): Promise<void> {
       } else end(step(j, "types"), "skip", "Not run");
       j.at = "unit";
     }
+    if (j.done) return;
     if (j.at === "unit") {
       if (j.run.unit) {
         const r = await command(j, "unit", "npm test");
@@ -383,6 +391,7 @@ async function drive(j: Job): Promise<void> {
       } else end(step(j, "unit"), "skip", "Not run");
       j.at = "e2e";
     }
+    if (j.done) return;
     if (j.at === "e2e") {
       if (j.run.e2e.length) {
         const r = await command(j, "e2e", `npm run e2e -- ${j.run.e2e.join(" ")}`);
@@ -393,8 +402,10 @@ async function drive(j: Job): Promise<void> {
       } else end(step(j, "e2e"), "skip", "None set for this project");
       j.at = "land";
     }
+    if (j.done) return;
     const head = await line(j.dir, ["rev-parse", "HEAD"]);
     const commits = Number(await line(j.dir, ["rev-list", "--count", `${j.base}..HEAD`]).catch(() => "0"));
+    if (j.done) return;
     j.landed = { branches: [...j.merged], commits, ...(j.landedTests ? { tests: j.landedTests } : {}) };
     if (j.at === "land") {
       const s = begin(j, "land");
@@ -556,6 +567,8 @@ async function stop(p: Record<string, unknown>): Promise<LandJob> {
   if (j.current) j.current.stop();
   else if (!j.done) {
     const s = j.steps.find((x) => x.state === "run" || x.state === "ask");
+    // The build is being moved this moment: it can't be stopped halfway, and "nothing moved" would not be true. It ends by itself.
+    if (s?.key === "land") return view(j);
     if (s) end(s, "stop", "Stopped");
     if (j.conflict) await git(j.dir, ["merge", "--abort"]).catch(() => {});
     delete j.conflict;

@@ -13,6 +13,12 @@ import { dismiss, eng, quiet } from "./eng-api.js";
 import "./eng.css";
 
 /** What the folder would push, read again whenever what it holds changes; the push's own guard reads it at the press. */
+/** What would go up, read once on a press (a Push outside the commit box): nothing kept, nothing asked until then. */
+export async function readPushFindings(cwd: string | undefined, task: string[]): Promise<PushFinding[]> {
+  if (!cwd || !isLocal()) return [];
+  return (await eng<{ findings: PushFinding[] }>("eng.prepush", { cwd, task, quiet: quiet() }).catch(() => null))?.findings ?? [];
+}
+
 export function usePushHints(cwd: string | undefined, key: string, task: string[]) {
   const [found, setFound] = useState<PushFinding[]>([]);
   const [put, setPut] = useState<Set<string>>(new Set());

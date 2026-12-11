@@ -6,6 +6,7 @@ import path from "node:path";
 import type { Completion, CompletionRequest } from "../agent/llm.js";
 import { CompatibleLLM } from "../agent/compatible.js";
 import { seesByName } from "../own-vision.js";
+import { hasVault, isSealed, seal, unseal } from "../local/vault.js";
 
 /**
  * Your own models: a key at OpenAI, Anthropic, Google, Groq or anywhere else that speaks the OpenAI chat format, or a model running on this computer (Ollama, LM Studio, llama.cpp, vLLM).
@@ -82,6 +83,22 @@ function redacted(e: unknown, ...keys: (string | undefined)[]): Error {
 const MOVED = "Enter the key again: a saved key only goes to the address it was saved for.";
 const view = (m: OwnModel): OwnModelView => ({ id: m.id, name: m.name, baseUrl: m.baseUrl, model: m.model, ...(m.provider ? { provider: m.provider } : {}), ...(m.vision !== undefined ? { vision: m.vision } : {}), ...(m.launch ? { launch: m.launch } : {}), hasKey: !!m.apiKey, local: isLocalUrl(m.baseUrl), sees: seesImages(m) });
 
+/**
+ * Sealed now, as Friday starts with a vault, if any secret in the file is still plain (kept by an earlier version). Otherwise it
+ * stayed plain until something next wrote the file, which for a set-up connection can be weeks (security audit 2026-12-11).
+ */
+export async function sealKeptModels(): Promise<void> {
+  if (!hasVault()) return;
+  const raw = await readFile(FILE(), "utf8").catch(() => "");
+  let j: { models?: { apiKey?: unknown }[] } = {};
+  try {
+    j = JSON.parse(raw || "{}");
+  } catch {
+    return;
+  }
+  if ((j.models ?? []).some((m) => typeof m?.apiKey === "string" && m.apiKey && !isSealed(m.apiKey))) await store(await load());
+}
+
 async function load(): Promise<OwnModel[]> {
   let raw: string;
   try {
@@ -96,13 +113,36 @@ async function load(): Promise<OwnModel[]> {
   } catch {
     throw new Error(`Your models file (${FILE()}) couldn't be read, so nothing was changed. Fix or remove it, then try again.`);
   }
-  return Array.isArray(j.models) ? j.models.filter((m) => m && m.id && m.baseUrl && m.model) : [];
+  const models = Array.isArray(j.models) ? j.models.filter((m) => m && m.id && m.baseUrl && m.model) : [];
+  lostKeys.clear();
+  for (const m of models) {
+    if (typeof m.apiKey !== "string" || !m.apiKey) continue;
+    const plain = unseal(m.apiKey);
+    if (plain !== null) m.apiKey = plain;
+    else {
+      lostKeys.set(m.id, { baseUrl: m.baseUrl, apiKey: m.apiKey });
+      delete m.apiKey;
+    }
+  }
+  return models;
 }
+/**
+ * Keys are kept sealed with the system's store when there is one (local/vault.ts; security audit 2026-12-11): the file was plain,
+ * so a copy of it, or a program that read it, had keys that work from any computer. One that can't be opened (the keyring gone,
+ * Friday started without one beside a desktop app that sealed it) reads as no key, so the model asks for it again, and is written
+ * back as it was while the model stays at the same address: a start without the vault never wipes what the desktop app kept.
+ */
+const lostKeys = new Map<string, { baseUrl: string; apiKey: string }>();
+const sealedModel = (m: OwnModel): OwnModel => {
+  if (m.apiKey) return { ...m, apiKey: seal(m.apiKey) };
+  const was = lostKeys.get(m.id);
+  return was && was.baseUrl === m.baseUrl ? { ...m, apiKey: was.apiKey } : m;
+};
 /** Written whole and then put in place, so a crash or a second save mid-write never leaves half a file. */
 async function store(models: OwnModel[]): Promise<void> {
   await mkdir(path.dirname(FILE()), { recursive: true });
   const tmp = `${FILE()}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(tmp, JSON.stringify({ models }, null, 2), { mode: 0o600 });
+  await writeFile(tmp, JSON.stringify({ models: models.map(sealedModel) }, null, 2), { mode: 0o600 });
   await rename(tmp, FILE());
   await chmod(FILE(), 0o600).catch(() => {});
 }
@@ -142,7 +182,9 @@ export async function saveOwnModel(p: { id?: string; name?: string; baseUrl?: st
   if (!p.apiKey?.trim() && had?.apiKey && !kept) throw new Error(MOVED);
   const next: OwnModel = {
     id: had?.id ?? randomBytes(4).toString("hex"),
-    name: (p.name ?? had?.name ?? "").trim().slice(0, 60) || model,
+    // A name that was only the model's id follows the model when the model is changed: kept, the chip and Your models went on
+    // naming the old model while the new one ran (the 2026-12-10 sweep).
+    name: (had && model !== had.model && (p.name ?? had.name).trim() === had.model ? "" : (p.name ?? had?.name ?? "").trim().slice(0, 60)) || model,
     baseUrl,
     model,
     ...(p.apiKey?.trim() ? { apiKey: p.apiKey.trim() } : kept ? { apiKey: kept } : {}),
@@ -151,12 +193,16 @@ export async function saveOwnModel(p: { id?: string; name?: string; baseUrl?: st
     // A model Friday starts stays one when it is renamed.
     ...(had?.launch ? { launch: had.launch } : {}),
   };
-  await store(had ? models.map((m) => (m.id === had.id ? next : m)) : [...models, next].slice(-MAX_OWN_MODELS));
+  // Full: said, as adding several says it. The 41st pushed the oldest model out with its key, without a word, and the sessions on
+  // it then failed with "isn't set up on this computer any more" (the 2026-12-10 sweep).
+  if (!had && models.length >= MAX_OWN_MODELS) throw new Error(FULL);
+  await store(had ? models.map((m) => (m.id === had.id ? next : m)) : [...models, next]);
   return { model: view(next) };
 }
 
 /** The most kept here: more would be a list nobody picks from. */
 export const MAX_OWN_MODELS = 40;
+const FULL = `You have ${MAX_OWN_MODELS} models saved, the most Friday keeps. Remove some to add others.`;
 
 /**
  * Several models of one server at once, ticked from its list (issue #17: a router's couple of hundred, of which someone uses a
@@ -182,7 +228,7 @@ export async function addOwnModels(p: { baseUrl: string; models: string[]; apiKe
   if (fresh.length > room) {
     throw new Error(
       room === 0
-        ? `You have ${MAX_OWN_MODELS} models saved, the most Friday keeps. Remove some to add others.`
+        ? FULL
         : `That's ${fresh.length} new models, and there's room for ${room} more (Friday keeps ${MAX_OWN_MODELS}). Untick ${fresh.length - room}, or remove some saved ones first.`,
     );
   }
@@ -214,7 +260,8 @@ export async function upsertLaunched(p: { launch: string; name: string; baseUrl:
     provider: p.provider ?? "llamacpp",
     launch: p.launch,
   };
-  await store(had ? models.map((m) => (m === had ? next : m)) : [...models, next].slice(-MAX_OWN_MODELS));
+  if (!had && models.length >= MAX_OWN_MODELS) throw new Error(FULL);
+  await store(had ? models.map((m) => (m === had ? next : m)) : [...models, next]);
   return view(next);
 }
 /** The own model a started file is, if it has been made one. */
@@ -229,6 +276,12 @@ export const launchedModel = async (launch: string): Promise<OwnModelView | unde
  */
 let ensureLaunched: ((launch: string, signal?: AbortSignal) => Promise<string | null>) | null = null;
 export const onLaunchNeeded = (f: typeof ensureLaunched) => void (ensureLaunched = f);
+
+/** The model made for a file Friday runs, gone with the file (local-launch.ts removeLocal). */
+export async function removeLaunched(launch: string): Promise<void> {
+  const all = await load();
+  if (all.some((m) => m.launch === launch)) await store(all.filter((m) => m.launch !== launch));
+}
 
 export async function removeOwnModel(p: { id: string }): Promise<{ ok: true }> {
   await store((await load()).filter((m) => m.id !== p.id));

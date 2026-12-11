@@ -2,7 +2,7 @@
  * The new session's mascot and its turning line (Arun, 2026-12-04, mockup D "Peeks over the box"). The robot's head stays over
  * the box's top edge ("the mascot should just be there and look at the phrase when it changes"): on each new line it turns its
  * eyes and head up to the line for about a second, then settles back. A click and it waves.
- * The line turns every few seconds while the page is in view and the box is empty: never while hidden or while someone is writing.
+ * The line stays put while Home is open (2026-12-09); the mascot peeks once as the page opens, never while hidden or written in.
  * Under reduced motion the robot's head stays over the box, still, and the words still change.
  */
 import { useEffect, useRef, useState } from "react";
@@ -42,7 +42,6 @@ export const HERO_PHRASES = [
   "Let's make it faster",
 ];
 
-const SWAP_MS = 5000;
 /** How long it looks up at a new line before it settles back. */
 const SHOW_MS = 1200;
 /** It comes up as the new line fades in (HeroLine's 160ms fade), not before. */
@@ -54,27 +53,31 @@ const FIRST_POP_MS = 400;
    The mascot rests out of sight behind the box. Each turn: the line changes, the mascot pops up and looks at it for about a
    second, then ducks out of sight again. A wave (a click on it) holds the clock until it is done. ── */
 let idx = 0;
-/** Lines still to come, in a random order: every line shows once before any comes back. */
-let deck: number[] = [];
 /** This page's opening line is drawn (cleared when the last page using the clock goes). */
 let opened = false;
-/** The next line at random, never the one just shown. */
-function draw() {
-  if (!deck.length) {
-    deck = HERO_PHRASES.map((_, i) => i);
-    for (let i = deck.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [deck[i], deck[j]] = [deck[j], deck[i]];
-    }
-    if (deck[0] === idx && deck.length > 1) [deck[0], deck[deck.length - 1]] = [deck[deck.length - 1], deck[0]];
-  }
-  return deck.shift()!;
+/**
+ * One steady line, not a new one every few seconds (Arun, 2026-12-09: "I need this product to be so easy to use and navigate"; the
+ * audit's fix 15, quiet the first hour: five different headlines in one first visit, "Where did we leave off?" to someone new).
+ * Someone new always reads "What should we build?"; after the first session it is one line for the day, the same each time Home opens
+ * that day. The mascot still peeks over the box once as the page opens.
+ */
+let fresh = true;
+/** Code.tsx says whether this is someone's first visit (no session of their own yet), before the line is drawn. */
+export const heroFor = (firstRun: boolean): void => void (fresh = firstRun);
+/** The line for a day (local date): the same all day, another tomorrow. */
+export function heroOfDay(day: Date = new Date()): number {
+  const n = day.getFullYear() * 372 + day.getMonth() * 31 + day.getDate();
+  return n % HERO_PHRASES.length;
 }
-/** The line a new page opens on, a random one; the same for everything on that page. */
+export function heroLineFor(firstRun: boolean, day: Date = new Date()): number {
+  return firstRun ? 0 : heroOfDay(day);
+}
+/** The line a new page opens on: the same for everything on that page. */
 export function heroOpening() {
-  if (!opened) (idx = draw()), (opened = true);
+  if (!opened) (idx = heroLineFor(fresh)), (opened = true);
   return idx;
 }
+
 let timers: number[] = [];
 let up = false;
 let held = false;
@@ -95,7 +98,7 @@ function stop() {
   held = false;
   setUp(false);
 }
-/** The next line in SWAP_MS. `pop`: up now for a moment first (a new line, or the page's first). */
+/** `pop`: up now for a moment first (the page's first line). */
 function run(pop: boolean, delay = POP_MS) {
   clear();
   if (!subs.size || heroQuiet()) return stop();
@@ -103,12 +106,7 @@ function run(pop: boolean, delay = POP_MS) {
     at(delay, () => setUp(true));
     at(delay + SHOW_MS, () => setUp(false));
   }
-  at(SWAP_MS, () => {
-    if (heroQuiet()) return stop();
-    idx = draw();
-    subs.forEach((f) => f(idx));
-    run(true);
-  });
+  // No next line: it stays put while Home is open (fix 15).
 }
 /** Shown again or the box emptied: start counting, staying out of sight until the next line; written in or hidden: stop. */
 const wake = () => (heroQuiet() ? stop() : !timers.length && !held && run(false));

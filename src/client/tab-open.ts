@@ -34,12 +34,23 @@ export interface OpenTabAsk {
 }
 
 const waiting = new Map<string, OpenTabAsk[]>();
+/** Threads whose groups have drawn and listen (TabGroups.tsx): only one that hasn't yet has an ask kept for it. */
+const drawn = new Map<string, number>();
+export function groupsDrawn(sid: string): () => void {
+  drawn.set(sid, (drawn.get(sid) ?? 0) + 1);
+  return () => void ((drawn.get(sid) ?? 0) > 1 ? drawn.set(sid, drawn.get(sid)! - 1) : drawn.delete(sid));
+}
 
 export function openTab(ask: OpenTabAsk): boolean {
   const ev = new CustomEvent<OpenTabAsk>(OPEN_TAB, { detail: ask, cancelable: true });
   dispatchEvent(ev);
-  if (!ev.defaultPrevented && ask.queue) waiting.set(ask.sid, [...(waiting.get(ask.sid) ?? []), ask]);
-  return ev.defaultPrevented || !!ask.queue;
+  if (ev.defaultPrevented) return true;
+  // Groups that drew and left it (no room beside the chat) leave it to the caller, which opens the side panel. It was kept for
+  // them all the same and called taken, so a file pressed in the chat opened nowhere (Arun, 2026-12-10: "when i click on the
+  // outputs readme thing the side panel doesnt open to the files view").
+  if (!ask.queue || drawn.has(ask.sid)) return false;
+  waiting.set(ask.sid, [...(waiting.get(ask.sid) ?? []), ask]);
+  return true;
 }
 
 /** What was asked of a thread's groups before they drew, taken once by them as they do. */

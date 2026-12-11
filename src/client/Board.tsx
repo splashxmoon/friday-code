@@ -648,7 +648,7 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
   );
 }
 
-export function Board({ identity, recents, projects, onOpen: openAgents, onNew, onReview, solo = false, needs = [], off, embedded = false }: { identity: Identity; recents: RecentSession[]; projects: Project[]; onOpen: (sid: string) => void; onNew: () => void; /** A pull request asked of you: Code Review. */ onReview?: () => void; solo?: boolean; /** What the Needs you page lists, not put off (Attention.tsx). */ needs?: NeedMark[]; off?: Set<string>; /** The Captains page's sessions board (CaptainsPage.tsx): its header is the page's, so none of its own. */ embedded?: boolean }) {
+export function Board({ identity, recents, projects, onOpen: openAgents, onNew, onReview, solo = false, needs = [], off, embedded = false, onBack }: { identity: Identity; recents: RecentSession[]; projects: Project[]; onOpen: (sid: string) => void; onNew: () => void; /** A pull request asked of you: Code Review. */ onReview?: () => void; solo?: boolean; /** What the Needs you page lists, not put off (Attention.tsx). */ needs?: NeedMark[]; off?: Set<string>; /** The Captains page's sessions board (CaptainsPage.tsx): its header is the page's, so none of its own. */ onBack?: () => void; embedded?: boolean }) {
   // Code's chats in the folders these sessions work in (and the one Code has open), beside them, each marked "Code" and opening in
   // Code, never as a page of Agents (Arun, 2026-11-20: "Agents' own board shows Code chats for the same folder, read-only rows
   // that open in Code"). They are listed here only: App keeps them out of Agents' sidebar and its own list.
@@ -661,6 +661,20 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
   const board = useBoard(identity, recents, codeSids);
   // What waits on you, in full, to be answered on the board's strip (design A).
   const { items: needItems, load: loadNeeds } = useNeedItems(identity, recents);
+  /**
+   * Something waiting on you with no session card of its own, opened (`id` as needs-you.ts has it): its session when it names one,
+   * a review asked of you in Code Review, a Captain's ask on that Captain's page; else the Needs you page on the hosted service, and
+   * here, where it is answered, a fresh read of this strip. On this computer it "opened" the board it was on, a Back step more each
+   * time (the bug sweep, 2026-12-10).
+   */
+  const openWait = (id: string, sid?: string) => {
+    if (sid) return onOpen(sid);
+    if (id.startsWith("review~") && onReview) return onReview();
+    const cap = isLocal() ? /^cap~([^~]+)~/.exec(id) : null;
+    if (cap) return void dispatchEvent(new CustomEvent("friday:captain", { detail: cap[1] }));
+    if (!isLocal()) return openAgents("");
+    void loadNeeds();
+  };
   const [gone, setGone] = useState<Set<string>>(new Set());
   const [answering, setAnswering] = useState("");
   const [needError, setNeedError] = useState<{ id: string; text: string } | null>(null);
@@ -729,8 +743,10 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
     if (document.activeElement === document.body) heading.current?.focus();
   }, [cards]);
   const [query, setQuery] = useState("");
-  const [fleet, setFleet] = useState(false);
-  const [view, setViewNow] = useState(readView);
+  // Arun, 2026-12-11: "get rid of the timeline and captains buttons". The board is the only view here; the Captains have their
+  // own page in the sidebar.
+  const fleet = false;
+  const [view, setViewNow] = useState<BoardView>("board");
   const setView = (v: BoardView) => {
     setViewNow(v);
     try {
@@ -844,7 +860,7 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
             action: "Squash and merge",
             danger: false,
             onConfirm: async () => {
-              await hostApi(identity, "/api/runner/pr.act", { method: "POST", body: JSON.stringify({ url: c.pr!.url, action: "merge", method: "squash" }) });
+              await hostApi(identity, "/api/runner/pr.act", { method: "POST", body: JSON.stringify({ url: c.pr!.url, action: "merge", method: "squash", ...(c.gh?.head ? { head: c.gh.head } : {}) }) });
               dispatchEvent(new Event("friday:attention"));
             },
           }),
@@ -862,7 +878,9 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
   keys.current = { grid, focus, onOpen, own: view !== "board" };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".overlay")) return;
+      // Not a key a menu or a dialog already took: a sidebar or rail menu's ArrowDown moved the board's focus too, and the card
+      // took the focus out of the menu (the bug sweep, 2026-12-10).
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".overlay, [role='menu'], [role='dialog'], [role='alertdialog']")) return;
       if (isTyping(e.target)) {
         if (e.key === "Escape") (e.target as HTMLElement).blur();
         return;
@@ -878,19 +896,24 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
         setFocus(list[Math.max(0, Math.min(list.length - 1, row))]!.id);
         return true;
       };
+      // Whether a key moved anything: one that didn't (ArrowUp with no card picked, the arrows over empty lanes) is left to the
+      // page, which scrolls (the bug sweep, 2026-12-10: the arrows were swallowed and the board couldn't be scrolled by them).
+      let moved = true;
       if (e.key === "/") search.current?.focus();
       else if (/^[1-3]$/.test(e.key)) {
         if (!go(Number(e.key) - 1, 0)) setPing({ col: Number(e.key) - 1, at: Date.now() });
       }
-      else if (c === -1 && ["ArrowDown", "ArrowRight", "j", "l"].includes(e.key)) g.some((_, i) => go(i, 0));
-      else if (e.key === "ArrowDown" || e.key === "j") go(c, r + 1);
-      else if (e.key === "ArrowUp" || e.key === "k") go(c, r - 1);
+      else if (c === -1 && ["ArrowDown", "ArrowRight", "j", "l"].includes(e.key)) moved = g.some((_, i) => go(i, 0));
+      else if (e.key === "ArrowDown" || e.key === "j") moved = go(c, r + 1);
+      else if (e.key === "ArrowUp" || e.key === "k") moved = go(c, r - 1);
       else if (e.key === "ArrowRight" || e.key === "l") {
-        for (let i = c + 1; i < g.length; i++) if (go(i, r)) break;
+        moved = false;
+        for (let i = c + 1; i < g.length && !moved; i++) moved = go(i, r);
       } else if (e.key === "ArrowLeft" || e.key === "h") {
-        for (let i = c - 1; i >= 0; i--) if (go(i, r)) break;
+        moved = false;
+        for (let i = c - 1; i >= 0 && !moved; i--) moved = go(i, r);
       } else return;
-      e.preventDefault();
+      if (moved) e.preventDefault();
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
@@ -898,7 +921,9 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
 
   const ago = at ? Math.max(0, Math.round((now - at) / 1000)) : null;
   // No sessions: nothing to read, and anything started shows at once, so it is Live, not "Reading…" forever (audit REST-3).
-  const freshness = hidden ? "Paused while hidden" : failed ? (cards === null ? "Couldn't load" : "Couldn't refresh, showing the last answer") : ago === null ? (cards?.length === 0 ? "Live" : "Reading…") : ago < 5 ? "Live" : `Updated ${ago < 60 ? `${ago}s` : relTime(at)} ago`;
+  // Cards with no reading behind them are the no-sessions board's (useBoard): a review or a workflow waiting on you added to it
+  // left it "Reading…" for good (the bug sweep, 2026-12-10).
+  const freshness = hidden ? "Paused while hidden" : failed ? (cards === null ? "Couldn't load" : "Couldn't refresh, showing the last answer") : ago === null ? (cards !== null ? "Live" : "Reading…") : ago < 5 ? "Live" : `Updated ${ago < 60 ? `${ago}s` : relTime(at)} ago`;
   const filtered = !!(query || project || onlyYou);
 
   return (
@@ -906,11 +931,14 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
       {/* Its columns go by the board's own width, not the window's (Arun, 2026-10-22: "make this four columns"): with the
           sidebar open a wide window still had room for four, and got two. */}
       <div className="page-inner @container">
-        {embedded ? <h1 ref={heading} tabIndex={-1} className="sr-only">Sessions board</h1> : <PageHeader title="Agent Board" titleRef={heading} />}
+        {embedded ? <h1 ref={heading} tabIndex={-1} className="sr-only">Sessions board</h1> : <PageHeader title={isLocal() ? "Sessions board" : "Agent Board"} titleRef={heading} />}
         {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(null)} />}
 
         {/* One row: finding on the left, which cards and the week on the right, all 32px and centred on one line. */}
         <div className="page-top flex flex-wrap items-center gap-2">
+          {/* Back to where you came from (Arun, 2026-12-11: "add a back button here"). */}
+          {/* Bigger, and says Back (Arun, 2026-12-11). */}
+          {!embedded && <Button className="bd-back" variant="ghost" size="md" icon={<Icon name="arrowLeft" size={20} />} onClick={() => (onBack ? onBack() : history.back())}>Back</Button>}
           <div className="relative w-full max-w-[340px] min-w-[220px] flex-1">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
             <Input
@@ -959,29 +987,16 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
             )}
             {/* The Timeline's range (30m, 2h, Today), put here by the Timeline itself while it is the view. */}
             <span ref={setRangeSlot} className="contents" />
-            {!fleet && (
-              <SegmentedControl<BoardView>
-                aria-label="View"
-                variant="tray"
-                value={view}
-                onChange={setView}
-                options={[
-                  { value: "board", label: "Board" },
-                  { value: "timeline", label: "Timeline" },
-                ]}
-              />
-            )}
             {/* The kit's tray (Agent Inbox's Board/List switch): a count only when there is one, the one waiting on you amber (Arun,
                 2026-11-07: "make the space next to needs you dynamic"). */}
             <SegmentedControl<"all" | "you" | "captains">
               aria-label="Show"
               variant="tray"
-              value={fleet ? "captains" : onlyYou ? "you" : "all"}
-              onChange={(v) => (setFleet(v === "captains"), v !== "captains" && setFilter({ onlyYou: v === "you" }))}
+              value={onlyYou ? "you" : "all"}
+              onChange={(v) => setFilter({ onlyYou: v === "you" })}
               options={[
                 { value: "all", label: "All", ...(active > 0 ? { count: active } : {}) },
                 { value: "you", label: "Needs you", ...(waitingOnYou > 0 ? { badge: <Badge count={waitingOnYou} tone="warning" /> } : {}) },
-                ...(isLocal() ? [{ value: "captains" as const, label: "Captains" }] : []),
               ]}
             />
           </div>
@@ -1023,8 +1038,10 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
               </span>
             }
           />
-        ) : cards !== null && cards.length === 0 ? (
-          <EmptyState className="bd-empty" icon={<LayoutGridIcon />} title="No agents yet" text="Start a session and the agents working in it show up here, sorted by what needs you." action={<Button variant="secondary" onClick={onNew}>{isLocal() ? "New thread" : "New session"}</Button>} />
+        ) : cards !== null && !filtered && (cards.length === 0 || (isLocal() && cards.every((c) => c.column === "idle"))) ? (
+          // Nothing on the board: on this computer idle sessions aren't drawn, so one left idle read as a blank page (the polish
+          // pass, 2026-12-10); the empty state says it instead.
+          <EmptyState className="bd-empty" icon={<LayoutGridIcon />} title={cards.length ? "Nothing running" : "No agents yet"} text="Start a session and the agents working in it show up here, sorted by what needs you." action={<Button variant="primary" onClick={onNew}>{isLocal() ? "New thread" : "New session"}</Button>} />
         ) : (
           <>
             {/* A filter that matches nothing is said once, across the board, with the way back; not four boxes that each say it. */}
@@ -1057,10 +1074,11 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
                 ) : (
                   <div className="grid grid-cols-1 items-start gap-3 @min-[720px]:grid-cols-2 @min-[1180px]:grid-cols-3">
                     {open.map((n) => (
-                      <NeedCard key={n.id} need={n} card={cardOf(n.where.sid)} solo={solo} busy={answering === n.id} error={needError?.id === n.id ? needError.text : ""} onAnswer={(v, edited, always) => void answer(n, v, edited, always)} onOpen={() => onOpen(n.where.sid ?? "")} onDismiss={() => void dismissNeed(n)} where={codeBySid.get(n.where.sid ?? "")} />
+                      <NeedCard key={n.id} need={n} card={cardOf(n.where.sid)} solo={solo} busy={answering === n.id} error={needError?.id === n.id ? needError.text : ""} onAnswer={(v, edited, always) => void answer(n, v, edited, always)} onOpen={() => openWait(n.id, n.where.sid)} onDismiss={() => void dismissNeed(n)} where={codeBySid.get(n.where.sid ?? "")} />
                     ))}
                     {rest.map((c) => (
-                      <Card key={c.id} card={c} onOpen={onOpen} solo={solo} focused={focus === c.id} onFocus={() => setFocus(c.id)} action={codeBySid.has(c.sid) ? null : actionOf(c)} where={codeBySid.get(c.sid)} />
+                      // A need card (need|<id>) has no session of its own: the wait it stands for is opened instead.
+                      <Card key={c.id} card={c} onOpen={c.sid ? onOpen : () => openWait(c.id.slice(5), needs.find((n) => c.id === `need|${n.id}`)?.sid)} solo={solo} focused={focus === c.id} onFocus={() => setFocus(c.id)} action={codeBySid.has(c.sid) ? null : actionOf(c)} where={codeBySid.get(c.sid)} />
                     ))}
                   </div>
                 )}
@@ -1158,7 +1176,7 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
         <footer className="status-bar bd-status-bar mx-[-24px]! max-[640px]:mx-[-16px]!" aria-label="Agent Board status">
           <div className="stb-start">
             <span className="stb-run" role="status">
-              <Dot state={failed ? "bad" : hidden || (ago === null && cards?.length !== 0) ? "idle" : "working"} />
+              <Dot state={failed ? "bad" : hidden || (ago === null && cards === null) ? "idle" : "working"} />
               <span className="stb-run-text">{freshness}</span>
             </span>
             {week && (week.sessions || week.runs) ? (

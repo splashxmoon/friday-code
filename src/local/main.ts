@@ -50,7 +50,23 @@ const opens = !join && !process.argv.includes("--no-open") && process.env.FRIDAY
 if (friday.key && !join && !opens && process.stdout.isTTY) console.log(`Open it with this link (it works once, for ten minutes; run this again for another):\n  ${enterLink(friday.url, friday.key, 10 * 60_000)}`);
 
 if (opens) {
-  const to = friday.key ? enterLink(friday.url, friday.key, 2 * 60_000) : friday.url;
+  let to = friday.key ? enterLink(friday.url, friday.key, 2 * 60_000) : friday.url;
+  // The pass is kept off the command line, where another account on this computer could read it and use it first: the browser is
+  // given a page only this person can read, which goes on to the link, and the page is removed (security audit 2026-12-11).
+  if (friday.key) {
+    try {
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const { randomBytes } = await import("node:crypto");
+      const file = path.join(friday.home, `enter-${randomBytes(6).toString("hex")}.html`);
+      fs.writeFileSync(file, `<!doctype html><meta charset="utf-8"><title>Friday</title><script>location.replace(${JSON.stringify(to).replace(/</g, "\\u003c")})</script>`, { mode: 0o600 });
+      setTimeout(() => fs.rmSync(file, { force: true }), 15_000).unref();
+      process.on("exit", () => fs.rmSync(file, { force: true }));
+      to = file;
+    } catch {
+      // The folder can't be written: the link itself, as before.
+    }
+  }
   const open = process.platform === "darwin" ? ["open", [to]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", to]] : ["xdg-open", [to]];
   try {
     spawn(open[0] as string, open[1] as string[], { stdio: "ignore", detached: true }).unref();

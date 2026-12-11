@@ -358,3 +358,15 @@ test("Codex's plan (turn/plan/updated, 0.172's schema) is its todo, whole each t
   const todosOf = (o: AdapterOut[]) => JSON.parse((o[0] as Extract<AdapterOut, { kind: "message" }>).toolCalls[0]!.arguments).todos.map((x: { status: string }) => x.status);
   assert.deepEqual([todosOf(a), todosOf(b), todosOf(c)], [["pending", "pending"], ["completed", "pending"], ["completed", "completed"]]);
 });
+
+test("a crew mate's Auto (guarded) puts each approval to the runner, which holds it to the go-ahead list; it was answered yes here (security audit 2026-12-11)", () => {
+  const crew = opened({ mode: "full", guarded: true, ask: true });
+  const cmd = crew.say({ id: 5, method: "item/commandExecution/requestApproval", params: { threadId: "thr_1", turnId: "t", itemId: "c1", command: "gh pr merge 12", startedAtMs: 1 } }).filter((o) => o.kind === "ask");
+  assert.equal(cmd.length, 1, "asked, not answered");
+  assert.equal((cmd[0] as { tool: string }).tool, "shell");
+  const file = crew.say({ id: 6, method: "item/fileChange/requestApproval", params: { threadId: "thr_1", turnId: "t", itemId: "e1", grantRoot: "/Users/x/.ssh", startedAtMs: 2 } }).filter((o) => o.kind === "ask");
+  assert.equal(file.length, 1);
+  // A person's own Auto is as it was.
+  const own = opened({ mode: "full", ask: true });
+  assert.deepEqual(own.say({ id: 5, method: "item/commandExecution/requestApproval", params: { threadId: "thr_1", turnId: "t", itemId: "c1", command: "gh pr merge 12", startedAtMs: 1 } }).filter((o) => o.kind === "ask"), []);
+});

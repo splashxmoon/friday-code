@@ -458,7 +458,7 @@ export interface RepoCall {
   /** `apply`: a separate copy's work, brought into the folder it was copied from. */
   /** `terminal`: the line that carries the lane's conversation on in the person's own terminal (terminal-line.ts); with `query` "closed", that it is back. */
   /** `baseline`: `command` run in a throwaway copy at the commit `ref`, never in the folder (baseline.ts). */
-  op: "tree" | "read" | "search" | "write" | "edit" | "shell" | "baseline" | "checkpoint" | "restore" | "commit" | "publish" | "remote" | "branches" | "switch" | "prcomments" | "prstatus" | "prchecks" | "prdetail" | "preview" | "ios" | "environment" | "context" | "bgstart" | "bgread" | "bgstop" | "diff" | "commands" | "apply" | "status" | "log" | "show" | "gitdiff" | "stage" | "unstage" | "discard" | "hunk" | "pull" | "compare" | "terminal" | "renamebranch" | "symbol" | "push" | "fetch" | "sync" | "abort" | "continue";
+  op: "tree" | "read" | "search" | "write" | "edit" | "shell" | "baseline" | "checkpoint" | "restore" | "commit" | "publish" | "remote" | "branches" | "switch" | "prcomments" | "prstatus" | "prchecks" | "prdetail" | "preview" | "ios" | "environment" | "context" | "bgstart" | "bgread" | "bgstop" | "diff" | "commands" | "apply" | "status" | "log" | "show" | "gitdiff" | "stage" | "unstage" | "discard" | "hunk" | "pull" | "compare" | "terminal" | "renamebranch" | "symbol" | "push" | "fetch" | "sync" | "abort" | "continue" | "merge";
   /** For `push`: over what the remote has, with --force-with-lease (the Changes tab's ▾, git-flow.ts). */
   force?: boolean;
   /** For `stage`, `unstage` and `discard`: the files. */
@@ -1226,8 +1226,8 @@ export type EventBody =
    * to the same agent with the failure (instruction.verify).
    */
   | { type: "proof.verdict"; run: number; root: number; try: number; phase: import("./verdict.js").VerdictPhase; why?: string; claim?: { kind: "tests" | "build" | "lint" | "types"; words: string; backed: boolean }; claims: number; stages: import("./verdict.js").VerifyStage[]; checks: import("./verdict.js").VerifyCheck[]; files: import("./verdict.js").VerifyFile[]; more?: number; /** Lines added and removed over every changed file. */ lines?: { add: number; del: number }; /** What tools and installs changed in the same run (skills folders, a lockfile beside an unchanged manifest; run-scope.ts): shown folded, not counted as the change. */ tools?: import("./verdict.js").VerifyFile[]; toolsMore?: number; /** Files already changed before this run, the same after it: not counted. */ earlier?: number; notChecked: string[]; sent?: true; commit?: string; where: string; started: number; ui?: true; /** Another agent's read of the change (verdict.ts VerifyReview). */ review?: import("./verdict.js").VerifyReview; /** The page walked (spec 19, walk.ts): the walk as planned, where it came from, or why there was none. */ walk?: import("./verdict.js").VerifyWalk; /** Each width walked, with its video, steps, console and network. */ walks?: import("./walk.js").WalkResult[]; /** Read as stopped: left on Checking past verdict-read.ts STALE_MS (never kept so; set as it is read). */ stopped?: true; /** A newer turn started before it finished (spec 22 row 18): kept for the Checks list, not drawn under the reply. */ dropped?: true; /** A recording of the change (proof-offer.ts recordDecision): recorded, offered on one quiet line, or why not; `key` is the change's. */ record?: { action: "record" | "offer" | "none"; why: string; key?: string } }
-  | { type: "proof.status"; stage: "testing" | "server" | "recording" | "saving" | "failed"; why?: string; asked?: true; /** About the tests Test it runs, not a clip; `command` is the one running. */ tests?: true; command?: string }
-  | { type: "proof.clip"; page: string; file: string; durationMs: number; marks?: { atMs: number; label: string }[]; before?: string; phone?: string; gif?: string; /** The page before the change, as a GIF, for the pull request's side by side. */ gifBefore?: string; /** The same clips as MP4 (H.264), which an iPhone plays where WebM doesn't. */ mp4?: string; mp4Before?: string; mp4Phone?: string; /** What was changed, in the agent's words (clip-summary.ts), and the files it touched. */ summary?: string; files?: string[]; by: "check" | "queued" }
+  | { type: "proof.status"; stage: "testing" | "server" | "recording" | "saving" | "failed"; why?: string; asked?: true; /** A Captain's plan it is for (the bug sweep, 2026-12-10: a plan's clips were told apart by time, which a later plan cut off). */ plan?: string; /** About the tests Test it runs, not a clip; `command` is the one running. */ tests?: true; command?: string }
+  | { type: "proof.clip"; page: string; file: string; durationMs: number; /** A Captain's plan it shows (see proof.status). */ plan?: string; marks?: { atMs: number; label: string }[]; before?: string; phone?: string; gif?: string; /** The page before the change, as a GIF, for the pull request's side by side. */ gifBefore?: string; /** The same clips as MP4 (H.264), which an iPhone plays where WebM doesn't. */ mp4?: string; mp4Before?: string; mp4Phone?: string; /** What was changed, in the agent's words (clip-summary.ts), and the files it touched. */ summary?: string; files?: string[]; by: "check" | "queued" }
   /** An agent given a name of its own ("Reviewer" for the second Claude Code); the main lane's too. */
   | { type: "lane.renamed"; laneId: string; name: string }
   /**
@@ -1378,7 +1378,7 @@ export type EventBody =
   /** Somebody committed the session's changes, and perhaps pushed them and opened a pull request. */
   | { type: "folder.committed"; sha: string; branch: string; message: string; files: number; pushed?: boolean; prUrl?: string; prCreated?: boolean; /** Not pushed, and the folder has no remote to push to: the commit is only on this computer. */ local?: boolean; /** What the pull request merges into, when it was opened: the default branch, or the one below it in a stack. */ base?: string; error?: string; /** No commit made: a pull request opened for what was already pushed (the Changes tab's PR form), `sha` the branch's head. */ prOnly?: true; /** Opened as a draft. */ draft?: true }
   /** The folder's git worked by hand from the Git panel: changes thrown away, or the branch pulled. Staging is said nowhere: it changes no file. */
-  | { type: "folder.git"; action: "discard" | "pull" | "sync" | "force" | "abort" | "continue"; paths?: string[]; note?: string }
+  | { type: "folder.git"; action: "discard" | "pull" | "sync" | "force" | "abort" | "continue" | "merge"; paths?: string[]; note?: string }
   /** The folder moved to another branch. */
   /** noticed: nobody switched through Friday; a listing found the folder on another branch (an agent's or a terminal's git switch). */
   | { type: "folder.switched"; branch: string; from: string; noticed?: true }
@@ -1481,6 +1481,7 @@ export type EventBody =
       to?: string;
     }
   | { type: "thread.replied"; id: string; text: string }
+  | { type: "thread.edited"; id: string; text: string }
   /** Handed to an agent as work: it is with that lane until its change lands or somebody takes it back. */
   | { type: "thread.sent"; id: string; lane: string }
   /** `auto` is set when the agent's own change closed it, and names the agent's lane, so the feed can say so and anybody can reopen it. */

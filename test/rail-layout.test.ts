@@ -28,6 +28,8 @@ test("kept layouts are made whole; the first version's are read; Sessions is sho
   const before = normalizeRail({ order: ["sessions", "agents", "needs", "automations", "review", "board", "deepdive", "mcp", "skills"], hidden: ["board", "deepdive", "mcp", "skills"] });
   assert.deepEqual(shownOf(before), ["sessions", "agents", "automations", "review", "board", "customize", "deepdive", ...AFTER_DIVE]);
   assert.deepEqual(hiddenOf(before), []);
+  // Security left the app (Arun, 2026-12-11): a layout kept with it drops it.
+  assert.ok(!shownOf(normalizeRail({ order: ["review", "sessions", "board"], hidden: [], v: 2 })).includes("security" as never));
 });
 
 test("moves: a step among its neighbours, a drag to another's place, shown or not", () => {

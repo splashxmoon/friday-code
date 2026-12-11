@@ -20,5 +20,12 @@ export const ThreadsCtx = createContext<ThreadsData | null>(null);
 /** ⌘N in a coding session: its New thread popover. App sends it, the header's tabs answer by setting `handled`. */
 export const NEW_THREAD = "friday:new-thread";
 
+/**
+ * A new thread in a folder: Home's box with that folder picked (App.tsx). The one new-thread screen since 2026-12-09 (the audit's
+ * fix 7): ⌘N, ⌘T and every + send it, where a session's popover with other choices opened before.
+ */
+export const NEW_THREAD_HOME = "friday:new-thread-home";
+export const newThreadHome = (folder?: string): void => void dispatchEvent(new CustomEvent(NEW_THREAD_HOME, { detail: { folder } }));
+
 /** A folder's + in the sidebar: its newest thread opens with New thread up (threads.tsx reads the mark as it mounts). */
 export const NEW_THREAD_ON_OPEN = "mpa.newThreadOnOpen";

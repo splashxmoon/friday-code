@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import net from "node:net";
 import { WebSocket, type RawData } from "ws";
+import { ownSecret } from "../secrets.js";
+import { hasVault, isSealed, seal, unseal } from "./vault.js";
 
 /**
  * This computer, reachable from anywhere through Friday's relay (reach-relay.ts; Arun, 2026-11-12, phase 2): on whenever phone access
@@ -16,6 +18,7 @@ import { WebSocket, type RawData } from "ws";
 export interface ReachKV {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<unknown>;
+  del?(key: string): Promise<unknown>;
 }
 
 export interface ReachState {
@@ -33,6 +36,9 @@ const KEY = (p: string) => `friday:reach:${p}`;
 /** The local ports of the connections relay streams made to the phone listener here, so it can tell them from this computer's own (phone.ts). */
 export const relayedPorts = new Set<number>();
 
+/** Streams from the relay open at once, at most. */
+const MAX_STREAMS = 32;
+
 /** Friday's relay, unless FRIDAY_RELAY names another (wss://…/api/relay) or says "off". */
 export const DEFAULT_RELAY = "wss://www.app.tryfridaywork.com/api/relay";
 export const relayBase = (env: NodeJS.ProcessEnv): string | null => {
@@ -49,6 +55,8 @@ export class ReachHome {
   private wait = 2_000;
   private streams = new Set<{ ws: WebSocket; sock: net.Socket }>();
   private stopped = true;
+  /** A plain secret being replaced (renew), while it is: two looks at once make one new pair, not two. */
+  private renewing: Promise<{ id: string; secret: string } | null> | null = null;
 
   constructor(
     private o: {
@@ -65,24 +73,80 @@ export class ReachHome {
     return true;
   }
 
-  /** The id and secret, made once. The id is what a phone reaches; the secret, which never leaves here, is what claims it. */
-  private async identity(): Promise<{ id: string; secret: string }> {
-    let id = await this.o.kv.get(KEY("id"));
-    let secret = await this.o.kv.get(KEY("secret"));
-    if (!id || !/^[0-9a-f]{32}$/.test(id) || !secret) {
-      id = randomBytes(16).toString("hex");
-      secret = randomBytes(32).toString("base64url");
-      await this.o.kv.set(KEY("id"), id);
-      await this.o.kv.set(KEY("secret"), secret);
+  /** The id and secret kept here, if any were made. The secret shield is told the secret, so a tool that prints it is not kept or shown with it. */
+  private async kept(): Promise<{ id: string; secret: string } | null> {
+    const id = await this.o.kv.get(KEY("id"));
+    const raw = await this.o.kv.get(KEY("secret"));
+    // Sealed where the app has a vault (vault.ts): data.json then holds nothing a reader of it can use. One that can't be
+    // opened is as if there were none.
+    const secret = raw ? unseal(raw) : null;
+    if (secret) ownSecret(secret);
+    // One kept plain by an earlier version may already have been read out of data.json: sealing it would keep a secret that got
+    // out, so it is replaced (renew). With no vault it stays as it is, since a new one would be kept plain too.
+    if (raw && secret && !isSealed(raw) && hasVault()) {
+      this.renewing ??= this.renew().finally(() => (this.renewing = null));
+      const made = await this.renewing;
+      if (made) return made;
+    }
+    return id && /^[0-9a-f]{32}$/.test(id) && secret ? { id, secret } : null;
+  }
+
+  /**
+   * A new id and a new secret in place of a secret that was kept plain (security audit 2026-12-11). The id too: the relay holds
+   * the old id for the old secret and would turn a new one away. The link, if it is up, is closed and opened again with the new
+   * pair; paired phones hear the new id from /phone/hello on Wi-Fi (phone.ts). Null when the vault can't seal just now (a
+   * keyring that stopped answering): the old pair stays, rather than a new one made on every look.
+   */
+  private async renew(): Promise<{ id: string; secret: string } | null> {
+    const id = randomBytes(16).toString("hex");
+    const secret = randomBytes(32).toString("base64url");
+    const sealed = seal(secret);
+    if (!isSealed(sealed)) return null;
+    ownSecret(secret);
+    const up = !!this.ws && !this.stopped;
+    await this.o.kv.set(KEY("id"), id);
+    await this.o.kv.set(KEY("secret"), sealed);
+    this.o.log?.("the relay secret was kept unsealed by an earlier version: a new one made, and a new route for your phone");
+    if (up) {
+      this.stop();
+      void this.start().catch(() => {});
     }
     return { id, secret };
   }
 
-  async state(): Promise<ReachState> {
+  /** The id and secret, made once. The id is what a phone reaches; the secret is what claims it at the relay. */
+  private async identity(): Promise<{ id: string; secret: string }> {
+    const have = await this.kept();
+    if (have) return have;
+    const id = randomBytes(16).toString("hex");
+    const secret = randomBytes(32).toString("base64url");
+    ownSecret(secret);
+    await this.o.kv.set(KEY("id"), id);
+    await this.o.kv.set(KEY("secret"), seal(secret));
+    return { id, secret };
+  }
+
+  /**
+   * How it stands. Looking never makes the id and secret: they were made the first time anything asked, so every install held a
+   * relay secret whether or not phone access was ever turned on (reported 2026-12-11). `make` is for a pairing link, which needs
+   * the id and is only asked for with phone access on.
+   */
+  async state(make = false): Promise<ReachState> {
     const on = await this.on();
     if (!on || !this.o.relay) return { on: on && !!this.o.relay, connected: false, ...(!this.o.relay && on ? { error: "The relay is turned off here (FRIDAY_RELAY=off)." } : {}) };
-    const { id } = await this.identity();
-    return { on, connected: this.connected, id, relay: this.o.relay, ...(this.error && !this.connected ? { error: this.error } : {}) };
+    const id = (make ? await this.identity() : await this.kept())?.id;
+    return { on, connected: this.connected, ...(id ? { id } : {}), relay: this.o.relay, ...(this.error && !this.connected ? { error: this.error } : {}) };
+  }
+
+  /**
+   * The id and secret, gone: the link closed and both removed, so the next time phone access is turned on new ones are made.
+   * Called while phone access is off and no phone is paired, which is also how a secret that got out is replaced.
+   */
+  async forget(): Promise<void> {
+    this.stop();
+    await this.kept();
+    await this.o.kv.del?.(KEY("id"));
+    await this.o.kv.del?.(KEY("secret"));
   }
 
   async setOn(on: boolean): Promise<ReachState> {
@@ -123,6 +187,9 @@ export class ReachHome {
     });
     ws.on("error", (e) => (this.error ||= e.message));
     ws.on("close", () => {
+      // An older link's close, heard after a new one was opened (stopped and started at once, as when the id is made again):
+      // not this one's, which it used to take for closed and open a second beside (security audit 2026-12-11).
+      if (this.ws !== ws) return;
       this.ws = null;
       this.connected = false;
       if (this.stopped) return;
@@ -139,6 +206,9 @@ export class ReachHome {
   private open(id: string, secret: string, n: string): void {
     const port = this.o.port();
     if (!port) return;
+    // So many at once and no more (the relay's own limit is fewer, reach-relay.ts REACH_LIMITS): each is a socket to the relay
+    // and one to the listener here, and nothing else stopped a relay asking for them without end (security audit 2026-12-11).
+    if (this.streams.size >= MAX_STREAMS) return;
     const ws = new WebSocket(`${this.o.relay}/stream/${n}?id=${id}`, { headers: { "x-friday-secret": secret }, handshakeTimeout: 15_000 });
     const sock = net.connect(port, "127.0.0.1");
     const pair = { ws, sock };

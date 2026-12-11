@@ -117,3 +117,9 @@ test("Code Review: GitHub's search answer becomes three lists, with checks, revi
   assert.deepEqual(prsFromGraphql(null), { mine: [], review: [], merged: [] }, "no answer is three empty lists");
   assert.match(prSearches(Date.parse("2026-10-10T12:00:00Z")).merged, /merged:>=2026-10-03/, "this week's merges");
 });
+
+test("the head commit it was read for is carried, so a Merge can send it (the 2026-12-10 sweep)", () => {
+  assert.equal(fromGh({ state: "OPEN", headRefOid: "abc123" })?.head, "abc123");
+  assert.equal(fromApi({ state: "open", head: { sha: "def456" } }, [], []).head, "def456");
+  assert.equal(fromGh({ state: "OPEN" })?.head, undefined);
+});

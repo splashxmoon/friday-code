@@ -3,7 +3,7 @@ import { CheckIcon, CopyIcon, LinkIcon, SmartphoneIcon, XIcon } from "lucide-rea
 import qrcode from "qrcode-generator";
 import { Button } from "@/components/ui/button";
 import { openSettings } from "./openSettings.js";
-import { TESTFLIGHT_URL, cardHidden, hideCard, markGotApp, type PhoneDevice } from "./phone-app.js";
+import { TESTFLIGHT_URL, cardHidden, hideCard, markCardSeen, markGotApp, type PhoneDevice } from "./phone-app.js";
 import "./phone.css";
 
 /**
@@ -50,7 +50,7 @@ export function PhoneAppCard() {
       if (gone || !phones) return;
       if (had === null) {
         had = phones.length;
-        if (!phones.length) setStep((s) => s ?? "card");
+        if (!phones.length) (markCardSeen(), setStep((s) => s ?? "card"));
         return;
       }
       if (phones.length > had) {
@@ -110,7 +110,7 @@ export function PhoneAppCard() {
         </span>
         <div className="pa-body">
           <h4>Last step: pair it</h4>
-          <p>Scan the code in Settings › Phone with your iPhone's camera. It connects the app to this computer, on this Wi-Fi and anywhere else.</p>
+          <p>Scan the code in Settings › Devices with your iPhone's camera. It connects the app to this computer, on this Wi-Fi and anywhere else.</p>
           <div className="pa-acts">
             <Button type="button" size="sm" onClick={() => (hideCard(), setStep(null), pair())}>
               Show the code
@@ -130,7 +130,7 @@ export function PhoneAppCard() {
         </span>
         <div className="pa-body">
           <h4>{name} is paired</h4>
-          <p>It hears from your agents now. What reaches it is in Settings › Phone.</p>
+          <p>It hears from your agents now. What reaches it is in Settings › Devices.</p>
         </div>
       </section>
     );

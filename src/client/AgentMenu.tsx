@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { shortModelLabel, shortModelName } from "../model-label.js";
 import { createPortal } from "react-dom";
 import { ENGINE_NAMES, MAIN_LANE, type EngineTool } from "../types.js";
 import { LIMIT_WORDS, modelMeta, toolName } from "../model-meta.js";
@@ -162,7 +163,7 @@ function withOwn(m: MenuModel): MenuModel {
       const o = by.get(r.id);
       if (!o) return r;
       const w = o.ctx?.window;
-      return { ...r, blurb: `${o.model} · ${where(o)}`, group: where(o), tool: o.model.split("/").pop() || o.model, ...(w ? { ctx: w >= 1e6 ? `${Math.round(w / 1e6)}M` : `${Math.round(w / 1e3)}k` } : {}) };
+      return { ...r, label: shortModelName(r.label), blurb: `${o.model} · ${where(o)}`, group: where(o), tool: shortModelLabel(o.model, (m.own ?? []).map((x) => x.model)), ...(w ? { ctx: w >= 1e6 ? `${Math.round(w / 1e6)}M` : `${Math.round(w / 1e3)}k` } : {}) };
     })
     .sort((x, y) => (x.group ?? "").localeCompare(y.group ?? ""));
   return { ...m, rows };

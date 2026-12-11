@@ -43,7 +43,7 @@ test("voice: a recording stops after 15 seconds of quiet, and at 2 minutes in al
   assert.equal(cutOff({ elapsedMs: 120_000, quietMs: 20_000 }), "long", "2 minutes says so, whatever the quiet");
 });
 
-test("voice: ⌥ Space talks on a Mac, Ctrl+Shift+Space on Windows and Linux, where Alt+Space opens the window menu", () => {
+test("voice: ⌥ Space talks on a Mac, Ctrl+Alt+Space on Windows and Linux, where Alt+Space opens the window menu and the quick start holds Ctrl+Shift+Space", () => {
   const k = (o: Partial<KeyboardEvent>) => ({ code: "Space", key: " ", altKey: false, ctrlKey: false, shiftKey: false, metaKey: false, ...o });
   assert.equal(platformOf("MacIntel"), "mac");
   assert.equal(platformOf("Win32"), "other");
@@ -52,7 +52,9 @@ test("voice: ⌥ Space talks on a Mac, Ctrl+Shift+Space on Windows and Linux, wh
   assert.ok(isTalkKey(k({ altKey: true, key: " " }), "mac"));
   assert.ok(!isTalkKey(k({ altKey: true, metaKey: true }), "mac"), "⌘⌥ Space is somebody else's");
   assert.ok(!isTalkKey(k({ ctrlKey: true, shiftKey: true }), "mac"));
-  assert.ok(isTalkKey(k({ ctrlKey: true, shiftKey: true }), "other"));
+  assert.ok(isTalkKey(k({ ctrlKey: true, altKey: true }), "other"));
+  // The desktop app's quick start has Ctrl+Shift+Space system-wide (desktop-quick.ts): not talk's any more.
+  assert.ok(!isTalkKey(k({ ctrlKey: true, shiftKey: true }), "other"));
   assert.ok(!isTalkKey(k({ altKey: true }), "other"), "Alt+Space is the window menu's on Windows");
   assert.ok(!isTalkKey(k({ ctrlKey: true }), "other"));
   assert.ok(!isTalkKey(k({ code: "KeyA", key: "a", altKey: true }), "mac"));
@@ -61,9 +63,10 @@ test("voice: ⌥ Space talks on a Mac, Ctrl+Shift+Space on Windows and Linux, wh
   assert.ok(isTalkRelease({ code: "AltLeft", key: "Alt" }, "mac"));
   assert.ok(!isTalkRelease({ code: "ShiftLeft", key: "Shift" }, "mac"));
   assert.ok(isTalkRelease({ code: "ControlLeft", key: "Control" }, "other"));
-  assert.ok(isTalkRelease({ code: "ShiftLeft", key: "Shift" }, "other"));
+  assert.ok(isTalkRelease({ code: "AltLeft", key: "Alt" }, "other"));
+  assert.ok(!isTalkRelease({ code: "ShiftLeft", key: "Shift" }, "other"));
   assert.equal(talkLabel("mac"), "⌥ Space");
-  assert.equal(talkLabel("other"), "Ctrl+Shift+Space");
+  assert.equal(talkLabel("other"), "Ctrl+Alt+Space");
 });
 
 test("voice: what Whisper writes is cleaned for the box, and told the session's words first", () => {
@@ -249,4 +252,26 @@ test("voice: with your own key, the server sends the recording to that server's 
   // A saved model that isn't there, and an empty recording.
   assert.match(await (await ask({ "x-voice-own": "nope1234" })).text(), /isn't set up on this computer/);
   assert.equal((await fetch(`${app}/api/voice/transcribe`, { method: "POST", headers: { "Content-Type": "audio/wav" } })).status, 400);
+});
+
+test("the names on screen go into what Whisper expects, and live passes follow a fast computer closely", async () => {
+  const { livePause, promptFor } = await import("../src/client/voice-text.js");
+  assert.equal(promptFor({ repo: "edge", branch: "main", text: "Then", words: ["README.md", "auth.ts", "README.md", ""] }), "Repo edge, branch main. README.md, auth.ts. Then");
+  assert.equal(promptFor({ text: "x" }), "x");
+  assert.ok(promptFor({ words: Array.from({ length: 80 }, (_, i) => `file-number-${i}.ts`) }).length <= 245);
+  assert.deepEqual([100, 700, 5000].map(livePause), [600, 1000, 1500]);
+});
+
+test("the IDE's side bar box is brought into Friday's pixels and kept inside the frame", async () => {
+  const { auxFit } = await import("../src/client/ide/VsCodeView.js");
+  const box = { left: 1190, top: 0, width: 436, height: 900 };
+  // The same zoom: as it is.
+  assert.deepEqual(auxFit({ left: 1000, top: 0, width: 380, height: 760 }, { w: 1380, h: 780 }, { w: 1380, h: 780 }), { box: { left: 1000, top: 0, width: 380, height: 760 }, scale: 1 });
+  // The IDE counts a wider page than its frame is (drawn smaller): scaled across, and it ends at the frame's edge.
+  const fit = auxFit(box, { w: 1626, h: 920 }, { w: 1417, h: 802 });
+  assert.equal(fit.box!.left + fit.box!.width, 1417);
+  assert.ok(fit.box!.top + fit.box!.height <= 802);
+  // No size said (an older skin): never past the frame all the same.
+  assert.deepEqual(auxFit(box, { w: 0, h: 0 }, { w: 1417, h: 802 }).box, { left: 1190, top: 0, width: 227, height: 802 });
+  assert.equal(auxFit(null, { w: 0, h: 0 }, { w: 10, h: 10 }).box, null);
 });

@@ -49,7 +49,7 @@ export interface GithubLook {
   /** Who this computer's gh is signed in as: their own pull requests aren't theirs to review. */
   me: string;
   defaultBranch: string;
-  issues: { number: number; title: string; url: string; labels: string[]; author: string; body: string }[];
+  issues: { number: number; title: string; url: string; labels: string[]; author: string; body: string; /** Opened by the person, or an owner, member or collaborator of the repository (git.ts repoWatch). */ trusted?: boolean }[];
   prs: { number: number; title: string; url: string; author: string; draft: boolean; body: string }[];
   /** Workflow runs on the default branch, newest first. */
   runs: { id: number; name: string; conclusion: string; sha: string; url: string }[];

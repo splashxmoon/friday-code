@@ -93,3 +93,27 @@ test("your models listed by server: each address once, in the order first added,
   assert.equal(groups[1]!.local, true);
   assert.equal(groups[2]!.provider, "openrouter");
 });
+
+test("own models: the one past the most is refused, never the oldest pushed out; a name that was the model's id follows the model (the 2026-12-10 sweep)", async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), "friday-own-full-"));
+  const real = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  Object.assign(process.env, { HOME: home, USERPROFILE: home });
+  t.after(async () => {
+    for (const [k, v] of Object.entries(real)) (v === undefined ? delete process.env[k] : (process.env[k] = v));
+    await rm(home, { recursive: true, force: true });
+  });
+  const { listOwnModels, saveOwnModel, upsertLaunched, MAX_OWN_MODELS } = await import("../src/runner/own-models.js");
+  const base = "http://localhost:11434/v1";
+  const first = (await saveOwnModel({ baseUrl: base, model: "one" })).model;
+  // Its model changed, its name left as it was shown (the old id): the name is the new model's.
+  const edited = (await saveOwnModel({ id: first.id, name: "one", model: "another" })).model;
+  assert.deepEqual([edited.name, edited.model], ["another", "another"]);
+  // A name of its own is kept.
+  assert.equal((await saveOwnModel({ id: first.id, name: "My coder", model: "third" })).model.name, "My coder");
+  for (let i = 1; i < MAX_OWN_MODELS; i++) await saveOwnModel({ baseUrl: base, model: `m${i}` });
+  await assert.rejects(saveOwnModel({ baseUrl: base, model: "one-too-many" }), /the most Friday keeps/);
+  await assert.rejects(upsertLaunched({ launch: "file-x", name: "x", baseUrl: "http://127.0.0.1:8081/v1", model: "x", provider: "llamacpp" }), /the most Friday keeps/);
+  const all = (await listOwnModels()).models;
+  assert.equal(all.length, MAX_OWN_MODELS);
+  assert.ok(all.some((m) => m.id === first.id), "the oldest is still there");
+});

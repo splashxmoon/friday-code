@@ -84,3 +84,28 @@ test("a typed branch name is made one git takes, so a session isn't stopped on g
     if (want) assert.doesNotThrow(() => git(dir, "check-ref-format", "--branch", want), `git takes ${want}`);
   }
 });
+
+test("switching to a branch that exists but can't be moved onto says why, and makes no branch (the 2026-12-10 sweep)", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtemp, writeFile, rm, realpath } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { switchBranch } = await import("../src/runner/git.js");
+  const base = await realpath(await mkdtemp(path.join(tmpdir(), "switch-held-")));
+  const dir = path.join(base, "project");
+  const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd, stdio: "pipe" }).toString().trim();
+  try {
+    execFileSync("git", ["init", "-q", "-b", "main", dir]);
+    await writeFile(path.join(dir, "a.txt"), "a\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "init");
+    git(dir, "worktree", "add", "-q", "-b", "held", path.join(base, "copy"));
+    await assert.rejects(switchBranch(dir, "held"), (e: Error) => /held|worktree/.test(e.message) && !/already exists/.test(e.message), "git's own reason, not the retry's");
+    assert.equal(git(dir, "rev-parse", "--abbrev-ref", "HEAD"), "main");
+    // One that isn't there is still made.
+    await switchBranch(dir, "fresh");
+    assert.equal(git(dir, "rev-parse", "--abbrev-ref", "HEAD"), "fresh");
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});

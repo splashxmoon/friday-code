@@ -37,6 +37,10 @@ import { EngineMark } from "./BrandMarks.js";
 import { installedOn } from "./local.js";
 import { WorkspaceCard } from "./Workspace.js";
 import { ContextMenu, MenuButton, Picker, relTime, useConfirm, type MenuItem } from "./ui.js";
+import { homeFolderCandidates, pickLastOn } from "./home-folder.js";
+import { recentProjects } from "./projects-api.js";
+/** A folder by its last part, as the pickers name one: "acme-web". */
+const folderLeaf = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 import { useComputers } from "./Computers.js";
 import type { Identity, RecentSession } from "./storage.js";
 import type { Attention } from "../attention.js";
@@ -832,11 +836,14 @@ export const toolName = (tool: MateTool): string => (tool === "friday" ? "Your m
 /** Its mark: its coding tool's, or Friday's own for one on the person's own model. */
 export const markOf = (tool: MateTool): EngineTool | "" => (tool === "friday" ? "" : tool);
 
-/** What a teammate runs on, in a few words: Smart routing, a model's name, or its tool's default; an own model by its name in Settings. */
+/**
+ * What a teammate runs on, in a word or two, as the session's pill says it (Arun, 2026-12-09; the audit's fix 14: "Smart", "Smart
+ * routing" and "Auto" for one thing): Smart, a model's name, or Default for its tool's own; an own model by its name in Settings.
+ */
 export function modelLabel(tool: MateTool, model?: string): string {
   if (tool === "friday") return model ? ownName(model) : "No model picked";
-  if (model === "auto") return "Smart routing";
-  if (!model) return "Default model";
+  if (model === "auto") return "Smart";
+  if (!model) return "Default";
   return ENGINE_MODEL_INFO[tool].find((m) => m.id === model)?.label ?? model;
 }
 
@@ -2878,6 +2885,11 @@ export function TeammateForm({ identity, editing, onClose = () => {}, inline, on
   };
   const [folder, setFolder] = useState(editing?.folder ?? "");
   const [projects, setProjects] = useState<string[]>(editing ? foldersOf(editing) : []);
+  // Which project a new one works in, asked as it is made (Arun, 2026-12-09: "I need this product to be so easy to use and navigate";
+  // the audit's fix 8: a new agent worked in a folder of its own, and nothing said so). The project worked in last, by default; null
+  // is its own folder.
+  const recentHere = useMemo(() => (editing || !isLocal() ? [] : homeFolderCandidates(recentProjects(), 6)), [editing]);
+  const [worksIn, setWorksIn] = useState<string | null>(() => (pickLastOn() ? (recentHere[0] ?? null) : null));
   const [project, setProject] = useState("");
   const addProject = (raw = project) => {
     const add = raw.split(",").map((d) => d.trim()).filter((d) => d && !projects.includes(d));
@@ -2956,7 +2968,9 @@ export function TeammateForm({ identity, editing, onClose = () => {}, inline, on
     setBusy(true);
     try {
       // What is still in the field counts too: typed, and saved without pressing Enter.
-      const all = project.trim() && !projects.includes(project.trim()) ? [...projects, project.trim()] : projects;
+      const typed = project.trim() && !projects.includes(project.trim()) ? [...projects, project.trim()] : projects;
+      // A new one's project first: the folder its chats run in (app.ts: its first project, else its own folder).
+      const all = !editing && worksIn ? [worksIn, ...typed.filter((p) => p !== worksIn)] : typed;
       let body: Record<string, unknown> = { name, role, tool, model, effort: effort ?? "", backup, checkins, budget, look, mode, projects: all, machine, account: tool === "friday" || machine ? "" : account, ...(editing ? {} : folder.trim() ? { folder } : {}) };
       // Its folder is made for it on the keeper's computer; the account is the one picked there.
       const r = await api<{ restartLater?: string[]; made?: string; teammates?: TeammateView[] }>(identity, editing ? `/api/teammates/${editing.id}` : "/api/teammates", { method: editing ? "PATCH" : "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
@@ -3323,7 +3337,7 @@ export function TeammateForm({ identity, editing, onClose = () => {}, inline, on
       <header className="nag-head">
         {!first && (
           <button type="button" className="nag-crumb" onClick={onClose}>
-            Agents
+            Crew
           </button>
         )}
         {!first && <ChevronRightIcon className="nag-crumb-sep" aria-hidden="true" />}
@@ -3380,6 +3394,24 @@ export function TeammateForm({ identity, editing, onClose = () => {}, inline, on
           <span>Model</span>
           <TeammatePicker identity={identity} tool={tool} model={model} effort={effort} onEffort={setEffort} onChange={(t, m) => (pickTool(t), setModel(m))} {...(isLocal() ? {} : { runsOn: machine })} />
         </div>
+        {/* Where it works: a project you worked in lately, or a folder of its own (fix 8). Changed later in its profile's Where it works. */}
+        {recentHere.length > 0 && (
+          <div className="nag-row">
+            <span>Works in</span>
+            <MenuButton
+              className="menu-pill agent-pill nag-where"
+              label={`Works in ${worksIn ? folderLeaf(worksIn) : "its own folder"}. Change where it works`}
+              text={worksIn ? folderLeaf(worksIn) : "Its own folder"}
+              mark={<FolderGit2Icon className="size-3.5" />}
+              width={280}
+              items={() => [
+                { heading: "Works in" },
+                ...recentHere.map((p): MenuItem => ({ label: folderLeaf(p), sub: p, icon: "folder", checked: worksIn === p, onSelect: () => setWorksIn(p) })),
+                { label: "Its own folder", sub: `~/Friday/teammates/${name.trim() || "its name"}`, icon: "folderPlus", checked: !worksIn, onSelect: () => setWorksIn(null) },
+              ]}
+            />
+          </div>
+        )}
         {errLine}
         <div className="nag-acts">
           <Button type="submit" disabled={busy || !name.trim()}>

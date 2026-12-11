@@ -10,7 +10,7 @@ import type { Icon } from "./icons.js";
  * your other computers (Devices), what is kept and what leaves (Storage & data), and About, set apart. The hosted edition adds
  * its team pages under Workspace. Search finds single settings (settings/registry.tsx), not pages.
  */
-export type Group = "Settings" | "Workspace" | "About";
+export type Group = "You" | "Agents" | "Connect" | "This computer" | "Workspace" | "About";
 
 export interface SectionDef {
   id: string;
@@ -19,19 +19,37 @@ export interface SectionDef {
   icon: Parameters<typeof Icon>[0]["name"];
   /** What is on it, for the command palette and an old-style page search. */
   keywords: string;
+  /** Only on this computer's Friday; `desktop`: only in the desktop app. */
+  local?: boolean;
+  desktop?: boolean;
+  /** A long page: links to its parts under its title. */
+  jump?: boolean;
 }
 
+/**
+ * Settings v2 (Arun, 2026-12-09, approving HQ design/settings-v2.html: "Go for it"): short pages, one topic each, in four groups
+ * named for what you'd look for (You, Agents, Connect, This computer), and About set apart. Today's pages had grown by code:
+ * "Memory & access" held permissions, usage, git, safety, an experiment and memory. Nothing was removed; every old name still
+ * opens the page its settings are on now (ALIASES).
+ */
 export const SECTIONS: SectionDef[] = [
-  { id: "general", label: "General", group: "Settings", icon: "sliders", keywords: "appearance theme dark light accent size font contrast motion layout backdrop notifications alerts chime sound voice microphone shortcuts keyboard" },
-  { id: "tools", label: "Coding tools", group: "Settings", icon: "code", keywords: "coding tools claude code codex cursor accounts install update models own api key ollama editor ide" },
-  { id: "agents", label: "Agents", group: "Settings", icon: "agent", keywords: "memory lessons learned permissions screen computer use usage limits tokens git commit co-author coauthor contributor" },
-  { id: "checks", label: "Checks & review", group: "Settings", icon: "check", keywords: "checks verify review second proof clips record pull request" },
-  { id: "connections", label: "Connections", group: "Settings", icon: "plug", keywords: "github chrome browser extension slack linear integration" },
-  { id: "devices", label: "Devices", group: "Settings", icon: "server", keywords: "this computer keep awake sleep phone iphone pair other computers remote ssh host" },
-  { id: "data", label: "Storage & data", group: "Settings", icon: "folder", keywords: "storage disk clean up trash privacy anonymous usage backup export import reset" },
+  { id: "appearance", label: "Appearance", group: "You", icon: "sun", keywords: "appearance theme dark light accent size font contrast motion layout backdrop colour color themes" },
+  { id: "notifications", label: "Notifications", group: "You", icon: "bell", keywords: "notifications alerts chime sound phone slack brief away" },
+  { id: "voice", label: "Voice", group: "You", icon: "mic", keywords: "voice microphone speech dictation whisper language", local: true },
+  { id: "keyboard", label: "Keyboard", group: "You", icon: "keyboard", keywords: "shortcuts keyboard keys hotkeys" },
+  { id: "tools", label: "Coding tools", group: "Agents", icon: "code", keywords: "coding tools claude code codex cursor accounts install update editor ide" },
+  { id: "models", label: "Models", group: "Agents", icon: "box", keywords: "models default model own api key local ollama llama byok openai" },
+  { id: "beside", label: "Beside you", group: "Agents", icon: "eye", keywords: "beside you notice failed commands stack traces editor selections quiet hours pause", local: true, desktop: true },
+  { id: "checks", label: "Checks & review", group: "Agents", icon: "check", keywords: "checks verify review second proof clips record pull request", local: true },
+  { id: "memory", label: "Memory", group: "Agents", icon: "memory", keywords: "memory lessons learned brain" },
+  { id: "safety", label: "Permissions & safety", group: "Agents", icon: "shield", keywords: "permissions screen computer use protected paths own accounts what went out freehand experimental" },
+  { id: "git", label: "Git & GitHub", group: "Connect", icon: "commit", jump: true, keywords: "github git commit co-author coauthor pull request /friday comments ticket ci fixer" },
+  { id: "connections", label: "Apps", group: "Connect", icon: "plug", keywords: "apps connections chrome browser extension slack linear integration" },
+  { id: "devices", label: "Devices", group: "This computer", icon: "server", jump: true, keywords: "this computer keep awake sleep phone iphone pair other computers remote ssh host tailscale" },
+  { id: "data", label: "Storage & data", group: "This computer", icon: "folder", keywords: "storage disk clean up trash privacy anonymous usage limits costs tokens backup export import reset" },
   { id: "about", label: "About", group: "About", icon: "help", keywords: "version update release notes what's new health diagnostics log help feedback setup star github" },
 ];
-export const GROUPS: Group[] = ["Settings", "Workspace", "About"];
+export const GROUPS: Group[] = ["You", "Agents", "Connect", "This computer", "Workspace", "About"];
 
 /**
  * The pages a search finds by their own words: those holding the most of its words. Settings' own search finds single settings
@@ -54,18 +72,17 @@ export function sectionsMatching<T extends { label: string; group: string; keywo
  * in links, the palette and openSettings("voice"). ANCHORS says which card on that page the old name was, to scroll to.
  */
 const ALIASES: Record<string, string> = {
-  account: "general",
-  appearance: "general",
-  backdrop: "general",
-  notifications: "general",
-  voice: "general",
-  shortcuts: "general",
+  account: "appearance",
+  general: "appearance",
+  backdrop: "appearance",
+  shortcuts: "keyboard",
   "coding-tools": "tools",
-  "own-models": "tools",
-  models: "tools",
   editor: "tools",
-  memory: "agents",
-  permissions: "agents",
+  "own-models": "models",
+  agents: "safety",
+  permissions: "safety",
+  experimental: "safety",
+  usage: "data",
   proof: "checks",
   "proof-clips": "checks",
   review: "checks",
@@ -75,11 +92,13 @@ const ALIASES: Record<string, string> = {
   "other-computers": "devices",
   computers: "devices",
   hosts: "devices",
+  github: "git",
+  coauthor: "git",
   chrome: "connections",
-  github: "connections",
   channels: "connections",
   slack: "connections",
   linear: "connections",
+  apps: "connections",
   privacy: "data",
   analytics: "data",
   storage: "data",
@@ -92,17 +111,10 @@ const ALIASES: Record<string, string> = {
 
 /** The card on its page an old section name was: its heading carries id `set-<anchor>`. */
 export const ANCHORS: Record<string, string> = {
-  appearance: "appearance",
-  backdrop: "appearance",
-  notifications: "notifications",
-  voice: "voice",
-  shortcuts: "keyboard",
+  backdrop: "backdrop",
   "coding-tools": "on-this-computer",
-  "own-models": "models",
-  models: "models",
   editor: "editor",
-  memory: "memory",
-  permissions: "permissions",
+  "own-models": "models",
   proof: "proof-clips",
   "proof-clips": "proof-clips",
   computer: "this-computer",
@@ -111,11 +123,8 @@ export const ANCHORS: Record<string, string> = {
   "other-computers": "other-computers",
   computers: "other-computers",
   hosts: "other-computers",
-  chrome: "connections",
-  github: "connections",
-  channels: "connections",
-  slack: "connections",
-  linear: "connections",
+  github: "github",
+  coauthor: "github",
   privacy: "privacy",
   analytics: "privacy",
   storage: "storage",
@@ -128,5 +137,5 @@ export const ANCHORS: Record<string, string> = {
 /** A page by any name it has had. */
 export function settingsSection(id: string | null | undefined): string {
   const s = ALIASES[id ?? ""] ?? id ?? "";
-  return SECTIONS.some((x) => x.id === s) ? s : "general";
+  return SECTIONS.some((x) => x.id === s) ? s : "appearance";
 }

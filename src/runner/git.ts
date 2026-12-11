@@ -225,10 +225,19 @@ export async function repoInfo(cwd: string): Promise<RepoInfo | null> {
 export async function switchBranch(cwd: string, name: string, from?: string): Promise<void> {
   try {
     await git(cwd, ["switch", name]);
-  } catch {
+  } catch (e) {
+    // Made only when there is no such branch. One that exists and can't be moved onto (held by another copy, a file in the way)
+    // says why: the retry buried it under "a branch named X already exists" (the 2026-12-10 sweep).
+    if (await git(cwd, ["rev-parse", "--verify", "-q", `refs/heads/${name}`]).then(() => true, () => false)) throw e;
     await git(cwd, from ? ["switch", "-c", name, from] : ["switch", "-c", name]);
   }
 }
+
+/** Whether this checkout has a branch of that name. */
+export const branchHere = (cwd: string, name: string): Promise<boolean> => git(cwd, ["rev-parse", "--verify", "-q", `refs/heads/${name}`]).then(() => true, () => false);
+
+/** A branch a failed start cut and nothing was committed to, taken back. Never one that is checked out somewhere (git refuses). */
+export const dropBranch = (cwd: string, name: string): Promise<void> => git(cwd, ["branch", "-D", "--", name]).then(() => undefined, () => undefined);
 
 /**
  * Have somebody else's branch here, with its commits: fetched from origin, or a branch of this checkout already, which
@@ -2268,13 +2277,15 @@ export function githubSlug(remote: string): string | null {
 }
 
 /** Where this folder would push to, for saying so before anyone presses the button. */
-export async function remoteOf(cwd: string): Promise<{ url: string; github: string | null; branch: string }> {
+export async function remoteOf(cwd: string): Promise<{ url: string; github: string | null; branch: string; base?: string }> {
   const url = (await git(cwd, ["remote", "get-url", "origin"]).catch(() => "")).trim();
   const branch = (await git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")).trim();
   // Credentials in a remote URL are the one thing here that must never reach a browser. Up to the last "@" before the path:
   // a password can hold an "@" of its own, and stopping at the first left the rest of it in.
   const safe = url.replace(/\/\/[^/]*@/, "//");
-  return { url: safe, github: githubSlug(url), branch: branch === "HEAD" ? "" : branch };
+  // origin's own default branch, where it says one (origin/HEAD): what a pull request goes into.
+  const base = url ? await git(cwd, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]).then((x) => x.trim().replace(/^origin\//, ""), () => "") : "";
+  return { url: safe, github: githubSlug(url), branch: branch === "HEAD" ? "" : branch, ...(base ? { base } : {}) };
 }
 
 export interface Published {
@@ -2318,7 +2329,12 @@ export async function publish(cwd: string, opts: { pr: boolean; title: string; b
     if (/protected branch/i.test(m)) throw new Error(`${branch} is protected on the remote, so it can't be pushed to directly. Commit to a new branch and open a pull request.`);
     // Only git's own "behind" answers: `! [remote rejected]` is the remote saying no (a hook, a rule), which pulling doesn't
     // fix, so git's last lines say why instead.
-    if (/non-fast-forward|fetch first|\[rejected\]/i.test(m)) throw new Error(`The remote ${branch} has commits this folder doesn't. Pull first, then push.`);
+    // Fetched, so the button reads Sync at once, and Sync is what's said: "Pull first" sent the person to a pull that only
+    // fast-forwards and so fails with commits of their own, and only after that did Sync show (the 2026-12-10 sweep).
+    if (/non-fast-forward|fetch first|\[rejected\]/i.test(m)) {
+      await gitEnv(root, ["fetch", "origin", branch], { ...NO_PROMPT, ...(await authEnv()) }, { timeout: 60_000 }).catch(() => "");
+      throw new Error(`The remote ${branch} has commits this folder doesn't. Sync brings them in and pushes yours.`);
+    }
     throw new Error(m.split("\n").slice(-3).join(" "));
   }
   if (!opts.pr) return { branch, pushed: true };
@@ -2382,7 +2398,7 @@ export async function prFeedback(cwd: string, prUrl: string): Promise<{ comments
 export async function prStatusJson(cwd: string, prUrl: string): Promise<Record<string, unknown> | { error: string }> {
   if (!parsePrUrl(prUrl)) return { error: "That isn't a GitHub pull request link." };
   try {
-    return JSON.parse(await gh(cwd, ["pr", "view", prUrl, "--json", "state,isDraft,reviewDecision,statusCheckRollup,mergeable,mergeStateStatus,mergedAt"]));
+    return JSON.parse(await gh(cwd, ["pr", "view", prUrl, "--json", "state,isDraft,reviewDecision,statusCheckRollup,mergeable,mergeStateStatus,mergedAt,headRefOid"]));
   } catch (e) {
     const m = (e as Error).message;
     return { error: /ENOENT|not found|command/i.test(m) && /gh/i.test(m) ? "The GitHub CLI (gh) isn't installed on this machine." : m };
@@ -2584,7 +2600,8 @@ export async function stageFiles(cwd: string, paths: string[]): Promise<{ staged
   const root = await toplevel(cwd);
   const ps = safePaths(paths);
   if (!ps.length) throw new Error("Nothing to stage.");
-  await git(root, ["add", "-A", "--", ...ps]);
+  // A file's name is its name, never a pattern: staging app/[id]/page.tsx took app/i/page.tsx with it (the 2026-12-10 sweep).
+  await git(root, ["--literal-pathspecs", "add", "-A", "--", ...ps]);
   return { staged: ps.length };
 }
 
@@ -2593,8 +2610,21 @@ export async function unstageFiles(cwd: string, paths: string[]): Promise<{ unst
   const ps = safePaths(paths);
   if (!ps.length) throw new Error("Nothing to unstage.");
   const head = await git(root, ["rev-parse", "--verify", "HEAD"]).then(() => true, () => false);
-  if (head) await git(root, ["reset", "-q", "HEAD", "--", ...ps]);
-  else await git(root, ["rm", "-r", "--cached", "-q", "--", ...ps]);
+  // A staged rename comes out whole: its old name too, or that stayed staged as a lone deletion and "Commit 1 staged" recorded the
+  // file as deleted (the 2026-12-10 sweep; ide-git.ts unstage does the same).
+  const all = new Set(ps);
+  if (head) {
+    const parts = (await git(root, ["diff", "--cached", "--name-status", "-M", "-z"]).catch(() => "")).split("\0");
+    for (let i = 0; i < parts.length; i++) {
+      if (!/^[RC]\d*$/.test(parts[i]!)) continue;
+      const [from, to] = [parts[i + 1], parts[i + 2]];
+      if (from && to && all.has(to)) all.add(from);
+      i += 2;
+    }
+  }
+  const list = [...all];
+  if (head) await git(root, ["--literal-pathspecs", "reset", "-q", "HEAD", "--", ...list]);
+  else await git(root, ["--literal-pathspecs", "rm", "-r", "--cached", "-q", "--", ...list]);
   return { unstaged: ps.length };
 }
 
@@ -2603,10 +2633,11 @@ export async function discardFiles(cwd: string, paths: string[], untracked: bool
   const root = await toplevel(cwd);
   const ps = safePaths(paths);
   if (!ps.length) throw new Error("Nothing to discard.");
-  const tracked = (await git(root, ["ls-files", "-z", "--", ...ps]).catch(() => "")).split("\0").filter(Boolean);
-  if (tracked.length) await git(root, ["restore", "--source=HEAD", "--staged", "--worktree", "--", ...tracked]).catch(() => git(root, ["checkout", "HEAD", "--", ...tracked]));
+  // Names, never patterns: throwing away app/[id]/page.tsx reverted app/i/page.tsx and app/d/page.tsx with it (the 2026-12-10 sweep).
+  const tracked = (await git(root, ["--literal-pathspecs", "ls-files", "-z", "--", ...ps]).catch(() => "")).split("\0").filter(Boolean);
+  if (tracked.length) await git(root, ["--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", ...tracked]).catch(() => git(root, ["--literal-pathspecs", "checkout", "HEAD", "--", ...tracked]));
   const rest = ps.filter((p) => !tracked.includes(p));
-  if (rest.length && untracked) await git(root, ["clean", "-f", "-q", "--", ...rest]);
+  if (rest.length && untracked) await git(root, ["--literal-pathspecs", "clean", "-f", "-q", "--", ...rest]);
   return { discarded: tracked.length + (untracked ? rest.length : 0) };
 }
 
@@ -2648,7 +2679,9 @@ export async function renameBranchOf(cwd: string, name: string): Promise<{ renam
 /** The upstream's new commits brought in, fast-forward only: a merge is a person's to do, with the conflicts in front of them. */
 export async function pullOf(cwd: string): Promise<{ pulled: true; output: string }> {
   const root = await toplevel(cwd);
-  const output = await git(root, ["pull", "--ff-only", "--no-rebase"], [0], 120_000);
+  // Signed in as the fetch and the push are, and never waiting on a prompt: on a machine where Friday keeps the GitHub token itself,
+  // Pull alone failed with "could not read Username" (the 2026-12-10 sweep).
+  const output = await gitEnv(root, ["pull", "--ff-only", "--no-rebase"], { ...NO_PROMPT, ...(await authEnv()) }, { timeout: 120_000 });
   return { pulled: true, output: output.trim().slice(-2000) };
 }
 
@@ -2717,8 +2750,15 @@ export async function repoWatch(repo: string, event: string): Promise<GithubLook
     ghLogin ??= gh(home, ["api", "user", "--jq", ".login"]).then((s) => s.trim(), () => ((ghLogin = null), ""));
     const me = await ghLogin;
     const look: GithubLook = { me, defaultBranch: "", issues: [], prs: [], runs: [] };
-    if (event === "issue")
+    if (event === "issue") {
+      // Who each author is to the repository (owner, member, collaborator, or anyone at all): a Captain starts work by itself only
+      // on an issue from somebody who could have pushed the change themselves (security audit 2026-12-11; anyone on GitHub could
+      // queue work for an unattended agent by opening an issue). Asked for apart, and not knowing leaves only the person's own.
+      const close = new Map<number, string>();
+      if (/^[\w.-]+\/[\w.-]+$/.test(repo))
+        for (const x of rows(await gh(home, ["api", `repos/${repo}/issues?state=open&per_page=100`, "--jq", "[.[] | {number, a: .author_association}]"]).catch(() => "[]"))) close.set(Number(x.number), String(x.a ?? ""));
       look.issues = rows(await gh(home, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "30", "--json", "number,title,url,labels,author,body"])).map((x) => ({
+        trusted: (!!me && who(x.author) === me) || /^(OWNER|MEMBER|COLLABORATOR)$/.test(close.get(Number(x.number)) ?? ""),
         number: Number(x.number),
         title: String(x.title ?? "").slice(0, 200),
         url: String(x.url ?? ""),
@@ -2726,7 +2766,7 @@ export async function repoWatch(repo: string, event: string): Promise<GithubLook
         author: who(x.author),
         body: String(x.body ?? "").slice(0, 3000),
       }));
-    else if (event === "pr")
+    } else if (event === "pr")
       look.prs = rows(await gh(home, ["pr", "list", "--repo", repo, "--state", "open", "--limit", "30", "--json", "number,title,url,author,isDraft,body"])).map((x) => ({
         number: Number(x.number),
         title: String(x.title ?? "").slice(0, 200),

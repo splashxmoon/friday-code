@@ -603,11 +603,17 @@ export class SlackAgent implements SideAdapter {
           continue;
         }
         // Only the person this computer is: anyone in the workspace can DM Friday first, and whoever is "me" has their asks run on
-        // this computer's coding plans (personal plans run their owner's work only). When the computer's git email is known, the
-        // Slack account pressing has to have it too; Settings' picker stays the way for anyone else.
+        // this computer's coding plans (personal plans run their owner's work only). The Slack account pressing has to have this
+        // computer's git email; Settings' picker stays the way for anyone else.
         const mine = (await this.d.email?.().catch(() => null))?.toLowerCase();
-        const theirs = mine ? (await this.api.user(user).catch(() => null))?.email?.toLowerCase() : undefined;
-        if (mine && theirs !== mine) {
+        // No git email here: nothing says whose computer this is, and any member who pressed became its owner. Refused, and
+        // Settings is the way (security audit 2026-12-11).
+        if (!mine) {
+          await tell("Friday can't tell from here whose computer this is. Pick yourself in Friday's Settings › Connections › Slack.");
+          continue;
+        }
+        const theirs = (await this.api.user(user).catch(() => null))?.email?.toLowerCase();
+        if (theirs !== mine) {
           await tell("This Friday runs on someone else's computer, so it can't be yours from here. If it is yours, pick yourself in Friday's Settings › Connections › Slack.");
           continue;
         }

@@ -41,9 +41,20 @@ const session = {
  */
 export const isChunkError = (e: unknown) => /dynamically imported module|Importing a module script failed|error loading dynamically imported module|Loading chunk \S+ failed|ChunkLoadError/i.test(e instanceof Error ? `${e.name} ${e.message}` : String(e ?? ""));
 
+let waitingOnline = false;
 /** Reload onto the current build after a chunk failed to load: once in thirty seconds at most, so a real outage can't loop. */
 export function reloadForChunk(e: unknown): boolean {
   if (!isChunkError(e)) return false;
+  // Offline, the piece failed because the network is gone, not because a deploy took it: a reload now lands on the browser's own
+  // "no internet" page, which never comes back by itself (a teammate's page did, the network dropping a moment after it opened;
+  // the 2026-12-10 sweep, resilience.spec). The page stays as it is, and loads again once the network is back.
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    if (!waitingOnline) {
+      waitingOnline = true;
+      addEventListener("online", () => ((waitingOnline = false), session.set(CHUNK_RELOAD, String(Date.now())), location.reload()), { once: true });
+    }
+    return false;
+  }
   const last = Number(session.get(CHUNK_RELOAD) ?? 0);
   if (Date.now() - last < 30_000) return false;
   session.set(CHUNK_RELOAD, String(Date.now()));

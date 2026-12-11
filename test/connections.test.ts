@@ -175,7 +175,10 @@ test("each tool's command line carries them: Claude Code its file (allowed in Au
     assert.deepEqual(a.env?.(t), { STUB_TOKEN: "k" });
     assert.ok(!args.join(" ").includes("STUB_TOKEN=k"));
   }
-  assert.ok(ADAPTERS.amp.args(t).some((x) => x.includes('"stub"')));
+  // Amp: a file only this person can read, named on its command line (security audit 2026-12-11: the servers, keys and all, were on it).
+  const amp = ADAPTERS.amp.args(t);
+  assert.ok(!amp.some((x) => x.includes('"stub"')));
+  assert.ok("stub" in JSON.parse(await readFile(amp[amp.indexOf("--mcp-config") + 1]!, "utf8")));
 });
 
 test("signing in with OAuth: discovery, registration, PKCE, the token used to test it and to hand it on, and refreshed before it runs out", async () => {

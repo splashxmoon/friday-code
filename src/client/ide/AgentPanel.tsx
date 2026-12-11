@@ -480,8 +480,9 @@ export function AgentPanel({
     edited.current = asked.nonce;
     const id = String(asked.nonce);
     // Taken away a moment after it has said it started (or could not), once the session it made has settled.
+    // Could not: said, since the box it ran in is out of sight. It showed no tab and no word (the 2026-12-10 sweep).
     const gone = () => window.setTimeout(() => setQuiet((q) => q.filter((x) => x.id !== id)), 1500);
-    setQuiet((q) => [...q, { id, text: fixText(asked), done: () => void gone() }]);
+    setQuiet((q) => [...q, { id, text: fixText(asked), done: (failed?: string) => (failed && dispatchEvent(new CustomEvent("friday:notice", { detail: failed })), void gone()) }]);
   }, [asked, root]);
 
   // Asked about some code (⌘L): the box is filled once it has drawn, the chat's or the new one's (each is lazy, so it may take a moment).

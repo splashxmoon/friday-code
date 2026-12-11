@@ -2,7 +2,7 @@ import { refusal } from "../own-plan.js";
 import { steerWaiting } from "../steer-wait.js";
 import { randomBytes } from "node:crypto";
 import { engineName, ENGINE_TOOLS, SESSION_LANES, hostOnlyYes, isEngineEffort, effortLevelsOf, liveMachine, MAIN_LANE, type EngineEffort, type EngineTool, type ActorRef, type AgentSnapshot, type Attachment, type CardPress, type ControlMode, type EventBody, type Lane, type LaneControl, type LaneTrigger, type LinkRole, type PolicyPatch, type Role, type Handoff, type RepoCall, type SessionOptionsPatch, type Thinking, EFFORT_LEVELS } from "../types.js";
-import { canDriveLane, driverOf, freshLaneName, laneHeld, laneOf, meshOf, mergeOptions, pendingFor, roleOf, runOf, signoffStatus, uniqueLaneName, type SessionState, effortResets } from "./projection.js";
+import { canDriveLane, driverOf, freshLaneName, laneHeld, laneOf, meshOf, mergeOptions, pendingFor, roleOf, runOf, signoffStatus, sessionPr, uniqueLaneName, type SessionState, effortResets } from "./projection.js";
 import type { AppendGuard, AppendResult, SessionStore } from "./store.js";
 type PipelineDef = never;
 import { prBodyFor, prPartsFor } from "../pr-body.js";
@@ -21,8 +21,10 @@ export type Command =
   | { type: "say"; text: string; lane?: string }
   | { type: "promote"; seq: number }
   /** A remark about one line, and the conversation under it. */
-  | { type: "thread.open"; path: string; line: number; endLine?: number; code: string; removed?: boolean; text: string; to?: string; ask?: boolean }
+  | { type: "thread.open"; path: string; line: number; endLine?: number; code: string; removed?: boolean; text: string; to?: string; ask?: boolean; send?: boolean; lane?: string }
   | { type: "thread.reply"; id: string; text: string }
+  /** Your own note, changed before it went to an agent (the diff's Edit, Arun 2026-12-11). */
+  | { type: "thread.edit"; id: string; text: string }
   | { type: "thread.resolve"; id: string }
   | { type: "control.request"; lane?: string }
   /** A viewer asking an owner to make them an editor; `role.decline` is an owner's "not now". */
@@ -39,10 +41,10 @@ export type Command =
   /** Say whether the plan in front of the room is fine, or what to change first. */
   | { type: "plan.review"; verdict: "approve" | "changes"; note?: string; lane?: string }
   /** Read the reviewers' comments on the session's pull request and hand the new ones to the agent. */
-  | { type: "pr.feedback"; lane?: string }
-  | { type: "pr.checks"; lane?: string }
+  | { type: "pr.feedback"; lane?: string; /** The pull request the panel shows, when the session has several or its agent opened it. */ prUrl?: string }
+  | { type: "pr.checks"; lane?: string; /** The pull request the panel shows, when the session has several or its agent opened it. */ prUrl?: string }
   /** Hand the pull request to Friday to see through to merge, or take it back. */
-  | { type: "pr.shepherd"; on: boolean; lane?: string }
+  | { type: "pr.shepherd"; on: boolean; lane?: string; /** The pull request the panel shows, when the session has several or its agent opened it. */ prUrl?: string }
   | { type: "pin.add"; path: string }
   /** Carry on by itself at `at`, when the coding tool's usage limit has reset. */
   | { type: "resume.at"; at: number; lane?: string }
@@ -128,7 +130,7 @@ export type Command =
   /** Write a file in the session's folder, by hand rather than through an agent. */
   | { type: "folder.write"; path: string; content: string; lane?: string }
   /** Move the folder to another branch, making it if it isn't there yet. */
-  | { type: "folder.switch"; branch: string; create?: boolean; lane?: string }
+  | { type: "folder.switch"; branch: string; create?: boolean; lane?: string; dir?: string }
   /** Commit the folder's changes; optionally push, and open a pull request. */
   | { type: "folder.commit"; message: string; branch?: string; push?: boolean; pr?: boolean; only?: string[]; lane?: string; /** Open the pull request onto this branch: a stacked pull request, on top of the one that branch has. */ base?: string; /** Commit in one of the folders the agent also works in. */ dir?: string; /** What is staged, as it is, rather than the files named or the folder (the Changes tab, git-flow.ts). */ staged?: boolean }
   /** A pull request for the branch as it is pushed, from the Changes tab's PR form: its title and description as the person left them. */
@@ -136,7 +138,7 @@ export type Command =
   /** Bring an agent's work from its separate copy into the folder the copy was made from. */
   | { type: "folder.apply"; lane?: string }
   /** The Git panel's moves: stage or unstage files or one hunk, throw changes away, pull the branch. */
-  | { type: "folder.git"; action: "stage" | "unstage" | "discard" | "hunk" | "pull" | "rename" | "push" | "force" | "fetch" | "sync" | "abort" | "continue"; /** The new name, for a rename. */ name?: string; paths?: string[]; patch?: string; cached?: boolean; reverse?: boolean; untracked?: boolean; lane?: string; /** One of the folders the agent also works in, when the move is there. */ dir?: string };
+  | { type: "folder.git"; action: "stage" | "unstage" | "discard" | "hunk" | "pull" | "rename" | "push" | "force" | "fetch" | "sync" | "abort" | "continue" | "merge"; /** The new name, for a rename. */ name?: string; paths?: string[]; patch?: string; cached?: boolean; reverse?: boolean; untracked?: boolean; lane?: string; /** One of the folders the agent also works in, when the move is there. */ dir?: string };
 
 export type CommandResult = { ok: true; seq: number; /** The lane a lane.add made. */ lane?: string } | { ok: false; error: string; /** git's whole answer and what stopped it (a hook, a push), for the Changes tab's Show output and Fix it. */ detail?: { output: string; stage: string } };
 
@@ -302,12 +304,14 @@ export class SessionCore {
     const state = await this.store.state(sid);
     const events = await this.store.events(sid);
     const read = async <T,>(req: RepoCall): Promise<T | null> => parseJson<T>((await at(req).catch(() => ({ output: "" }))).output);
-    const [remote, branches, log] = await Promise.all([read<{ branch?: string }>({ op: "remote" }), read<{ current?: string; branches?: { name: string }[] }>({ op: "branches" }), read<{ commits?: { subject: string }[] }>({ op: "log", limit: 1 })]);
+    const [remote, branches, log] = await Promise.all([read<{ branch?: string; base?: string }>({ op: "remote" }), read<{ current?: string; branches?: { name: string }[] }>({ op: "branches" }), read<{ commits?: { subject: string }[] }>({ op: "log", limit: 1 })]);
     const committed = events.findLast((e) => e.body.type === "folder.committed" && !e.body.error && (e.lane ?? MAIN_LANE) === lane);
     const title = (committed?.body.type === "folder.committed" ? committed.body.message.split("\n")[0] : "") || log?.commits?.[0]?.subject || state.title || "";
     const names = (branches?.branches ?? []).map((b) => b.name);
     // The default branch as origin has it, else main or master as this folder has them.
-    const base = names.includes("main") ? "main" : names.includes("master") ? "master" : "main";
+    // origin's first: a repository whose default is develop and that also has a main got its pull request opened into main (the
+    // 2026-12-10 sweep).
+    const base = remote?.base || (names.includes("main") ? "main" : names.includes("master") ? "master" : "main");
     const cmp = await read<{ ahead?: number; base?: string; missing?: true }>({ op: "compare", ref: base });
     const clip = events.findLast((e) => e.body.type === "proof.clip" && !!e.body.gif);
     const proof = clip?.body.type === "proof.clip" && this.proofForPr && (await this.proofForPr(sid).catch(() => null)) ? { before: !!clip.body.gifBefore, page: clip.body.page } : null;
@@ -504,7 +508,21 @@ export class SessionCore {
           ...(cmd.to ? { to: String(cmd.to).slice(0, 80) } : {}),
           ...(cmd.ask ? { ask: true } : {}),
         });
-        return r.ok ? ok(r.seq) : fail("Could not record the comment.");
+        if (!r.ok) return fail("Could not record the comment.");
+        // Send (the diff's note box, Arun 2026-12-11): written and handed to the agent in one press, on the same standing as thread.send.
+        if (cmd.send) return this.handle(sid, m, { type: "thread.send", id, ...(cmd.lane ? { lane: String(cmd.lane) } : {}) });
+        return ok(r.seq);
+      }
+
+      case "thread.edit": {
+        const t = state.threads.find((x) => x.id === cmd.id);
+        if (!t) return fail("That comment is gone.");
+        if (t.by.id !== m.id) return deny("change other people's comments");
+        if (t.sent || t.resolved) return fail("That note is already with the agent.");
+        const text = clean(cmd.text);
+        if (!text) return fail("The note is empty.");
+        const r = await append({ type: "thread.edited", id: t.id, text });
+        return r.ok ? ok(r.seq) : fail("Could not change the note.");
       }
 
       case "thread.reply": {
@@ -799,8 +817,11 @@ export class SessionCore {
         if (state.run.status === "running" || Object.values(state.laneRuns).some((r) => r.status === "running")) return fail("Wait for the run to finish, then switch.");
         const branch = String(cmd.branch ?? "").trim().slice(0, 100);
         if (!branch) return fail("Which branch?");
-        const before = parseJson<{ current?: string }>((await folderAt({ op: "branches" })).output)?.current ?? "";
-        const said = (await folderAt({ op: "switch", branch, create: !!cmd.create })).output;
+        // In the folder the Git view picked, as folder.git and the commit are: "Commit and create PR" on a second repository made its
+        // branch in the agent's own folder and then committed to the picked one's main (the 2026-12-10 sweep).
+        const at = typeof cmd.dir === "string" && cmd.dir.trim() && !cmd.dir.includes("..") ? { dir: cmd.dir.trim().slice(0, 1000) } : {};
+        const before = parseJson<{ current?: string }>((await folderAt({ op: "branches", ...at })).output)?.current ?? "";
+        const said = (await folderAt({ op: "switch", branch, create: !!cmd.create, ...at })).output;
         const r = parseJson<{ branch?: string; error?: string }>(said);
         if (!r?.branch) return fail(r?.error ?? unparsed(said, "Couldn't switch branch."));
         const a = await append({ type: "folder.switched", branch: r.branch, from: before });
@@ -825,7 +846,9 @@ export class SessionCore {
         if (!owner && laneDriver?.id !== m.id) return fail(`Only the driver or an owner can work the folder's git (driving now: ${driverName}).`);
         const busy = state.run.status === "running" || Object.values(state.laneRuns).some((r) => r.status === "running");
         // Staging changes no file, so it is fine mid-run; throwing changes away, pulling or merging under a working agent is not.
-        if (busy && (cmd.action === "discard" || cmd.action === "pull" || cmd.action === "sync" || cmd.action === "abort" || cmd.action === "continue")) return fail("Wait for the run to finish first.");
+        if (busy && (cmd.action === "discard" || cmd.action === "pull" || cmd.action === "sync" || cmd.action === "abort" || cmd.action === "continue" || cmd.action === "merge")) return fail("Wait for the run to finish first.");
+        // Said, not cut without a word: past 500 the rest were left out and the move looked done (the 2026-12-10 sweep).
+        if (Array.isArray(cmd.paths) && cmd.paths.length > 500) return fail(`That's ${cmd.paths.length} files at once, and 500 is the most in one go. Do it in parts.`);
         const paths = Array.isArray(cmd.paths) ? cmd.paths.map((f) => String(f)).filter((f) => f && !f.startsWith("-") && !f.includes("..")).slice(0, 500) : undefined;
         // The branch checked out, renamed: said as the folder's move to it, so the header, the review card and the agents all name
         // the new one (projection.ts folder.switched).
@@ -844,7 +867,7 @@ export class SessionCore {
           // Pressed for by a person, so a Manual machine pushes and fetches too, as a commit's push does.
           : cmd.action === "push" || cmd.action === "force" ? { op: "push", ...(cmd.action === "force" ? { force: true } : {}), approved: true, approvedBy: m.id }
           : cmd.action === "fetch" || cmd.action === "sync" ? { op: cmd.action, approved: true, approvedBy: m.id }
-          : cmd.action === "abort" || cmd.action === "continue" ? { op: cmd.action }
+          : cmd.action === "abort" || cmd.action === "continue" || cmd.action === "merge" ? { op: cmd.action }
           : cmd.action === "discard" ? { op: "discard", paths: paths ?? [], untracked: !!cmd.untracked }
           : { op: cmd.action, paths: paths ?? [] };
         const gitDir = typeof cmd.dir === "string" && cmd.dir.trim() && !cmd.dir.includes("..") ? cmd.dir.trim().slice(0, 1000) : undefined;
@@ -853,7 +876,7 @@ export class SessionCore {
         if (!r || r.error) return failGit(r, unparsed(said, "That didn't work."));
         // Thrown away, pulled, synced, forced over the remote, or a merge stopped or finished: said in the room, since the files
         // everyone reads (or the branch everyone pulls) changed by a hand, not an agent.
-        if (cmd.action === "discard" || cmd.action === "pull" || cmd.action === "sync" || cmd.action === "force" || cmd.action === "abort" || cmd.action === "continue") {
+        if (cmd.action === "discard" || cmd.action === "pull" || cmd.action === "sync" || cmd.action === "force" || cmd.action === "abort" || cmd.action === "continue" || cmd.action === "merge") {
           const a = await append({ type: "folder.git", action: cmd.action, ...(paths?.length ? { paths: paths.slice(0, 50) } : {}), ...(typeof r.output === "string" && r.output ? { note: String(r.output).slice(0, 500) } : typeof r.aborted === "string" ? { note: r.aborted } : typeof r.continued === "string" ? { note: r.continued } : {}) });
           return a.ok ? ok(a.seq) : fail("Done, but it couldn't be recorded.");
         }
@@ -869,6 +892,7 @@ export class SessionCore {
         const branch = typeof cmd.branch === "string" && cmd.branch.trim() ? cmd.branch.trim().slice(0, 100) : undefined;
         // Naming files is the difference between a commit and a snapshot: a run
         // usually touches more than the one thing worth recording.
+        if (Array.isArray(cmd.only) && cmd.only.length > 500) return fail(`That's ${cmd.only.length} files in one commit, and 500 is the most by name. Stage them (Stage all) and commit what's staged.`);
         const only = Array.isArray(cmd.only) ? cmd.only.map((f) => String(f)).filter((f) => f && !f.startsWith("-") && !f.includes("..")).slice(0, 500) : undefined;
         const dir = typeof cmd.dir === "string" && cmd.dir.trim() && !cmd.dir.includes("..") ? cmd.dir.trim().slice(0, 1000) : undefined;
         const said = (await folderAt(cmd.staged ? { op: "commit", message, staged: true, ...(dir ? { dir } : {}) } : { op: "commit", message, ...(branch ? { branch } : {}), ...(only?.length ? { only } : {}), ...(dir ? { dir } : {}) })).output;
@@ -925,7 +949,11 @@ export class SessionCore {
         if (!p.prUrl) return fail(`Pushed, but the pull request couldn't be opened from here${p.prError ? `: ${p.prError}` : ""}.`);
         const head = parseJson<{ commits?: { sha: string }[] }>((await folderAt({ op: "log", limit: 1, ...(dir ? { dir } : {}) }).catch(() => ({ output: "" }))).output)?.commits?.[0]?.sha ?? "";
         const a = await append({ type: "folder.committed", prOnly: true, sha: head, branch: p.branch ?? "", message: title, files: 0, pushed: true, prUrl: p.prUrl, prCreated: !!p.prCreated, ...(p.base ? { base: p.base } : {}), ...(cmd.draft ? { draft: true } : {}), ...(p.prCreated ? {} : { error: `The pull request couldn't be opened from here${p.prError ? `: ${p.prError}` : ""}. The link opens GitHub's page to do it.` }) });
-        return a.ok ? ok(a.seq) : fail("Opened, but it couldn't be recorded.");
+        if (!a.ok) return fail("Opened, but it couldn't be recorded.");
+        // Pushed, with GitHub's page for opening it linked in the thread, but not opened: said as that. The form closed on "Pull
+        // request opened." with no pull request anywhere (gh missing or signed out, a base not on the remote; the 2026-12-10 sweep).
+        if (!p.prCreated) return fail(`Pushed, but the pull request couldn't be opened from here${p.prError ? `: ${p.prError}` : ""}. The link in the thread opens GitHub's page to do it.`);
+        return ok(a.seq);
       }
 
       case "engine.release": {
@@ -1083,7 +1111,9 @@ export class SessionCore {
       case "pr.feedback": {
         const events = await this.store.events(sid);
         const prUrl = [...events].reverse().find((e) => e.body.type === "folder.committed" && e.body.prUrl && e.body.prCreated !== false && !e.body.error)?.body;
-        const url = (prUrl && prUrl.type === "folder.committed" ? prUrl.prUrl : undefined) ?? state.options.pr?.url;
+        // The one the panel shows, when it is this session's (one its agent opened with `gh pr create`, an older one picked):
+        // without it these acted on the last one Friday opened, or said there was none under a panel showing one (the 2026-12-10 sweep).
+        const url = (typeof cmd.prUrl === "string" && cmd.prUrl ? sessionPr(events, cmd.prUrl)?.url : undefined) ?? (prUrl && prUrl.type === "folder.committed" ? prUrl.prUrl : undefined) ?? state.options.pr?.url;
         if (!url) return fail("There's no pull request from this session yet.");
         if (!this.folder) return fail("There's no folder attached to read the pull request from.");
         if (!laneDriver && canDriveLane(state, m.id, lane)) {
@@ -1111,7 +1141,9 @@ export class SessionCore {
       case "pr.checks": {
         const events = await this.store.events(sid);
         const prUrl = [...events].reverse().find((e) => e.body.type === "folder.committed" && e.body.prUrl && e.body.prCreated !== false && !e.body.error)?.body;
-        const url = (prUrl && prUrl.type === "folder.committed" ? prUrl.prUrl : undefined) ?? state.options.pr?.url;
+        // The one the panel shows, when it is this session's (one its agent opened with `gh pr create`, an older one picked):
+        // without it these acted on the last one Friday opened, or said there was none under a panel showing one (the 2026-12-10 sweep).
+        const url = (typeof cmd.prUrl === "string" && cmd.prUrl ? sessionPr(events, cmd.prUrl)?.url : undefined) ?? (prUrl && prUrl.type === "folder.committed" ? prUrl.prUrl : undefined) ?? state.options.pr?.url;
         if (!url) return fail("There's no pull request from this session yet.");
         if (!this.folder) return fail("There's no folder attached to read the pull request from.");
         if (!laneDriver && canDriveLane(state, m.id, lane)) {
@@ -1137,7 +1169,7 @@ export class SessionCore {
         }
         const events = await this.store.events(sid);
         const last = [...events].reverse().find((e) => e.body.type === "folder.committed" && e.body.prUrl && e.body.prCreated !== false && !e.body.error)?.body;
-        const url = (last && last.type === "folder.committed" ? last.prUrl : undefined) ?? state.options.pr?.url;
+        const url = (typeof cmd.prUrl === "string" && cmd.prUrl ? sessionPr(events, cmd.prUrl)?.url : undefined) ?? (last && last.type === "folder.committed" ? last.prUrl : undefined) ?? state.options.pr?.url;
         if (!url) return fail("There's no pull request from this session yet.");
         if (!this.folder) return fail("There's no folder attached to push fixes from.");
         if (state.shepherd?.prUrl === url) return ok(state.lastSeq);

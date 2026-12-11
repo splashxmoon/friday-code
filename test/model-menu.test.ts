@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fitMenu, keyWords, MAIN_ROWS, matches, MENU, menuKey, placeMenu } from "../src/client/model-menu-fit.js";
-import { defaultLabel, modelLabel } from "../src/model-label.js";
+import { defaultLabel, modelLabel, shortModelName } from "../src/model-label.js";
 import { LIMIT_WORDS, modelMeta, toolName } from "../src/model-meta.js";
 import { ENGINE_MODEL_INFO } from "../src/types.js";
 
@@ -114,4 +114,13 @@ test("Default writes what it runs: what the tool said it ran, else its usual def
   assert.equal(defaultLabel(undefined), "");
   assert.equal(modelLabel("claude", "sonnet"), "Sonnet 5.5");
   assert.equal(modelLabel("codex", "my-custom"), "my-custom");
+});
+
+test("a local model's long file name reads as its family and size, short names as they are", () => {
+  assert.equal(shortModelName("Qwen3.8-27B-TBrill-TurboFCFusion-735-882-Here-Uncen-NEO-CODER-MAX-MTP-Q4_K_M.gguf"), "Qwen3.8 27B");
+  assert.equal(shortModelName("Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"), "Meta Llama 3.1 8B");
+  assert.equal(shortModelName("Qwen3-30B-A3B-Instruct-2507-Q8_0.gguf"), "Qwen3 30B A3B");
+  assert.equal(shortModelName("/models/mistral-small-3.2-24b-instruct-2506-q4_k_m-00001-of-00002.gguf"), "mistral small 3.2 24b");
+  assert.equal(shortModelName("qwen2.5-coder:32b-instruct-q4_K_M"), "qwen2.5 coder 32b");
+  for (const kept of ["llama3.1:8b", "Opus 5.5", "gpt-oss-20b", "anthropic/claude-sonnet-5-5"]) assert.equal(shortModelName(kept), kept);
 });

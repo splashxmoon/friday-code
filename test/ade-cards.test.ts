@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isOwnPage } from "../src/client/ade/made.js";
 import {
   asksIn,
   batchEdits,
@@ -307,4 +308,17 @@ test("a document's markup is never a log's errors: headings, table rows, list it
   const doc = ["### 7. Errors That Announce", "| [Forms](forms.md) | Labels, autocomplete, error messaging |", "- Show errors next to the field", ...Array.from({ length: 300 }, (_, i) => `line ${i}`)].join("\n");
   assert.equal(logSummary(doc).errors.length, 0);
   assert.ok(logSummary("Error: Cannot find module 'x'\n" + Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n")).errors.length > 0);
+});
+
+/** Security audit 2026-12-11: Friday's own address is never framed as a dev server's page (client/ade/made.ts). */
+test("Friday's own address is never a preview", () => {
+  const here = { origin: "http://127.0.0.1:3847", port: "3847" };
+  assert.equal(isOwnPage("http://127.0.0.1:3847", here), true);
+  assert.equal(isOwnPage("http://127.0.0.1:3847/api/x?y=1", here), true);
+  assert.equal(isOwnPage("http://localhost:3847/", here), true, "another name for the same server");
+  assert.equal(isOwnPage("http://[::1]:3847/", here), true);
+  assert.equal(isOwnPage("not an address", here), true);
+  assert.equal(isOwnPage("http://localhost:5173/", here), false);
+  assert.equal(isOwnPage("http://127.0.0.1:5173/settings", here), false);
+  assert.equal(isOwnPage("http://localhost:5173/"), false, "no page, no address of its own (tests, the server)");
 });

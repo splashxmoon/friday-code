@@ -211,13 +211,13 @@ export function PrPanel({ state, events, sid, invite, send, me, shown, onTab }: 
       : [];
 
   const handLogs = open && fails > 0 && may && !seeing && (
-    <Button variant="secondary" size="sm" loading={busy === "checks"} disabled={!!busy} onClick={() => void act("checks", { type: "pr.checks", lane }, "The failing checks are with the agent.")}>
+    <Button variant="secondary" size="sm" loading={busy === "checks"} disabled={!!busy} onClick={() => void act("checks", { type: "pr.checks", lane, prUrl }, "The failing checks are with the agent.")}>
       Send to {agentName}
     </Button>
   );
   const sendReview = (label: string) =>
     open && may && !seeing && st?.review && st.review !== "none" ? (
-      <Button variant="secondary" size="sm" loading={busy === "feedback"} disabled={!!busy} onClick={() => void act("feedback", { type: "pr.feedback", lane }, "Review comments sent to the agent.")}>
+      <Button variant="secondary" size="sm" loading={busy === "feedback"} disabled={!!busy} onClick={() => void act("feedback", { type: "pr.feedback", lane, prUrl }, "Review comments sent to the agent.")}>
         {label}
       </Button>
     ) : null;
@@ -339,7 +339,7 @@ export function PrPanel({ state, events, sid, invite, send, me, shown, onTab }: 
         </ol>
       )}
 
-      {open && <SeeItThrough prUrl={prUrl} state={state} events={events} status={st} lane={lane} seeing={seeing} may={may} viewer={me.role === "viewer"} busy={busy === "see"} repo={repo} ago={ago} onToggle={() => void act("see", { type: "pr.shepherd", on: !seeing, lane }, seeing ? "Friday stopped watching it." : "Friday is seeing it through.")} />}
+      {open && <SeeItThrough prUrl={prUrl} state={state} events={events} status={st} lane={lane} seeing={seeing} may={may} viewer={me.role === "viewer"} busy={busy === "see"} repo={repo} ago={ago} onToggle={() => void act("see", { type: "pr.shepherd", on: !seeing, lane, prUrl }, seeing ? "Friday stopped watching it." : "Friday is seeing it through.")} />}
 
       {note && (
         <p className="prx-quiet" role="status">

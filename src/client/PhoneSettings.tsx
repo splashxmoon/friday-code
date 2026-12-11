@@ -265,6 +265,10 @@ export function PhoneSettings() {
   return (
     <>
       <SetSection id="phone" title="Phone">
+        {/* No switch before a phone is paired: Pair a phone turns it on, as its sheet's first step does, and a switch beside it was a
+            second way to the same thing (Arun, 2026-12-09: "I need this product to be so easy to use and navigate"; the audit's fix
+            12). Once one is paired, it is how you turn phone access off and on again. */}
+        {has && (
         <SetRow
           label="Let my phone connect"
           setting="phone"
@@ -282,6 +286,7 @@ export function PhoneSettings() {
         >
           <Toggle aria-label="Let your phone connect" checked={state.on} disabled={busy} onCheckedChange={(on) => void setOn(on)} />
         </SetRow>
+        )}
         {phones.map((d) => (
           <SetRow
             key={d.id}
@@ -292,7 +297,12 @@ export function PhoneSettings() {
             <MenuButton label={`${d.name}: more`} end compact items={() => [{ label: "Remove", icon: "trash", danger: true, onSelect: () => void forget(d.id) }]} />
           </SetRow>
         ))}
-        <SetRow label="Phones" meta={has ? (phones.length === 1 ? "1 paired" : `${phones.length} paired`) : "None paired"}>
+        <SetRow
+          label="Phones"
+          {...(has ? {} : { setting: "phone" })}
+          meta={has ? (phones.length === 1 ? "1 paired" : `${phones.length} paired`) : "None paired"}
+          {...(!has && (error || state.error) ? { sub: <span className="set-row-sub-bad">{error || state.error}</span> } : {})}
+        >
           <Button type="button" variant="ghost" size="sm" onClick={() => openTrack(0)}>
             Get the app
           </Button>

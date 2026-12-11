@@ -22,7 +22,7 @@ test("a pull request an agent opened after one Friday's commit opened is the ses
   assert.equal(sessionPr(events, "https://github.com/acme/other/pull/9"), null, "never one the session didn't open");
   assert.deepEqual(sessionPrs(events).map((p) => p.url), [B, A], "every one, newest first");
   const s = project("s", events);
-  assert.deepEqual(s.pr, { url: A, merged: true }, "state.pr stays the one Friday opened");
+  assert.deepEqual(s.pr, { url: A, merged: true, base: "main" }, "state.pr stays the one Friday opened, with the base its commit named");
   assert.deepEqual(s.prs, [A, B]);
 });
 

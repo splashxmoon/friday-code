@@ -7,6 +7,7 @@ import { openHost, openHostSettings, type HostView } from "./hosts.js";
 import type { Identity } from "./storage.js";
 import { MenuButton, Picker } from "./ui.js";
 import "./always-on.css";
+import { StatusMark } from "./status-mark.js";
 
 /**
  * The crew, always on, in the page (spec 24, wave 1; Arun, 2026-12-08: "I WANT TO MAKE CREW SO ADVANCED AND BASICALLY 24/7 READY
@@ -217,9 +218,7 @@ function Steps({ job }: { job: MoveJob }) {
 }
 
 function StepMark({ state }: { state: MoveStep["state"] }) {
-  if (state === "done") return <span className="ao-mark done" aria-label="Done"><Icon name="check" size={11} /></span>;
-  if (state === "failed") return <span className="ao-mark failed" aria-label="Failed"><Icon name="x" size={11} /></span>;
-  return <span className={`ao-mark ${state}`} aria-label={state === "doing" ? "Working on it" : "Waiting"} />;
+  return <StatusMark state={state === "doing" ? "working" : state === "waiting" ? "queued" : state} label={{ done: "Done", failed: "Failed", doing: "Working on it", waiting: "Waiting" }[state]} />;
 }
 
 /**

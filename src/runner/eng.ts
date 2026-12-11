@@ -59,6 +59,17 @@ export interface EngWays {
   protected: string[];
 }
 
+/**
+ * What a Captain's setup needs of its project (LineSetupPage, 2026-12-11): whether it is a git repo, its GitHub repo, and its test
+ * command. Never throws: a folder that isn't a repo is said as such, so the form can offer only what will work.
+ */
+export async function projectFacts(cwd: string): Promise<{ git: boolean; repo: string; test: string }> {
+  const top = await topOf(cwd).catch(() => "");
+  if (!top) return { git: false, repo: "", test: "" };
+  const w = await repoWays(top).catch(() => null);
+  return { git: true, repo: w?.repo ?? (await slugOf(top)), test: w?.commands.test ?? "" };
+}
+
 export async function repoWays(cwd: string): Promise<EngWays> {
   const top = await topOf(cwd);
   const [read, own, prefs] = await Promise.all([readWays(top).catch(() => null), readText(path.join(top, ".friday", "protected")), readPrefs()]);
@@ -404,7 +415,8 @@ export async function draftRevert(p: { cwd: string; sha: string; alert: string; 
 
 /** On Open PR: the revert's copy pushed and its pull request opened, as the person, as a draft for them to finish. */
 export async function openRevert(p: { dir: string; title: string; body: string }) {
-  if (!p.dir.startsWith(path.join(engHome(), "reverts"))) throw new Error("That isn't a revert Friday drafted.");
+  // By the folder it really is: `reverts/../..` and `reverts-x` began with the same letters (security audit 2026-12-11).
+  if (!path.resolve(p.dir).startsWith(path.join(engHome(), "reverts") + path.sep)) throw new Error("That isn't a revert Friday drafted.");
   const r = await publish(p.dir, { pr: true, title: p.title, body: p.body, draft: true });
   await logOut({ kind: "pr", what: `Opened a revert pull request`, detail: p.title, url: r.prUrl ?? "" });
   return r;

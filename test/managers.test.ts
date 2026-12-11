@@ -52,6 +52,7 @@ import { answerOf, captainNow, clip, editPlan, liveStatus, planProgress, reviseP
 import { FINAL_STALE_MS, checkFor, laneWork, QUIET_MS, RECOVER_MS } from "../src/managers-run.js";
 import { planTurnHard, putAwayOld, pickCrewTool, winEdge, withWin, WIN_WEIGHT, planSayText, toolWord, withReview, verdictOf, criteriaOf, provenVerdict, proveText, recordText, withTwins, pickOf, pickTwin, settleTwins, notesOf, withNotebook, notebookText, criterionParts, safeCheck, criteriaChecksOf, taskBrief } from "../src/managers.js";
 import { autonomyOf, doneOf, editTasks, makePlan, newAgent, parsePlan, planState, readyTasks, rosterAgent, saveAgent, withBlocked, type CaptainAgent, type Plan } from "../src/managers.js";
+import { hireAgent, letGo, skipTask } from "../src/managers.js";
 import { managersRun, type Deps } from "../src/managers-run.js";
 import type { SessionEvent } from "../src/types.js";
 
@@ -237,12 +238,12 @@ test("the store keeps one record per Manager; changes run one at a time, so two 
 // ── The Manager at work (managers-run.ts), against a Friday of the test's own ──────────────────────────────────
 
 type Lane = { id: string; name: string; cwd: string; copyOf?: string; running?: boolean; tool?: string; offline?: boolean; branch?: string };
-function rig(opts: { runs?: (cmd: string) => { ok: boolean; out: string } | null; detachedApply?: boolean; reviveFails?: string; conflicts?: string[][]; applyFails?: boolean; spent?: (sid: string) => number; now?: number; tool?: string | null; batchMs?: number; split?: "parts" | "one" | null; viewing?: boolean; away?: { until: number; since: number } | null; pr?: "open" | "merged" | "closed" | null; tight?: boolean; ranked?: { tool: string; model: string | null; success: number | null; score: number; out: string | null }[] } = {}) {
+function rig(opts: { runs?: (cmd: string) => { ok: boolean; out: string } | null; detachedApply?: boolean; reviveFails?: string; conflicts?: string[][]; applyFails?: boolean; spent?: (sid: string) => number; now?: number; tool?: string | null; batchMs?: number; split?: "parts" | "one" | null; viewing?: boolean; away?: { until: number; since: number } | null; pr?: "open" | "merged" | "closed" | null; tight?: boolean; ship?: NonNullable<Deps["ship"]>; retryMs?: number; prove?: boolean; ranked?: { tool: string; model: string | null; success: number | null; score: number; out: string | null }[] } = {}) {
   let awayNow = opts.away ?? null;
   let clock = opts.now ?? at(14);
   const s = new ManagerStore(fakeRedis(), "t:");
   const sessions = new Map<string, { title: string; lanes: Lane[]; events: SessionEvent[]; extra?: Record<string, unknown>; asks?: Record<string, { seq: number; questions: { question: string; options: { label: string }[] }[] }> }>();
-  const calls = { create: [] as string[], hide: [] as string[], instruct: [] as [string, string][], tell: [] as [string, string, string][], start: [] as { sid: string; tool: string; cwd: string; model?: string; lane?: string; newLane?: string; copy?: true }[], stop: [] as [string, string][], check: [] as [string, string][], learn: [] as string[][], notify: [] as unknown[], split: [] as string[], retire: [] as [string, string, string | null][], apply: [] as [string, string][], revive: [] as [string, string][], run: [] as [string, string, string][], answered: [] as [string, string, string, boolean][] };
+  const calls = { create: [] as string[], hide: [] as string[], instruct: [] as [string, string][], tell: [] as [string, string, string][], start: [] as { sid: string; tool: string; cwd: string; model?: string; lane?: string; newLane?: string; copy?: true }[], stop: [] as [string, string][], check: [] as [string, string][], learn: [] as string[][], notify: [] as unknown[], split: [] as string[], retire: [] as [string, string, string | null][], apply: [] as [string, string][], revive: [] as [string, string][], run: [] as [string, string, string][], answered: [] as [string, string, string, boolean][], prove: [] as [string, string, string, Record<string, unknown>][] };
   const state = (sid: string) => {
     const x = sessions.get(sid);
     if (!x) return null;
@@ -303,11 +304,13 @@ function rig(opts: { runs?: (cmd: string) => { ok: boolean; out: string } | null
     readyOf: async (sid, lane) => ({ sid, lane, title: sessions.get(sid)?.title ?? "", facts: "Checked · 3 tests pass · 2 files +40 −2", summary: ["Because you asked: “add refunds”.", "Start with src/refund.ts, the biggest change; the tests passed."], risk: "low", why: "Small and checked" }),
     learn: async (_m, lines) => void calls.learn.push(lines),
     notify: (_m, n) => void calls.notify.push(n),
-    retryMs: 0,
+    retryMs: opts.retryMs ?? 0,
+    ...(opts.prove ? { prove: async (sid: string, lane: string, k: string, o: Record<string, unknown>) => (calls.prove.push([sid, lane, k, o]), true) } : {}),
     viewing: async () => !!opts.viewing,
     away: async () => awayNow,
     prState: async () => opts.pr ?? null,
     nearLimit: async () => !!opts.tight,
+    ...(opts.ship ? { ship: opts.ship } : {}),
     ...(opts.spent ? { spent: async (sid: string) => opts.spent!(sid) } : {}),
     ...(opts.ranked ? { ranked: async () => opts.ranked as never } : {}),
     retire: async (sid, lane, copy) => void calls.retire.push([sid, lane, copy]),
@@ -2205,6 +2208,29 @@ test("Captain v2 brings work together: conflicts make a Merger's task in the pro
   assert.equal(cur.log.find((a) => a.kind === "for-you")!.text, `Couldn't bring over ${await agentOn(r3, m3.id, "t1")} and ${await agentOn(r3, m3.id, "t2")}'s work: the copy has no branch. Bring it over from the lane yourself, or cancel the plan.`, "one reason said once, not after every name");
 });
 
+test("a copy that couldn't come over: brought in again by the person once it can, or left out; never a green tick while stuck", async () => {
+  const opts = { applyFails: true };
+  const r = rig(opts);
+  const m = made({ autonomy: "run" });
+  await r.s.put(m);
+  await r.run.sayTo(m, "Refunds");
+  await captainReplies(r, "Reply: x\nPlan: Refunds\n1. [Coder] Route\n2. [Writer] Docs");
+  await taskTurn(r, "A1", "Done: route");
+  await taskTurn(r, "A2", "Done: docs");
+  let cur = (await r.s.get(m.id))!;
+  const pid = cur.plans![0]!.id;
+  assert.deepEqual(cur.plans![0]!.tasks.map((t) => [t.bringFailed, t.applied]), [[true, undefined], [true, undefined]]);
+  assert.deepEqual(await r.run.bringAgain(cur, pid, "t1"), { ok: false, error: "It still couldn't come over: the Captain's chat says why." });
+  opts.applyFails = false;
+  assert.deepEqual(await r.run.bringAgain(cur, pid, "t1"), { ok: true });
+  cur = (await r.s.get(m.id))!;
+  assert.deepEqual([cur.plans![0]!.tasks[0]!.applied, cur.plans![0]!.tasks[0]!.bringFailed], [true, undefined]);
+  assert.deepEqual(await r.run.bringAgain(cur, pid, "t1"), { ok: false, error: "Its work came over already." });
+  assert.deepEqual(await r.run.redoTask(cur, pid, "t2", "skip"), { ok: true });
+  cur = (await r.s.get(m.id))!;
+  assert.deepEqual([cur.plans![0]!.tasks[1]!.skipped, cur.plans![0]!.tasks[1]!.result], [true, "Left out by you"]);
+});
+
 test("Captain v2: an agent's question wakes the Captain on its own lane, which answers on the agent's lane; past its budget it's yours, said why; a go-ahead is always yours", async () => {
   const r = rig();
   const m = made({ autonomy: "run" });
@@ -2682,7 +2708,81 @@ test("Captain v2 plan card: a failed step runs again on a fresh agent told its l
   assert.deepEqual(cur.plans![0]!.tasks.map((t) => [t.status, t.skipped ?? false, t.result ?? ""]), [["done", true, "Skipped by you"], ["running", false, ""]]);
   assert.equal(agentsStarted(r).at(-1)!.newLane, await agentOn(r, m.id, "t2"));
   assert.deepEqual((await r.run.liveOf([cur])).get(m.id)!.plans[0]!.progress.skipped, 1);
-  assert.deepEqual(await r.run.redoTask(cur, pid, "t1", "skip"), { ok: false, error: "That step is done or running." });
+  assert.deepEqual(await r.run.redoTask(cur, pid, "t1", "skip"), { ok: false, error: "That step is done." });
+});
+
+test("the task page's Hand to: a step at work goes to a fresh agent of the tool picked, the old one stopped; a failed one runs again there; a done one can't", async () => {
+  const r = rig({ now: at(14) });
+  const m = made({ autonomy: "run", dailyWakes: 2 });
+  await r.s.put(m);
+  await r.run.sayTo(m, "Migrate");
+  await captainReplies(r, "Reply: x\nPlan: Migrate\n1. [Coder] Schema: write the migration\n2. [Tester] Tests: test it (after 1)");
+  await r.s.update(m.id, (c) => ({ ...c, wakes: { day: new Date(r.now()).toLocaleDateString("en-CA"), n: 2 } }));
+  let cur = (await r.s.get(m.id))!;
+  const pid = cur.plans![0]!.id;
+  assert.deepEqual(await r.run.redoTask(cur, pid, "t1", "hand"), { ok: false, error: "Say which tool takes it." });
+  // At work (Arun, 2026-12-10: "Hand work to yes"): its agent stopped, a fresh one of the tool picked, told it takes over.
+  assert.equal(cur.plans![0]!.tasks[0]!.status, "running");
+  assert.deepEqual(await r.run.redoTask(cur, pid, "t1", "hand", "codex"), { ok: true });
+  assert.deepEqual(r.calls.stop.at(-1), ["N1", "A1"]);
+  cur = (await r.s.get(m.id))!;
+  let t1 = cur.plans![0]!.tasks[0]!;
+  assert.deepEqual([t1.status, t1.tool, t1.lastError ?? ""], ["running", "codex", ""]);
+  assert.notEqual(t1.lane, "A1");
+  assert.equal(agentsStarted(r).at(-1)!.tool, "codex");
+  assert.match(r.calls.tell.find(([, l]) => l === t1.lane)![2], /was on this step and was stopped part way so you could take it over/);
+  assert.match(cur.chat!.at(-2)!.text, /Handed "Schema" to Codex; .* stopped, its work kept\./);
+  // Failed there: handed back to Claude Code, a retry with its error.
+  await taskTurn(r, t1.lane!, "x", { type: "run.ended", outcome: "error", error: "tsc: 3 errors" });
+  await taskTurn(r, t1.lane!, "x", { type: "run.ended", outcome: "error", error: "tsc: 3 errors" });
+  cur = (await r.s.get(m.id))!;
+  assert.equal(cur.plans![0]!.tasks[0]!.status, "failed");
+  assert.deepEqual(await r.run.redoTask(cur, pid, "t1", "hand", "claude"), { ok: true });
+  cur = (await r.s.get(m.id))!;
+  t1 = cur.plans![0]!.tasks[0]!;
+  assert.deepEqual([t1.status, t1.tool, t1.lastError], ["running", "claude", "tsc: 3 errors"]);
+  // Done: not handed.
+  await taskTurn(r, t1.lane!, "Schema written", { type: "run.ended", outcome: "done" });
+  cur = (await r.s.get(m.id))!;
+  assert.equal(cur.plans![0]!.tasks[0]!.status, "done");
+  assert.deepEqual(await r.run.redoTask(cur, pid, "t1", "hand", "codex"), { ok: false, error: "A done step can't go to another tool." });
+});
+
+test("the task page's step controls: a word to the agent at work reaches its lane as yours; Stop and skip ends a step at work, its agent stopped", async () => {
+  const r = rig({ now: at(14) });
+  const m = made({ autonomy: "run", dailyWakes: 2 });
+  await r.s.put(m);
+  await r.run.sayTo(m, "Migrate");
+  await captainReplies(r, "Reply: x\nPlan: Migrate\n1. [Coder] Schema: write the migration\n2. [Tester] Tests: test it (after 1)");
+  let cur = (await r.s.get(m.id))!;
+  const pid = cur.plans![0]!.id;
+  const t1 = cur.plans![0]!.tasks[0]!;
+  const aid = t1.agent!;
+  assert.deepEqual(await r.run.tellAgent(cur, aid, "  use the v2 schema  "), { ok: true });
+  assert.ok(r.calls.tell.some(([, l, text]) => l === t1.lane && /says: use the v2 schema$/.test(text)), "said in its lane, as the person's");
+  assert.match((await r.s.get(m.id))!.chat!.at(-1)!.text, /You told .+: "use the v2 schema"/);
+  assert.deepEqual(await r.run.tellAgent(cur, aid, "   "), { ok: false, error: "Say something to it." });
+  assert.deepEqual(await r.run.tellAgent(cur, "nope", "hi"), { ok: false, error: "That agent isn't at work now." });
+  // Stop and skip, at work: its lane stopped, the step skipped, the next one starts.
+  cur = (await r.s.get(m.id))!;
+  assert.deepEqual(await r.run.redoTask(cur, pid, "t1", "skip"), { ok: true });
+  assert.deepEqual(r.calls.stop.at(-1), ["N1", t1.lane]);
+  cur = (await r.s.get(m.id))!;
+  assert.deepEqual(cur.plans![0]!.tasks.map((t) => [t.status, t.skipped ?? false]), [["done", true], ["running", false]]);
+});
+
+test("skipping a step that hasn't started leaves the Captain's own questions open (a lane-less step matched every lane-less ask)", async () => {
+  const r = rig({ now: at(14) });
+  const m = made({ autonomy: "run", dailyWakes: 2 });
+  await r.s.put(m);
+  await r.run.sayTo(m, "Migrate");
+  await captainReplies(r, "Reply: x\nPlan: Migrate\n1. [Coder] Schema: write the migration\n2. [Tester] Tests: test it (after 1)");
+  await r.s.update(m.id, (c) => ({ ...c, log: [...c.log, { at: r.now() + 1, kind: "for-you", text: "Which database do you use in staging?" }] }));
+  const cur = (await r.s.get(m.id))!;
+  assert.equal(cur.plans![0]!.tasks[1]!.status, "queued");
+  assert.deepEqual(await r.run.redoTask(cur, cur.plans![0]!.id, "t2", "skip"), { ok: true });
+  const ask = (await r.s.get(m.id))!.log.find((a) => a.text === "Which database do you use in staging?")!;
+  assert.ok(!ask.answered && !ask.dismissed, "the Captain's question is still open");
 });
 
 test("Captain v2 plan card: an opened step shows its title, the files its lane changed with the lines, its tool calls, and its question to you with the choices", async () => {
@@ -2926,6 +3026,31 @@ test("Phase 5: a goal's record has every round's steps with who, tool, why, chec
   assert.match(r, /assumed: Kept cents as integers/);
   assert.doesNotMatch(r, /said: old/, "the log is the goal's time only");
   assert.equal(recordText(m, "nope"), null);
+});
+
+test("a finished goal sent on by the person: left in the folder it goes to its branch, then from that branch as a pull request; never while at work", async () => {
+  const sent: { how: string; branch: string; have?: { branch: string; sha: string } }[] = [];
+  const r = rig({ ship: async (_sid, _lane, o) => (sent.push({ how: o.how, branch: o.branch, ...(o.have ? { have: o.have } : {}) }), o.how === "branch" ? { branch: o.branch, sha: "abc1234" } : { branch: o.branch, sha: "abc1234", pushed: true, prUrl: "https://github.com/o/r/pull/7" }) });
+  const m = made({ autonomy: "run" });
+  await r.s.put(m);
+  await r.run.sayTo(m, "Add refunds");
+  await captainReplies(r, "Reply: One step.\nDone when: refund tests pass\nPlan: Refunds\n1. [Backend Engineer] Refund route: add it");
+  await taskTurn(r, "A1", "Done: refund route added\nChecked: npm test, 12 pass");
+  await laneCheck(r, "main", true);
+  await captainReplies(r, "Verdict: met\n[x] refund tests pass: npm test refunds, 5 pass\nReply: Refunds are in.");
+  let cur = (await r.s.get(m.id))!;
+  const plan = cur.plans![0]!;
+  assert.equal(plan.shipped?.how, "folder");
+  for (const t of plan.tasks.filter((x) => x.sid && x.lane)) r.sessions.get(t.sid!)!.extra = { diffs: { [t.lane!]: { files: [{ path: "src/refunds.ts", additions: 9, deletions: 0 }] } } };
+  assert.equal(await r.run.shipNow(cur, plan.id, "branch"), null);
+  cur = (await r.s.get(m.id))!;
+  assert.deepEqual([cur.plans![0]!.shipped?.how, cur.plans![0]!.shipped?.sha], ["branch", "abc1234"]);
+  assert.equal(await r.run.shipNow(cur, plan.id, "pr"), null);
+  cur = (await r.s.get(m.id))!;
+  assert.equal(cur.plans![0]!.shipped?.prUrl, "https://github.com/o/r/pull/7");
+  assert.deepEqual(sent.at(-1)!.have, { branch: sent[0]!.branch, sha: "abc1234" }, "pushed from the branch it was committed to, not committed again");
+  assert.equal(await r.run.shipNow(cur, "nope", "pr"), "That task isn't there any more.");
+  assert.match((await r.run.shipNow({ ...cur, plans: [{ ...cur.plans![0]!, status: "running" }] }, plan.id, "pr"))!, /still at work/);
 });
 
 test("Phase 3 at work: called met with a criterion unproved, the Captain is asked once to prove it; proved then, it goes out as Done", async () => {
@@ -3268,4 +3393,251 @@ test("a new Captain made with a task autonomy leaves your threads alone; older o
   assert.ok(typeof kept !== "string" && kept.mind === undefined, "turning on a task autonomy later doesn't stop minding");
   const off = cleanManager({ mind: false }, old as Manager, key);
   assert.ok(typeof off !== "string" && off.mind === false);
+});
+
+test("the Captains page's box: a plan asked for with wait shows and waits for Start, even on a Captain that plans and starts", async () => {
+  // Arun, 2026-12-09: "it isnt showing me the plan for me the confirm". Without wait, the same Captain starts it at once.
+  const r = rig();
+  const m = made({ autonomy: "merge" });
+  await r.s.put(m);
+  await r.run.sayTo(m, "Refunds", { wait: true });
+  await captainReplies(r, "Reply: x\nPlan: Refunds\n1. [Coder] Route\n2. [Writer] Docs");
+  const held = (await r.s.get(m.id))!.plans![0]!;
+  assert.notEqual(held.status, "running", "held for Start");
+  assert.ok(held.tasks.every((t) => t.status !== "running"), "no task started");
+  const r2 = rig();
+  const m2 = made({ autonomy: "merge" });
+  await r2.s.put(m2);
+  await r2.run.sayTo(m2, "Refunds");
+  await captainReplies(r2, "Reply: x\nPlan: Refunds\n1. [Coder] Route\n2. [Writer] Docs");
+  assert.equal((await r2.s.get(m2.id))!.plans![0]!.status, "running", "without wait it starts, as before");
+});
+
+// ── The bug sweep, 2026-12-10: each finding of the Captains backend review, held to its fix ──
+
+const twinsPlan = (): Plan => ({ ...makePlan("p1", "g1", withTwins([{ text: "Build: the thing", role: "Software Engineer", after: [], twice: true as const }, { text: "Docs: write it", role: "Software Engineer", after: [0] }], { max: 12 }), 1), status: "running" });
+const diffOn = (r: ReturnType<typeof rig>, lane: string) => (r.sessions.get("N1")!.extra = { diffs: { [lane]: { seq: 1, base: "", files: [{ path: "src/cart.ts", status: "modified", additions: 4, deletions: 2, patch: "" }] } } });
+
+test("bug sweep: with three tries a failing check is sent back twice, then the step fails, never sent back for ever", async () => {
+  const r = rig();
+  const m = made({ autonomy: "run" });
+  await r.s.put(m);
+  await r.s.update(m.id, (c) => ({ ...c, prefs: { ...(c.prefs ?? {}), tries: 3 } }));
+  await r.run.sayTo((await r.s.get(m.id))!, "Fix the cart");
+  await captainReplies(r, "Reply: One agent.\nPlan: Cart\n1. [Coder] Fix the cart total");
+  diffOn(r, "A1");
+  await taskTurn(r, "A1", "Done: rounded the total");
+  for (let i = 0; i < 3; i++) {
+    await laneCheck(r, "A1", false);
+    if (i < 2) await taskTurn(r, "A1", "Tried again.");
+  }
+  const t = (await r.s.get(m.id))!.plans![0]!.tasks[0]!;
+  assert.deepEqual([t.status, t.sentBack], ["failed", 2]);
+  assert.equal(r.calls.tell.filter(([, l, text]) => l === "A1" && /cart total rounds to cents/.test(text)).length, 2, "sent back twice, not a third time");
+});
+
+test("bug sweep: editing a running plan keeps a judge the page doesn't list; dropping one attempt takes its judge and leaves the other a plain step", () => {
+  const plan = twinsPlan();
+  plan.tasks = plan.tasks.map((t) => (t.id === "t1" || t.id === "t2" ? { ...t, status: "running" as const, copy: true as const, sid: "s", lane: t.id } : t));
+  // What the page sends: the steps that haven't started, judges left out (realTasks).
+  const rows = plan.tasks.filter((t) => !t.judge && (t.status === "queued" || t.status === "blocked")).map((t) => ({ id: t.id, text: `${t.text} (more)` }));
+  const ed = editPlan(plan, rows, 5)!;
+  assert.deepEqual(ed.tasks.map((t) => [t.id, t.twin ?? "", t.judge?.join() ?? "", t.after.join()]), [["t1", "t2", "", ""], ["t2", "t1", "", ""], ["t3", "", "t1,t2", ""], ["t4", "", "", "t1,t2,t3"]]);
+  // Both attempts finish: the judge starts, as before the edit.
+  const fin: Plan = { ...ed, tasks: ed.tasks.map((t) => (t.id === "t1" || t.id === "t2" ? { ...t, status: "done" as const } : t)) };
+  assert.deepEqual(readyTasks(withBlocked(fin)).map((t) => t.id), ["t3"]);
+  // An attempt that hasn't started dropped: its judge goes, the other attempt is a plain step that comes in by itself.
+  const q = twinsPlan();
+  const dropB = editPlan(q, [{ id: "t1", text: q.tasks[0]!.text }, { id: "t4", text: q.tasks[3]!.text }], 5)!;
+  assert.deepEqual(dropB.tasks.map((t) => [t.id, t.twin ?? "", t.after.join()]), [["t1", "", ""], ["t4", "", "t1"]]);
+  assert.equal(dropB.tasks[0]!.title, "Build (A)", "an attempt keeps its title while its words stay");
+});
+
+test("bug sweep: a draft edited before Start keeps its two attempts and their judge; one attempt left out is a plain step", () => {
+  const draft: Plan = { ...twinsPlan(), status: "draft" };
+  // What the page's Start sends after a reorder: no judge, its steps' waits only on what's listed before them.
+  const sent = draft.tasks.filter((t) => !t.judge).map((t) => ({ id: t.id, text: t.text, role: t.role, after: t.after.filter((a) => a !== "t3") }));
+  const tasks = editTasks(draft, sent);
+  assert.ok(Array.isArray(tasks));
+  assert.deepEqual((tasks as PlanTask[]).map((t) => [t.id, t.twin ?? "", t.judge?.join() ?? "", t.title ?? ""]), [["t1", "t2", "", "Build (A)"], ["t2", "t1", "", "Build (B)"], ["t4", "", "", "Docs"], ["t3", "", "t1,t2", "Judge: Build"]]);
+  const running: Plan = { ...draft, status: "running", tasks: tasks as PlanTask[] };
+  assert.deepEqual(readyTasks(running, 4).map((t) => t.id), ["t1", "t2"], "the judge waits for both attempts");
+  // Attempt B left out: no judge, attempt A a plain step.
+  const one = editTasks(draft, sent.filter((t) => t.id !== "t2")) as PlanTask[];
+  assert.deepEqual(one.map((t) => [t.id, t.twin ?? "", t.judge ? "judge" : ""]), [["t1", "", ""], ["t4", "", ""]]);
+});
+
+test("bug sweep: Stop with bring-in never brings a failed attempt not picked, nor both attempts before the judge picks", async () => {
+  const r = rig();
+  const m = made({ autonomy: "run" });
+  r.session("N1", "Captain", [{ id: "main", name: "Captain", cwd: "/Users/a/shop" }, { id: "A1", name: "Ada", cwd: "/Users/a/shop-a1", copyOf: "/Users/a/shop" }, { id: "A2", name: "Mira", cwd: "/Users/a/shop-a2", copyOf: "/Users/a/shop" }]);
+  const lost = twinsPlan();
+  lost.tasks = lost.tasks.map((t) => (t.id === "t1" ? { ...t, status: "failed" as const, copy: true as const, sid: "N1", lane: "A1", result: "boom" } : t.id === "t2" ? { ...t, status: "done" as const, copy: true as const, sid: "N1", lane: "A2" } : t));
+  const settled = withBlocked(lost);
+  assert.deepEqual(settled.tasks.slice(0, 2).map((t) => [t.status, !!t.lost, !!t.picked]), [["done", true, false], ["done", false, true]]);
+  await r.s.put({ ...m, sid: "N1", lane: "main", plans: [settled] });
+  const res = await r.run.cancelPlan((await r.s.get(m.id))!, "p1", { apply: true });
+  assert.deepEqual(r.calls.apply, [["N1", "A2"]], "only the picked attempt");
+  assert.ok(res.ok);
+  // Both done, the judge yet to pick: neither comes in; both are said to be kept in their copies.
+  const r2 = rig();
+  r2.session("N1", "Captain", [{ id: "main", name: "Captain", cwd: "/Users/a/shop" }]);
+  const open = twinsPlan();
+  open.tasks = open.tasks.map((t) => (t.id === "t1" || t.id === "t2" ? { ...t, status: "done" as const, copy: true as const, sid: "N1", lane: t.id === "t1" ? "A1" : "A2" } : t));
+  await r2.s.put({ ...m, sid: "N1", lane: "main", plans: [open] });
+  const res2 = await r2.run.cancelPlan((await r2.s.get(m.id))!, "p1", { apply: true });
+  assert.deepEqual(r2.calls.apply, []);
+  assert.deepEqual(res2.ok && res2.unapplied.map((u) => u.id), ["t1", "t2"]);
+});
+
+test("bug sweep: a step handed on or skipped at work frees its agent, so a saved one is staffed again and can be let go", async () => {
+  for (const how of ["skip", "hand"] as const) {
+    const r = rig({ now: at(14) });
+    const m = made({ autonomy: "run", dailyWakes: 2 });
+    await r.s.put(m);
+    await r.run.sayTo(m, "Migrate");
+    await captainReplies(r, "Reply: x\nPlan: Migrate\n1. [Coder] Schema: write the migration\n2. [Tester] Tests: test it (after 1)");
+    let cur = (await r.s.get(m.id))!;
+    const pid = cur.plans![0]!.id;
+    const aid = cur.plans![0]!.tasks[0]!.agent!;
+    assert.equal(await r.run.keepAgent(cur, aid), true);
+    cur = (await r.s.get(m.id))!;
+    assert.equal(cur.agents!.find((a) => a.id === aid)!.status, "working");
+    // Handed to another tool than its own, so the saved agent isn't the one that takes it again.
+    assert.equal(cur.agents!.find((a) => a.id === aid)!.tool, "codex");
+    assert.deepEqual(await r.run.redoTask(cur, pid, "t1", how, how === "hand" ? "claude" : undefined), { ok: true });
+    cur = (await r.s.get(m.id))!;
+    assert.equal(cur.agents!.find((a) => a.id === aid)!.status, "idle", `${how}: free again`);
+    assert.ok(letGo(cur, aid), `${how}: can be let go`);
+  }
+});
+
+test("bug sweep: a copy that couldn't come over keeps the plan from finishing, without a revision turn; left out, what waits on it starts", async () => {
+  const opts = { applyFails: true };
+  const r = rig(opts);
+  const m = made({ autonomy: "run" });
+  await r.s.put(m);
+  await r.run.sayTo(m, "Refunds");
+  await captainReplies(r, "Reply: x\nPlan: Refunds\n1. [Coder] Route\n2. [Writer] Docs");
+  await taskTurn(r, "A1", "Done: route");
+  await taskTurn(r, "A2", "Done: docs");
+  let cur = (await r.s.get(m.id))!;
+  const pid = cur.plans![0]!.id;
+  assert.equal(cur.plans![0]!.status, "running", "not done with its work left behind");
+  assert.equal(cur.goals!.find((g) => g.id === cur.plans![0]!.goal)!.status, "stuck");
+  assert.ok(!(await lines(r, m.id)).some((l) => /^All \d+ done/.test(l[1] as string)));
+  assert.ok(!r.calls.tell.some(([, l, text]) => l === "main" && /held up/.test(text)), "no revision asked for a copy that couldn't come over");
+  // Nothing came over: no "Brought" line, only why; its ask is on the plan.
+  assert.ok(!(await lines(r, m.id)).some((l) => /^Brought /.test(l[1] as string)));
+  assert.equal(cur.log.find((a) => a.kind === "for-you")!.plan, pid);
+  // One brought in once it can, the other left out: the plan goes on to its end.
+  opts.applyFails = false;
+  assert.deepEqual(await r.run.bringAgain(cur, pid, "t1"), { ok: true });
+  cur = (await r.s.get(m.id))!;
+  assert.deepEqual(await r.run.redoTask(cur, pid, "t2", "skip"), { ok: true });
+  cur = (await r.s.get(m.id))!;
+  assert.equal(cur.plans![0]!.final?.status, "checking", "every step in or left out: the whole is checked");
+
+  // Left out with a step waiting on it: that step starts, no "A step failed".
+  const o2 = { applyFails: true };
+  const r2 = rig(o2);
+  const m2 = made({ autonomy: "run" });
+  await r2.s.put(m2);
+  await r2.run.sayTo(m2, "Refunds");
+  await captainReplies(r2, "Reply: x\nPlan: Refunds\n1. [Coder] Route\n2. [Tester] Test it (after 1)");
+  await taskTurn(r2, "A1", "Done: route");
+  cur = (await r2.s.get(m2.id))!;
+  assert.deepEqual(cur.plans![0]!.tasks.map((t) => [t.status, !!t.bringFailed]), [["done", true], ["queued", false]]);
+  assert.deepEqual(await r2.run.redoTask(cur, cur.plans![0]!.id, "t1", "skip"), { ok: true });
+  cur = (await r2.s.get(m2.id))!;
+  assert.equal(cur.plans![0]!.tasks[1]!.status, "running");
+  assert.ok(!cur.log.some((a) => a.kind === "for-you" && /A step failed/.test(a.text)));
+  // As a rule: a left-out copy holds nothing up.
+  const p: Plan = { id: "p", goal: "g", at: 1, status: "running", tasks: [{ id: "t1", text: "a", role: "r", after: [], status: "done", tries: 1, copy: true, bringFailed: true }, { id: "t2", text: "b", role: "r", after: ["t1"], status: "queued", tries: 0 }] };
+  assert.equal(planState(p), "stuck");
+  assert.equal(planState(skipTask(p, "t1", 2, true)!), "going");
+  assert.equal(planState({ ...p, tasks: [p.tasks[0]!] }), "stuck", "all done but one left behind isn't done");
+});
+
+test("bug sweep: two steps starting at once never take the same saved agent", async () => {
+  const r = rig();
+  const m0 = made({ autonomy: "run" });
+  const { m, agent } = hireAgent(m0, { role: "Software Engineer", tool: "claude" }, 1);
+  const one = (id: string, text: string): Plan => ({ ...makePlan(id, "g1", [{ text, role: "Software Engineer", after: [] }], 1), status: "running" });
+  await r.s.put({ ...m, plans: [one("p1", "Route"), one("p2", "Docs")] });
+  const cur = (await r.s.get(m.id))!;
+  await Promise.all([r.run.advance(cur, "p1"), r.run.advance(cur, "p2")]);
+  const after = (await r.s.get(m.id))!;
+  const [a1, a2] = ["p1", "p2"].map((pid) => after.plans!.find((p) => p.id === pid)!.tasks[0]!.agent);
+  assert.ok(a1 && a2 && a1 !== a2, "each its own agent");
+  assert.ok([a1, a2].includes(agent.id), "the saved one took one of them");
+  const saved = after.agents!.find((a) => a.id === agent.id)!;
+  const its = after.plans!.flatMap((p) => p.tasks).find((t) => t.agent === agent.id)!;
+  assert.deepEqual([saved.status, saved.lane], ["working", its.lane]);
+});
+
+test("bug sweep: a try-again after an error is told only if the thread is still where the error left it and the Captain still on Run", async () => {
+  const wait = () => new Promise((res) => setTimeout(res, 60));
+  const err = ev({ type: "run.ended", outcome: "error", error: "API Error: 500" }, "l1", undefined, 3);
+  const setup = async () => {
+    const r = rig({ retryMs: 20 });
+    const m = made({ level: "run" });
+    await r.s.put(m);
+    r.session("S1", "Refunds", [{ id: "l1", name: "Codex", cwd: "/Users/a/shop" }]);
+    assert.equal(await r.say("S1", err), null);
+    assert.equal(r.calls.tell.length, 0, "not at once");
+    return { r, m };
+  };
+  // Nothing new: told once it's due, and said.
+  const a = await setup();
+  await wait();
+  assert.equal(a.r.calls.tell.length, 1);
+  assert.ok((await a.r.s.get(a.m.id))!.log.some((x) => x.text === 'Asked "Refunds" to try again after an error'));
+  // The person sent their own message meanwhile: nothing more.
+  const b = await setup();
+  b.r.sessions.get("S1")!.events.push(ev({ type: "instruction", text: "try again", interrupt: false } as SessionEvent["body"], "l1", { id: "u", name: "Ada", kind: "human" }, 4));
+  await wait();
+  assert.equal(b.r.calls.tell.length, 0);
+  assert.ok(!(await b.r.s.get(b.m.id))!.log.some((x) => /try again after an error/.test(x.text)));
+  // Running again, or the Captain turned off: nothing.
+  const c = await setup();
+  c.r.sessions.get("S1")!.lanes[0]!.running = true;
+  await wait();
+  assert.equal(c.r.calls.tell.length, 0);
+  const d = await setup();
+  await d.r.s.update(d.m.id, (x) => ({ ...x, on: false }));
+  await wait();
+  assert.equal(d.r.calls.tell.length, 0);
+  // A plan step's try-again too: its lane given a message meanwhile, it isn't told again.
+  const r = rig({ retryMs: 20 });
+  const m = made({ autonomy: "run" });
+  await r.s.put(m);
+  await r.run.sayTo(m, "Fix the cart");
+  await captainReplies(r, "Reply: x\nPlan: Cart\n1. [Coder] Fix the cart total");
+  const told = r.calls.tell.length;
+  await taskTurn(r, "A1", "x", { type: "run.ended", outcome: "error", error: "API Error: 500" });
+  r.sessions.get("N1")!.events.push(ev({ type: "instruction", text: "use the v2 schema", interrupt: false } as SessionEvent["body"], "A1", { id: "u", name: "Ada", kind: "human" }, 99));
+  await wait();
+  assert.equal(r.calls.tell.length, told, "no timed try-again over the person's message");
+});
+
+test("bug sweep: one of two attempts skipped, the other is the one, unjudged; both skipped, the step is skipped", () => {
+  const base = twinsPlan().tasks;
+  const oneSkipped = settleTwins(base.map((t) => (t.id === "t1" ? { ...t, status: "done" as const, skipped: true as const, result: "Skipped by you" } : t.id === "t2" ? { ...t, status: "done" as const, copy: true as const } : t)));
+  assert.deepEqual(oneSkipped.slice(0, 3).map((t) => [t.id, t.status, !!t.picked, !!t.lost, !!t.skipped]), [["t1", "done", false, false, true], ["t2", "done", true, false, false], ["t3", "done", false, false, false]]);
+  assert.equal(oneSkipped[0]!.result, "Skipped by you");
+  const bothSkipped = settleTwins(base.map((t) => (t.id === "t1" || t.id === "t2" ? { ...t, status: "done" as const, skipped: true as const } : t)));
+  assert.deepEqual([bothSkipped[2]!.status, !!bothSkipped[2]!.skipped], ["done", true]);
+  assert.deepEqual(readyTasks({ ...twinsPlan(), tasks: bothSkipped }).map((t) => t.id), ["t4"], "what waited on the step goes on");
+  // One skipped while the other runs: the judge waits, never starts on a skipped attempt.
+  const running = settleTwins(base.map((t) => (t.id === "t1" ? { ...t, status: "done" as const, skipped: true as const } : t.id === "t2" ? { ...t, status: "running" as const } : t)));
+  assert.equal(running[2]!.status, "queued");
+});
+
+test("bug sweep: a plan's proof clip is asked for with its plan's id, for its clips to carry", async () => {
+  const r = rig({ prove: true });
+  const m = made({ autonomy: "run" });
+  await r.s.put({ ...m, sid: "N1", lane: "main", plans: [{ ...makePlan("p1", "g1", [{ text: "Route", role: "Software Engineer", after: [] }], 1), status: "done" }] });
+  assert.equal(await r.run.provePlan((await r.s.get(m.id))!, "p1"), true);
+  assert.equal(r.calls.prove[0]![3].plan, "p1");
 });

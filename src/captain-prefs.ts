@@ -82,6 +82,28 @@ export interface CaptainPrefs {
   usdGoal?: number;
   /** The days it works, 0 Sunday to 6 Saturday; absent, every day. A day off is quiet all day. */
   days?: number[];
+  /**
+   * Who works each station of its Line (wave 2): saved crew mates' ids, Build's and Check's. A step at a station goes to one of
+   * them that's free (a check to one on another tool than wrote it, where there is one); when they're all busy, a fresh agent.
+   */
+  crew?: { build?: string[]; check?: string[] };
+  /**
+   * The Security pass at Check (the Line, wave 3): a Security Engineer's step over the whole change, on changes that touch sign-in,
+   * secrets, payments or input (auto, the default), on every change (always), or never.
+   */
+  securityPass?: "auto" | "always" | "never";
+  /**
+   * The Line's Intake (line-intake.ts): new GitHub issues on its repo and new proven Security findings come onto it, starting on
+   * their own ("own") or waiting for the person's Accept ("nod"). Neither is on until the person picks it.
+   */
+  intake?: { issues?: "own" | "nod"; security?: "own" | "nod"; label?: string };
+  /**
+   * What Check sent back, kept as a rule (the Line, wave 5): the person picks one off a card, and every Build step gets it right
+   * the first time while every Check step looks for it. Taken off again in the line's setup.
+   */
+  lessons?: string[];
+  /** When the person went through setting up its Line (LineSetupPage), or took the defaults: the Line stops offering it. */
+  lineSetup?: number;
 }
 
 export const PLAN_MAX_DEFAULT = 8;
@@ -93,6 +115,8 @@ export const BRANCH_PREFIX_DEFAULT = "friday/";
 export const RULES_MAX = 4000;
 export const KEEP_OUT_MAX = 30;
 export const ROLES_MAX = 24;
+/** Crew mates on one station of the Line, at most. */
+export const CREW_STATION_MAX = 6;
 
 /**
  * What the crew may run when nothing is set. Before these settings a crew agent ran everything; now pushing and opening pull
@@ -374,12 +398,47 @@ export function cleanPrefs(raw: unknown, had: CaptainPrefs | undefined): Captain
       set("days", days.length === 7 ? undefined : days);
     }
   }
+  if (has("crew")) {
+    if (b.crew === null) set("crew", undefined);
+    else if (b.crew && typeof b.crew === "object") {
+      const next: NonNullable<CaptainPrefs["crew"]> = { ...(out.crew ?? {}) };
+      for (const k of ["build", "check"] as const) {
+        const v = (b.crew as Record<string, unknown>)[k];
+        if (v === undefined) continue;
+        const ids = Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && /^[\w-]{1,40}$/.test(x)))].slice(0, CREW_STATION_MAX) : [];
+        if (ids.length) next[k] = ids;
+        else delete next[k];
+      }
+      set("crew", next.build || next.check ? next : undefined);
+    }
+  }
+  if (has("intake")) {
+    const v = (b.intake ?? null) as Record<string, unknown> | null;
+    const mode = (x: unknown): "own" | "nod" | undefined => (x === "own" || x === "nod" ? x : undefined);
+    const label = typeof v?.label === "string" ? v.label.trim().slice(0, 50) : "";
+    const it = v ? { ...(mode(v.issues) ? { issues: mode(v.issues) } : {}), ...(mode(v.security) ? { security: mode(v.security) } : {}), ...(label ? { label } : {}) } : {};
+    set("intake", Object.keys(it).length ? it : undefined);
+  }
+  if (has("lessons")) {
+    const v = Array.isArray(b.lessons) ? [...new Set((b.lessons as unknown[]).filter((x): x is string => typeof x === "string").map((x) => x.replace(/\s+/g, " ").trim().slice(0, LESSON_LEN)).filter(Boolean))].slice(0, LESSONS_MAX) : [];
+    set("lessons", v.length ? v : undefined);
+  }
+  if (has("securityPass")) set("securityPass", b.securityPass === "always" || b.securityPass === "never" ? b.securityPass : undefined);
+  if (has("lineSetup")) set("lineSetup", typeof b.lineSetup === "number" && Number.isFinite(b.lineSetup) && b.lineSetup > 0 ? Math.round(b.lineSetup) : undefined);
   return Object.keys(out).length ? out : undefined;
 }
 
 /* ── Words for the Captain's planning turn ────────────────────────────────────────────────────────────────────────────────── */
 
 /** The person's own rules and kept-out paths, said once to whoever reads them (a planning turn, every agent's brief). */
+export const LESSONS_MAX = 10;
+export const LESSON_LEN = 240;
+/** The send-backs kept as rules, for a Build step (get them right) or a Check step (look for them). */
+export function lessonsText(p: CaptainPrefs | undefined, check: boolean): string {
+  const l = p?.lessons ?? [];
+  if (!l.length) return "";
+  return `${check ? "Also look for these; Check sent work back for them before" : "Check sent work back for these before; get them right the first time"}:\n${l.map((x) => `- ${x}`).join("\n")}`;
+}
 export function rulesText(p?: CaptainPrefs): string {
   const lines = [
     p?.rules ? `The person's rules for this project, which every agent follows:\n${p.rules}` : "",

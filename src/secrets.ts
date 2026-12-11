@@ -32,6 +32,8 @@ const KEYED: RegExp[] = [
   /\b(github_pat_)[A-Za-z0-9_]{40,}/g,
   /\b(glpat-)[A-Za-z0-9_-]{20,}/g, // GitLab
   /\b(xox[abposr]-)[A-Za-z0-9-]{10,}/g, // Slack
+  /\b(xapp-)[A-Za-z0-9-]{10,}/g, // Slack app-level tokens, and Linear's keys and tokens below (security audit 2026-12-11: neither was known)
+  /\b(lin_(?:api|oauth)_)[A-Za-z0-9]{20,}/g,
   /\b((?:sk|rk)_(?:live|test)_)[A-Za-z0-9]{16,}/g, // Stripe
   /\b(whsec_)[A-Za-z0-9]{16,}/g,
   /\b(AIza)[0-9A-Za-z_-]{35}/g, // Google API keys
@@ -69,12 +71,29 @@ const REFERENCE = /^(?:process\.env|os\.environ|import\.meta|env\.|config\.|sett
  * superset of the patterns: one added above is added here too (secrets.test.ts checks every pattern's examples).
  */
 const MAYBE =
-  /sk-|rk_|gh[pousr]_|github_pat_|glpat-|xox[abposr]-|_(?:live|test)_|whsec_|AIza|AKIA|ASIA|phx_|npm_|hf_|gsk_|xai-|re_|SG\.|eyJ|fw_|hooks\.|discord|bearer|PRIVATE KEY|:\/\/[^\s/@]*:[^\s/@]*@|secret|token|passw|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?key|credential/i;
+  /sk-|rk_|gh[pousr]_|github_pat_|glpat-|xox[abposr]-|xapp-|lin_(?:api|oauth)_|_(?:live|test)_|whsec_|AIza|AKIA|ASIA|phx_|npm_|hf_|gsk_|xai-|re_|SG\.|eyJ|fw_|hooks\.|discord|bearer|PRIVATE KEY|:\/\/[^\s/@]*:[^\s/@]*@|secret|token|passw|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?key|credential/i;
+
+/**
+ * Friday's own secrets on this computer (its relay secret, its signing secret, this install's key, the outside token): random
+ * text of no known shape, so no pattern above knows them. An agent listing configuration printed the relay secret, and it went
+ * into the log as it was (reported 2026-12-11). Whatever is told here is hidden by its exact value.
+ */
+const OWN = new Set<string>();
+export function ownSecret(value: string | null | undefined): void {
+  if (value && value.length >= 16) OWN.add(value);
+}
 
 /** The text with every secret it holds hidden, and how many there were. */
 export function hideSecrets(text: string): { text: string; hidden: number } {
-  if (text.length < 8 || !MAYBE.test(text)) return { text, hidden: 0 };
+  if (text.length < 8) return { text, hidden: 0 };
   let hidden = 0;
+  for (const own of OWN) {
+    if (!text.includes(own)) continue;
+    const parts = text.split(own);
+    hidden += parts.length - 1;
+    text = parts.join(HIDDEN);
+  }
+  if (!MAYBE.test(text)) return { text, hidden };
   // Already hidden stays as it is, so a second pass (the composer checking what "Send without it" left) finds nothing.
   let out = text.replace(PRIVATE_KEY, (m) => (m.includes(HIDDEN) ? m : (hidden++, `-----BEGIN PRIVATE KEY----- ${HIDDEN} -----END PRIVATE KEY-----`)));
   for (const re of KEYED) out = out.replace(re, (_m, keep: string) => (hidden++, `${keep}…${HIDDEN}`));

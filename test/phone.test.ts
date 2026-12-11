@@ -92,10 +92,17 @@ test("a phone pairs once with the code on screen, gets a token, and is refused w
     assert.equal((await phone.state()).devices[0]?.name, "Maya's iPhone");
     await phone.forget(device);
     assert.equal((await call("GET", "/api/sessions/mine", { token }))[0], 401, "removed in Settings: refused");
-    // Five wrong codes and the one on screen is gone.
+    // Wrong codes from the network don't cancel the code on screen at five any more: anyone on the Wi-Fi could stop all pairing
+    // that way (security audit 2026-12-11). Each address has its ten a minute, and only fifty wrong ones in all end a code.
+    const pair = (code: string, from: string) => (phone as unknown as { pair(code: string, name: string, from: string): Promise<{ id: string } | null> }).pair(code, "Phone", from);
+    const noisy = (await phone.pairCode()) as { code: string };
+    for (let i = 0; i < 12; i++) assert.equal(await pair("BBBBBBBB", "192.168.1.66"), null);
+    assert.equal(await pair(noisy.code, "192.168.1.66"), null, "the noisy address has had its ten this minute");
+    for (let i = 0; i < 39; i++) assert.equal(await pair("BBBBBBBB", `192.168.2.${i}`), null);
+    assert.ok(await pair(noisy.code, "192.168.1.20"), "forty-nine wrong codes from others, and the owner still pairs");
     const again = (await phone.pairCode()) as { code: string };
-    for (let i = 0; i < 5; i++) await call("POST", "/phone/pair", { body: { code: "BBBBBBBB" } });
-    assert.equal((await call("POST", "/phone/pair", { body: { code: again.code } }))[0], 401);
+    for (let i = 0; i < 50; i++) assert.equal(await pair("BBBBBBBB", `192.168.3.${i}`), null);
+    assert.equal(await pair(again.code, "192.168.1.21"), null, "fifty wrong codes in all and the one on screen is gone");
   } finally {
     await phone.stop();
     app.close();
@@ -243,5 +250,51 @@ test("a certificate whose curve is spelled out, which no iPhone accepts, is foun
     assert.equal(explicitCurve(path.join(dir, "missing.pem")), false);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("no relay id or secret is made until phone access is on, and an unused one is removed (reported 2026-12-11)", async () => {
+  const kv = memKV();
+  const home = await mkdtemp(path.join(tmpdir(), "friday-phone-reach-"));
+  const phone = new PhoneAccess({ kv, home, appPort: 1, computer: "Test Mac", relay: "ws://127.0.0.1:9/api/relay", addresses: () => [{ address: "127.0.0.1", via: "tailscale" }] });
+  try {
+    // Looking, as Settings and Friday starting both do, made them before.
+    const st = (await phone.state()) as { reach?: { id?: string } };
+    assert.equal(st.reach?.id, undefined);
+    assert.equal(await kv.get("friday:reach:secret"), null);
+    // Left by an earlier version, phone access never on: gone as Friday starts.
+    await kv.set("friday:reach:id", "ab".repeat(16));
+    await kv.set("friday:reach:secret", "x".repeat(43));
+    await phone.resume();
+    assert.equal(await kv.get("friday:reach:secret"), null);
+    assert.equal(await kv.get("friday:reach:id"), null);
+    // On, they are made; off again with no phone paired, removed, so the next turn-on has new ones.
+    await phone.setOn(true);
+    const first = await kv.get("friday:reach:secret");
+    assert.ok(first && first.length >= 32);
+    await phone.setOn(false);
+    assert.equal(await kv.get("friday:reach:secret"), null);
+    await phone.setOn(true);
+    const second = await kv.get("friday:reach:secret");
+    assert.ok(second && second !== first);
+  } finally {
+    await phone.stop().catch(() => {});
+  }
+});
+
+test("without a certificate a computer's link names only Tailscale's name, never the .local one", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "phone-"));
+  const phone = new PhoneAccess({ kv: memKV(), home, appPort: 1, computer: "Test Mac", addresses: () => [{ address: "127.0.0.1", via: "tailscale" }], names: async () => ["studio.local", "studio.tail1234.ts.net"] });
+  try {
+    const hosts = async () => new URL(((await phone.pairCode("computer")) as { link: string }).link).searchParams.get("h")!.split(",");
+    const first = await hosts();
+    // With a certificate (openssl here) both names are offered; a machine with none starts at the second half.
+    if ((await phone.state()).secure) assert.deepEqual(first, ["127.0.0.1", "studio.local", "studio.tail1234.ts.net"]);
+    // No certificate: plain HTTP, so only what Tailscale already encrypts (security audit 2026-12-11).
+    (phone as unknown as { secure: boolean }).secure = false;
+    assert.deepEqual(await hosts(), ["127.0.0.1", "studio.tail1234.ts.net"]);
+  } finally {
+    await phone.stop();
+    await rm(home, { recursive: true, force: true });
   }
 });

@@ -4,24 +4,13 @@
 // sub-steps folds open or closed.
 import { useEffect, useState, type ReactNode } from "react";
 import type { TrailState, TrailStep } from "../../captains-model.js";
+import { StatusMark } from "../../status-mark.js";
 
+// The set's marks (status-mark.tsx) in the trail's slot, which covers the line through it.
+const TRAIL_MARK = { done: "done", running: "working", pending: "queued", waiting: "needs", failed: "failed" } as const;
 const Mark = ({ s }: { s: TrailState }) => (
-  <span className={`tr-mk ${s}`} aria-hidden="true">
-    {s === "done" && (
-      <svg viewBox="0 0 12 12">
-        <path d="M3 6.2l2 2 4-4.4" />
-      </svg>
-    )}
-    {s === "failed" && (
-      <svg viewBox="0 0 12 12">
-        <path d="M4 4l4 4M8 4l-4 4" />
-      </svg>
-    )}
-    {s === "waiting" && (
-      <svg viewBox="0 0 12 12">
-        <path d="M5 4v4M7 4v4" />
-      </svg>
-    )}
+  <span className={`tr-mk ${s}`}>
+    <StatusMark state={TRAIL_MARK[s]} label="" />
   </span>
 );
 

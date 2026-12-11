@@ -39,9 +39,9 @@ export const sayDone = (d: Done) => void window.dispatchEvent(new CustomEvent<Do
 
 /**
  * A star, asked for once (2026-11-25: "I want more users and stars and contributors"; about a thousand installs, under a hundred stars):
- * in the open-source app, under its Finished toasts, a moment after the first run that finishes while Friday is in sight, or on
- * the third day it is opened (a Code chat's finish is said in its own column, not here, so most never see a Finished toast). It
- * stays until Star or ×, and is never asked again. Settings › Help and What's new have the link for later.
+ * in the open-source app, under its Finished toasts, on the third day it is opened (since 2026-12-09 not after the first run that
+ * finishes, which was a few minutes into a first session). It stays until Star or ×, and is never asked again. Settings › Help and
+ * What's new have the link for later.
  */
 const STAR_ASKED = "friday.star.asked";
 const starAsked = () => {
@@ -56,8 +56,6 @@ const markStarAsked = () => {
     localStorage.setItem(STAR_ASKED, String(Date.now()));
   } catch {}
 };
-/** How long after the run finishes: its toast first. */
-const STAR_AFTER_MS = 2500;
 /** The days Friday was opened on, up to the third: then it asks. */
 const STAR_DAYS = "friday.star.days";
 const STAR_ON_DAY = 3;
@@ -101,11 +99,8 @@ export function DoneToasts({ activeSid }: { activeSid: string | null }) {
     const on = (e: Event) => {
       const d = (e as CustomEvent<Done>).detail;
       const looking = document.visibilityState === "visible" && document.hasFocus();
-      if (looking && isLocal() && !starAsked()) {
-        markStarAsked();
-        const t = setTimeout(() => (timers.delete(t), setStar(true)), STAR_AFTER_MS);
-        timers.add(t);
-      }
+      // Not on the first finish any more: that was minute five of a first session (Arun, 2026-12-09: "I need this product to be so easy
+      // to use and navigate"; the audit's fix 15, quiet the first hour). Only on the third day Friday is opened, below.
       // The session you're looking at: its chat says so already.
       if (looking && d.sid === active.current) return;
       if (doneChimeOn()) doneChime();

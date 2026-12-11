@@ -20,7 +20,7 @@ export interface Compare {
 }
 
 /** What the one main button does next (Arun, 2026-12-05, item 2: "Commit N / Publish branch / Push N / Pull N / Sync / Create pull request"). */
-export type StepKind = "commit-staged" | "commit-files" | "commit-all" | "publish" | "push" | "pull" | "sync" | "pr" | "none";
+export type StepKind = "commit-staged" | "commit-files" | "commit-all" | "publish" | "push" | "pull" | "sync" | "pr" | "merge" | "none";
 export interface Step {
   kind: StepKind;
   label: string;
@@ -45,6 +45,10 @@ export interface StepInput {
   prOpen: boolean;
   /** Clashing files: nothing moves until they are settled. */
   conflicted: number;
+  /** The branch work merges into here (main, master…), for a folder with no origin: "Merge into main" is its next step. */
+  base?: string | null;
+  /** Commits here that `base` hasn't got: none left, nothing to merge. Unknown (undefined) counts as some. */
+  unmerged?: number | null;
 }
 
 const files = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
@@ -64,6 +68,9 @@ export function nextStep(s: StepInput): Step {
   if (s.upstream && s.ahead > 0) return { kind: "push", label: `Push ${s.ahead}`, icon: "arrowUp" };
   if (s.upstream && s.behind > 0) return { kind: "pull", label: `Pull ${s.behind}`, icon: "arrowDown" };
   if (s.upstream && s.github && !s.onDefault && !s.prOpen) return { kind: "pr", label: "Create pull request", icon: "gitPullRequest" };
+  // No origin to push to: the honest ending is merging the branch here, on Land it (the 2026-12-09 audit's fix 13: Code Review offered
+  // Push & open PR to a repository with no remote, and a commit had no next step at all).
+  if (!s.origin && !s.onDefault && s.base && s.unmerged !== 0) return { kind: "merge", label: `Merge into ${s.base}`, icon: "gitMerge" };
   return { kind: "none", label: "Commit", icon: null };
 }
 
@@ -228,7 +235,9 @@ export const putAway = (w: Where) => put(keyOf(w), { failure: null });
 export const setFailure = (w: Where, f: Failure | null) => put(keyOf(w), { failure: f });
 
 /** The steps that aren't a commit, as the session's folder.git moves. */
-export const STEP_CMD: Record<"publish" | "push" | "pull" | "sync" | "fetch" | "force", { action: string; title: string; stage: string }> = {
+export const STEP_CMD: Record<"publish" | "push" | "pull" | "sync" | "fetch" | "force" | "merge", { action: string; title: string; stage: string }> = {
+  // Merge into main, with no remote (runner/git-flow.ts mergeOf; the 2026-12-09 audit's fix 13).
+  merge: { action: "merge", title: "Merge stopped", stage: "merge" },
   publish: { action: "push", title: "Publish stopped", stage: "push" },
   push: { action: "push", title: "Push stopped", stage: "push" },
   force: { action: "force", title: "Force push stopped", stage: "push" },

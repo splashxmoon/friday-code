@@ -50,6 +50,8 @@ export interface Tab {
   line?: number;
   /** Another thread's link, for a chat: what it is opened with. */
   invite?: string;
+  /** A file in another agent's own folder (its lane): read from there, not the session's. */
+  lane?: string;
   /** A browser tab's page: where it is (kept, so it comes back there), none while it follows the project's own server. */
   url?: string;
   /** A browser tab sent to `url` (openPage): its page goes there each time this changes. For this visit, never kept. */
@@ -92,6 +94,8 @@ export interface TabSpec {
   key?: string;
   line?: number;
   invite?: string;
+  /** A file named by an agent other than the main one: its lane, whose folder the path is in. */
+  lane?: string;
   /** A browser tab: a new page of its own, whatever is open (+ and ⌘T). */
   fresh?: boolean;
   /** A browser tab on this address (openPage): the tab already showing it, else a new one. */
@@ -102,7 +106,7 @@ export const tabId = (kind: TabKind, key: string): string => `${kind}:${key}`;
 export const keyOf = (spec: TabSpec): string => (SINGLE.has(spec.kind) ? spec.kind : (spec.key ?? spec.kind));
 const makeTab = (spec: TabSpec, preview: boolean): Tab => {
   const key = keyOf(spec);
-  return { id: tabId(spec.kind, key), kind: spec.kind, key, ...(preview ? { preview: true } : {}), ...(spec.line ? { line: spec.line } : {}), ...(spec.kind === "chat" && spec.invite ? { invite: spec.invite } : {}), ...(spec.kind === "browser" && spec.url ? { url: spec.url } : {}) };
+  return { id: tabId(spec.kind, key), kind: spec.kind, key, ...(preview ? { preview: true } : {}), ...(spec.line ? { line: spec.line } : {}), ...(spec.kind === "chat" && spec.invite ? { invite: spec.invite } : {}), ...(spec.kind === "file" && spec.lane ? { lane: spec.lane } : {}), ...(spec.kind === "browser" && spec.url ? { url: spec.url } : {}) };
 };
 
 // ── the browser's pages ──────────────────────────────────────────────
@@ -153,7 +157,7 @@ function resolve(l: Layout, spec: TabSpec): TabSpec {
 export const VIEW_MENU: readonly TabKind[] = ["card", "tasks", "changes", "pr", "terminal", "browser", "tree", "check"];
 /** Each kind of tab's mark and, for the one-of-a-kind ones, its name: on its tab, in + and in the band's menu alike. */
 export const KIND_ICON: Record<Exclude<TabKind, "thread">, IconName> = { chat: "compose", file: "file", diff: "file", browser: "globe", terminal: "terminal", changes: "list", pr: "gitPullRequest", check: "check", tree: "folderOpen", tasks: "kanban", canvas: "image", card: "threadCard" };
-export const KIND_NAME: Record<Exclude<TabKind, "thread" | "chat" | "file" | "diff">, string> = { browser: "Browser", terminal: "Terminal", changes: "Changes", pr: "Pull request", check: "Check", tree: "Files", tasks: "Tasks", canvas: "Canvas", card: "Thread" };
+export const KIND_NAME: Record<Exclude<TabKind, "thread" | "chat" | "file" | "diff">, string> = { browser: "Browser", terminal: "Terminal", changes: "Changes", pr: "Pull request", check: "Check", tree: "Files", tasks: "Tasks", canvas: "Canvas", card: "Details" };
 
 /** The smallest share a group may be dragged to, in percent of its row or column. */
 export const MIN_SHARE = 15;
@@ -304,6 +308,13 @@ export function open(l: Layout, spec0: TabSpec, opts: { where?: "focus" | "besid
       n = n === l ? clone(l) : n;
       findTab(n, tab.id)!.line = spec.line;
     }
+    // The same path asked for in another agent's folder: the tab reads from there now.
+    if (spec.kind === "file" && findTab(n, tab.id)!.lane !== spec.lane) {
+      n = n === l ? clone(l) : n;
+      const t = findTab(n, tab.id)!;
+      if (spec.lane) t.lane = spec.lane;
+      else delete t.lane;
+    }
     return n;
   }
   let n = clone(l);
@@ -398,6 +409,22 @@ export function withCard(l: Layout, px?: number): Layout {
   }
   const n = open(l, { kind: "card" }, { where: "beside", quiet: true, ...(px && px > 0 ? { px } : {}) });
   pinCard(n);
+  return n;
+}
+
+/**
+ * The Thread tab's group brought back to `to` pixels wide where a kept layout has it wider than `max` (Arun, 2026-12-09: "fix the
+ * thread side panel being open this much on load... needs to be smaller in width on load"): a thread opens with its chat in front.
+ */
+export function narrowCard(l: Layout, max: number, to: number): Layout {
+  const g = groupOf(l, CARD_ID);
+  if (!g) return l;
+  const root = l.root;
+  if ("g" in root || !root.px) return l;
+  const i = root.kids.findIndex((k) => "g" in k && k.g === g.id);
+  if (i < 0 || !(root.px[i]! > max)) return l;
+  const n = clone(l);
+  (n.root as { px: number[] }).px[i] = to;
   return n;
 }
 

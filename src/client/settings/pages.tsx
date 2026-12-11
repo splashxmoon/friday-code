@@ -44,6 +44,7 @@ import { PoolSection, TailnetSection } from "../MachinePool.js";
 import { StorageSection } from "../SettingsStorage.js";
 import { ChannelsSection } from "../SettingsChannels.js";
 import { PhoneSettings } from "../PhoneSettings.js";
+import { DefaultModelsSection } from "./default-models.js";
 import { BackdropMoreRows, BackdropRow } from "../SettingsBackdrop.js";
 import { ProjectMemory } from "../ProjectMemory.js";
 import { ChecksSettings } from "./ChecksSettings.js";
@@ -53,9 +54,9 @@ import { UsageSharingRow } from "./rows.js";
 import { SetDialog, SetMore, SetRow, SetSection, Status } from "./kit.js";
 
 /**
- * Settings' eight pages (Arun, 2026-12-04, approving the redesign mock), each cards of rows under plain headings. Every setting of
- * the 21 old sections is on one of them (Friday Work HQ/product/designs/settings-redesign/audit.md, "Where every current control
- * lands"); what each stores and does is as it was.
+ * Settings' pages (v2, Arun, 2026-12-09: HQ design/settings-v2.html, "Go for it"), one topic each, cards of rows under plain
+ * headings, no folds. Every setting of the eight 12-04 pages is on one of them (that mock's "Where everything moved"); what each
+ * stores and does is as it was.
  */
 
 /** A heading over a part that draws its own cards (the coding tools, your computers, storage): an anchor and a title, no card. */
@@ -73,41 +74,49 @@ export function SetHeading({ id, title, badge, children }: { id: string; title: 
   );
 }
 
-// How many rows Appearance's More holds: the backdrop's four are the open-source edition's (the hosted one has no backdrops).
-const BACKDROP_MORE = 4;
-
-export function GeneralPage({ identity }: { identity: Identity }) {
+export function AppearancePage({ identity }: { identity: Identity }) {
+  void identity;
   return (
     <>
-      <SetSection id="appearance" title="Appearance">
+      <SetSection id="look" title="Look">
         <SetRow label="Theme" setting="theme" sub={themeSub()}>
           <ThemeControl />
         </SetRow>
         <SetRow label="Accent" setting="accent">
           <AccentControl />
         </SetRow>
+        <ColourThemesRow />
+        <SetRow label="Contrast" setting="contrast" help="Firmer lines and greys.">
+          <ContrastControl />
+        </SetRow>
+      </SetSection>
+      <SetSection id="text" title="Text">
         <SetRow label="Text size" setting="text-size">
           <TextSizeControl />
         </SetRow>
-        <BackdropRow identity={identity} />
-        <SetMore count={6 + BACKDROP_MORE}>
-          <SetRow label="Contrast" setting="contrast" help="Firmer lines and greys.">
-            <ContrastControl />
-          </SetRow>
-          <FontRow which="ui" />
-          <FontRow which="code" />
-          <SetRow label="Session layout" setting="layout" help="Focus gives the chat more room.">
-            <LayoutControl />
-          </SetRow>
-          <SetRow label="Reduce motion" setting="reduce-motion" help="Less sliding and fading.">
-            <ReduceMotionControl />
-          </SetRow>
-          <ColourThemesRow />
-          <BackdropMoreRows />
-        </SetMore>
+        <FontRow which="ui" />
+        <FontRow which="code" />
       </SetSection>
+      <SetSection id="backdrop" title="Backdrop">
+      <BackdropRow identity={identity} />
+      <BackdropMoreRows />
+      </SetSection>
+      <SetSection id="layout" title="Layout and motion">
+        <SetRow label="Session layout" setting="layout" help="Focus gives the chat more room.">
+          <LayoutControl />
+        </SetRow>
+        <SetRow label="Reduce motion" setting="reduce-motion" help="Less sliding and fading.">
+          <ReduceMotionControl />
+        </SetRow>
+      </SetSection>
+    </>
+  );
+}
 
-      <SetSection id="notifications" title="Notifications">
+export function NotificationsPage({ identity }: { identity: Identity }) {
+  return (
+    <>
+      <SetSection id="on-this-computer-alerts" title="On this computer">
         <AwayRow />
         <SetRow label="Chime when something needs me" setting="chime" help="One short sound, window open or not.">
           <ChimeControl />
@@ -118,6 +127,8 @@ export function GeneralPage({ identity }: { identity: Identity }) {
         <SetRow label="A 5-hour limit passes 80%" setting="limit-alerts" help="Once a window, for any coding tool, with when it resets.">
           <LimitAlertsControl />
         </SetRow>
+      </SetSection>
+      <SetSection id="elsewhere" title="Elsewhere">
         {isLocal() && (
           <SetRow label="Finished work on your phone" setting="phone-done" help="One push for everything that finished, at most this often. Needs the phone app paired.">
             <PhoneDoneControl identity={identity} />
@@ -129,57 +140,52 @@ export function GeneralPage({ identity }: { identity: Identity }) {
           </SetRow>
         )}
       </SetSection>
-
-      {/* Voice input (VoiceSettings.tsx): this computer's Friday only. */}
-      {isLocal() && (
-        <SetSection id="voice" title="Voice">
-          <SpeechRow />
-          <SpeechModelRow identity={identity} />
-          <SetRow label="Start talking" setting="start-talking" help="The mic in the box always works too.">
-            <StartTalkingControl />
-          </SetRow>
-          <SetMore count={2}>
-            <SetRow label="Language" setting="language">
-              <LanguageControl />
-            </SetRow>
-            <SetRow label="Send when you stop" setting="send-when-stop" help="On: three words or more are sent as you stop; fewer wait in the box. Off: the words wait in the box for you to read first.">
-              <SendWhenStopControl />
-            </SetRow>
-          </SetMore>
-        </SetSection>
-      )}
-
-      {/* Beside you (spec 23): what ⌘⇧Space reads of the app you were in; the desktop app only. */}
-      {isLocal() && typeof window !== "undefined" && !!(window as unknown as { fridayDesktop?: unknown }).fridayDesktop && (
-        <SetSection id="beside" title="Beside you">
-          <BesideRows />
-        </SetSection>
-      )}
-
-      <SetSection id="keyboard" title="Keyboard">
-        <SetRow label="Shortcuts" setting="shortcuts">
-          <ShortcutsControl />
-        </SetRow>
-      </SetSection>
     </>
   );
 }
 
-export function ToolsPage({ identity, workspace, models }: { identity: Identity; workspace: WorkspaceUsage | null; /** Friday's own models, on a plan with Friday's agent (the hosted edition). */ models?: ReactNode }) {
+/** Voice input (VoiceSettings.tsx): this computer's Friday only. */
+export function VoicePage({ identity }: { identity: Identity }) {
+  return (
+    <SetSection id="speech" title="Speech to text">
+      <SpeechRow />
+      <SpeechModelRow identity={identity} />
+      <SetRow label="Start talking" setting="start-talking" help="The mic in the box always works too.">
+        <StartTalkingControl />
+      </SetRow>
+      <SetRow label="Language" setting="language">
+        <LanguageControl />
+      </SetRow>
+      <SetRow label="Send when you stop" setting="send-when-stop" help="On: three words or more are sent as you stop; fewer wait in the box. Off: the words wait in the box for you to read first.">
+        <SendWhenStopControl />
+      </SetRow>
+    </SetSection>
+  );
+}
+
+/** Beside you (spec 23): what ⌘⇧Space reads of the app you were in; the desktop app only. */
+export function BesidePage() {
+  return (
+    <SetSection id="beside">
+      <BesideRows />
+    </SetSection>
+  );
+}
+
+export function KeyboardPage() {
+  return (
+    <SetSection id="shortcuts" title="Shortcuts">
+      <SetRow label="Shortcuts" setting="shortcuts">
+        <ShortcutsControl />
+      </SetRow>
+    </SetSection>
+  );
+}
+
+export function ToolsPage({ identity }: { identity: Identity }) {
   return (
     <>
       <CodingToolsSection identity={identity} />
-      {models}
-      <SetHeading id="models" title="Models">
-        {/* Models on this computer that Friday starts itself (Arun, 2026-12-04: "spin up local models within Friday"). */}
-        <LocalModelsSection identity={identity} />
-        <div data-setting="own-models">
-          <SettingsGroup className="set-own-models">
-            <OwnModelsSection identity={identity} workspace={workspace} />
-          </SettingsGroup>
-        </div>
-        {/* No Claude Mythos card here (Arun, 2026-12-06: "get rid of this"): Mythos still shows in the model menu when it's there. */}
-      </SetHeading>
       {isLocal() && (
         <div data-setting="editor">
           <EditorSettings identity={identity} />
@@ -189,26 +195,33 @@ export function ToolsPage({ identity, workspace, models }: { identity: Identity;
   );
 }
 
-export function AgentsPage({ identity, solo, onUsage }: { identity: Identity; solo: boolean; onUsage: () => void }) {
+export function ModelsPage({ identity, workspace, models }: { identity: Identity; workspace: WorkspaceUsage | null; /** Friday's own models, on a plan with Friday's agent (the hosted edition). */ models?: ReactNode }) {
   return (
     <>
-      {/* Permissions and Usage first, the long Memory list after (Arun, 2026-12-04: "move this to the top in the agents tab page"). */}
+      {/* The model each tool starts on (the 2026-12-09 audit's fix 14). */}
+      {isLocal() && <DefaultModelsSection identity={identity} />}
+      {models}
+      <SetHeading id="models" title="On this computer and your own keys">
+        {/* Models on this computer that Friday starts itself (Arun, 2026-12-04: "spin up local models within Friday"). */}
+        <LocalModelsSection identity={identity} />
+        <div data-setting="own-models">
+          <SettingsGroup className="set-own-models">
+            <OwnModelsSection identity={identity} workspace={workspace} />
+          </SettingsGroup>
+        </div>
+        {/* No Claude Mythos card here (Arun, 2026-12-06: "get rid of this"): Mythos still shows in the model menu when it's there. */}
+      </SetHeading>
+    </>
+  );
+}
+
+export function SafetyPage({ identity }: { identity: Identity }) {
+  return (
+    <>
+      {/* Permissions first (Arun, 2026-12-04: "move this to the top in the agents tab page"). */}
       <SetSection id="permissions" title="Permissions">
         <PermissionsRows identity={identity} />
       </SetSection>
-      {/* Usage is a page of its own: this says it leaves Settings (it sat in the list as if it were a section). */}
-      <SetSection id="usage" title="Usage">
-        <SetRow label="Limits, costs and tokens" setting="usage">
-          <Button variant="outline" size="sm" onClick={onUsage}>
-            Open Usage <Icon name="chevronRight" size={14} />
-          </Button>
-        </SetRow>
-      </SetSection>
-      {isLocal() && (
-        <SetSection id="git" title="Git">
-          <CoauthorRow />
-        </SetSection>
-      )}
       {/* Spec 26, item 12 (Arun, 2026-12-09): own accounts, protected paths, and the log of what went out as you. */}
       {isLocal() && (
         <SetSection id="safe" title="Safe at work">
@@ -219,10 +232,16 @@ export function AgentsPage({ identity, solo, onUsage }: { identity: Identity; so
       <SetSection id="experimental" title="Experimental">
         <FreehandRow identity={identity} />
       </SetSection>
-      <SetHeading id="memory" title="Memory">
-        <ProjectMemory identity={identity} />
-      </SetHeading>
     </>
+  );
+}
+
+export function MemoryPage({ identity, solo }: { identity: Identity; solo: boolean }) {
+  void solo;
+  return (
+    <SetHeading id="memory" title="Lessons">
+      <ProjectMemory identity={identity} />
+    </SetHeading>
   );
 }
 
@@ -270,18 +289,26 @@ function ChromeRow() {
   );
 }
 
-export function ConnectionsPage({ identity }: { identity: Identity }) {
+export function GitPage({ identity }: { identity: Identity }) {
   return (
     <>
-      <SetSection id="connections">
+      <SetSection id="github" title="GitHub">
         <GitHubRow identity={identity} />
-        {isLocal() && <ChromeRow />}
-        <ChannelsSection identity={identity} />
+        {isLocal() && <CoauthorRow />}
       </SetSection>
-      {/* /friday in pull request comments, under GitHub (pr-commands.ts): on your own computer, where its gh looks. */}
+      {/* /friday in pull request comments (pr-commands.ts), and Ticket to PR with the CI fixer: on your own computer, where its gh looks. */}
       {isLocal() && <PrCommandsSettings identity={identity} />}
       {isLocal() && <ShipSettings identity={identity} />}
     </>
+  );
+}
+
+export function AppsPage({ identity }: { identity: Identity }) {
+  return (
+    <SetSection id="apps">
+      {isLocal() && <ChromeRow />}
+      <ChannelsSection identity={identity} />
+    </SetSection>
   );
 }
 
@@ -303,7 +330,7 @@ export function DevicesPage({ identity }: { identity: Identity }) {
   );
 }
 
-export function DataPage({ identity }: { identity: Identity }) {
+export function DataPage({ identity, onUsage }: { identity: Identity; onUsage: () => void }) {
   return (
     <>
       {isLocal() && (
@@ -311,6 +338,14 @@ export function DataPage({ identity }: { identity: Identity }) {
           <StorageSection identity={identity} />
         </SetHeading>
       )}
+      {/* Usage is a page of its own: this says it leaves Settings. */}
+      <SetSection id="usage" title="Usage">
+        <SetRow label="Limits, costs and tokens" setting="usage">
+          <Button variant="outline" size="sm" onClick={onUsage}>
+            Open Usage <Icon name="chevronRight" size={14} />
+          </Button>
+        </SetRow>
+      </SetSection>
       <SetSection id="privacy" title="Privacy">
         {isLocal() ? <UsageSharingRow /> : null}
       </SetSection>

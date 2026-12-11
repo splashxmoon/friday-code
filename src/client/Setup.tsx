@@ -354,19 +354,8 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
                 <h2>{ready ? "Your crew is ready" : "Nearly there"}</h2>
                 <p className="wn-sub">All optional, and each one waits for you if you skip it now.</p>
                 <ul className="ob-list ob-scroll" ref={gutter}>
-                  <li className="ob-row">
-                    <span className="wn-tile ob-tile" aria-hidden="true">
-                      <Icon name="folder" size={15} />
-                    </span>
-                    <span className="wn-item">
-                      <b>Your project</b>
-                      <span>A folder or repo to work in, on a branch of its own.</span>
-                    </span>
-                    {/* The box's own folder picker, behind this sheet: the welcome closes first so it's seen. */}
-                    <button type="button" className="btn small" onClick={() => (finish(true), setTimeout(() => document.querySelector<HTMLButtonElement>(".cw-drop")?.click(), 0))}>
-                      Pick a folder
-                    </button>
-                  </li>
+                  {/* Your project is the step's main button now, Pick a folder (below): a row here read as one more optional extra, and a
+                      first task ran in a folder of its own (Arun, 2026-12-09; the audit's fix 3). */}
                   <li className="ob-row">
                     <span className="wn-tile ob-tile" aria-hidden="true">
                       <GitHubMark size={16} />
@@ -435,9 +424,17 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
                 {n === 0 ? "Get started" : "Next"}
               </button>
             ) : (
-              <button type="button" className="btn small primary wn-got" autoFocus onClick={() => finish(true)}>
-                {ready ? `Start with ${ready.name}` : "Look around first"}
-              </button>
+              <span className="ob-foot-acts">
+                <button type="button" className="btn ghost small" onClick={() => finish(true)}>
+                  {ready ? "Not now" : "Look around first"}
+                </button>
+                {/* The box's own folder picker, behind this sheet: the welcome closes first so it's seen. The folder picked is the box's
+                    from then on (Code.tsx keeps the latest project picked). */}
+                <button type="button" className="btn small primary wn-got" autoFocus onClick={() => (finish(true), setTimeout(() => document.querySelector<HTMLButtonElement>(".cw-where .cw-drop")?.click(), 0))}>
+                  <Icon name="folder" size={13} />
+                  Pick a folder
+                </button>
+              </span>
             )}
           </footer>
         </section>

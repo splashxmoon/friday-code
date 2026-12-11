@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { Badge } from "@/components/affect/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -22,20 +23,12 @@ export function Dot({ state, className, title }: { state: DotState; className?: 
   );
 }
 
-/** A number beside a label: quiet, tabular, never coloured unless it waits on you. */
+/** A number beside a label: quiet, tabular, never coloured unless it waits on you. The kit Badge's count (the polish pass,
+    2026-12-10: "counts use the kit Badge"; this was a pill of its own), amber when it waits on you. */
 export function Count({ n, needs, className }: { n: number | string; needs?: boolean; className?: string }) {
-  return (
-    <span
-      className={cn(
-        "inline-grid h-[18px] min-w-[18px] place-items-center rounded-full px-1.5 text-[12px] font-medium tabular-nums text-[color:var(--text-muted)]",
-        // Waiting on you: a soft amber tint with the number in amber, in light and dark alike (Arun, 2026-10-20).
-        needs ? "bg-[color-mix(in_srgb,var(--dass-needs)_16%,transparent)] font-semibold text-[color:var(--dass-needs)]" : "bg-[color-mix(in_srgb,var(--ink)_7%,transparent)]",
-        className,
-      )}
-    >
-      {n}
-    </span>
-  );
+  const num = typeof n === "number" ? n : Number(String(n).replace(/,/g, ""));
+  if (!Number.isFinite(num)) return <Badge tone={needs ? "warning" : "neutral"} {...(className ? { className } : {})}>{n}</Badge>;
+  return <Badge count={num} tone={needs ? "warning" : "neutral"} {...(className ? { className } : {})} />;
 }
 
 /** A tooltip with the shortcut beside what it does, as the sidebar's. */

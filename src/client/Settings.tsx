@@ -19,7 +19,8 @@ import { ANCHORS, GROUPS, SECTIONS, sectionsMatching, settingsSection } from "./
 import { Marked, PageTitle, SearchWords, SetRow, Status } from "./settings/kit.js";
 import { SETTINGS, settingsMatching, type SettingDef } from "./settings/registry.js";
 import { ToolsReadyBadge } from "./SettingsComputer.js";
-import { AboutPage, AgentsPage, ChecksPage, ConnectionsPage, DataPage, DevicesPage, GeneralPage, ToolsPage } from "./settings/pages.js";
+import { AboutPage, AppearancePage, AppsPage, BesidePage, ChecksPage, DataPage, DevicesPage, GitPage, KeyboardPage, MemoryPage, ModelsPage, NotificationsPage, SafetyPage, ToolsPage, VoicePage } from "./settings/pages.js";
+import { JumpLinks, useNeedsYou } from "./settings/nav-extras.js";
 export { SECTIONS, sectionsMatching, settingsSection };
 
 /** What a section a plan doesn't have would hold, said as a sentence of its own. */
@@ -83,6 +84,7 @@ export function SettingsPage({
     return () => ro.disconnect();
   }, [section]); // eslint-disable-line react-hooks/exhaustive-deps
   const head = useRef<HTMLHeadingElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const took = useRef(false);
   useIntent("settings-search", () => ((took.current = true), requestAnimationFrame(() => search.current?.focus())));
   useIntent("settings-section", () => ((took.current = true), requestAnimationFrame(() => head.current?.focus({ preventScroll: true }))));
@@ -111,7 +113,12 @@ export function SettingsPage({
   // On Solo, what is about Friday's own agent (its defaults, and the allowance it spends) isn't there, and a personal workspace has
   // nobody to manage. A team whose plan lapsed keeps Members: it still has people in it. Checks & review is this computer's.
   const solo = planLimits(planNow(workspace)).fridayAgent === "none";
-  const hidden = new Set([...(solo ? ["defaults", "integrations", "usage", ...(workspace?.personal !== false ? ["members"] : [])] : []), ...(isLocal() ? [] : ["checks"])]);
+  // Pages for this computer's Friday only (Voice, Checks & review), and Beside you only in the desktop app.
+  const desktop = typeof window !== "undefined" && !!(window as unknown as { fridayDesktop?: unknown }).fridayDesktop;
+  const hidden = new Set([
+    ...(solo ? ["defaults", "integrations", "usage", ...(workspace?.personal !== false ? ["members"] : [])] : []),
+    ...SECTIONS.filter((s) => (s.local && !isLocal()) || (s.desktop && !desktop)).map((s) => s.id),
+  ]);
   const sections = SECTIONS.filter((s) => !hidden.has(s.id));
   const current = sections.find((s) => s.id === section) ?? sections[0]!;
   // A link to a page this plan does not have says so, rather than showing another under a URL that still says usage.
@@ -175,6 +182,8 @@ export function SettingsPage({
   };
 
   const groups = GROUPS.map((g) => sections.filter((s) => s.group === g)).filter((x) => x.length);
+  // Pages where something waits on you: an amber dot in the list (alerts blocked, a coding tool behind).
+  const needs = useNeedsYou(identity);
   return (
     <div className="page settings-page set-page" ref={page}>
       <div className="set-shell">
@@ -190,6 +199,7 @@ export function SettingsPage({
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && found[0]) go(found[0]);
+                if (e.key === "ArrowDown" && found.length) (e.preventDefault(), document.querySelector<HTMLButtonElement>(".set-results .set-go")?.focus());
                 if (e.key === "Escape") setQ("");
               }}
             />
@@ -205,7 +215,8 @@ export function SettingsPage({
           </div>
           <div className="set-nav-list" ref={tabs}>
             {groups.map((items, gi) => (
-              <div key={items[0]!.group} className="set-nav-group" role="group" aria-label={items[0]!.group} data-first={gi === 0 || undefined}>
+              <div key={items[0]!.group} className="set-nav-group" role="group" aria-label={items[0]!.group} data-first={gi === 0 || undefined} data-foot={items[0]!.group === "About" || undefined}>
+                {items[0]!.group !== "About" && <span className="set-nav-glabel" aria-hidden>{items[0]!.group}</span>}
                 {items.map((s) => {
                   const on = !query && s.id === current.id && !missing;
                   const n = counts.get(s.id) ?? 0;
@@ -217,11 +228,12 @@ export function SettingsPage({
                       data-active={on || undefined}
                       data-dim={(query && !n) || undefined}
                       aria-current={on ? "page" : undefined}
+                      aria-description={!query ? needs[s.id] : undefined}
                       onClick={() => pick(s.id)}
                     >
                       <Icon name={s.icon} size={16} />
                       <span className="set-nav-label">{s.label}</span>
-                      {query && n > 0 && <span className="set-nav-count">{n}</span>}
+                      {query ? n > 0 && <span className="set-nav-count">{n}</span> : needs[s.id] && <span className="set-nav-dot" title={needs[s.id]} aria-hidden />}
                     </button>
                   );
                 })}
@@ -242,7 +254,7 @@ export function SettingsPage({
               <PageTitle title={missing.label} titleRef={head} />
               <p className="set-missing">{MISSING[missing.id] ?? `${missing.label} comes with a Team plan.`}</p>
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={() => onSection("general")}>Back to General</Button>
+                <Button variant="outline" size="sm" onClick={() => onSection("appearance")}>Back to Appearance</Button>
                 <Button size="sm" onClick={() => startTeam()}>
                   See plans
                 </Button>
@@ -250,15 +262,23 @@ export function SettingsPage({
             </>
           ) : (
             <>
-              <PageTitle title={current.label} titleRef={head} {...(current.id === "tools" ? { badge: <ToolsReadyBadge identity={identity} /> } : {})} />
-              <div className="set-page-body">
-                {current.id === "general" && <GeneralPage identity={identity} />}
-                {current.id === "tools" && <ToolsPage identity={identity} workspace={workspace} />}
-                {current.id === "agents" && <AgentsPage identity={identity} solo={solo} onUsage={() => onSection("usage-limits")} />}
+              <PageTitle title={current.label} crumb={current.group === "About" ? undefined : current.group} titleRef={head} {...(current.id === "tools" ? { badge: <ToolsReadyBadge identity={identity} /> } : {})} />
+              {current.jump && <JumpLinks key={current.id} body={body} page={current.id} />}
+              <div className="set-page-body" ref={body}>
+                {current.id === "appearance" && <AppearancePage identity={identity} />}
+                {current.id === "notifications" && <NotificationsPage identity={identity} />}
+                {current.id === "voice" && <VoicePage identity={identity} />}
+                {current.id === "beside" && <BesidePage />}
+                {current.id === "keyboard" && <KeyboardPage />}
+                {current.id === "tools" && <ToolsPage identity={identity} />}
+                {current.id === "models" && <ModelsPage identity={identity} workspace={workspace} />}
                 {current.id === "checks" && <ChecksPage identity={identity} />}
-                {current.id === "connections" && <ConnectionsPage identity={identity} />}
+                {current.id === "memory" && <MemoryPage identity={identity} solo={solo} />}
+                {current.id === "safety" && <SafetyPage identity={identity} />}
+                {current.id === "git" && <GitPage identity={identity} />}
+                {current.id === "connections" && <AppsPage identity={identity} />}
                 {current.id === "devices" && <DevicesPage identity={identity} />}
-                {current.id === "data" && <DataPage identity={identity} />}
+                {current.id === "data" && <DataPage identity={identity} onUsage={() => onSection("usage-limits")} />}
                 {current.id === "about" && <AboutPage {...(!isLocal() ? { onReplayTour: () => window.dispatchEvent(new Event("friday:tour")) } : {})} />}
               </div>
             </>
@@ -274,22 +294,38 @@ export function SettingsPage({
  * to the setting on its page.
  */
 function SearchResults({ words, found, sections, identity, q, onGo }: { words: string[]; found: SettingDef[]; sections: { id: string; label: string }[]; identity: Identity; q: string; onGo: (s: SettingDef) => void }) {
-  const byPage = sections.map((p) => ({ p, items: found.filter((s) => s.page === p.id) })).filter((x) => x.items.length);
+  // Grouped as the pages hold them: "Notifications › On this computer" over its rows, no line under each (v2, 2026-12-09).
+  const groups = sections.flatMap((p) => [...new Set(found.filter((s) => s.page === p.id).map((s) => s.card))].map((card) => ({ p, card, items: found.filter((s) => s.page === p.id && s.card === card) })));
+  // ↑ and ↓ go from result to result (the search box above the first), Escape back to the box.
+  const keys = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const gos = [...e.currentTarget.querySelectorAll<HTMLButtonElement>(".set-go")];
+    const i = gos.indexOf(document.activeElement as HTMLButtonElement);
+    if (i < 0) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = gos[i + (e.key === "ArrowDown" ? 1 : -1)];
+      if (next) next.focus();
+      else if (e.key === "ArrowUp") document.querySelector<HTMLInputElement>(".set-search input")?.focus();
+    } else if (e.key === "Escape") document.querySelector<HTMLInputElement>(".set-search input")?.focus();
+  };
   return (
     <SearchWords.Provider value={words}>
       <PageTitle title="Search" badge={found.length ? <Status>{`${found.length} setting${found.length === 1 ? "" : "s"}`}</Status> : undefined} />
       {!found.length ? (
         <p className="set-missing">No setting matches “{q.trim()}”.</p>
       ) : (
-        <div className="set-page-body" role="region" aria-label="Search results">
-          {byPage.map(({ p, items }) => (
-            <section key={p.id} className="set-sec" aria-label={p.label}>
+        <div className="set-page-body set-results" role="region" aria-label="Search results" onKeyDown={keys}>
+          {groups.map(({ p, card, items }) => (
+            <section key={`${p.id}:${card}`} className="set-sec" aria-label={`${p.label}, ${card}`}>
               <div className="set-sec-head">
-                <h3 className="set-sec-title set-sec-quiet">{p.label}</h3>
+                <h3 className="set-sec-title set-sec-quiet">
+                  <b>{p.label}</b>
+                  {card !== p.label && <span className="set-res-card"> › {card}</span>}
+                </h3>
               </div>
               <div className="set-card2">
                 {items.map((s) => (
-                  <SetRow key={`${s.id}-${s.card}`} label={s.label} sub={s.card} className="set-result">
+                  <SetRow key={`${s.id}-${s.card}`} label={s.label} className="set-result">
                     {s.control?.({ identity })}
                     <button type="button" className="set-go" aria-label={`Go to ${s.label}`} title={`Go to ${s.label}`} onClick={() => onGo(s)}>
                       <Icon name="chevronRight" size={16} />

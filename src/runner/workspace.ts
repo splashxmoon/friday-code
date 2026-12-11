@@ -402,7 +402,7 @@ export async function githubRepos(): Promise<GithubState> {
   return {
     installed: !!gh,
     available: false,
-    reason: "No GitHub login found on this computer yet. Sign in to GitHub once in your git client — or just paste any repo URL here and Friday will clone it.",
+    reason: "No GitHub login on this computer yet. Sign in once in your git client, or paste a repo URL and Friday clones it.",
     repos: [],
   };
 }

@@ -31,7 +31,7 @@ export interface Cap {
   plans?: CapPlan[];
   agents?: CapAgent[];
   threads?: ManagerThread[];
-  queue?: { id: string; text: string; at: number; goal?: string }[];
+  queue?: { id: string; text: string; at: number; goal?: string; from?: "issues"; ref?: string; url?: string; nod?: boolean }[];
   ready?: { sid: string; lane: string; title: string; facts: string; at: number }[];
   away?: { since: number; until: number; back?: number; seen?: true };
   chat?: { at: number; who: "you" | "captain"; text: string }[];
@@ -40,6 +40,8 @@ export interface Cap {
   now?: { text: string; label?: string; model?: string };
   ship?: string;
   spend?: { model?: string };
+  /** Its settings, as far as the Captains page reads them: whether its Line was set up. */
+  prefs?: { lineSetup?: number; crew?: { build?: string[]; check?: string[] }; lessons?: string[] };
 }
 
 const MIN = 60_000;
@@ -215,8 +217,8 @@ export const TASK_WORD: Record<TaskState, string> = { working: "Working", needs:
 export const TASK_TONE: Record<TaskState, "info" | "warning" | "success" | "danger" | "neutral"> = { working: "neutral", needs: "warning", ready: "info", done: "success", failed: "danger" };
 export function taskStateOf(g: Pick<GoalRef, "state" | "plan">, asks = 0): TaskState {
   if (g.state === "plan" || (asks > 0 && g.state !== "done" && g.state !== "stopped")) return "needs";
-  if (g.plan?.hold) return "ready";
   if (g.state === "stopped") return "failed";
+  if (g.plan?.hold) return "ready";
   if (g.state === "done") {
     if (g.plan?.final?.status === "failed") return "failed";
     return g.plan && !g.plan.seen && !g.plan.shipped?.prUrl ? "ready" : "done";
@@ -243,6 +245,8 @@ export interface Ask {
   question: string;
   /** Who asked, from what, when: "Cursor · shop-app · Docs page · asked 13:55". */
   meta: string;
+  /** The card's own line, who and which step ("Cursor · Docs page"): the page says which Captain, the rest is on hover (Arun, 2026-12-10: "go"). */
+  line: string;
   since: number;
   options?: { id: string; title: string; summary?: string; recommended?: boolean }[];
   facts?: { label: string; value: string }[];
@@ -287,6 +291,9 @@ function optionsOf(a: ManagerAct & { options?: string[] }): Ask["options"] {
   return [];
 }
 
+/** A short word for a text, the same each time: a go-ahead's command in its ask's id. */
+const hashWord = (s: string) => [...s].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 2166136261).toString(36);
+
 /** Everything waiting on the person: each Captain's questions, holds, plans for Start and agents' go-aheads, then sessions' asks. */
 export function asksOf(caps: readonly Cap[], needs: readonly Need[], now: number): Ask[] {
   const out: Ask[] = [];
@@ -298,7 +305,7 @@ export function asksOf(caps: readonly Cap[], needs: readonly Need[], now: number
       const task = ag?.task ? m.plans?.flatMap((p) => p.tasks).find((t) => t.id === ag.task) : undefined;
       const who = ag ? toolName(ag.tool) : "Captain";
       if (a.hold) {
-        out.push({ id: `hold:${m.id}:${a.at}`, kind: "hold", cap: m.id, project: m.project.name, who, question: `Bring ${a.hold.lanes.length || "the"} finished ${a.hold.lanes.length === 1 ? "task" : "tasks"} into ${m.project.name}?`, meta: `Captain · ${m.project.name} · asked ${hhmm(a.at)}`, since: a.at, at: a.at, plan: a.hold.pid, facts: [{ label: "What", value: a.text }, { label: "Lands", value: "in the project folder, never on main" }], ...(goalOfPlan(a.hold.pid) ? { goal: goalOfPlan(a.hold.pid)! } : {}) });
+        out.push({ id: `hold:${m.id}:${a.at}`, kind: "hold", cap: m.id, project: m.project.name, who, question: `Bring ${a.hold.lanes.length || "the"} finished ${a.hold.lanes.length === 1 ? "task" : "tasks"} into ${m.project.name}?`, meta: `Captain · ${m.project.name} · asked ${hhmm(a.at)}`, line: "Captain", since: a.at, at: a.at, plan: a.hold.pid, facts: [{ label: "What", value: a.text }, { label: "Lands", value: "in the project folder, never on main" }], ...(goalOfPlan(a.hold.pid) ? { goal: goalOfPlan(a.hold.pid)! } : {}) });
         continue;
       }
       out.push({
@@ -309,22 +316,30 @@ export function asksOf(caps: readonly Cap[], needs: readonly Need[], now: number
         who,
         question: a.text,
         meta: [who, m.project.name, task ? taskTitle(task) : "", `asked ${hhmm(a.at)}`].filter(Boolean).join(" · "),
+        line: [who, task ? taskTitle(task) : ""].filter(Boolean).join(" · "),
         since: a.at,
         at: a.at,
         options: optionsOf(a),
         effect: ag ? `${who} keeps going on what it has until you answer.` : "The Captain waits for your answer on this one.",
         ...(a.plan && goalOfPlan(a.plan) ? { goal: goalOfPlan(a.plan)! } : {}),
+        // Its agent, so the task page puts the question under that agent's step.
+        ...(ag ? { agent: ag.id } : {}),
       });
     }
     for (const p of m.plans ?? [])
       if (p.status === "draft") {
         const g = goals.find((x) => x.plans.includes(p));
         const ts = realTasks(p);
-        out.push({ id: `plan:${m.id}:${p.id}`, kind: "plan", cap: m.id, project: m.project.name, who: "Captain", question: `Start the ${g?.title ?? "new"} plan?`, meta: `Captain · ${m.project.name} · plan made ${hhmm(p.at)}`, since: p.at, plan: p.id, steps: ts.map((t) => ({ title: t.title || t.text.split("\n")[0]!, ...(taskTool(m, t) ? { tool: taskTool(m, t)! } : {}) })), facts: [{ label: "Lands", value: "in the project folder, never on main" }], ...(g ? { goal: g.key } : {}) });
+        out.push({ id: `plan:${m.id}:${p.id}`, kind: "plan", cap: m.id, project: m.project.name, who: "Captain", question: `Start the ${g?.title ?? "new"} plan?`, meta: `Captain · ${m.project.name} · plan made ${hhmm(p.at)}`, line: "Captain", since: p.at, plan: p.id, steps: ts.map((t) => ({ title: t.title || t.text.split("\n")[0]!, ...(taskTool(m, t) ? { tool: taskTool(m, t)! } : {}) })), facts: [{ label: "Lands", value: "in the project folder, never on main" }], ...(g ? { goal: g.key } : {}) });
       }
     for (const a of m.agents ?? [])
-      if (a.goAhead && agentStatus(a) === "needs")
-        out.push({ id: `go:${m.id}:${a.id}`, kind: "goahead", cap: m.id, project: m.project.name, who: toolName(a.tool), question: `Let ${toolName(a.tool)} run this?`, meta: `${toolName(a.tool)} · ${m.project.name} · waiting since ${hhmm(a.since ?? now)}`, since: a.since ?? now, agent: a.id, command: [a.goAhead] });
+      if (a.goAhead && agentStatus(a) === "needs") {
+        // Each request its own id, and on its task's goal (the bug sweep, 2026-12-10): keyed by the agent alone, an answered go-ahead
+        // hid that agent's next one; with no goal, its task read Working and its page had nothing to answer it with.
+        const p = m.plans?.find((x) => x.tasks.some((t) => t.id === a.task && t.agent === a.id)) ?? m.plans?.find((x) => x.status === "running" && x.tasks.some((t) => t.agent === a.id));
+        const goal = goalOfPlan(p?.id);
+        out.push({ id: `go:${m.id}:${a.id}:${a.since ?? 0}:${hashWord(a.goAhead)}`, kind: "goahead", cap: m.id, project: m.project.name, who: toolName(a.tool), question: `Let ${toolName(a.tool)} run this?`, meta: `${toolName(a.tool)} · ${m.project.name} · waiting since ${hhmm(a.since ?? now)}`, line: toolName(a.tool), since: a.since ?? now, agent: a.id, command: [a.goAhead], ...(goal ? { goal } : {}) });
+      }
   }
   for (const n of needs) {
     // A Captain's own question is above, from its record (answered there, and it updates at once).
@@ -341,6 +356,7 @@ export function asksOf(caps: readonly Cap[], needs: readonly Need[], now: number
       // A command shown whole below needn't sit in the question too, in backticks.
       question: approval && n.command ? n.text.replace(/`([^`]+)`/g, "$1") : n.text,
       meta: [n.who, m?.project.name ?? n.where.title, `asked ${hhmm(n.since)}`].filter(Boolean).join(" · "),
+      line: [n.who, m ? "" : n.where.title].filter(Boolean).join(" · "),
       since: n.since,
       need: n,
       ...(approval
@@ -354,6 +370,24 @@ export function asksOf(caps: readonly Cap[], needs: readonly Need[], now: number
   }
   return out.sort((a, b) => a.since - b.since);
 }
+/**
+ * How many things wait on you from a Captain itself: its questions, holds, plans for Start and agents' go-aheads, not the sessions in
+ * its folder, whose asks are their own rows. One count for its card on the Captains page and its row in the sidebar (the bug sweep,
+ * 2026-12-10: the row read the server's figure, which leaves holds and a second plan out, so it said "1 working" over a card's 2).
+ */
+export const needsYouOf = (cap: string, asks: readonly Ask[]) => asks.filter((a) => a.cap === cap && !a.need).length;
+
+/**
+ * Whether a proof clip (or a line on how one is going) is this plan's: by its plan id when it carries one; an older one by its time,
+ * from the plan to the next plan of the same goal (the bug sweep, 2026-12-10: any later plan cut it off, though a plan's clip is
+ * made at its end or on Record).
+ */
+export function clipOfPlan(e: { ts: number; body: { type: string; plan?: unknown } }, p: { id: string; at: number; goal?: string | undefined }, plans: readonly { at: number; goal?: string | undefined }[]): boolean {
+  if (typeof e.body.plan === "string") return e.body.plan === p.id;
+  const until = Math.min(...plans.filter((x) => x.goal === p.goal && x.at > p.at).map((x) => x.at), Infinity);
+  return e.ts >= p.at && e.ts < until;
+}
+
 /** "Nobody is blocked": no agent stands still on an ask (a session's ask with agents stopped on it is the only thing that blocks). */
 export const nobodyBlocked = (asks: readonly Ask[]) => !asks.some((a) => (a.need?.blocks.agents ?? 0) > 0 && a.need?.kind !== "mention");
 
@@ -724,7 +758,8 @@ export function trailOf(m: Cap, t: PlanTask, o: { turns?: TurnLike[]; edits?: Ed
   mine.forEach((x, i) => {
     const stop = x.end ?? o.now;
     const subs = edits.filter((e) => o.runStart && e.ms >= x.start && e.ms <= stop + 1000).slice(-6).map((e): TrailSub => ({ title: base(e.file), detail: `+${e.added} −${e.removed}` }));
-    const title = clipText(x.ask, 90) || (i === 0 ? "Read the brief and started" : "Carried on");
+    // A Captain's own brief ("[Captain] You're Tess, the Backend Engineer…") isn't a title (Arun's screenshot, 2026-12-10).
+    const title = (/^\s*\[Captain\]/.test(x.ask ?? "") ? "" : clipText(x.ask, 90)) || (i === 0 ? "Read the brief and started" : "Carried on");
     steps.push({ id: `turn${i}`, title, state: x.state === "running" ? "running" : x.state === "failed" ? "failed" : "done", ms: stop - x.start, ...(x.state === "running" ? { status: "Working", since: x.start } : { duration: dur(stop - x.start) }), ...(subs.length ? { substeps: subs } : x.steps ? { note: `${x.steps} tool call${x.steps === 1 ? "" : "s"}` } : {}) });
   });
   const running = t.status === "running" || t.status === "checking";

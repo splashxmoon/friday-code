@@ -121,6 +121,10 @@ export function mayKeepGoing(state: SessionState, events: SessionEvent[], lane: 
   if (state.options.planFirst && !((state.planApproved[lane] ?? 0) > run.sinceSeq)) return false;
   // Told to stop, or holding as told: the person's word, not Friday's, sends it on (held.ts).
   if (heldByPerson(events, lane)) return false;
+  // It asked to be woken in the turn that just ended (wake_me_when): waiting is its choice, and the wake brings it back. Telling
+  // it to keep going got "still running" for an answer, a turn spent on nothing (Arun, 2026-12-10).
+  const turnFrom = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && (e.body.type === "instructions.delivered" || e.body.type === "run.started"))?.seq ?? run.sinceSeq;
+  if (Object.values(state.wakes ?? {}).some((w) => w.lane === lane && !w.auto && w.seq > turnFrom)) return false;
   const nudges = events.filter((e) => e.seq > run.sinceSeq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && e.body.keepGoing);
   return nudges.length < KEEP_GOING_CEILING && stalledNudges(events, lane, run.sinceSeq, nudges) < MAX_KEEP_GOING;
 }

@@ -3,6 +3,9 @@
  * fenced code, pipe tables, emphasis and http(s) links. Everything is escaped
  * before any tag is added, so the result is safe for dangerouslySetInnerHTML.
  */
+const ADDRESS = String.raw`https?:\/\/(?:[^\s()"&<>]|&amp;)+`;
+const LINKS = new RegExp(String.raw`\[([^\]]+)\]\((${ADDRESS})\)|(^|[\s(])(${ADDRESS})`, "g");
+
 export function md(src: string): string {
   const esc = (s: string) =>
     s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -11,8 +14,12 @@ export function md(src: string): string {
       .replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-      .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+      // Security audit 2026-12-11: links and bare addresses are found in ONE pass, so a link's own output is never scanned again
+      // for an address (a second pass over `[x](https://a/(https://b/style=...)` closed the first href early and wrote attributes).
+      // An address holds no space, bracket, quote or angle: of the escaped text only "&amp;" passes, never "&quot;" or "&#39;".
+      .replace(LINKS, (_m, text?: string, url?: string, pre?: string, bare?: string) =>
+        url !== undefined ? `<a href="${url}" target="_blank" rel="noopener">${text}</a>` : `${pre}<a href="${bare}" target="_blank" rel="noopener">${bare}</a>`,
+      );
 
   let html = "";
   let list: "ul" | "ol" | null = null;

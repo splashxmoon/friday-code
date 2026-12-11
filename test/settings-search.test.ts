@@ -1,5 +1,5 @@
-// Settings, redesigned (Arun, 2026-12-04, approving the mock: "your mockups of settings ... is good"): eight pages, a search
-// that finds single settings (settings/registry.tsx), and every old section name landing on the page that holds it now.
+// Settings v2 (Arun, 2026-12-09, HQ design/settings-v2.html: "Go for it"): short pages in four groups, the search that finds
+// single settings (settings/registry.tsx, from the 12-04 redesign), and every old section name landing on the page that holds it now.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -9,13 +9,13 @@ const ids = async (q: string) => {
   return settingsMatching(q, SECTIONS).map((s) => s.id);
 };
 
-test("eight pages, About set apart; Usage is not one of them", async () => {
+test("short pages in four groups, About set apart; Usage is not one of them", async () => {
   const { SECTIONS, GROUPS } = await import("../src/client/settings-sections.js");
   const mine = SECTIONS.filter((s) => s.group !== "Workspace").map((s) => s.label);
-  assert.deepEqual(mine.filter((l) => l !== "Profile"), ["General", "Coding tools", "Agents", "Checks & review", "Connections", "Devices", "Storage & data", "About"]);
-  assert.deepEqual(GROUPS, ["Settings", "Workspace", "About"]);
+  assert.deepEqual(mine.filter((l) => l !== "Profile"), ["Appearance", "Notifications", "Voice", "Keyboard", "Coding tools", "Models", "Beside you", "Checks & review", "Memory", "Permissions & safety", "Git & GitHub", "Apps", "Devices", "Storage & data", "About"]);
+  assert.deepEqual(GROUPS, ["You", "Agents", "Connect", "This computer", "Workspace", "About"]);
   assert.equal(SECTIONS.at(-1)!.id, "about");
-  assert.ok(!SECTIONS.some((s) => /usage/i.test(s.label)), "Usage is a link from Agents");
+  assert.ok(!SECTIONS.some((s) => /usage/i.test(s.label)), "Usage is a link from Storage & data");
   // A group's pages sit together, in the order the groups are listed.
   const order = SECTIONS.map((s) => GROUPS.indexOf(s.group));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
@@ -43,6 +43,8 @@ test("search finds single settings by their own words, and their page's", async 
   assert.ok((await ids("ssh")).includes("other-computers"));
   assert.ok((await ids("proof")).includes("proof-clips"));
   assert.ok((await ids("wallpaper")).includes("backdrop"));
+  assert.ok((await ids("co-author")).includes("coauthor"));
+  assert.ok((await ids("protected")).includes("protected-paths"));
 });
 
 test("every setting in the search has a page that exists, and an id of its own on it", async () => {
@@ -60,17 +62,19 @@ test("every setting in the search has a page that exists, and an id of its own o
 test("old links land on the page that holds them now", async () => {
   const { settingsSection, ANCHORS } = await import("../src/client/settings-sections.js");
   const to: Record<string, string> = {
-    appearance: "general",
-    backdrop: "general",
-    notifications: "general",
-    voice: "general",
-    shortcuts: "general",
+    general: "appearance",
+    appearance: "appearance",
+    backdrop: "appearance",
+    notifications: "notifications",
+    voice: "voice",
+    shortcuts: "keyboard",
     "coding-tools": "tools",
     tools: "tools",
-    "own-models": "tools",
-    models: "tools",
-    memory: "agents",
-    permissions: "agents",
+    "own-models": "models",
+    models: "models",
+    memory: "memory",
+    agents: "safety",
+    permissions: "safety",
     computer: "devices",
     machine: "devices",
     phone: "devices",
@@ -78,7 +82,7 @@ test("old links land on the page that holds them now", async () => {
     computers: "devices",
     hosts: "devices",
     chrome: "connections",
-    github: "connections",
+    github: "git",
     channels: "connections",
     privacy: "data",
     analytics: "data",
@@ -92,5 +96,5 @@ test("old links land on the page that holds them now", async () => {
   for (const [old, page] of Object.entries(to)) assert.equal(settingsSection(old), page, old);
   for (const old of Object.keys(ANCHORS)) assert.ok(settingsSection(old) !== "", old);
   // An unknown name opens the first page.
-  assert.equal(settingsSection("nonsense"), "general");
+  assert.equal(settingsSection("nonsense"), "appearance");
 });

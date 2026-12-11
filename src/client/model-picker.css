@@ -44,3 +44,5 @@ html .amp.mpc .ampd-route { flex: none; min-height: 36px; box-sizing: border-box
 html .amp.mpc .ampd-route-name { color: var(--ink); font: 400 13px/20px var(--font); }
 @keyframes mp-open { from { opacity: 0; transform: scale(.97); } }
 @media (prefers-reduced-motion: reduce) { html .amp.mpc { animation: none; } html .amp.mpc * { transition: none !important; } }
+/* A local model at work: "Running", in the running green (Arun, 2026-12-10: "it is light grey even though it is running"). */
+html .amp.mpc .mpc-word .mpc-live { color: var(--green); font-weight: 500; }

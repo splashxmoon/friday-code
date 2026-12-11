@@ -148,7 +148,14 @@ export function OwnModelsSection({ identity, workspace }: { identity: Identity; 
   const testedAs = (m: OwnChoice) => `${m.baseUrl}|${m.model}|${m.hasKey}`;
   const test = async (m: OwnChoice) => {
     const of = testedAs(m);
+    // A model Friday starts that isn't running is loaded first, which can take a minute or more: said, not "Asking it…" for
+    // the whole load (the 2026-12-10 sweep).
     setNotes((n) => ({ ...n, [m.id]: { text: "Asking it…", of } }));
+    if (m.launch)
+      void hostApi<{ models: { id: string; phase: string }[] }>(identity, "/api/runner/models.local.running").then(
+        (r) => !r.models.some((x) => x.id === m.launch && x.phase === "running") && setNotes((n) => (n[m.id]?.text === "Asking it…" ? { ...n, [m.id]: { text: "Starting it, then asking…", of } } : n)),
+        () => {},
+      );
     try {
       const r = await hostApi<{ ms: number; reply: string }>(identity, "/api/runner/models.own.test", { method: "POST", body: JSON.stringify({ id: m.id }) });
       setNotes((n) => ({ ...n, [m.id]: { text: `Answered in ${(r.ms / 1000).toFixed(1)}s${r.reply ? `: “${r.reply}”` : ""}`, of } }));

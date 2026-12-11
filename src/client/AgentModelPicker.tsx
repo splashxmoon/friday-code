@@ -6,6 +6,7 @@ import { ownName, useOwnModels } from "./ownModelStore.js";
 import { ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, ungated, type EngineEffort, type EngineTool, type Thinking } from "../types.js";
 import { gateOpen } from "./model-gates.js";
 import { localWord, startForUse, useLocalRunning } from "./localModelStore.js";
+import { shortModelLabel, shortModelName } from "../model-label.js";
 import { useRailLimits } from "./gauge.js";
 import type { Plan } from "../plan-types.js";
 import { EngineMark, VendorMark } from "./BrandMarks.js";
@@ -209,7 +210,8 @@ export function AgentModelPicker({
   const cliKnown = cliModels.find((m) => m.id === model);
   const frontierVendor = !engine && fridayModelId ? fridaySide.vendorOf(fridayModelId) : undefined;
   const reasoning = !engine && thinking && onThinking ? fridaySide.thinkingLabel(thinking) : "";
-  const modelText = engine ? (model ? (cliKnown?.label ?? model) : "") : ownNow ? ownNow.model : fridayModelId ? fridaySide.label(fridayModelId) : "";
+  // A local model's long file name as its short name, the whole name on hover (shortModelName).
+  const modelText = engine ? (model ? (cliKnown?.label ?? model) : "") : ownNow ? shortModelName(ownNow.model) : fridayModelId ? fridaySide.label(fridayModelId) : "";
   // The effort column only for a coding tool that takes one; the pill names the level when it isn't Auto.
   const efforts = engine && effort?.options.length ? effort : null;
   const effortText = efforts?.now ? (efforts.options.find((o) => o.value === efforts.now)?.label ?? "") : "";
@@ -226,7 +228,7 @@ export function AgentModelPicker({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="Who does the work, and which model"
-        title={[agentName, accountText, modelText, reasoning, effortText].filter(Boolean).join(" · ")}
+        title={[agentName, accountText, ownNow ? ownNow.model : modelText, reasoning, effortText].filter(Boolean).join(" · ")}
         onClick={() => setOpen((v) => !v)}
       >
         {modelOnly ? (
@@ -587,9 +589,9 @@ export function AgentModelPicker({
       </span>
     );
     /** One model, a row: its name, one plain word for what it's for, its star, and a tick on the one in use. */
-    const line = (t: string, id: string, name: string, word: string, on: boolean, mark: ReactElement | null, find: string, allowed = true, best = false) =>
+    const line = (t: string, id: string, name: string, word: ReactNode, on: boolean, mark: ReactElement | null, find: string, allowed = true, best = false, full?: string) =>
       shows(find) && (
-        <button key={`${t}|${id || "default"}`} type="button" data-row role="menuitemradio" aria-checked={on} className="mpc-row" data-on={on || undefined} disabled={!allowed} title={allowed ? undefined : `On ${fridaySide.proName}`} onClick={() => take(t, id)}>
+        <button key={`${t}|${id || "default"}`} type="button" data-row role="menuitemradio" aria-checked={on} className="mpc-row" data-on={on || undefined} disabled={!allowed} title={allowed ? (full && full !== name ? full : undefined) : `On ${fridaySide.proName}`} onClick={() => take(t, id)}>
           {mark && <span className="mpc-mark" aria-hidden>{mark}</span>}
           <span className="mpc-name">{name}</span>
           {best && !bestForValue(id) && <span className="amp-best">Best</span>}
@@ -605,14 +607,20 @@ export function AgentModelPicker({
     const markOf = (t: string, size = 14) => (t === "" ? <Icon name="key" size={size} /> : <EngineMark tool={t as EngineTool} size={size} />);
     /** A model's label wherever it is listed: this tool's live list, the catalogue, or your own models. */
     const nameOf = (t: string, id: string) =>
-      t === "" ? (own.find((m) => m.choice === id)?.model ?? fridaySide.label(id)) : ((t === engine ? cliModels : ENGINE_MODEL_INFO[t as EngineTool] ?? []).find((m) => m.id === id)?.label ?? id);
+      t === "" ? ((m) => (m ? shortModelName(m.model) : fridaySide.label(id)))(own.find((m) => m.choice === id)) : ((t === engine ? cliModels : ENGINE_MODEL_INFO[t as EngineTool] ?? []).find((m) => m.id === id)?.label ?? id);
     const blurbOf = (t: string, id: string) => (t === "" ? "" : ((t === engine ? cliModels : ENGINE_MODEL_INFO[t as EngineTool] ?? []).find((m) => m.id === id)?.blurb ?? ""));
 
     // Your own models by where they run, each by its exact model id: "Ollama · this computer", "Anthropic · your key".
     const ownGroups = () => {
       const by = new Map<string, OwnRow[]>();
       for (const m of own) by.set(whereOf(m), [...(by.get(whereOf(m)) ?? []), m]);
-      return [...by].map(([where, ms]) => group(where, ms.map((m) => line("", m.choice, m.model, (m.launch && localWord(localNow.get(m.launch))) || (m.name && m.name !== m.model && m.name !== sourceOf(m) ? m.name : ""), ownOn(m.choice), null, `${m.model} ${m.name} ${where}`)), `own:${where}`));
+      // A local model at work says so, not its long name again in grey (Arun, 2026-12-10: "it is light grey even though it is running").
+      const wordOfOwn = (m: OwnRow): ReactNode => {
+        const r = m.launch ? localNow.get(m.launch) : undefined;
+        if (r?.phase === "running") return <span className="mpc-live">Running</span>;
+        return (m.launch && localWord(r)) || (m.name && m.name !== m.model && m.name !== sourceOf(m) ? shortModelName(m.name) : "");
+      };
+      return [...by].map(([where, ms]) => group(where, ms.map((m) => line("", m.choice, shortModelLabel(m.model, own.map((x) => x.model)), wordOfOwn(m), ownOn(m.choice), null, `${m.model} ${m.name} ${where}`, true, false, m.model)), `own:${where}`));
     };
     const ownList = (all: boolean) => (
       <>

@@ -296,27 +296,19 @@ export function AutomationsPage({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="auto-new-menu">
-                  <DropdownMenuItem onSelect={() => start({})}>
+                  {/* A word each, what it means on hover (Arun, 2026-11-07: "remove secondary text in menus"; the polish pass, 2026-12-10). */}
+                  <DropdownMenuItem onSelect={() => start({})} title="On a schedule, GitHub, a webhook or another agent finishing. Each run is a session.">
                     <ZapIcon />
-                    <span className="auto-new-text">
-                      <span>A coding tool</span>
-                      <span className="auto-new-sub">On a schedule, GitHub, a webhook or another agent finishing. Each run is a session.</span>
-                    </span>
+                    A coding tool
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setGallery(true)}>
+                  <DropdownMenuItem onSelect={() => setGallery(true)} title="Six common ones, each with a preflight so it only runs when there's work.">
                     <LayoutGridIcon />
-                    <span className="auto-new-text">
-                      <span>From a template</span>
-                      <span className="auto-new-sub">Six common ones, each with a preflight so it only runs when there's work.</span>
-                    </span>
+                    From a template
                   </DropdownMenuItem>
                   {onWorkflow && (
-                    <DropdownMenuItem onSelect={() => onWorkflow(null)}>
+                    <DropdownMenuItem onSelect={() => onWorkflow(null)} title="Crew mates in steps that hand on to each other. Each run is a board in a room.">
                       <UsersIcon />
-                      <span className="auto-new-text">
-                        <span>Your crew</span>
-                        <span className="auto-new-sub">Crew mates in steps that hand on to each other. Each run is a board in a room.</span>
-                      </span>
+                      Your crew
                     </DropdownMenuItem>
                   )}
                 </DropdownMenuContent>

@@ -176,11 +176,12 @@ function Agent({ tool }: { tool?: EngineTool }) {
 }
 
 /** The Captains page's Tickets list (Captains v5: a section heading over hairline rows, as Goals and Threads are). */
-export function TicketsSection({ identity, narrow }: { identity: Identity; narrow?: boolean }) {
+export function TicketsSection({ identity, narrow, quietEmpty }: { identity: Identity; narrow?: boolean; /** Nothing at all while there are no tickets (an empty page says how to start one). */ quietEmpty?: boolean }) {
   const { data, load, setData } = useShip(identity);
   const [open, setOpen] = useState<string | null>(null);
   if (!data) return null;
   const shown = data.tickets.filter((t) => t.stage !== "closed").slice(0, 12);
+  if (quietEmpty && shown.length === 0) return null;
   const put = (t: TicketJob) => setData({ ...data, tickets: data.tickets.map((x) => (x.id === t.id ? t : x)) });
   return (
     <section className="tk-sec" aria-label="Tickets">

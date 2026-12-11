@@ -56,17 +56,18 @@ export function WindowNav({ open, onToggle, what = "sessions", working, needs, c
         <span className="win-nav-mode-wrap" onPointerOver={mode === "agents" ? warmCode : undefined} onFocus={mode === "agents" ? warmCode : undefined}>
         <MenuButton
           className="win-nav-mode"
-          label={`View: ${mode === "code" ? "Code" : "Agents"}`}
+          // Agents | IDE (Arun, 2026-12-09, the audit's second fix): "Code" read as the coding sessions, not the editor.
+          label={`View: ${mode === "code" ? "IDE" : "Agents"}`}
           // Two words and the shortcut, a narrow menu (Arun, 2026-11-19: "get rid of the secondary text and stuff and make this
           // dropdown smaller please in width").
           width={132}
           items={() => [
             { label: "Agents", icon: "chat", checked: mode === "agents", onSelect: () => setMode("agents") },
-            { label: "Code", icon: "code", hint: swap, checked: mode === "code", onSelect: () => setMode("code") },
+            { label: "IDE", icon: "code", hint: swap, checked: mode === "code", onSelect: () => setMode("code") },
           ]}
         >
           <Icon name={mode === "code" ? "code" : "chat"} size={14} />
-          <span>{mode === "code" ? "Code" : "Agents"}</span>
+          <span>{mode === "code" ? "IDE" : "Agents"}</span>
           <Icon name="chevronDown" size={12} className="win-nav-caret" />
         </MenuButton>
         </span>

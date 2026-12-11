@@ -303,7 +303,8 @@ export function hubMonitor(a: HubLike, recent: { lane: string; text: string; ts:
   const line = a.line || "Working";
   return {
     name: a.name,
-    subtitle: [o.model ?? (a.tool ? o.names[a.tool] : ""), a.branch ?? ""].filter(Boolean).join(" · "),
+    // Its name already says the tool when it's named after it ("Claude Code"): not said twice (the polish pass, 2026-12-10).
+    subtitle: [o.model ?? (a.tool && o.names[a.tool] !== a.name ? o.names[a.tool] : ""), a.branch ?? ""].filter(Boolean).join(" · "),
     avatar: o.marks.engine(a.tool ?? ""),
     status,
     words: { idle: a.status === "paused" ? "Paused" : a.status === "offline" ? "Offline" : a.status === "limited" ? "Out of usage" : "Idle", done: "Done", failed: "Failed" },

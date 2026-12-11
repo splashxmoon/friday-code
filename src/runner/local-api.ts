@@ -14,8 +14,9 @@ import { ENGINE_NAMES, ENGINE_TOOLS, TOOL_INFO, toolList, type EngineMode, type 
 import { ADAPTERS, ANTIGRAVITY_MODELS, antigravityModels, childEnv, findBin, formatCommandLine, isClaudeAppBundled, launcher, loginStatus, noteSignInStarted, readCustomAcp, runCli, saveCustomAcp } from "./adapters.js";
 import { discoverAgentFiles, parseModelList } from "./agent-files.js";
 import { appStarted, clearBrowserCaches, dropShots, emptyTrash, measure, projectsRoot, retireCopy, retireOlder, retireProject, tidy } from "./storage.js";
+import { randomUUID } from "node:crypto";
 import { worktreeRoot } from "./git.js";
-import { addWorktree, branchesOf, dropSpares, dropWorktree, markMadeHere, fetchBranch, laneUsed, parkedLane, primeSpares, relinkDeps, remoteBranchesOf, repoInfo, ghWho, repoGet, repoItems, repoWatch, restoreLane, startRepo, worktreeState } from "./git.js";
+import { addWorktree, branchHere, branchesOf, dropBranch, dropSpares, dropWorktree, markMadeHere, fetchBranch, laneUsed, parkedLane, primeSpares, relinkDeps, remoteBranchesOf, repoInfo, ghWho, repoGet, repoItems, repoWatch, restoreLane, startRepo, worktreeState } from "./git.js";
 import { listCliSessions } from "./imports.js";
 import { installFromRegistry, registryRows } from "./acp-registry.js";
 import { acpSignInState, callbackFromElsewhere, cancelAcpSignIn, forgetProof, settleSignIn, startAcpSignIn } from "./acp-signin.js";
@@ -157,6 +158,7 @@ export const HOST_METHODS = [
   // Spec 26, built for engineers in teams (eng.ts): the repo's ways and checks, a push read first, your pull request's threads and a
   // reply on Send, a teammate's pull request read and your comments posted on Post, the standup, on-call, and what went out.
   "eng.ways",
+  "eng.facts",
   "eng.checks",
   "eng.prepush",
   "eng.threads",
@@ -332,6 +334,8 @@ export const HOST_METHODS = [
 export type HostMethod = (typeof HOST_METHODS)[number];
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+/** What git takes as a branch name (check-ref-format), and never something read as an option. */
+export const gitRefOk = (v: string): boolean => !!v && v.length <= 200 && !v.startsWith("-") && !/[\s~^:?*[\\\x00-\x1f\x7f]|\.\.|@\{|\/\/|\.lock(\/|$)|^\/|\/$|\.$|^@$|\/\./.test(v) && !v.startsWith(".");
 /** A list of absolute paths from the server, or null when it sent none. */
 const paths = (v: unknown): Set<string> | null => (Array.isArray(v) ? new Set(v.filter((x): x is string => typeof x === "string" && path.isAbsolute(x)).slice(0, 20_000).map((x) => path.resolve(x))) : null);
 /** The folders this computer's agents work in now: never touched by a clean-up. */
@@ -519,6 +523,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
   // Land it and Release (land-plan.ts, release-gates.ts): branches landed as one build, and a release checklist as gates.
   if (method.startsWith("land.")) return landOp(method, params);
   if (method.startsWith("release.")) return releaseOp(method, params);
+  // Security (spec 27, security/engine.ts): a copy to attack, the app started with test settings, the failing test run.
 
   switch (method) {
     case "tools": {
@@ -709,6 +714,8 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       return prCommentAct(params as unknown as PrCommentAct);
     case "eng.ways":
       return (await import("./eng.js")).repoWays(str(params.cwd, 1000));
+    case "eng.facts":
+      return (await import("./eng.js")).projectFacts(str(params.cwd, 1000));
     case "eng.checks":
       return (await import("./eng.js")).runChecks(str(params.cwd, 1000));
     case "eng.prepush": {
@@ -1241,6 +1248,8 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       // Only somewhere to stand, not anybody's code: no spare copies, no setup run.
       const scratch = noFolder && !project;
       let cwd = project ? (str(params.projectDir, 600) ? await keptProject(at(params.projectDir), project, ctx) : await projectFolder(project, ctx.user)) : noFolder ? await scratchFolder(sid, str(params.lane, 40) || str(params.newLane, 40)) : at(params.cwd);
+      // The project folder this start made (not one kept from before): if the start fails, it goes back out, empty as it is.
+      const freshProject = project && !str(params.projectDir, 600) ? cwd : "";
       // A teammate's own folder on this computer, started from another computer's Friday (local/computers.ts): made if it isn't
       // there yet, as that Friday makes one on its own computer. Under ~/Friday only: nothing else is made from afar.
       if (params.makeDir === true && cwd.startsWith(path.join(homedir(), "Friday") + path.sep) && !(await isDir(cwd))) await mkdir(cwd, { recursive: true });
@@ -1256,6 +1265,10 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       }
       // A racing agent works in a checkout of its own, cut from the folder as it is now.
       let raceBranch = "";
+      /** The branch this start made for its copy, and the repository it is in: taken back if the start fails. */
+      let cut: { root: string; branch: string } | null = null;
+      /** A copy asked for on the branch the folder is already on: followed there instead (fetched, brought up to origin's). */
+      let followHere = "";
       // The copy's repository as it was made, and what its .worktreeinclude names, still to come (addWorktree).
       let made: Awaited<ReturnType<typeof addWorktree>> | null = null;
       // Where a separate copy came from, so its work can be brought back there (Apply).
@@ -1277,22 +1290,41 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         if (!(await repoInfo(cwd))) await startRepo(cwd, { name: ctx.user.name });
         copyOf = cwd;
         // Set aside: a copy on the branch the person picked (or a new one from it), the folder's uncommitted work left where it is.
-        const ref = (v: unknown, n: number) => (/^[\w./-]+$/.test(str(v, n)) && !str(v, n).startsWith("-") ? str(v, n) : "");
+        // A name git takes (feature/#12-x, fix/@me, one not in ASCII) is taken; one it wouldn't is said. Anything outside
+        // [A-Za-z0-9_./-] used to be dropped without a word, the copy made on friday/<tool>-<id> from HEAD while the box said it
+        // worked on the branch picked (the 2026-12-10 sweep). Never an option: no leading "-"; the arguments go by execFile.
+        const ref = (v: unknown, n: number) => {
+          const name = str(v, n);
+          if (name && !gitRefOk(name)) throw new Error(`“${name}” can't be a branch name: git doesn't take it.`);
+          return name;
+        };
         const aside = params.aside && typeof params.aside === "object" ? (params.aside as Record<string, unknown>) : null;
         const on = aside && ref(aside.branch, 108) ? { branch: ref(aside.branch, 108), ...(ref(aside.base, 108) ? { base: ref(aside.base, 108) } : {}) } : undefined;
-        // A pull request's branch, started on from New thread: fetched from origin first, so a branch only pushed is here too.
-        if (on && !on.base && aside?.fetch === true) await fetchBranch(cwd, on.branch);
-        // A new branch from origin's copy of one (an agent another of your computers sent here, machine-dispatch.ts): fetched first.
-        if (on?.base?.startsWith("origin/") && aside?.fetch === true) await fetchBranch(cwd, on.base.slice("origin/".length));
-        const w = await addWorktree(cwd, params.worktree === "lane" ? str(params.newLane, 40) || str(params.copyName, 40) || "agent" : undefined, params.carry === true, on).catch((e: Error) => {
-          throw new Error(on ? `Couldn't make a separate copy on ${on.branch}: ${e.message}` : `Couldn't make a separate copy to race in: ${e.message}`);
-        });
-        cwd = w.path;
-        // Made by Friday on this computer, so its clean-up may put it away once no session here names it (storage.ts); a linked
-        // Friday's runner shares the folder, and its copies are its own.
-        if (process.env.FRIDAY_EDITION === "local") await markMadeHere(w.path).catch(() => undefined);
-        raceBranch = w.branch;
-        made = w;
+        // The folder is on that very branch already (your own pull request, still checked out): git gives a branch to one folder
+        // only, so no copy can be made on it and the start is in the folder itself, as Home's own pull request start is. "On your
+        // plate" failed there on every press with "Couldn't make a separate copy" (the 2026-12-10 sweep).
+        if (on && !on.base && (await repoInfo(cwd))?.branch === on.branch) {
+          copyOf = "";
+          if (aside?.fetch === true) followHere = on.branch;
+        } else {
+          // A pull request's branch, started on from New thread: fetched from origin first, so a branch only pushed is here too.
+          if (on && !on.base && aside?.fetch === true) await fetchBranch(cwd, on.branch);
+          // A new branch from origin's copy of one (an agent another of your computers sent here, machine-dispatch.ts): fetched first.
+          if (on?.base?.startsWith("origin/") && aside?.fetch === true) await fetchBranch(cwd, on.base.slice("origin/".length));
+          // The name is taken (a start that failed left it, or the same words were sent twice): this one's own id on the end, so
+          // the retry starts. It failed for good on "a branch named X already exists" (the 2026-12-10 sweep).
+          if (on?.base && (await branchHere(cwd, on.branch))) on.branch = `${on.branch}-${randomUUID().slice(0, 4)}`;
+          const w = await addWorktree(cwd, params.worktree === "lane" ? str(params.newLane, 40) || str(params.copyName, 40) || "agent" : undefined, params.carry === true, on).catch((e: Error) => {
+            throw new Error(on ? `Couldn't make a separate copy on ${on.branch}: ${e.message}` : `Couldn't make a separate copy to race in: ${e.message}`);
+          });
+          cwd = w.path;
+          // Made by Friday on this computer, so its clean-up may put it away once no session here names it (storage.ts); a linked
+          // Friday's runner shares the folder, and its copies are its own.
+          if (process.env.FRIDAY_EDITION === "local") await markMadeHere(w.path).catch(() => undefined);
+          raceBranch = w.branch;
+          made = w;
+          if (on?.base) cut = { root: copyOf, branch: w.branch };
+        }
       }
       const runner = new Runner({
         server: ctx.serverUrl,
@@ -1338,8 +1370,8 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         newLane: str(params.newLane, 40) || undefined,
         branch: raceBranch || str(params.branch, 100) || undefined,
         // Where a branch that has to be made starts: the one picked on the new-session page (runner.ts branchFrom).
-        ...(!raceBranch && str(params.branch, 100) && /^[\w./-]{1,108}$/.test(str(params.branchFrom, 108)) && !str(params.branchFrom, 108).startsWith("-") ? { branchFrom: str(params.branchFrom, 108) } : {}),
-        ...(!raceBranch && str(params.followBranch, 100) ? { followBranch: str(params.followBranch, 100) } : {}),
+        ...(!raceBranch && str(params.branch, 100) && gitRefOk(str(params.branchFrom, 108)) ? { branchFrom: str(params.branchFrom, 108) } : {}),
+        ...(!raceBranch && (str(params.followBranch, 100) || followHere) ? { followBranch: str(params.followBranch, 100) || followHere } : {}),
         // One of that CLI's own models, if the person picked one.
         model: str(params.model, 60) || undefined,
         // Which of its accounts here (accounts.ts), if the person picked one.
@@ -1360,7 +1392,12 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         log: ctx.log ? (l) => ctx.log!(`[${sid}] ${l}`) : undefined,
       });
       await runner.start().catch(async (e) => {
-        if (params.worktree) await dropWorktree(cwd);
+        if (made) await dropWorktree(cwd);
+        // And the branch this start cut for it, which holds nothing yet: left behind, it was in the way of the next try.
+        if (made && cut) await dropBranch(cut.root, cut.branch);
+        // And the project folder made for it with nothing put in it: each failed try left another (<name>, <name>-2, …) (the
+        // 2026-12-10 sweep). To the trash, and only when it holds nothing of anyone's (storage.ts retireProject).
+        if (freshProject) await retireProject(freshProject, working(ctx), null).catch(() => false);
         throw e;
       });
       const key = `${sid}|${runner.lane}`;

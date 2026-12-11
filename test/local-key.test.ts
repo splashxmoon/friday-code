@@ -204,3 +204,16 @@ test("the runners Friday starts dial back with the key, as a header and only to 
   keyServer("http://127.0.0.1:4999", "");
   assert.deepEqual(dialOptions("http://127.0.0.1:4999"), {});
 });
+
+test("the cookie lets in only Friday's own page: a request a page on another port here started is refused (security audit 2026-12-11)", () => {
+  const key = "k".repeat(43);
+  const req = (headers: Record<string, string>) => ({ headers });
+  const cookie = `friday_key_4321=${key}`;
+  assert.ok(hasKey(req({ cookie }), key, 4321), "no fetch metadata: a program, or an old browser");
+  assert.ok(hasKey(req({ cookie, "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors" }), key, 4321));
+  assert.ok(hasKey(req({ cookie, "sec-fetch-site": "none", "sec-fetch-mode": "navigate" }), key, 4321), "typed into the address bar");
+  assert.ok(hasKey(req({ cookie, "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" }), key, 4321), "a link followed to Friday");
+  assert.ok(!hasKey(req({ cookie, "sec-fetch-site": "same-site", "sec-fetch-mode": "cors" }), key, 4321), "a page on another loopback port");
+  assert.ok(!hasKey(req({ cookie, "sec-fetch-site": "same-site", "sec-fetch-mode": "no-cors" }), key, 4321), "an image or form from it");
+  assert.ok(hasKey(req({ [KEY_HEADER]: key, "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors" }), key, 4321), "the header is a program's own");
+});

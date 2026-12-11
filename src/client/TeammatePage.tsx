@@ -69,17 +69,20 @@ export const openMateSettings = (lane: string, cat: MateCat = "profile") => ((ne
 
 /** What a settings row opens: one of its categories, or its memory or skills, as a page of the panel. */
 type MatePage = MateCat | "memory" | "knowledge" | "skills" | "look" | "activity" | "results" | "fallbacks" | "spend" | "decisions" | "apps" | "wakes" | "goals" | "overnight" | Shared;
-const PAGE_LABEL: Record<MatePage, string> = { ...Object.fromEntries(MATE_CATS.map((c) => [c.id, c.label])), tool: "Model", memory: "Memory", knowledge: "Knowledge", skills: "Skills", look: "Face", activity: "Activity", results: "Results", fallbacks: "Fallbacks", spend: "Spend", decisions: "Decisions", overnight: "While away", apps: "Apps", wakes: "Wakes on", goals: "Goals", knows: "Knows", auto: "Automations", perms: "Permissions", place: "Where it works", usage: "Usage and limits" } as Record<MatePage, string>;
+const PAGE_LABEL: Record<MatePage, string> = { ...Object.fromEntries(MATE_CATS.map((c) => [c.id, c.label])), tool: "Model", memory: "Memory", knowledge: "Knowledge", skills: "Skills", look: "Face", activity: "Activity", results: "Results", fallbacks: "Fallbacks", spend: "Spend", decisions: "Decisions", overnight: "While away", apps: "Apps", wakes: "Wakes on", goals: "Goals", own: "Goals", knows: "Knows", auto: "Automations", perms: "Permissions", place: "Where it works", usage: "Usage and limits" } as Record<MatePage, string>;
 /**
  * Rows that were two of the same thing, one page each with its two halves side by side (Arun, 2026-11-30: "reworking the profile
  * side panel as well... removing stuff that may be redundant or not important"): what it reads and what it remembers, its
  * schedules and its wakes, how far it goes and what it does without asking, its folders and its computer, what it spent and its caps.
  */
-type Shared = "knows" | "auto" | "perms" | "place" | "usage";
+// Goals and While away are one page (Arun, 2026-12-09: "I need this product to be so easy to use and navigate"; the audit's fix 10:
+// what it works toward and what it may do overnight were apart, the second under Permissions), so an overnight goal is set in one place.
+type Shared = "knows" | "auto" | "perms" | "place" | "usage" | "own";
 const SHARED: Record<Shared, [MatePage, string][]> = {
   knows: [["knowledge", "Knowledge"], ["memory", "Memory"]],
   auto: [["checkins", "Schedules"], ["wakes", "Wakes"]],
-  perms: [["access", "Access"], ["decisions", "On its own"], ["overnight", "While away"]],
+  perms: [["access", "Access"], ["decisions", "Without asking"]],
+  own: [["goals", "Goals"], ["overnight", "While away"]],
   place: [["where", "Folders"], ["computer", "Computer"]],
   usage: [["spend", "Spend"], ["budget", "Limits"]],
 };
@@ -118,14 +121,16 @@ export function MateSettingsBody({ identity, lane }: { identity: Identity; lane:
   // Nine rows in three groups, each saying only what's set (Arun, 2026-11-30: "removing stuff that may be redundant or not important").
   // Activity and Results left the list: what it did is in its chat, and what it made is in Work.
   type Row = { id: MatePage; label: string; icon: ReactElement; now?: string; mark?: ReactElement };
-  const fb = m.tool === "friday" ? [] : fallbacksOf(m);
+  // Only a fallback this computer has: "then Codex" with no Codex here promised a hand-off that couldn't happen (the 2026-12-09 audit).
+  const has = installedOn(identity);
+  const fb = m.tool === "friday" ? [] : fallbacksOf(m).filter((f) => !has || has(f.tool));
   const onOf = (cs: typeof sched) => cs.filter((c) => !c.off).length;
   const auto = [onOf(sched) ? nOf(onOf(sched), "schedule") : "", onOf(wakes) ? nOf(onOf(wakes), "wake") : ""].filter(Boolean).join(" · ");
   const groups: { name: string; rows: Row[] }[] = [
     {
       name: "How it works",
       rows: [
-        { id: "tool", label: "Model", icon: <Icon name="bulb" size={16} />, ...(m.tool === "friday" ? {} : { mark: <EngineMark tool={m.tool} size={13} /> }), now: fb[0] ? `${modelLabel(m.tool, m.model)} · then ${fb[0].model ? modelLabel(fb[0].tool, fb[0].model) : ENGINE_NAMES[fb[0].tool]}` : `${toolName(m.tool)} · ${modelLabel(m.tool, m.model)}` },
+        { id: "tool", label: "Model", icon: <Icon name="bulb" size={16} />, ...(m.tool === "friday" ? {} : { mark: <EngineMark tool={m.tool} size={13} /> }), now: `${toolName(m.tool)} · ${modelLabel(m.tool, m.model)}${fb[0] ? `, then ${ENGINE_NAMES[fb[0].tool]}` : ""}` },
         // What it was given to read and what it remembers (MateKnowledge.tsx, MateMemory); the hosted crew keeps no knowledge here.
         { id: "knows", label: "Knows", icon: <Icon name="book" size={16} />, ...(isLocal() && m.knowledge?.length ? { now: nOf(m.knowledge.length, "source") } : {}) },
         { id: "skills", label: "Skills", icon: <Icon name="skills" size={16} />, ...(mine ? { now: String(mine) } : {}) },
@@ -134,17 +139,18 @@ export function MateSettingsBody({ identity, lane }: { identity: Identity; lane:
     {
       name: "What it does on its own",
       rows: [
-        // What it works toward on its own (teammate-goals.ts; Arun, 2026-11-30): "1 on track".
-        { id: "goals", label: "Goals", icon: <TargetIcon size={16} strokeWidth={1.5} />, now: goalsNowWords(m.goals) },
+        // What it works toward on its own (teammate-goals.ts; Arun, 2026-11-30), and what it may do while you're away, on one page:
+        // "1 on track · 2 overnight".
+        { id: "own", label: "Goals", icon: <TargetIcon size={16} strokeWidth={1.5} />, now: [m.goals?.some((g) => !g.done) ? goalsNowWords(m.goals) : "", m.overnight?.length ? `${m.overnight.length} overnight` : ""].filter(Boolean).join(" · ") || "None" },
         // Its schedules (Routines) and what wakes it when something happens (MateWakes.tsx), on one page.
-        { id: "auto", label: "Automations", icon: <Icon name="zap" size={16} />, now: auto || "None" },
+        { id: "auto", label: "Automations", icon: <Icon name="automations" size={16} />, now: auto || "None" },
       ],
     },
     {
       name: "What it may do",
       rows: [
         // How far it goes, and what it may do now without asking (DecisionsPage.tsx).
-        { id: "perms", label: "Permissions", icon: <Icon name="shield" size={16} />, now: `${ACCESS[m.mode ?? "full"].label}${m.trust?.length ? ` · ${m.trust.length} on its own` : ""}${m.overnight?.length ? ` · ${m.overnight.length} overnight` : ""}` },
+        { id: "perms", label: "Permissions", icon: <Icon name="shield" size={16} />, now: `${ACCESS[m.mode ?? "full"].label}${m.trust?.length ? ` · ${m.trust.length} without asking` : ""}` },
         // The apps it may use, each at Read, Draft or Act (mate-apps.tsx; Arun, 2026-11-30).
         ...(isLocal() ? [{ id: "apps" as const, label: "Apps", icon: <Icon name="plug" size={16} />, now: appsNow(m) }] : []),
         { id: "place", label: "Where it works", icon: <Icon name="folder" size={16} />, now: `${dirs.length ? nOf(dirs.length + 1, "folder") : "Its folder"} · ${computer ? `${computer.label}${computer.connected ? "" : " (away)"}` : "this computer"}` },

@@ -179,3 +179,7 @@ html.reduce-motion .board-page .bd-need, html.reduce-motion .board-page .board-c
 /* On glass a card is tinted glass with its top highlight, and still the ring. */
 html.glass .board-page .board-card { box-shadow: inset 0 1px 0 var(--glass-hi), var(--bd-ring); }
 html.glass .board-page .bd-need { background: var(--glass-float); box-shadow: inset 0 1px 0 var(--glass-hi), var(--bd-raised); }
+
+/* The board's Back: a bigger arrow and the word, in the text's own colour (Arun, 2026-12-11: "make the back arrow bigger and have
+   the text back"). */
+.bd-back.ui-buttonc { --icon: 20px; font-size: 14px; font-weight: 500; color: var(--text); }

@@ -163,3 +163,17 @@ test("the build's branch is the default target: the worktree whose npm run mine 
   // A target asked for wins.
   assert.equal(((await landOp("land.list", { root: dir, target: "main" })) as { target: string }).target, "main");
 });
+
+test("Stop during the merge step stops the landing: nothing is checked and the build doesn't move (the 2026-12-10 sweep)", async () => {
+  const dir = await repo("console.log('pass 1');\n");
+  await branch(dir, "feat-stop", () => writeFile(path.join(dir, "feat.txt"), "feat\n"));
+  const before = g(dir, "rev-parse", "main");
+  const job = (await landOp("land.start", { root: dir, target: "main", branches: ["feat-stop"], mode: "land", run: {} })) as LandJob;
+  // Stopped at once, while the merge (which is no command of its own to stop) is under way.
+  const stopped = (await landOp("land.stop", { id: job.id })) as LandJob;
+  assert.deepEqual([stopped.done, stopped.ok, stopped.said], [true, false, "Stopped: nothing moved."]);
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.equal(g(dir, "rev-parse", "main"), before, "main is where it was");
+  const later = (await landOp("land.status", { id: job.id })) as LandJob;
+  assert.deepEqual([later.ok, later.said], [false, "Stopped: nothing moved."]);
+});

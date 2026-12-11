@@ -117,3 +117,28 @@ test("Git panel: comparing to main finds it on origin or as master, and a folder
   assert.equal(viaMain.base, "master");
   assert.equal(viaMain.ahead, 1);
 });
+
+test("a file's name is never a pattern, and a staged rename is unstaged whole (the 2026-12-10 sweep)", async (t) => {
+  const { mkdir } = await import("node:fs/promises");
+  const r = await repo(t);
+  for (const d of ["[id]", "i", "d"]) {
+    await mkdir(path.join(r, "app", d), { recursive: true });
+    await writeFile(path.join(r, "app", d, "page.tsx"), "one\n");
+  }
+  git(r, "add", "-A");
+  git(r, "commit", "-qm", "pages");
+  for (const d of ["[id]", "i", "d"]) await writeFile(path.join(r, "app", d, "page.tsx"), "two\n");
+  await stageFiles(r, ["app/[id]/page.tsx"]);
+  assert.deepEqual((await statusOf(r)).staged.map((e) => e.path), ["app/[id]/page.tsx"], "only the file named is staged");
+  await unstageFiles(r, ["app/[id]/page.tsx"]);
+  await discardFiles(r, ["app/[id]/page.tsx"], false);
+  assert.equal(await readFile(path.join(r, "app/[id]/page.tsx"), "utf8"), "one\n");
+  assert.equal(await readFile(path.join(r, "app/i/page.tsx"), "utf8"), "two\n", "a file the name only resembles keeps its edit");
+  assert.equal(await readFile(path.join(r, "app/d/page.tsx"), "utf8"), "two\n");
+  git(r, "checkout", "-q", "--", ".");
+  // A rename, staged: unstaging the new name takes the old name's deletion out too.
+  git(r, "mv", "a.txt", "b.txt");
+  assert.deepEqual((await statusOf(r)).staged.map((e) => e.status), ["renamed"]);
+  await unstageFiles(r, ["b.txt"]);
+  assert.deepEqual((await statusOf(r)).staged, [], "nothing is left staged");
+});

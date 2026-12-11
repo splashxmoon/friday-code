@@ -6,8 +6,11 @@
 :root .set-page { padding: 0 !important; }
 :root .set-page .set-shell {
   display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 56px;
-  max-width: 960px; margin: 0 auto; padding: 28px 32px 64px; min-height: 100%;
+  max-width: 960px; margin: 0 auto; padding: 28px 32px 0; min-height: 100%;
 }
+/* The foot's room is the pages' own: on the shell, it pushed the side list up at the end of a page in a short window, once the
+   list (v2's groups) was nearly the window's height (2026-12-09). */
+.set-page .set-main { padding-bottom: 64px; }
 html[data-band="page"] .set-page .set-shell { padding-top: 16px; }
 
 /* ── The side list: sticky, never taller than the window, so title and search stay in view ── */
@@ -15,13 +18,16 @@ html[data-band="page"] .set-page .set-shell { padding-top: 16px; }
    settings rail on the left doesnt move... as you scroll down"). */
 .set-page .set-nav {
   position: sticky; top: calc(var(--set-top, 28px) - 3px); align-self: start; display: flex; flex-direction: column; gap: 12px;
-  max-height: calc(100vh - var(--set-top, 28px)); overflow-y: auto; scrollbar-width: none; padding: 3px 3px 24px; margin: -3px -3px 0; /* 3px of room for the search box's focus ring, which the scroll area would clip */
+  /* Short of the window by the app's own bar over the page too: a list as tall as the window moved as the page scrolled. */
+  max-height: calc(100vh - var(--set-top, 28px) - 40px); overflow-y: auto; scrollbar-width: none; padding: 3px 3px 24px; margin: -3px -3px 0; /* 3px of room for the search box's focus ring, which the scroll area would clip */
 }
 html[data-band="page"] .set-page { --set-top: 16px; }
 .set-page .set-nav::-webkit-scrollbar { display: none; }
 .set-page .set-nav-title { margin: 0; padding: 0 8px; font-size: 16px; font-weight: 500; line-height: 24px; letter-spacing: 0; color: var(--ink); }
+/* flex: none: in a window shorter than the section list, the nav's flex column shrank the box to its 20px key (Arun, 2026-12-10:
+   "fix this search bar height"). */
 .set-page .set-search {
-  position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 10px; border-radius: var(--r-md);
+  position: relative; display: flex; flex: none; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 10px; border-radius: var(--r-md);
   background: var(--card); box-shadow: var(--sp-ring); transition: box-shadow .16s ease;
 }
 .set-page .set-search:focus-within { box-shadow: var(--sp-focus); }
@@ -38,23 +44,36 @@ html[data-band="page"] .set-page { --set-top: 16px; }
 
 .set-page .set-nav-list { display: flex; flex-direction: column; gap: 0; }
 .set-page .set-nav-group { display: flex; flex-direction: column; gap: 2px; }
-.set-page .set-nav-group:not([data-first]) { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+/* v2 (2026-12-09): each group under its name; About at the foot, under a line. */
+.set-page .set-nav-group:not([data-first]) { margin-top: 14px; }
+.set-page .set-nav-group[data-foot] { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+.set-page .set-nav-glabel { padding: 0 8px 2px; font-size: 11.5px; font-weight: 500; line-height: 18px; color: var(--faint); }
 .set-page .set-nav-item {
-  display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 8px; border-radius: var(--r-md); text-align: left;
+  display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border-radius: var(--r-md); text-align: left;
   font-size: 13px; line-height: 20px; color: var(--ink-2); transition: background-color .14s ease, color .14s ease, opacity .16s ease;
 }
 .set-page .set-nav-item svg { flex: none; color: var(--text-muted); transition: color .14s ease; }
 .set-page .set-nav-item:hover:not([data-active]) { background: var(--sp-f3); color: var(--ink); }
-.set-page .set-nav-item[data-active] { background: var(--sp-f6); color: var(--ink); font-weight: 500; }
+.set-page .set-nav-item[data-active] { background: var(--card); box-shadow: var(--sp-ring); color: var(--ink); font-weight: 500; }
 .set-page .set-nav-item[data-active] svg { color: var(--acc-text); }
 .set-page .set-nav-item:focus-visible { outline: 0; box-shadow: var(--sp-focus); }
 .set-page .set-nav-item[data-dim] { opacity: .42; }
 .set-page .set-nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.set-page .set-nav-count { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.set-page .set-nav-count { min-width: 20px; height: 18px; padding: 0 6px; border-radius: var(--r-sm); background: var(--sp-f6); font-size: 11.5px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.set-page .set-nav-dot { flex: none; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: var(--amber); }
 
 /* ── A page: its title, then its cards ── */
-.set-page .set-main { min-width: 0; overflow-x: clip; overflow-clip-margin: 6px; }
-.set-page .set-page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; margin: 0 0 24px; }
+/* Clipped sideways so nothing scrolls the page at a phone's width, with 4px of room each side for the cards' rings, which are drawn
+   outside the card: overflow-clip-margin only holds when both axes clip, so the sides of every card were cut off (Arun, 2026-12-09:
+   "why are the cards like sides being cutoff like the border is missing??"). */
+.set-page .set-main { min-width: 0; overflow-x: clip; padding-inline: 4px; margin-inline: -4px; }
+.set-page .set-page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 36px; margin: 0 0 24px; }
+.set-page .set-page-head[data-crumb]::before { content: attr(data-crumb); flex: 0 0 100%; font-size: 12px; line-height: 18px; color: var(--text-muted); }
+/* A long page's parts, under its title (JumpLinks). */
+.set-page .set-jump { display: flex; flex-wrap: wrap; gap: 6px; margin: -14px 0 22px; }
+.set-page .set-jump-link { height: 24px; padding: 0 9px; border-radius: var(--r-sm); background: var(--card); box-shadow: var(--sp-ring); font-size: 12.5px; color: var(--ink-2); transition: color .14s ease, box-shadow .14s ease; }
+.set-page .set-jump-link:hover { color: var(--ink); box-shadow: 0 0 0 var(--hair) var(--border-strong); }
+.set-page .set-jump-link:focus-visible { outline: 0; box-shadow: var(--sp-focus); }
 .set-page .set-page-title { margin: 0; font-size: 24px; font-weight: 600; line-height: 32px; letter-spacing: -.015em; color: var(--ink); outline: 0; }
 .set-page .set-page-body { display: flex; flex-direction: column; gap: 28px; }
 .set-page .set-missing { margin: -12px 0 16px; font-size: 13px; color: var(--text-muted); }
@@ -187,8 +206,10 @@ html[data-band="page"] .set-page { --set-top: 16px; }
     animation: set-tabs-fade linear both; animation-timeline: scroll(self inline);
   }
   .set-page .set-nav-group { flex-direction: row; gap: 6px; }
-  .set-page .set-nav-group:not([data-first]) { margin: 0; padding: 0; border: 0; }
-  .set-page .set-nav-item { flex: none; height: 30px; padding: 0 12px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--border); }
+  .set-page .set-nav-group:not([data-first]), .set-page .set-nav-group[data-foot] { margin: 0; padding: 0; border: 0; }
+  .set-page .set-nav-glabel { display: none; }
+  /* Rounded squares, never pills (Arun's design language). */
+  .set-page .set-nav-item { flex: none; height: 30px; padding: 0 12px; border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--border); }
   .set-page .set-nav-item svg { display: none; }
   .set-page .set-nav-item[data-active] { box-shadow: inset 0 0 0 1px var(--border-strong); }
   .set-page .set-nav-label { overflow: visible; }
@@ -366,3 +387,6 @@ html.dark .bsd-time { color-scheme: dark; }
 .bsd-screen.dock.win > i { right: 5px; bottom: 13px; left: auto; transform: none; border-radius: 2px; }
 .bsd-screen.corner > i { top: 11px; right: 5px; width: 30%; height: 22px; border-radius: 4px; background: var(--ink); opacity: .7; }
 @media (max-width: 560px) { .bsd-places { grid-template-columns: 1fr; } }
+/* v2 search results: "Page › Section" over their rows. */
+.set-page .set-results .set-sec-title b { font-weight: 600; color: var(--ink); }
+.set-page .set-results .set-res-card { color: var(--text-muted); font-weight: 500; }

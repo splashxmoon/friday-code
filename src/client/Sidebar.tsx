@@ -17,7 +17,7 @@ import "./crew-teams.css";
 import { dragEnds } from "./drag-end.js";
 import { leftFor, markDragging, springCancel, springHover } from "./sidebar-drag.js";
 import { SessionPrBadge } from "./SessionPrs.js";
-import { lazy, memo, Suspense, useEffect, useId, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
+import { Fragment, lazy, memo, Suspense, useEffect, useId, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
 import { Collapsible, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
@@ -49,7 +49,6 @@ import type { Identity, Project, RecentSession } from "./storage.js";
 import { ContextMenu, InlineEdit, MenuButton, relTime, useConfirm, type Confirmation, type MenuItem } from "./ui.js";
 import type { WorkspaceUsage } from "./workspace-types.js";
 import { isLocal, planLimits, planNow } from "./edition.js";
-import { TeamTip } from "./TeamTip.js";
 import type { SessionSummary } from "../board.js";
 import { EngineMark, FridayMark } from "./BrandMarks.js";
 import { backAt, isRawError } from "../activity-line.js";
@@ -73,7 +72,7 @@ import { continueOnItems, hasOtherComputers } from "./continue-on.js";
 import { markUnread, useUnread } from "./unread.js";
 import { noticeDue, UsageNotice, useUsageSharing } from "./UsageSharing.js";
 import { folderName } from "./Workspace.js";
-import { NEW_THREAD, NEW_THREAD_ON_OPEN } from "./threads-data.js";
+import { newThreadHome } from "./threads-data.js";
 import { threadDrag } from "./tab-open.js";
 import { askFolderMove, carriedThread, lightTarget, litTarget as lit, movePatch, pinnedAtFor, startThreadDrag } from "./thread-drag.js";
 import { isCodeChat } from "./ide/code-chats.js";
@@ -113,7 +112,7 @@ export interface SidebarProps {
   /** On the new-session page opened from a project's "New session here": the project it will go in, shown in the list. */
   draftProject?: string | undefined;
   view:
-    | "home" | "session" | "connections" | "agents" | "automations" | "people" | "library" | "crew" | "board" | "deepdive" | "mcp" | "skills" | "review" | "needs" | "settings" | "usage";
+    | "home" | "session" | "connections" | "agents" | "automations" | "people" | "library" | "crew" | "board" | "sessions-board" | "deepdive" | "mcp" | "skills" | "review" | "needs" | "settings" | "usage";
   /** Whether the chat list is showing beside the rail. */
   panelOpen: boolean;
   /** Whether the session list shows beside the rail: false when the sidebar's button folded it and the rail stayed. */
@@ -143,6 +142,8 @@ export interface SidebarProps {
   /** A rail button the pointer or focus has reached: its page's code can be fetched ahead of the click. */
   onWarm?: (view: SidebarProps["view"]) => void;
   onOpenBoard: () => void;
+  /** The sessions board (Needs you, Working, In review, Ready), the Sessions place's own page (the 2026-12-09 audit's fix 5). */
+  onOpenSessionsBoard?: () => void;
   /** Deep Dive: the repos explained (DeepDive.tsx). */
   onOpenDeepDive?: () => void;
   /** MCP servers for every coding tool on this computer (McpServers.tsx). */
@@ -205,10 +206,14 @@ export function activates(e: { key: string; target: unknown; currentTarget: unkn
  */
 const PANEL_KEY = "friday.panelWidth";
 /** The open-source build's rail (OssRail), part of the sidebar's width: its list keeps the room it had before the rail came. */
+// 52: icons alone, each named on its hover tip (Arun, 2026-12-09: "get rid of the text under the icons I hate that being back the
+// hover tool tip"; the words under them were 64px wide for a day).
 const RAIL_W = isLocal() ? 52 : 0;
 const PANEL_MIN = 240 + RAIL_W;
 const PANEL_MAX = 480 + RAIL_W;
-const PANEL_START = 300 + RAIL_W;
+// The sidebar as wide as it was with the 52px rail: the words' 12px come out of the list, not the page beside it (a chat column
+// a few pixels narrower dropped below the approval card's 380px and lost its key hints).
+const PANEL_START = 300 + (RAIL_W ? 52 : 0);
 const clampPanel = (w: number) => Math.round(Math.min(PANEL_MAX, Math.max(PANEL_MIN, w)));
 /**
  * The width is drawn in a rule of its own, on the few elements laid out by it (style.css --panel-w, not inherited), not on the page:
@@ -243,7 +248,9 @@ if (typeof document !== "undefined") {
   try {
     kept = Number(localStorage.getItem(PANEL_KEY)) || PANEL_START;
     // A width kept before the rail came (the list's alone): the rail's is added once, so the list is as wide as it was.
-    if (RAIL_W && localStorage.getItem(PANEL_KEY) && localStorage.getItem(`${PANEL_KEY}.rail`) !== "1") {
+    // A width kept before the rail came (the list's alone): the rail's is added once. Kept with the 52px rail ("1"), it stays as it
+    // was: the wider rail's 12px come out of the list, so the page beside it keeps its room.
+    if (RAIL_W && localStorage.getItem(PANEL_KEY) && !localStorage.getItem(`${PANEL_KEY}.rail`)) {
       kept += RAIL_W;
       localStorage.setItem(PANEL_KEY, String(clampPanel(kept)));
     }
@@ -596,11 +603,24 @@ function Head({ p }: { p: SidebarProps }) {
           >
             <PlusIcon className="size-4 text-[var(--text-muted)] group-hover:text-sidebar-accent-foreground" />
             {label}
-            {kbd && <span className="dass-kbd">{shortcut("⌘K")}</span>}
+            {/* ⌘N, the key that starts one: ⌘K opens the palette (the 2026-12-09 audit's fix 7). */}
+            {kbd && <span className="dass-kbd">{shortcut("⌘N")}</span>}
           </button>
           {/* What the list shows, beside it (Arun, 2026-11-19: "make the new thread button above it more cleaner and simpler with a
               filter button and have these as the dropdown choices"): All, Needs you, Working, Unread, each with how many. */}
           {!agents && <ListFilter p={p} />}
+          {/* The sessions board, beside the filter: every session as a card by where it stands (it was under Captains, where nobody
+              looked for it; the 2026-12-09 audit's fix 5). */}
+          {!agents && isLocal() && p.onOpenSessionsBoard && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button type="button" className="sb-filter-btn sb-board-btn" aria-label="Sessions board" onClick={p.onOpenSessionsBoard}>
+                  <Icon name="board" size={15} />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Sessions board</TooltipContent>
+            </Tooltip>
+          )}
         </div>
       )}
     </div>
@@ -654,7 +674,7 @@ function PlaceIcons({ p }: { p: SidebarProps }) {
     { icon: "board", label: "Agent Board", on: p.view === "board", go: p.onOpenBoard, warm: "board" },
     { icon: "gitPullRequest", label: "Code Review", on: p.view === "review", go: p.onOpenReview, warm: "review", count: p.reviewsWaiting, needs: true },
     ...(team ? [{ icon: "book" as const, label: "Team library", on: p.view === "library", go: p.onOpenLibrary, warm: "library" as const }] : []),
-    { icon: "zap", label: "Automations", on: p.view === "automations" || p.view === "agents", go: p.onOpenAutomations, warm: "automations" },
+    { icon: "automations", label: "Automations", on: p.view === "automations" || p.view === "agents", go: p.onOpenAutomations, warm: "automations" },
     { icon: "usage", label: "Usage", on: p.view === "usage", go: p.onOpenUsage, warm: "usage" },
     ...(team ? [{ icon: "users" as const, label: "People", on: p.view === "people", go: p.onOpenPeople, warm: "people" as const, count: requests || undefined, needs: requests > 0 }] : []),
   ];
@@ -701,9 +721,13 @@ function PlaceIcons({ p }: { p: SidebarProps }) {
  * the dock's at the foot.
  */
 const sessionsWaiting = (a: SidebarProps["attention"]) => [...a.needSids].filter((sid) => !isTeamSid(sid) && !isCodeChat(sid)).length;
-const boardWaitsOf = (a: SidebarProps["attention"]) => a.needs.filter((n) => !n.sid || isTeamSid(n.sid) || isCodeChat(n.sid)).length;
+/** A Captain's question or its plan waiting for Start (needs-you.ts captainNeed, ids "cap~…"): the Captains page's to answer. */
+const isCaptainAsk = (n: { id: string }) => n.id.startsWith("cap~");
+const captainWaitsOf = (a: SidebarProps["attention"]) => a.needs.filter(isCaptainAsk).length;
+/** What else waits on you with no session row to count it (a workflow at its Your OK, a crew mate's ask, a Code chat's ask). */
+const boardWaitsOf = (a: SidebarProps["attention"]) => a.needs.filter((n) => !isCaptainAsk(n) && (!n.sid || isTeamSid(n.sid) || isCodeChat(n.sid))).length;
 /** The counts the rail shows of what waits on you: a new `attention` with the same counts doesn't draw it again. */
-const railWaits = (a: SidebarProps["attention"]) => `${sessionsWaiting(a)}/${boardWaitsOf(a)}`;
+const railWaits = (a: SidebarProps["attention"]) => `${sessionsWaiting(a)}/${boardWaitsOf(a)}/${captainWaitsOf(a)}`;
 /** What the rail shows, besides `p` (which reads the sidebar's props of now): it is drawn again when one of these changes. */
 type RailShows = { view: SidebarProps["view"]; waits: string; identity: SidebarProps["identityForApi"]; reviewsWaiting: SidebarProps["reviewsWaiting"]; offers: string };
 const OssRail = memo(OssRailView);
@@ -714,11 +738,12 @@ function OssRailView({ p }: { p: SidebarProps } & RailShows) {
   const mates = t ? ownOf(t) : [];
   const mateNeeds = mates.filter((m) => m.status === "waiting").length;
   const agentsDot = useAgentsDot(mates, crew);
-  const onPage = RAIL_PAGES.includes(p.view ?? "");
-  // A place's page is lit; else the list you are in, Sessions or Agents.
-  // Agents always opens the Agents page; Sessions leaves a page, or a crew chat, for a new session.
+  const onPage = RAIL_PAGES.includes(p.view ?? "") && p.view !== "sessions-board";
+  // A place's page is lit; else the list you are in, Sessions or Crew.
+  // Crew always opens the Crew page; Sessions is the way Home from anywhere, a session too (Arun, 2026-12-09: "I need this product
+  // to be so easy to use and navigate"; the audit's fix 4: from a session it did nothing, and New thread read as making something).
   const go = (place: "code" | "team") => {
-    if (place === "team" || onPage || crew || (p.activeSid && isTeamSid(p.activeSid))) p.onNew();
+    p.onNew();
     choosePlace(place);
   };
   const item = (o: { id: string; icon: IconName; label: string; on: boolean; go: () => void; n?: number | undefined; needs?: boolean; warm?: SidebarProps["view"]; tour?: string; /** A quiet dot where there is no count: something new since you looked. */ dot?: boolean }) => {
@@ -771,6 +796,8 @@ function OssRailView({ p }: { p: SidebarProps } & RailShows) {
   const onUsage = p.view === "usage";
   // Each ring hovered shows that tool's own limits; pressed, the Usage page. Not over the Usage page itself.
   const [ringCard, setRingCard] = useState<string | null>(null);
+  // And put away whenever the page changes, however it changed.
+  useEffect(() => (setRingCard(null), setUsageCard(false)), [p.view]);
   // Many tools, three rings at most (Arun, 2026-11-18: "add a design or something to handle alot of coding tool usage limits",
   // picking "Top 3 + more"): the ones nearest their limit first, red then yellow, the rest in the order they always come; the others
   // fold into one "+N" whose card lists every tool's limits. Four or more read as a column taller than the rail's own places.
@@ -883,21 +910,26 @@ function OssRailView({ p }: { p: SidebarProps } & RailShows) {
   type Place = { id: RailPlace; icon: IconName; label: string; go: () => void; on: boolean; render: () => React.ReactNode };
   const all: Place[] = [];
   const add = (o: Omit<Place, "render" | "on"> & { on?: boolean; render?: () => React.ReactNode }) => all.push({ on: p.view === o.id, render: () => item({ id: o.id, icon: o.icon, label: o.label, on: p.view === o.id, go: o.go, warm: o.id as SidebarProps["view"] }), ...o } as Place);
-  add({ id: "sessions", icon: "chat", label: "Sessions", go: () => go("code"), on: !crew && !onPage, render: () => item({ id: "sessions", icon: "chat", label: "Sessions", on: !crew && !onPage, go: () => go("code"), n: sessionsWaiting(p.attention) || undefined, needs: true }) });
-  add({ id: "agents", icon: "agent", label: "Agents", go: () => go("team"), on: crew && !onPage, render: () => item({ id: "agents", icon: "agent", label: "Agents", tour: "Crew", on: crew && !onPage, go: () => go("team"), n: mateNeeds || undefined, needs: true, dot: agentsDot }) });
-  add({ id: "automations", icon: "zap", label: "Automations", go: p.onOpenAutomations, on: p.view === "automations" || p.view === "agents", render: () => item({ id: "automations", icon: "zap", label: "Automations", on: p.view === "automations" || p.view === "agents", go: p.onOpenAutomations, warm: "automations" }) });
-  add({ id: "review", icon: "gitPullRequest", label: "Code Review", go: p.onOpenReview, render: () => item({ id: "review", icon: "gitPullRequest", label: "Code Review", on: p.view === "review", go: p.onOpenReview, warm: "review", n: p.reviewsWaiting || undefined, needs: true }) });
-  // What waits on you that no session row counts (a workflow at its Your OK, a crew mate's ask): on the Agent Board, where it is
-  // answered, now there is no Needs you button to count it (Arun, 2026-11-20). Not a coding session's ask: Sessions counts those.
+  // What waits on you that no session row counts (a workflow at its Your OK, a crew mate's ask, a Code chat's ask) is answered on the
+  // Sessions board, so Sessions counts it with the sessions' own asks; it was on Captains, whose page doesn't list it (the bug sweep,
+  // 2026-12-10).
   const boardWaits = boardWaitsOf(p.attention);
-  // Captains: goals, Captains and the board in one page (Arun, 2026-12-04; CaptainsPage.tsx), in the board's slot on the rail.
-  add({ id: "board", icon: "rocket", label: "Captains", go: p.onOpenBoard, render: () => item({ id: "board", icon: "rocket", label: "Captains", on: p.view === "board", go: p.onOpenBoard, warm: "board", n: boardWaits || undefined, needs: true }) });
+  add({ id: "sessions", icon: "chat", label: "Sessions", go: () => go("code"), on: !crew && !onPage, render: () => item({ id: "sessions", icon: "chat", label: "Sessions", on: !crew && !onPage, go: () => go("code"), n: sessionsWaiting(p.attention) + boardWaits || undefined, needs: true }) });
+  // Crew, not Agents (Arun, 2026-12-09, the audit's second fix): "Agents" also named the window's mode and a Settings page.
+  add({ id: "agents", icon: "agent", label: "Crew", go: () => go("team"), on: crew && !onPage, render: () => item({ id: "agents", icon: "agent", label: "Crew", tour: "Crew", on: crew && !onPage, go: () => go("team"), n: mateNeeds || undefined, needs: true, dot: agentsDot }) });
+  add({ id: "automations", icon: "automations", label: "Automations", go: p.onOpenAutomations, on: p.view === "automations" || p.view === "agents", render: () => item({ id: "automations", icon: "automations", label: "Automations", on: p.view === "automations" || p.view === "agents", go: p.onOpenAutomations, warm: "automations" }) });
+  add({ id: "review", icon: "gitPullRequest", label: "Code Review", go: p.onOpenReview, render: () => item({ id: "review", icon: "gitPullRequest", label: "Code Review", on: p.view === "review", go: p.onOpenReview, warm: "review", n: p.reviewsWaiting || undefined, needs: true }) });
+  // Captains: goals, Captains and the board in one page (Arun, 2026-12-04; CaptainsPage.tsx), in the board's slot on the rail. Its
+  // count is the Captains' own asks, the ones its page answers.
+  const captainWaits = captainWaitsOf(p.attention);
+  add({ id: "board", icon: "rocket", label: "Captains", go: p.onOpenBoard, render: () => item({ id: "board", icon: "rocket", label: "Captains", on: p.view === "board", go: p.onOpenBoard, warm: "board", n: captainWaits || undefined, needs: true }) });
   if (p.onOpenDeepDive) add({ id: "deepdive", icon: "puzzle", label: "Deep Dive", go: p.onOpenDeepDive });
   // MCP servers and Skills, one place with a tab each (Arun, 2026-11-20): lit on either.
   if (p.onOpenCustomize) {
     const open = p.onOpenCustomize;
     const here = p.view === "mcp" || p.view === "skills";
-    add({ id: "customize", icon: "sliders", label: "Customize", go: open, on: here, render: () => item({ id: "customize", icon: "sliders", label: "Customize", on: here, go: open, warm: "mcp" }) });
+    // Named Plugins, as its page and ⌘K call it (it was Customize on the rail, Plugins on the page).
+    add({ id: "customize", icon: "plugin", label: "Plugins", go: open, on: here, render: () => item({ id: "customize", icon: "plugin", label: "Plugins", on: here, go: open, warm: "mcp" }) });
   }
   const placeOf = (id: RailPlace) => all.find((x) => x.id === id);
   // Which sit on the rail and in what order: yours to choose (rail-layout.ts), in Customize rail from a right-click anywhere on the
@@ -935,6 +967,9 @@ function OssRailView({ p }: { p: SidebarProps } & RailShows) {
       className="oss-rail"
       aria-label="Places"
       onKeyDown={onKey}
+      // Any press on the rail puts the usage cards away: one stayed open over Settings after its gear was pressed (Arun, 2026-12-09;
+      // the audit's fix 15).
+      onClickCapture={() => (setRingCard(null), setUsageCard(false))}
       onContextMenu={(e) => {
         e.preventDefault();
         const id = (e.target as HTMLElement).closest<HTMLElement>("[data-place]")?.dataset.place as RailPlace | undefined;
@@ -942,7 +977,7 @@ function OssRailView({ p }: { p: SidebarProps } & RailShows) {
       }}
     >
       <div className="oss-rail-group">
-        {/* One line after the first two places, as the rail always had it (Sessions and Agents, then the pages). */}
+        {/* One line after the first two places, as the rail always had it (Sessions and Crew, then the pages). */}
         {onRail.map((s, i) => (
           <span key={s} className="oss-rail-place" data-place={s}>
             {i === 2 && <span className="oss-rail-sep" aria-hidden="true" />}
@@ -990,7 +1025,7 @@ function CrewIcon({ seeds }: { seeds: string[] }) {
 }
 
 /** Pages of their own, on the rail: none of them is the Sessions or the Agents list. */
-const RAIL_PAGES = ["needs", "board", "deepdive", "mcp", "skills", "review", "automations", "agents", "usage", "settings"];
+const RAIL_PAGES = ["needs", "board", "sessions-board", "deepdive", "mcp", "skills", "review", "automations", "agents", "usage", "settings"];
 
 /**
  * The list beside the rail: the crew's own on the Agents side (CrewList), New session and your sessions on the other, with no
@@ -1127,7 +1162,7 @@ function CrewList({ p }: { p: SidebarProps }) {
     >
       <div className="oss-crew-head">
         <button type="button" className="oss-crew-title mr-auto" data-active={onPage || undefined} onClick={() => (p.onNew(), choosePlace("team"))} title="All your agents, what needs you and what finished today">
-          Agents
+          Crew
         </button>
         {/* Teams or everyone in one list, in the head beside the ⋯ (Arun, 2026-11-28: "move this toggle thing to the header part
             next to the three dot button"), once there is a team. */}
@@ -1542,8 +1577,9 @@ function useAgentsDot(mates: { status: string; halted?: true; line?: string | nu
 /** With the rail, the foot's notices sit at the list's foot: the usage question once, then the word about Friday Team. */
 function ListNotices({ p }: { p: SidebarProps }) {
   const usageNoticeUp = noticeDue(useUsageSharing());
-  if (usageNoticeUp) return <div className="sb-list-foot"><UsageNotice /></div>;
-  return p.recents.filter((r) => !isTeamSid(r.sid)).length >= 3 ? <div className="sb-list-foot"><TeamTip className="in-foot" /></div> : null;
+  // No Friday Team tile under the list (Arun, 2026-12-09: "I need this product to be so easy to use and navigate"; the audit's fix
+  // 15, quiet the first hour): the open-source edition's sidebar is your sessions. Friday Team is in Settings › About.
+  return usageNoticeUp ? <div className="sb-list-foot"><UsageNotice /></div> : null;
 }
 
 function Foot({ p }: { p: SidebarProps }) {
@@ -1572,7 +1608,7 @@ function Foot({ p }: { p: SidebarProps }) {
     <div className="dass-foot -mx-[10px] mt-auto flex shrink-0 flex-col justify-center gap-1 border-t border-sidebar-border px-[14px]">
       {/* The usage notice, once, takes the tip's place in the foot until it is answered. */}
       {/* The word about Friday Team once someone has used Friday a while, not in their first minutes (2026-11-01, the first run). */}
-      {isLocal() && (usageNoticeUp ? <UsageNotice /> : p.recents.filter((r) => !isTeamSid(r.sid)).length >= 3 ? <TeamTip className="in-foot" /> : null)}
+      {isLocal() && usageNoticeUp && <UsageNotice />}
       {/* One card at the foot (Arun, 2026-10-26: "integrate the profile thing, light and dark mode and settings button into the
           card where the agent board, code review and usage buttons are"): the places on top, who you are and the app's own
           controls under them. */}
@@ -1794,12 +1830,20 @@ function SessionsList({ p }: { p: SidebarProps }) {
     setCapAdding(key);
     const faces = ["cap:ada", "cap:bo", "cap:cy", "cap:dee", "cap:eli", "cap:fay", "cap:gus", "cap:hal", "cap:ivy", "cap:jo"];
     const look = faces[[...name].reduce((n, c) => n + c.charCodeAt(0), 0) % faces.length]!;
-    const ok = await mgr.create({ folder, name, look, level: "run", autonomy: "merge", mind: false, startThreads: true, startQueued: true, checkWork: true, splitWork: true, tidyIdle: true, dailyWakes: 40, quiet: null, tool: "claude", model: "haiku", stepUp: "sonnet", ...(projectId ? { projectId } : {}) });
+    // Made off; its steps open first and Make the Captain turns it on (Captains v2, 2026-12-09: "the step form be the first thing").
+    const ok = await mgr.create({ on: false, folder, name, look, level: "run", autonomy: "ask", mind: false, startThreads: true, startQueued: true, checkWork: true, splitWork: true, tidyIdle: true, dailyWakes: 40, quiet: null, tool: "claude", model: "haiku", stepUp: "sonnet", ...(projectId ? { projectId } : {}) });
     if (!ok) sayNotice(mgr.lastError() || `Couldn't add a Captain to ${name}.`);
     const got = ok ? await api<{ managers?: ManagerView[] }>(p.identityForApi, "/api/managers").catch(() => null) : null;
     setCapAdding(null);
     const made = got?.managers?.find((x) => (projectId ? x.project.projectId === projectId : !x.project.projectId) && normFolder(x.project.folder) === normFolder(folder));
-    if (made) dispatchEvent(new CustomEvent("friday:captain", { detail: made.id }));
+    if (made) {
+      try {
+        sessionStorage.setItem("fw.captains.fresh", made.id);
+      } catch {
+        /* its steps show without Cancel removing it */
+      }
+      dispatchEvent(new CustomEvent("friday:captain", { detail: { id: made.id, setup: true } }));
+    }
   };
   // A project you made has no folder yet: its rocket asks where it lives first (the mock's "Where does Launch plan live?"), then
   // the folder is kept on the project and its Captain added there.
@@ -2609,16 +2653,9 @@ function SessionsList({ p }: { p: SidebarProps }) {
               title={`New thread in ${shown} (${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘N" : "Ctrl+N"})`}
               className="sb-thr-add top-1"
               onClick={() => {
-                // The newest of its threads, with New thread open in its header.
-                const to = [...g.chats].filter((c) => c.repos?.[0]?.path).sort((a, b) => b.openedAt - a.openedAt)[0]!;
-                // Open already: its tabs take it now.
-                if (to.sid === p.activeSid) return void dispatchEvent(new CustomEvent(NEW_THREAD, { detail: { handled: false } }));
-                try {
-                  sessionStorage.setItem(NEW_THREAD_ON_OPEN, to.sid);
-                } catch {
-                  /* it opens without */
-                }
-                p.onOpen(to);
+                // Home's box, in the folder its newest thread works in: the one new-thread screen (the 2026-12-09 audit's fix 7).
+                const to = [...g.chats].filter((c) => c.repos?.[0]?.path).sort((a, b) => b.openedAt - a.openedAt)[0];
+                newThreadHome(to?.repos?.[0]?.path);
               }}
             >
               <Icon name="plus" size={14} />

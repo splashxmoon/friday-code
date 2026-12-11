@@ -36,7 +36,7 @@
 .ade .ib:hover { background: var(--hover-strong); color: var(--ink); }
 .ade .ib[disabled] { opacity: .4; cursor: default; }
 .ade .ib svg { width: 13px; height: 13px; }
-.ade .pill { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: var(--r-md); font-size: 12px; color: var(--ink-2); background: var(--hover); white-space: nowrap; flex: none; }
+.ade .pill { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: var(--aui-radius-sm, var(--r-sm)); font-size: 12px; font-weight: 500; color: var(--ink-2); background: var(--hover); white-space: nowrap; flex: none; }
 .ade .pill.need { color: var(--amber); background: var(--amber-soft); }
 .ade .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .ade .kbd { font: 11px var(--mono); color: var(--text-muted); box-shadow: inset 0 0 0 1px var(--border-strong); border-radius: 4px; padding: 0 4px; }
@@ -46,12 +46,6 @@
 /* Marks */
 .ade .mk { width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center; flex: none; box-sizing: border-box; }
 .ade .mk svg { width: 10px; height: 10px; stroke-width: 3; }
-.ade .mk.ok { background: var(--hover-strong); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--border-strong); }
-.ade .mk.bad { background: var(--red); color: #fff; }
-.ade .mk.gate { border: 1.5px dashed var(--amber); }
-.ade .mk.none { border: 1.5px solid var(--ink-4); }
-.ade .mk.run { border: 1.5px solid var(--border-strong); border-top-color: var(--ink); animation: ade-spin 1s linear infinite; }
-.ade .mk.cancel { border: 1.5px solid var(--ink-4); opacity: .5; }
 @keyframes ade-spin { to { transform: rotate(360deg); } }
 .ade .shim { background: linear-gradient(90deg, var(--text-muted) 0%, var(--ink) 50%, var(--text-muted) 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: ade-shim 2s linear infinite; }
 @keyframes ade-shim { to { background-position: -200% 0; } }
@@ -324,9 +318,10 @@
 .adep .vh { display: flex; gap: 4px; align-items: center; }
 .adep .vh button { all: unset; width: 20px; height: 20px; border-radius: var(--r-sm); font: 500 10.5px/20px var(--mono); text-align: center; color: var(--text-muted); box-shadow: inset 0 0 0 1px var(--border-strong); cursor: pointer; }
 .adep .vh button[aria-current="true"] { background: var(--ink); color: var(--bg); box-shadow: none; }
-.adep .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; padding: 12px; }
+/* Three numbers, one row (the polish pass, 2026-12-10: the third sat alone on a second row in the side panel). */
+.adep .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px; }
 .adep .stat { border-radius: var(--r-md); box-shadow: 0 0 0 1px var(--border-strong); background: var(--card); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.adep .stat .l { font-size: 12px; color: var(--text-muted); }
+.adep .stat .l { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .adep .stat .v { font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
 .adep-empty { padding: 24px; color: var(--text-muted); font-size: 13px; }
 @container (max-width: 480px) { .adep .shelf { grid-template-columns: minmax(0, 1fr); } .adep .sh-l { border-right: 0; border-bottom: 1px solid var(--border); max-height: 180px; } }

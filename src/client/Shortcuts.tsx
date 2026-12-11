@@ -40,6 +40,8 @@ export const SHORTCUTS: { title: string; keys: [string[], string][] }[] = [
     title: "Anywhere",
     keys: [
       [["⌘", "K"], "Sessions, pages, settings and what the open session can do"],
+      // Bound all along and listed nowhere (the 2026-12-09 audit's fix 11).
+      [["⌘", "N"], "New thread"],
       [["⌘", "⇧", "P"], "The same, as editors bind it"],
       [["⌘", "⇧", "F"], "Search sessions and everything said in them"],
       [["⌘", "B"], "Show or hide the sidebar"],
@@ -62,11 +64,12 @@ export const SHORTCUTS: { title: string; keys: [string[], string][] }[] = [
       [["⌘", "1"], "Tasks"],
       [["⌘", "2"], "Changes"],
       [["⌘", "3"], "Terminal"],
-      [["⌘", "4"], "Preview"],
+      [["⌘", "4"], "Browser"],
       // ⌃ on a Mac and Alt elsewhere (SessionView agentKeys); they were answered to and listed nowhere (2026-11-02 review).
       [[IS_MAC ? "⌃" : "⌥", "1", "–", "9"], "Bring up one agent (0 for all of them)"],
       [["⌘", "J"], "The next thing an agent is waiting on you for"],
       [["⌘", "'"], "Quote the words selected in the chat in your message"],
+      [["⌘", "⇧", "O"], "The project's overview"],
     ],
   },
   {
@@ -97,19 +100,25 @@ export const SHORTCUTS: { title: string; keys: [string[], string][] }[] = [
 ];
 
 /**
- * Voice input's key (VoiceMic.tsx), in the open-source edition: ⌥ Space on a Mac, Ctrl+Shift+Space where Alt+Space opens the
+ * Voice input's key (VoiceMic.tsx), in the open-source edition: ⌥ Space on a Mac, Ctrl+Alt+Space where Alt+Space opens the
  * window menu. Added as the list is drawn, not as this file loads: a chunk can load before the edition is said (local-edition.ts).
  */
-const TALK: [string[], string] = [IS_MAC ? ["⌥", "Space"] : ["⌃", "⇧", "Space"], "Talk instead of typing (hold, or tap: Settings › Voice)"];
+const TALK: [string[], string] = [IS_MAC ? ["⌥", "Space"] : ["⌃", "⌥", "Space"], "Talk instead of typing (hold, or tap: Settings › Voice)"];
 /** Point at it (point-key.ts), the open-source edition's (Arun, 2026-12-02). */
 const LOCAL_ANYWHERE: [string[], string][] = [
   [["⌥", "⇧"], "Hold to point at something in Friday and send it to an agent"],
+  // Home from anywhere (Arun, 2026-12-09; the audit's fix 4), and the window's two views (fix 11: ⌘E was bound and listed nowhere).
+  [["⌘", "⇧", "H"], "Home"],
+  [["⌘", "E"], "Agents or the IDE"],
 ];
+/** The open-source edition has no Needs you page: ⌘⇧Y does nothing there, so it isn't listed (the 2026-12-09 audit). */
+const NOT_LOCAL = new Set(["Everything waiting on you, with Friday's suggested answers"]);
 /** A coding session's tab groups (TabGroups.tsx; Arun, 2026-12-05), the open-source edition's. */
 const LOCAL_TABS = {
   title: "Tabs",
   keys: [
     [["⌘", "T"], "New thread"],
+    [["⌘", "I"], "The thread's Details tab"],
     [["⌘", "P"], "Open a file in a tab"],
     [["⌘", "⇧", "]"], "Next tab"],
     [["⌘", "⇧", "["], "Previous tab"],
@@ -119,9 +128,9 @@ const LOCAL_TABS = {
     [["⌘", "\\"], "Split right"],
   ] as [string[], string][],
 };
-const shortcutGroups = () =>
+export const shortcutGroups = () =>
   isLocal()
-    ? SHORTCUTS.flatMap((g) => (g.title === "Message box" ? [{ ...g, keys: [...g.keys.slice(0, 4), TALK, ...g.keys.slice(4)] }] : g.title === "Anywhere" ? [{ ...g, keys: [...g.keys.slice(0, -2), ...LOCAL_ANYWHERE, ...g.keys.slice(-2)] }] : g.title === "In a session" ? [g, LOCAL_TABS] : [g]))
+    ? SHORTCUTS.map((g) => ({ ...g, keys: g.keys.filter(([, what]) => !NOT_LOCAL.has(what)) })).flatMap((g) => (g.title === "Message box" ? [{ ...g, keys: [...g.keys.slice(0, 4), TALK, ...g.keys.slice(4)] }] : g.title === "Anywhere" ? [{ ...g, keys: [...g.keys.slice(0, -2), ...LOCAL_ANYWHERE, ...g.keys.slice(-2)] }] : g.title === "In a session" ? [g, LOCAL_TABS] : [g]))
     : SHORTCUTS;
 
 /** The list, as the "?" sheet and Settings › Shortcuts both show it: one source, so the two can't drift apart. */

@@ -176,7 +176,7 @@ export default function TabBody({ tab, ctx }: { tab: Tab; ctx: BodyCtx }) {
         <WithPatches sid={sid} invite={invite}>
           <div className="tg-file">
             <PathHead path={tab.key} code={{ line: tab.line }} />
-            <FileView path={tab.key} {...(change ? { change } : {})} state={state} sid={sid} invite={invite} canEdit={false} viewer={me.role === "viewer"} {...(tab.line ? { line: tab.line } : {})} onDraft={() => {}} />
+            <FileView path={tab.key} {...(change && !tab.lane ? { change } : {})} {...(tab.lane ? { lane: tab.lane } : {})} state={state} sid={sid} invite={invite} canEdit={false} viewer={me.role === "viewer"} {...(tab.line ? { line: tab.line } : {})} onDraft={() => {}} />
           </div>
         </WithPatches>
       );

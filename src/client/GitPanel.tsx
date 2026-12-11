@@ -212,7 +212,9 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
                 hunksOf(f).map((h, i) => (
                   <div key={`${f.path}:${i}`} className="gitp-hunk">
                     <DiffView path={f.path} lines={patchLines(h.patch)} defaultOpen maxHeight={300} />
-                    {mayWork && (
+                    {/* Not on a diff cut short for its size: its last hunk ends mid-line, and staging it put a line in the index that is
+                        in no file (the 2026-12-10 sweep). The file is still staged or thrown away whole from its row. */}
+                    {mayWork && !f.truncated && (
                       <div className="gitp-hunk-acts">
                         <span className="muted small">
                           Hunk {i + 1} of {hunksOf(f).length} · <b className="diff-add">+{h.additions}</b> <b className="diff-del">−{h.deletions}</b>
@@ -411,7 +413,8 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
                         ) : got === "none" ? (
                           <p className="muted small">No file changes in this commit.</p>
                         ) : (
-                          got.map((f) => <DiffView key={f.path} path={f.path} status={f.status} lines={patchLines(f.patch)} defaultOpen={got.length <= 3} maxHeight={320} />)
+                          // Closed until asked for (Arun, 2026-12-11: "make them be closed by default too"): the list of files is the answer first.
+                          got.map((f) => <DiffView key={f.path} path={f.path} status={f.status} lines={patchLines(f.patch)} defaultOpen={false} maxHeight={320} />)
                         )}
                       </div>
                     )}

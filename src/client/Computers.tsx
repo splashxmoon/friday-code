@@ -3,6 +3,7 @@ import { MenuButton, relTime, useDismiss } from "./ui.js";
 import { pickMachine, pickedMachine } from "./local.js";
 import { pollWhileShown } from "./app-push.js";
 import { Icon } from "./icons.js";
+import { isLocal } from "./edition.js";
 import { bestComputer, rankComputers, toolName, type MachineFacts, type PlaceAsk } from "../placement.js";
 
 /**
@@ -111,6 +112,9 @@ export function RunsOn({ onPick, ask }: { onPick?: () => void; /** What the run 
   const [fellBack, setFellBack] = useState("");
   const [n, setN] = useState(0);
   useEffect(() => {
+    // Linked computers are the open-source edition's (the server answers /api/computers there only): asked on the hosted one, every
+    // page logged a 404 every few seconds (the 2026-12-10 sweep).
+    if (!isLocal()) return;
     let gone = false;
     // The same answer leaves the line as it is: set anew, the box under it drew again every 8 seconds.
     const read = () => void call<State>("/api/computers").then((r) => !gone && setState((was) => (JSON.stringify(was) === JSON.stringify(r) ? was : r)), () => {});

@@ -111,3 +111,9 @@ html.with-decision .done-corner { display: none; }
    clips at the edge, so nothing else spills out. */
 div[data-slot="session.feed"][role="log"] { overflow: clip; overflow-clip-margin: 18px; }
 div[data-slot="session.feed"][role="log"] > button[aria-label="Go to the latest message"] { bottom: 10px; z-index: 5; box-shadow: 0 0 0 var(--hair) var(--border-strong), 0 4px 12px -4px rgb(0 0 0 / .18); }
+
+/* A commit named in the chat, pressed (CommitPeek.tsx, 2026-12-10): its changes in a dialog wide enough for a diff, scrolling inside. */
+.commit-peek { width: min(880px, 92vw); max-width: none; max-height: 84vh; display: flex; flex-direction: column; }
+.commit-peek-files { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
+/* A pull request or an issue named in an answer (AnswerParts RefLink, 2026-12-10): a link in the sentence's own type and size. */
+.ans-ref { font: inherit; padding: 0; vertical-align: baseline; }

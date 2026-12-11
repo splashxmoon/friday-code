@@ -12,18 +12,21 @@
  * Every number is read from the Captains' records, their sessions and the Needs you list (captains-model.ts); loaded when opened.
  */
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Badge, Breadcrumb, Button, Card, ContextMenu, Dialog, DropdownMenu, EmptyState, IconButton, ScrollArea, SegmentedControl, Separator, Switch, Tooltip, type ContextMenuItem, type DropdownMenuItem } from "@/components/affect";
+import { Badge, Breadcrumb, Button, Card, ContextMenu, Dialog, DropdownMenu, IconButton, ScrollArea, SegmentedControl, Separator, Switch, Tooltip, type ContextMenuItem, type DropdownMenuItem } from "@/components/affect";
 import { DecisionCard, type Decision, type DecisionAnswer } from "@/components/affect-pro/decision-card";
 import { AgentPlan, type PlanStep } from "@/components/affect-pro/agent-plan";
-import type { ManagerThread, PlanTask } from "../managers.js";
+import type { ManagerThread, Plan, PlanTask } from "../managers.js";
 import type { Need } from "../needs-rank.js";
 import { api } from "./api.js";
-import { hostApi } from "./local.js";
+import { hostApi, useMachine } from "./local.js";
+import { notificationsOn } from "./prefs.js";
+import { inOf, turnUsd, type FallTurn } from "../cost-fall.js";
 import { EngineMark } from "./BrandMarks.js";
-import { NEW_THREAD_ON_OPEN } from "./threads-data.js";
+import { newThreadHome } from "./threads-data.js";
 import {
   allEvents,
   asksOf,
+  clipOfPlan,
   clipText,
   estimator,
   eventsOf,
@@ -31,9 +34,9 @@ import {
   hhmm,
   landingOf,
   lanesOf,
-  looseSids,
   mins,
   modelWord,
+  needsYouOf,
   nobodyBlocked,
   planLeft,
   proofCounts,
@@ -66,7 +69,9 @@ import { AgentTrail } from "./components/agent-viz/AgentTrail.js";
 import { useRailLimits } from "./gauge.js";
 import { dragEnds } from "./drag-end.js";
 import { Icon } from "./icons.js";
-import { ENGINE_NAMES, ENGINE_TOOLS, type EngineTool } from "../types.js";
+import { openOutside } from "./openOutside.js";
+import { ENGINE_NAMES, ENGINE_TOOLS, type EngineTool, type SessionEvent } from "../types.js";
+import type { VerdictBody } from "../verdict.js";
 import { useManagers, type ManagerView, type ManagersApi } from "./Managers.js";
 import type { Identity, Project, RecentSession } from "./storage.js";
 import { RepoTile, capFolder, isCopyFolder, managerFor, normFolder, repoGroupsOf, repoKeyer, sameNameWord } from "./project-captain.js";
@@ -75,12 +80,19 @@ import { commandRisk } from "../command-class.js";
 import { ConfirmDialog, relTime, type Confirmation } from "./ui.js";
 import { isTeamSid } from "./Teammates.js";
 import { TicketsSection } from "./Tickets.js";
+import { STATIONS, STATION_KINDS } from "../line.js";
+import { keepWatched, watched } from "./captains-watch.js";
+import { StatusMark } from "./status-mark.js";
 import "./captain-page.css";
 import "./captains-page.css";
 
-const CaptainChat = lazy(() => import("./CaptainChat.js").then((x) => ({ default: x.CaptainChat })));
 const CaptainSettingsPage = lazy(() => import("./CaptainSettingsPage.js"));
+const LineSetupPage = lazy(() => import("./LineSetupPage.js"));
+const NewCaptainPick = lazy(() => import("./LineSetupPage.js").then((x) => ({ default: x.NewCaptainPick })));
 const CaptainRecapPage = lazy(() => import("./components/agent-viz/captain-recap-page.js"));
+const TaskWork = lazy(() => import("./components/agent-viz/captain-places.js").then((x) => ({ default: x.TaskWork })));
+const EvidenceCard = lazy(() => import("./EvidenceCard.js").then((x) => ({ default: x.EvidenceCard })));
+const ProofClipCard = lazy(() => import("./ProofClipCard.js").then((x) => ({ default: x.ProofClipCard })));
 const CrewPanel = lazy(() => import("./components/agent-viz/captain-places.js").then((x) => ({ default: x.CrewPanel })));
 const AgentMonitor = lazy(() => import("./components/agent-viz/AgentMonitor.js").then((x) => ({ default: x.AgentMonitor })));
 
@@ -91,6 +103,10 @@ export interface CaptainsAt {
   sessions?: boolean;
   /** The Captain's settings page (its gear), under the Captain. */
   settings?: boolean;
+  /** Setting up its Line, step by step (LineSetupPage), under the Captain. */
+  setup?: boolean;
+  /** Tickets (Ticket → PR), the list's own row since All went (2026-12-09). */
+  tickets?: boolean;
 }
 
 export interface CaptainsPageProps {
@@ -121,14 +137,7 @@ const readSide = () => {
   }
 };
 /** The chat with the Captain left open in the side panel, per computer: it opens there again on a Captain. */
-const CHAT_KEY = "friday.captains.chat";
-const readChat = () => {
-  try {
-    return localStorage.getItem(CHAT_KEY) === "open";
-  } catch {
-    return false;
-  }
-};
+/** A Captain's page opens on its Line unless Tasks was picked last (Arun, 2026-12-09: "Line" as the Captain's first tab). */
 const keep = (k: string, v: string | null) => {
   try {
     if (v === null) localStorage.removeItem(k);
@@ -190,47 +199,6 @@ let focusNext = false;
 const takeFocus = (el: HTMLTextAreaElement | null) => {
   if (focusNext && el) (el.focus(), (focusNext = false));
 };
-
-/** The bottom box: words for the Captain, sent as its chat would. */
-function Box({ m, a, onSent }: { m: Cap; a: ManagersApi; onSent?: (text: string, at: number) => void }) {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const box = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => takeFocus(box.current), [m.id]);
-  const send = async () => {
-    const t = text.trim();
-    if (!t || busy) return;
-    setBusy(true);
-    const at = Date.now();
-    if (await a.say(m.id, t)) (setText(""), onSent?.(t, at));
-    setBusy(false);
-  };
-  return (
-    <form
-      className="cps-box"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void send();
-      }}
-    >
-      <textarea
-        ref={box}
-        aria-label="Tell the Captain"
-        placeholder="Tell the Captain, or a new task…"
-        rows={1}
-        value={text}
-        onChange={(e) => setText(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            void send();
-          }
-        }}
-      />
-      <IconButton icon={<Icon name="arrowUp" size={14} />} label="Send" variant="secondary" size="sm" disabled={!text.trim() || busy} type="submit" />
-    </form>
-  );
-}
 
 /* ── Data ───────────────────────────────────────────────────────────────────────────────────────────────────────────── */
 
@@ -302,12 +270,6 @@ function changedOf(logs: LaneLog[], lanes: ReadonlySet<string>, since = 0): stri
   return files.size ? `+${add.toLocaleString()} −${del.toLocaleString()} · ${files.size} file${files.size === 1 ? "" : "s"}` : null;
 }
 
-/** Usage left this week per tool, from the rail's reading of the coding tools' limits: "Claude 62%". */
-function useUsageLeft(identity: Identity): { tool: string; left: number }[] {
-  const rings = useRailLimits(identity);
-  return rings.map((r) => ({ tool: toolName(r.tool).replace(/ Code$/, ""), left: Math.max(0, Math.round(100 - (r.inner ?? r.outer))) }));
-}
-
 /* ── The page ───────────────────────────────────────────────────────────────────────────────────────────────────────── */
 
 export default function CaptainsPage(p: CaptainsPageProps) {
@@ -320,55 +282,104 @@ export default function CaptainsPage(p: CaptainsPageProps) {
   const now = useNow();
   const est = useMemo(() => estimator(caps), [caps]);
   const [answered, setAnswered] = useState<Set<string>>(() => new Set());
-  const asks = useMemo(() => asksOf(caps, needs.items, now).filter((x) => !answered.has(x.id)), [caps, needs.items, now, answered]);
-  const m = p.at.captain ? caps.find((x) => x.id === p.at.captain) : undefined;
+  const allAsks = useMemo(() => asksOf(caps, needs.items, now), [caps, needs.items, now]);
+  const asks = useMemo(() => allAsks.filter((x) => !answered.has(x.id)), [allAsks, answered]);
+  // An answer is kept back only while its ask is still listed (the bug sweep, 2026-12-10): kept for good, an ask that came again
+  // under the same id (an agent's next go-ahead, a ticket stopping again) never showed until a reload.
+  useEffect(() => {
+    const ids = new Set(allAsks.map((x) => x.id));
+    setAnswered((s) => ([...s].every((id) => ids.has(id)) ? s : new Set([...s].filter((id) => ids.has(id)))));
+  }, [allAsks]);
+  // No All any more (Arun, 2026-12-09: "get rid of the all tab and view instead"): Captains opens the Captain you had open last, else
+  // the first; one that's gone falls back the same way, said once.
+  const asked = p.at.captain ? caps.find((x) => x.id === p.at.captain) : undefined;
+  const lastId = ((): string | null => {
+    try {
+      return localStorage.getItem(LAST_KEY);
+    } catch {
+      return null;
+    }
+  })();
+  const m = asked ?? (p.at.sessions || p.at.tickets || (p.at.captain && !a.loaded) ? undefined : (caps.find((x) => x.id === lastId) ?? caps[0]));
+  useEffect(() => {
+    if (!m) return;
+    try {
+      localStorage.setItem(LAST_KEY, m.id);
+    } catch {
+      /* it opens on the first */
+    }
+  }, [m?.id]);
   const goals = useMemo(() => (m ? goalsOf(m) : []), [m]);
   const goal = m && p.at.goal ? goals.find((g) => g.key === p.at.goal) : undefined;
   const [review, setReview] = useState<{ open: boolean; first?: string }>({ open: false });
   const openReview = (first?: string) => setReview({ open: true, ...(first ? { first } : {}) });
-  // A Captain is a project linked up, in one pick (Arun, 2026-12-04: "it should only offer to link up to a project"): made with
-  // the defaults (asks before bringing work in), then its page opens on "What should it get done?".
+  // A Captain is a project linked up, in one pick (Arun, 2026-12-04: "it should only offer to link up to a project"). Made off,
+  // with the defaults, then its steps open first (Arun, 2026-12-09: "we should have the step form be the first thing"): Make the
+  // Captain turns it on; Cancel removes it, so nothing is left behind. Show me the plan first starts on (Arun, 2026-12-09: "show
+  // the plan by default ... when you start something"): each task's plan waits for Start.
   const [adding, setAdding] = useState<string | null>(null);
+  /** New Captain's project step, in place of the page. */
+  const [picking, setPicking] = useState(false);
+  /** The Captain made a moment ago, on its steps until Make the Captain or Cancel. */
+  const readFresh = () => {
+    try {
+      return localStorage.getItem(FRESH_KEY);
+    } catch {
+      return null;
+    }
+  };
+  const [fresh, setFresh0] = useState<string | null>(readFresh);
+  // Read again on each way to a Captain's steps (the bug sweep, 2026-12-10): the sidebar's rocket writes it while this page may be
+  // open already, and its new Captain's steps had no Cancel to remove it.
+  useEffect(() => setFresh0(readFresh()), [p.at.captain, p.at.setup]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Kept for the tab, so a reload on its steps (or the sidebar's rocket, which made it) still has Cancel remove it.
+  const setFresh = (id: string | null) => {
+    setFresh0(id);
+    try {
+      if (id) localStorage.setItem(FRESH_KEY, id);
+      else localStorage.removeItem(FRESH_KEY);
+    } catch {
+      /* this tab only */
+    }
+  };
   const addTo = async (pick: CapPick) => {
     if (adding) return;
     setAdding(pick.folder);
     // A project you made keeps the folder picked for it, and its Captain is its own (Arun, 2026-12-05: "Build it").
     if (pick.projectId && !p.projects.find((x) => x.id === pick.projectId)?.folder) p.setProjectFolder?.(pick.projectId, pick.folder);
     const look = FACES[[...pick.name].reduce((n, c) => n + c.charCodeAt(0), 0) % FACES.length]!;
-    const ok = await a.create({ folder: pick.folder, name: pick.name, look, level: "run", autonomy: "merge", mind: false, startThreads: true, startQueued: true, checkWork: true, splitWork: true, tidyIdle: true, dailyWakes: 40, quiet: null, tool: "claude", model: "haiku", stepUp: "sonnet", ...(pick.projectId ? { projectId: pick.projectId } : {}) });
+    const ok = await a.create({ on: false, folder: pick.folder, name: pick.name, look, level: "run", autonomy: "ask", mind: false, startThreads: true, startQueued: true, checkWork: true, splitWork: true, tidyIdle: true, dailyWakes: 40, quiet: null, tool: "claude", model: "haiku", stepUp: "sonnet", ...(pick.projectId ? { projectId: pick.projectId } : {}) });
     if (!ok) fail(a.lastError() || `Couldn't add a Captain to ${pick.name}.`);
     const got = ok ? await api<{ managers?: Cap[] }>(p.identity, "/api/managers").catch(() => null) : null;
     setAdding(null);
     const made = got?.managers?.find((x) => (pick.projectId ? x.project.projectId === pick.projectId : !x.project.projectId) && sameFolder(x.project.folder, pick.folder));
-    if (made) (refresh(), p.go({ captain: made.id }));
+    if (made) (setPicking(false), setFresh(made.id), refresh(), p.go({ captain: made.id, setup: true }));
   };
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   // The right panel: Activity (Timeline in a goal), a task's agent, or the chat with the Captain; hidden is remembered.
   const [sideOn, setSideOn0] = useState(readSide);
   const setSideOn = (v: boolean) => (setSideOn0(v), keep(SIDE_KEY, v ? "shown" : null));
-  const [side, setSide0] = useState<SideState>(() => (p.at.captain && !p.at.goal && readChat() ? { kind: "chat" } : { kind: "activity" }));
+  const [side, setSide0] = useState<SideState>({ kind: "activity" });
   // The chat's open or closed is kept; Activity, the monitor and goals leave it as it was.
-  const setSide = (s: SideState) => (setSide0(s), s.kind !== "monitor" && keep(CHAT_KEY, s.kind === "chat" ? "open" : null));
+  const setSide = (s: SideState) => setSide0(s);
   const [drawer, setDrawer] = useState<null | "recap" | "changes">(null);
   // The goal being edited in place (its key), from its row's Edit or its own Edit goal; left when you go elsewhere.
   const [edit, setEdit] = useState<string | null>(null);
   useEffect(() => setEdit((e) => (e && e === p.at.goal ? e : null)), [p.at.goal, p.at.captain]);
   const [crewView, setCrewView] = useState<"changes" | "cost">("changes");
   const [crewSel, setCrewSel] = useState<string | null>(null);
-  useEffect(() => (setSide0((s) => (p.at.captain && (s.kind === "chat" || (!p.at.goal && readChat())) ? { kind: "chat" } : { kind: "activity" })), setDrawer(null)), [p.at.captain, p.at.goal]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => (setSide0({ kind: "activity" }), setDrawer(null)), [p.at.captain, p.at.goal]); // eslint-disable-line react-hooks/exhaustive-deps
   // Its settings opened over its Details or Changes: the drawer goes, or it sat over the settings page's sections (2026-12-07).
   useEffect(() => void (p.at.settings && setDrawer(null)), [p.at.settings]);
   // An older Captain opened here moves to the new way (plans and its own agents), from its old level, as its chat did on open.
   useEffect(() => {
     if (m && m.autonomy === undefined) void a.change(m.id, { autonomy: m.level === "watch" ? "ask" : m.level === "run" ? "run" : "merge" });
   }, [m?.id, m?.autonomy]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The Captain's chat events (CaptainChat, captain-places): "open the chat" and "show changes".
+  // "Show changes" from captain-places (the chat that also opened from here went, 2026-12-10).
   useEffect(() => {
-    const chat = (e: Event) => (e as CustomEvent<string>).detail === "open" && (setSide({ kind: "chat" }), setSideOn(true));
     const panel = () => setDrawer("changes");
-    addEventListener("friday:captain-chat", chat);
     addEventListener("friday:captain-panel", panel);
-    return () => (removeEventListener("friday:captain-chat", chat), removeEventListener("friday:captain-panel", panel));
+    return () => removeEventListener("friday:captain-panel", panel);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Its width decides the layout: wide (list, center, side), middle (list, center), narrow (tabs and a switcher).
@@ -395,7 +406,6 @@ export default function CaptainsPage(p: CaptainsPageProps) {
     }
   });
 
-  const usage = useUsageLeft(identity);
   const refresh = () => (void a.read(), void needs.load());
   const done = (id: string) => setAnswered((s) => new Set(s).add(id));
   // What went wrong, said once at the foot of the page (the audit, 2026-12-04: Add Captain, Plan it, Retry and the rest failed silently).
@@ -431,21 +441,22 @@ export default function CaptainsPage(p: CaptainsPageProps) {
   };
 
   const openTask = (sid?: string) => sid && p.onOpen(sid);
-  const shared: Shared = { p, a, caps, asks, est, now, openReview, answer, usage, narrow, addTo: (x) => void addTo(x), adding, fail, refresh, openTask, edit, setEdit, confirm: setConfirm };
+  const shared: Shared = { p, a, caps, asks, est, now, openReview, answer, narrow, addTo: (x) => void addTo(x), newCaptain: () => setPicking(true), adding, fail, refresh, openTask, edit, setEdit, confirm: setConfirm };
   // One level up: out of an edit, a goal to its Captain, a Captain or the sessions board to All. The header's ← and ⌘[.
-  const up = () => (edit ? setEdit(null) : p.at.goal || p.at.settings ? p.go({ captain: p.at.captain! }) : p.at.captain || p.at.sessions ? p.go({}) : undefined);
+  const up = () => (edit ? setEdit(null) : p.at.goal || p.at.settings || p.at.setup ? p.go({ captain: p.at.captain! }) : p.at.sessions || p.at.tickets ? p.go({}) : undefined);
   const upRef = useRef(up);
   upRef.current = up;
   const keysRef = useRef({ review: () => {}, write: () => {} });
   keysRef.current = {
     // R: the asks, when there are any.
     review: () => asks.length > 0 && openReview(),
-    // N: the Captain's box, or on All a new goal (one Captain: straight to its box).
+    // N: the box if it shows, else this Captain's New task page.
     write: () => {
       const box = document.querySelector<HTMLTextAreaElement>(".cps-ctr .cps-box textarea, .cps-ctr .cps-start textarea");
       if (box) return box.focus();
-      if (caps.length === 1) return ((focusNext = true), p.go({ captain: caps[0]!.id }));
-      document.querySelector<HTMLElement>('[data-testid="new-goal"]')?.click();
+      const btn = document.querySelector<HTMLElement>('[data-testid="new-task-btn"]');
+      if (btn) return btn.click();
+      if (m) (focusNext = true), p.go({ captain: m.id });
     },
   };
   useEffect(() => {
@@ -463,8 +474,11 @@ export default function CaptainsPage(p: CaptainsPageProps) {
   }, []);
 
   // A new page: if what was clicked went away with the old one, the focus starts at its heading, not lost on the body.
-  const navKey = `${p.at.captain ?? ""}|${p.at.goal ?? ""}|${p.at.sessions ? 1 : 0}|${p.at.settings ? 1 : 0}`;
+  const navKey = `${p.at.captain ?? ""}|${p.at.goal ?? ""}|${p.at.sessions ? 1 : 0}|${p.at.settings ? 1 : 0}|${p.at.setup ? 1 : 0}`;
   const firstNav = useRef(true);
+  // A move elsewhere closes the project pick, except Back from a new Captain's first step, which moves to the pick itself.
+  const pickNext = useRef(false);
+  useEffect(() => (setPicking(pickNext.current), void (pickNext.current = false)), [navKey]);
   useEffect(() => {
     if (firstNav.current) return void (firstNav.current = false);
     const t = setTimeout(() => {
@@ -479,21 +493,40 @@ export default function CaptainsPage(p: CaptainsPageProps) {
   }, [navKey]);
 
   const loaded = a.loaded;
-  const empty = loaded && !caps.length && !p.at.sessions;
+  const empty = loaded && !caps.length && !p.at.sessions && !p.at.tickets;
   // A Captain or goal gone: back to All, saying so.
-  const gone = !!p.at.captain && loaded && !m;
+  const gone = !!p.at.captain && loaded && !asked;
+  useEffect(() => {
+    if (gone) dispatchEvent(new CustomEvent("friday:notice", { detail: "That Captain is gone. It may have been removed." }));
+  }, [gone]);
   const scope = goal && m ? { kind: "goal" as const, m, goal } : m ? { kind: "cap" as const, m } : { kind: "all" as const };
-  const setting = !!p.at.settings && !!m && !p.at.sessions;
-  const sideShown = !p.at.sessions && !setting && !empty && sideOn && (roomForSide || narrow);
+  // Its settings and steps only for the Captain asked for (the bug sweep, 2026-12-10): one that's gone fell back to another Captain,
+  // whose settings then showed under the gone one's place.
+  const setting = !!p.at.settings && !!asked && !p.at.sessions;
+  // A new Captain closed before its last step is a draft: still off, it opens on its steps again until it is made or discarded
+  // (Arun, 2026-12-11, the step form: "closing loses nothing"). Kept across restarts (FRESH_KEY in localStorage).
+  const draft = !!asked && asked.id === fresh && !asked.on;
+  const settingUp = (!!p.at.setup || draft) && !p.at.settings && !!asked && !p.at.sessions;
+  const sideShown = !picking && !p.at.sessions && !setting && !settingUp && !empty && sideOn && (roomForSide || narrow || (scope.kind === "goal" && side.kind === "monitor")) && (narrow || scope.kind !== "cap");
 
   // The panel's buttons only where the panel can show: beside the page when there's room, as the Activity tab when narrow (the
   // audit, 2026-12-04: between the two they did nothing).
   const sideToggle = roomForSide ? (
-    <SideToggle on={sideShown} set={setSideOn} chat={side.kind === "chat"} onChat={() => (setSide(side.kind === "chat" ? { kind: "activity" } : { kind: "chat" }), setSideOn(true))} />
-  ) : narrow ? (
-    <IconButton icon={<Icon name="message" size={16} />} label="Chat with the Captain" onClick={() => (setSide({ kind: "chat" }), setSideOn(true), setTab("act"))} />
+    <SideToggle on={sideShown} set={setSideOn} />
   ) : null;
-  const center = p.at.sessions ? (
+  const center = picking ? (
+    <Suspense fallback={null}>
+      <NewCaptainPick
+        list={projectsOf(p.recents, caps, p.working, p.projects)}
+        taken={caps.map((c) => c.project.name)}
+        adding={adding}
+        onPick={(x) => void addTo(x)}
+        where={(x) => whereFor(shared, x as Free)}
+        other={window.fridayDesktop?.pickFolder ? () => otherFolder(shared) : undefined}
+        onCancel={() => setPicking(false)}
+      />
+    </Suspense>
+  ) : p.at.sessions ? (
     <>
       <header className="cps-hd">
         <Back onClick={() => p.go({})} />
@@ -507,26 +540,58 @@ export default function CaptainsPage(p: CaptainsPageProps) {
     <Suspense fallback={null}>
       <CaptainSettingsPage m={m as unknown as ManagerView} a={a} onBack={() => p.go({ captain: m.id })} onGone={() => p.go({})} />
     </Suspense>
+  ) : settingUp && m ? (
+    <Suspense fallback={null}>
+      <LineSetupPage
+        m={m as unknown as ManagerView}
+        a={a}
+        // A draft's close keeps it and goes back to the Captains; it opens on its steps again from there.
+        onBack={() => (draft ? p.go({}) : p.go({ captain: m.id }))}
+        onDone={() => (setFresh(null), p.go({ captain: m.id }))}
+        // Only one still off: a Captain that's running is never removed by its steps' Cancel.
+        fresh={
+          fresh === m.id && !m.on
+            ? {
+                onCancel: () => void a.remove(m.id).then(() => (setFresh(null), refresh(), p.go({}))),
+                onRepick: () => void a.remove(m.id).then(() => ((pickNext.current = true), setFresh(null), refresh(), p.go({}))),
+              }
+            : undefined
+        }
+      />
+    </Suspense>
+  ) : p.at.tickets ? (
+    <>
+      <header className="cps-hd"><b>Tickets</b></header>
+      <div className="cps-main simple cps-tickets" data-testid="captains-tickets">
+        <TicketsSection identity={p.identity} narrow={narrow} />
+      </div>
+    </>
+  ) : !loaded && a.unread ? (
+    <>
+      <header className="cps-hd"><b>Captains</b></header>
+      <div className="cps-empty" data-testid="captains-unread" role="alert">
+        <p>Couldn't read your Captains.</p>
+        <Button variant="secondary" size="sm" icon={<Icon name="refresh" size={13} />} onClick={() => void a.reread()}>Try again</Button>
+      </div>
+    </>
   ) : empty ? (
     <Empty sh={shared} />
   ) : scope.kind === "goal" ? (
-    <GoalView sh={shared} m={scope.m} g={scope.goal} setConfirm={setConfirm} side={side} setSide={(s) => (setSide(s), setSideOn(true))} onDrawer={setDrawer} sideToggle={sideToggle} />
+    <GoalView sh={shared} m={scope.m} g={scope.goal} setConfirm={setConfirm} side={side} setSide={(s) => (setSide(s), setSideOn(true), narrow && s.kind === "monitor" && setTab("act"))} onDrawer={setDrawer} sideToggle={sideToggle} />
   ) : scope.kind === "cap" ? (
     <CaptainView sh={shared} m={scope.m} onSettings={() => p.go({ captain: scope.m.id, settings: true })} onDrawer={setDrawer} setConfirm={setConfirm} sideToggle={sideToggle} />
   ) : (
-    <AllView sh={shared} gone={gone} sideToggle={!sideShown && roomForSide ? <IconButton icon={<Icon name="rewind" size={16} />} label="Show history" onClick={() => setSideOn(true)} /> : null} />
+    null
   );
 
   const sidePanel =
-    side.kind === "chat" && m ? (
-      <ChatSide m={m} a={a} onClose={() => setSide({ kind: "activity" })} open={p.onOpen} />
-    ) : side.kind === "monitor" && scope.kind === "goal" ? (
+    side.kind === "monitor" && scope.kind === "goal" ? (
       <MonitorSide sh={shared} m={scope.m} g={scope.goal} task={side.task} onClose={() => setSide({ kind: "activity" })} />
     ) : (
       <ActivitySide sh={shared} scope={scope} onHide={() => setSideOn(false)} narrow={narrow} />
     );
 
-  const sideKind = side.kind === "chat" && m ? "chat" : "act";
+  const sideKind = "act";
   const sideMax = Math.max(SIDE_MIN, width - 200 - 480);
   const sideWidth = Math.round(Math.min(Math.max(sideW[sideKind], SIDE_MIN), sideMax));
   const keepSideW = (w: number) =>
@@ -567,9 +632,10 @@ export default function CaptainsPage(p: CaptainsPageProps) {
   };
 
   return (
-    <div ref={root} style={{ "--side-w": `${sideWidth}px` } as CSSProperties} className={`cps${narrow ? " narrow" : ""}${sideShown && !narrow ? (side.kind === "chat" && m ? " chat" : "") : " noside"}`} data-testid="captains-page">
+    <div ref={root} style={{ "--side-w": `${sideWidth}px` } as CSSProperties} className={`cps${narrow ? " narrow" : ""}${sideShown && !narrow ? "" : " noside"}${picking || settingUp ? " form" : ""}`} data-testid="captains-page">
       {/* A Captain's page has its own panel (its tasks); everywhere else, the list of Captains. */}
-      {!narrow && (m && !p.at.sessions && !setting ? <CapPanel sh={shared} m={m} sel={goal?.key} /> : <CapList sh={shared} sel={p.at.sessions ? "sessions" : (m?.id ?? (gone ? "" : "all"))} />)}
+      {/* The step form takes the page (the approved mock, 2026-12-11): no list beside it. */}
+      {!narrow && !picking && !settingUp && <CapList sh={shared} sel={p.at.sessions ? "sessions" : p.at.tickets ? "tickets" : (m?.id ?? "")} goal={goal?.key} />}
       {/* A Captain picked: its page (the testid older specs and tools reach a Captain's page by). */}
       <section className="cps-ctr" aria-label={m ? `${m.project.name}'s Captain` : "Captains"} {...(m && !p.at.sessions ? { "data-testid": "captain-page" } : {})}>
         {narrow && !p.at.sessions && !empty && (
@@ -580,7 +646,7 @@ export default function CaptainsPage(p: CaptainsPageProps) {
           <div className={`cps-drawer ${drawer}`} role="region" aria-label={drawer === "recap" ? "Details" : "Changes and cost"}>
             <Suspense fallback={null}>
               {drawer === "recap" ? (
-                <CaptainRecapPage identity={identity} m={m as unknown as ManagerView} a={a} open={p.onOpen} onBack={() => setDrawer(null)} />
+                <CaptainRecapPage identity={identity} m={m as unknown as ManagerView} a={a} open={p.onOpen} onBack={() => setDrawer(null)} pid={goal?.plan?.id} />
               ) : (
                 <CrewPanel identity={identity} m={m as unknown as ManagerView} open setOpen={(o) => !o && setDrawer(null)} sel={crewSel} setSel={setCrewSel} view={crewView} setView={setCrewView} />
               )}
@@ -600,12 +666,12 @@ export default function CaptainsPage(p: CaptainsPageProps) {
             aria-valuemin={SIDE_MIN}
             aria-valuemax={sideMax}
             onPointerDown={dragSide}
-            onDoubleClick={() => keepSideW(sideKind === "chat" ? 380 : 288)}
+            onDoubleClick={() => keepSideW(288)}
             onKeyDown={(e) => {
               const by = e.key === "ArrowLeft" ? 24 : e.key === "ArrowRight" ? -24 : 0;
               if (!by && e.key !== "Home") return;
               e.preventDefault();
-              keepSideW(e.key === "Home" ? (sideKind === "chat" ? 380 : 288) : sideWidth + by);
+              keepSideW(e.key === "Home" ? 288 : sideWidth + by);
             }}
           />
           {sidePanel}
@@ -626,9 +692,10 @@ interface Shared {
   now: number;
   openReview: (first?: string) => void;
   answer: (ask: Ask, ans: DecisionAnswer, always?: boolean) => Promise<void>;
-  usage: { tool: string; left: number }[];
   narrow: boolean;
   addTo: (pick: CapPick) => void;
+  /** New Captain: its steps, the project first. */
+  newCaptain: () => void;
   adding: string | null;
   /** Says what went wrong at the foot of the page. */
   fail: (msg: string) => void;
@@ -718,10 +785,9 @@ function projectsOf(recents: RecentSession[], caps: readonly Cap[], working?: Re
   return all.map((x) => ({ ...x, word: word(x) }));
 }
 
-function SideToggle({ on, set, chat, onChat }: { on: boolean; set: (v: boolean) => void; chat: boolean; onChat: () => void }) {
+function SideToggle({ on, set }: { on: boolean; set: (v: boolean) => void }) {
   return (
     <>
-      <IconButton icon={<Icon name="message" size={16} />} label={chat ? "Back to Activity" : "Chat with the Captain"} pressed={chat && on} onClick={onChat} />
       <IconButton icon={<Icon name="rewind" size={16} />} label={on ? "Hide history" : "Show history"} pressed={on} onClick={() => set(!on)} />
     </>
   );
@@ -748,12 +814,13 @@ const decisionsOf = (asks: readonly Ask[]): Decision[] =>
     const detail = x.command?.length ? (
       <pre className="cps-cmd">{x.command.map((c) => `$ ${c}`).join("\n")}</pre>
     ) : x.steps?.length ? (
-      <ol className="cps-steps">
+      // Each step's tool beside its number, not at the card's far edge (Arun, 2026-12-10: "go").
+      <ol className="cps-steps" data-tools={x.steps.some((t) => t.tool) || undefined}>
         {x.steps.map((t, i) => (
           <li key={i}>
             <span className="n">{i + 1}</span>
+            {x.steps!.some((y) => y.tool) && <span className="i">{t.tool && <EngineMark tool={t.tool as EngineTool} size={13} />}</span>}
             <span className="t">{t.title}</span>
-            {t.tool && <EngineMark tool={t.tool as EngineTool} size={13} />}
           </li>
         ))}
       </ol>
@@ -761,7 +828,8 @@ const decisionsOf = (asks: readonly Ask[]): Decision[] =>
     return {
       id: x.id,
       question: x.question,
-      task: x.meta,
+      task: x.line,
+      taskHint: x.meta,
       ...(risk?.label ? { tag: { label: risk.label, ...(risk.tone ? { tone: risk.tone } : {}) } } : {}),
       ...(detail ? { detail } : {}),
       ...(x.kind === "question" ? { kind: "decision" as const, options: (x.options ?? []).map((o) => ({ id: o.id, title: o.title, ...(o.summary ? { summary: o.summary } : {}), ...(o.recommended ? { recommended: true } : {}) })) } : { kind: "approval" as const, facts: [...(x.facts ?? []), ...(x.effect ? [{ label: "Meanwhile", value: x.effect }] : [])], ...askLabels(x), ...(x.always?.length ? { always: `Always allow ${x.always.map((a) => (a.endsWith("*") ? `${a.slice(0, -1).trim()} …` : a)).join(", ")}` } : {}) }),
@@ -820,8 +888,11 @@ async function act(sh: Shared, path: string, body?: unknown): Promise<boolean> {
 
 /** A plan's pause, stop or edit sent; what went wrong, or "". */
 async function planCall(sh: Shared, m: Cap, pid: string, what: "pause" | "cancel" | "edit", body?: unknown): Promise<string> {
-  const r = await api<{ error?: string }>(sh.p.identity, `/api/managers/${m.id}/plans/${pid}/${what}`, { method: "POST", body: JSON.stringify(body ?? {}) }).catch((e: Error) => ({ error: e.message }));
+  const r = await api<{ error?: string; unapplied?: { title: string }[] }>(sh.p.identity, `/api/managers/${m.id}/plans/${pid}/${what}`, { method: "POST", body: JSON.stringify(body ?? {}) }).catch((e: Error) => ({ error: e.message, unapplied: undefined }));
   sh.refresh();
+  // Finished steps not yet in the folder stay in their copies: said, so nobody thinks the work is lost.
+  const left = r?.unapplied?.length ?? 0;
+  if (what === "cancel" && left) dispatchEvent(new CustomEvent("friday:notice", { detail: left === 1 ? `Stopped. "${clipText(r!.unapplied![0]!.title, 50)}" finished; its work stays in its copy.` : `Stopped. ${left} finished steps' work stays in their copies.` }));
   return r?.error ?? "";
 }
 
@@ -830,7 +901,7 @@ async function planCall(sh: Shared, m: Cap, pid: string, what: "pause" | "cancel
  * so responsive and easy"). Paused, its agents finish the step they're on and nothing new starts. Stop asks once more, in place.
  * Icons on a row; words in a goal's header.
  */
-function GoalControls({ sh, m, g, labels }: { sh: Shared; m: Cap; g: GoalRef; labels?: boolean }) {
+function GoalControls({ sh, m, g, labels, slim }: { sh: Shared; m: Cap; g: GoalRef; labels?: boolean; /** Pause and Stop only: Edit task and Delete in the page's ⋯ (the task page, 2026-12-10). */ slim?: boolean }) {
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState<"" | "pause" | "cancel">("");
   const plan = g.plan;
@@ -864,7 +935,7 @@ function GoalControls({ sh, m, g, labels }: { sh: Shared; m: Cap; g: GoalRef; la
     );
   return labels ? (
     <span className="cps-ctl big" data-testid="goal-controls">
-      {running && (
+      {running && !slim && (
         <Button size="sm" variant="ghost" icon={<Icon name="pencil" size={13} />} onClick={edit}>
           Edit task
         </Button>
@@ -881,9 +952,11 @@ function GoalControls({ sh, m, g, labels }: { sh: Shared; m: Cap; g: GoalRef; la
           Stop
         </Button>
       )}
-      <Button size="sm" variant="ghost" icon={<Icon name="trash" size={13} />} onClick={del} data-testid="goal-delete">
-        Delete
-      </Button>
+      {!slim && (
+        <Button size="sm" variant="ghost" icon={<Icon name="trash" size={13} />} onClick={del} data-testid="goal-delete">
+          Delete
+        </Button>
+      )}
     </span>
   ) : (
     <span className="cps-ctl" onClick={stopEv} onKeyDown={stopEv} data-testid="row-controls">
@@ -1026,7 +1099,7 @@ const markPlanning = (id: string, v: Pending | null) => {
   dispatchEvent(new Event(PLANNING_KEY));
 };
 /** A goal just asked for, until its plan is made: then the goal opens (its plan to approve, or it running on Run to ready). */
-function usePlanning(sh: Shared, m: Cap): Pending | null {
+function usePlanning(sh: Shared, m: Cap, follow = true): Pending | null {
   const [all, setAll] = useState(readPlanning);
   useEffect(() => {
     const on = () => setAll(readPlanning());
@@ -1041,7 +1114,7 @@ function usePlanning(sh: Shared, m: Cap): Pending | null {
     if (stale) return markPlanning(m.id, null);
     if (!made) return;
     markPlanning(m.id, null);
-    const g = goalsOf(m).find((x) => x.plans.some((y) => y.id === made.id));
+    const g = follow ? goalsOf(m).find((x) => x.plans.some((y) => y.id === made.id)) : undefined;
     if (g) sh.p.go({ captain: m.id, goal: g.key });
   }, [pl, made?.id, stale]);
   return pl && !made && !stale ? pl : null;
@@ -1085,14 +1158,14 @@ function Planning({ sh, m, pl }: { sh: Shared; m: Cap; pl: Pending }) {
       <div className="trail">
         {steps.map((x, i) => (
           <div className={`st${x.done ? " ok" : " go"}`} key={`${x.at}:${i}`}>
-            <span className="k">{x.done ? <Icon name="check" size={11} /> : null}</span>
+            <StatusMark state={x.done ? "done" : "working"} quiet className="k" label="" />
             {STEP_MARK[x.kind] ? <Icon name={STEP_MARK[x.kind] as never} size={13} className="ic" /> : <span className="ic" />}
             <span className="tx">{x.text}</span>
           </div>
         ))}
         {(thinking || (!steps.length && !quiet)) && (
           <div className="st go">
-            <span className="k" />
+            <StatusMark state="working" className="k" label="" />
             <span className="tx">{turn?.activity ?? "Reading what you asked"}</span>
           </div>
         )}
@@ -1109,11 +1182,11 @@ function Planning({ sh, m, pl }: { sh: Shared; m: Cap; pl: Pending }) {
       <div className="foot">
         {quiet || c?.state === "errored" ? (
           <>
-            <Button size="sm" variant="primary" onClick={() => void sh.a.say(m.id, pl.text).then(() => (markPlanning(m.id, { text: pl.text, at: Date.now() }), sh.refresh()))}>Ask again</Button>
+            <Button size="sm" variant="primary" onClick={() => void sh.a.say(m.id, pl.text, { wait: true }).then(() => (markPlanning(m.id, { text: pl.text, at: Date.now() }), sh.refresh()))}>Ask again</Button>
             <Button size="sm" variant="ghost" onClick={() => markPlanning(m.id, null)}>Back</Button>
           </>
         ) : (
-          <span className="mu">{m.autonomy === "run" ? "Starts on its own" : "Waits for your Start"}</span>
+          <span className="mu">Waits for your Start</span>
         )}
       </div>
     </div>
@@ -1122,6 +1195,10 @@ function Planning({ sh, m, pl }: { sh: Shared; m: Cap; pl: Pending }) {
 
 
 const SIDE_W_KEY = "fw.captains.sideW";
+/** The Captain open last: Captains opens on it. */
+const LAST_KEY = "fw.captains.last";
+/** A Captain made a moment ago and still on its steps (the Sidebar's rocket writes it too). */
+const FRESH_KEY = "fw.captains.fresh";
 const SIDE_MIN = 260;
 
 const FACES = ["cap:ada", "cap:bo", "cap:cy", "cap:dee", "cap:eli", "cap:fay", "cap:gus", "cap:hal", "cap:ivy", "cap:jo"];
@@ -1156,103 +1233,237 @@ const whereFor = (sh: Shared, x: Free): DropdownMenuItem[] => {
   ];
 };
 
-/** The + by Captains: the projects without one, a pick links it up. Nothing else to fill in. */
-function LinkProject({ sh, size }: { sh: Shared; size?: "sm" }) {
-  const free = projectsOf(sh.p.recents, sh.caps, sh.p.working, sh.p.projects);
-  const items: DropdownMenuItem[] = [
-    // A repo by its tile, a project you made by its folder; the faint parent folder when two have one name (the mock's "web
-    // side-project"). One you made with no folder asks where it lives (Arun, 2026-12-05: "Build it").
-    ...free.map((x): DropdownMenuItem => ({
-      label: x.name,
-      ...(x.projectId ? { icon: <Icon name="folder" size={14} /> } : { logo: <RepoTile name={x.name} /> }),
-      ...(x.word ? { shortcut: x.word } : {}),
-      disabled: !!sh.adding,
-      ...(x.folder ? { onSelect: () => sh.addTo(x) } : { submenu: whereFor(sh, x) }),
-    })),
-    ...(window.fridayDesktop?.pickFolder ? [{ label: "Another folder…", icon: <Icon name="folder" size={14} />, divider: free.length > 0, onSelect: () => otherFolder(sh) }] : []),
-  ];
-  return (
-    <DropdownMenu
-      align="end"
-      title="Add a Captain to"
-      menuClassName="cps-link-menu"
-      items={items}
-      empty="Every project has a Captain"
-      trigger={({ triggerProps }) => <IconButton {...triggerProps} icon={<Icon name="plus" size={15} />} label="Add a Captain" {...(size ? { size } : {})} data-testid="link-project" />}
-    />
+/** New Captain: its steps open, the project first. The list's own row, as the Sessions and Security lists' New (2026-12-09). */
+function LinkProject({ sh, wide }: { sh: Shared; wide?: boolean }) {
+  return wide ? (
+    <button type="button" data-testid="link-project" className="sb-new group flex h-8 w-full min-w-0 items-center gap-2 rounded-[var(--r-sm)] border border-sidebar-border bg-[var(--card)] pl-2 pr-1.5 text-[13px] font-medium text-sidebar-accent-foreground shadow-xs outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring" onClick={sh.newCaptain}>
+      <Icon name="plus" size={16} />
+      New Captain
+    </button>
+  ) : (
+    <IconButton icon={<Icon name="plus" size={15} />} label="New Captain" onClick={sh.newCaptain} data-testid="link-project" />
   );
 }
 
-/** Projects with sessions and no Captain, one button each, under All. */
-function NoCaptain({ sh }: { sh: Shared }) {
-  const list = projectsOf(sh.p.recents, sh.caps, sh.p.working, sh.p.projects).filter((x) => x.folder).slice(0, 8);
-  if (!list.length || sh.narrow) return null;
+/** The projects without a Captain as cards (affectUI Card): its tile, name, what's going on in it, Add Captain. */
+function ProjectCards({ sh, list }: { sh: Shared; list: Free[] }) {
+  const pick = window.fridayDesktop?.pickFolder;
+  if (!list.length && !pick) return <p className="cps-none">Every project has a Captain.</p>;
   return (
-    <section className="cps-noc" data-testid="no-captain" aria-label="No Captain yet">
-      <div className="sec"><b>No Captain yet</b></div>
+    <ul className="cps-pcards" aria-label="Projects">
       {list.map((x) => (
-        <div className="pj" key={x.folder}>
-          <Icon name="folder" size={14} />
-          <span className="t">
-            {x.name}
-            {x.word && <span className="w">{x.word}</span>}
+        <Card as="li" key={x.folder || x.projectId || x.name} className="pj">
+          {x.projectId ? <span className="pj-ic" aria-hidden><Icon name="folder" size={15} /></span> : <RepoTile name={x.name} />}
+          <span className="pj-t">
+            <b>
+              {x.name}
+              {x.word && <span className="w">{x.word}</span>}
+            </b>
+            <span className="m">
+              {x.running ? (
+                <>
+                  <i className="live" aria-hidden />
+                  {x.running} running
+                </>
+              ) : x.last ? (
+                `Last used ${new Date(x.last).toLocaleDateString([], { month: "short", day: "numeric" })}`
+              ) : (
+                "No sessions yet"
+              )}
+            </span>
           </span>
-          <span className="n">{x.count} session{x.count === 1 ? "" : "s"}</span>
-          <Button size="sm" variant="secondary" loading={sh.adding === x.folder} onClick={() => sh.addTo(x)}>
-            Add Captain
-          </Button>
-        </div>
+          {x.folder ? (
+            <Button size="sm" variant="secondary" loading={sh.adding === x.folder} disabled={!!sh.adding} onClick={() => sh.addTo(x)}>
+              Add Captain
+            </Button>
+          ) : (
+            <DropdownMenu align="end" title="Where it lives" items={whereFor(sh, x)} trigger={({ triggerProps }) => <Button {...triggerProps} size="sm" variant="secondary">Add Captain</Button>} />
+          )}
+        </Card>
       ))}
-    </section>
+      {pick && (
+        <li className="pj-more-li">
+          <button type="button" className="pj more" onClick={() => otherFolder(sh)} disabled={!!sh.adding}>
+            <span className="pj-ic" aria-hidden><Icon name="plus" size={15} /></span>
+            Another folder…
+          </button>
+        </li>
+      )}
+    </ul>
   );
 }
 
 /* ── The Captains list ──────────────────────────────────────────────────────────────────────────────────────────────── */
 
-function CapList({ sh, sel }: { sh: Shared; sel: string }) {
-  const { caps, asks, p } = sh;
-  const failed = (m: Cap) => !!m.stall || m.captain?.state === "errored" || (m.plans ?? []).some((x) => x.status === "running" && x.tasks.some((t) => t.status === "failed"));
+/**
+ * The Captains list as the coding sidebar's projects (Arun, 2026-12-10: "And like coding session side bar", mock B picked): a quiet
+ * New Captain row with Show beside it, then each Captain a card of its own, its tasks inside it, what needs you first with the word it
+ * waits on. A card's chevron folds it; its + (on hover, in its count's place) starts a task.
+ */
+type ListShow = "all" | "needs" | "working" | "ready";
+const FOLD_KEY = "friday.captains.folded";
+const readFolded = (): string[] => {
+  try {
+    return JSON.parse(localStorage.getItem(FOLD_KEY) ?? "[]") as string[];
+  } catch {
+    return [];
+  }
+};
+const STATE_ORDER: Record<TaskState, number> = { needs: 0, working: 1, ready: 2, failed: 3, done: 4 };
+/** Not now (Next up's): the task goes after the others on this computer until it changes, so the next one comes up. */
+const LATER_KEY = "friday.captains.later";
+const readLater = (): Set<string> => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(LATER_KEY) ?? "[]") as string[]);
+  } catch {
+    return new Set();
+  }
+};
+function putLater(key: string) {
+  const had = readLater();
+  had.add(key);
+  localStorage.setItem(LATER_KEY, JSON.stringify([...had].slice(-50)));
+  dispatchEvent(new CustomEvent("friday:captain-later"));
+}
+/** Order on a Captain: needs, working, ready; one put off with Not now after them. */
+const rankOf = (r: TaskRow, later: Set<string>) => STATE_ORDER[r.s] + (later.has(`${r.g.key}:${r.s}`) ? 10 : 0);
+function useLater(): Set<string> {
+  const [later, setLater] = useState(readLater);
+  useEffect(() => {
+    const on = () => setLater(readLater());
+    addEventListener("friday:captain-later", on);
+    return () => removeEventListener("friday:captain-later", on);
+  }, []);
+  return later;
+}
+/** The word a task waits on you with: what pressing Yes would do, asked. */
+const askWord = (r: TaskRow): string => {
+  const x = r.asks[0];
+  if (!x) return r.g.plan?.status === "draft" ? "Start?" : "Needs you";
+  if (x.kind === "plan") return "Start?";
+  if (x.kind === "hold") return "Bring in?";
+  if (x.command?.length) return "Run it?";
+  if (x.kind === "question") return "Answer?";
+  return "Allow?";
+};
+/** A task's state as a shape (a ring that needs you, a spinner at work, a tick ready), read without its colour. */
+function StateMark({ s }: { s: TaskState }) {
+  // The set's marks (status-mark.tsx): ready is a fresh done, done a quiet one.
+  return <StatusMark state={s === "ready" || s === "done" ? "done" : s} quiet={s === "done"} label={TASK_WORD[s]} className="cps-sm" />;
+}
+
+/** A step's state as the set's mark (status-mark.tsx), for the step lists' own "k" words. */
+const K_MARK = { ok: "done", bad: "failed", wait: "needs", go: "working", q: "queued", skip: "skipped" } as const;
+
+function CapList({ sh, sel, goal }: { sh: Shared; sel: string; goal?: string | undefined }) {
+  const { caps, p } = sh;
+  const [show, setShow] = useState<ListShow>("all");
+  const [folded, setFolded] = useState<string[]>(readFolded);
+  const fold = (id: string) =>
+    setFolded((f) => {
+      const next = f.includes(id) ? f.filter((x) => x !== id) : [...f, id];
+      keep(FOLD_KEY, JSON.stringify(next));
+      return next;
+    });
   // Two projects shown with one name: each Captain's says its parent folder after it, faint (the mock's "web  acme"), only then.
   const word = sameNameWord([...caps.map((m) => ({ name: m.project.name, folder: m.project.folder })), ...projectsOf(p.recents, caps, p.working, p.projects)]);
-  const row = (id: string, icon: ReactNode, t: ReactNode, onClick: () => void, end?: ReactNode) => (
-    <button key={id} type="button" className={`li${sel === id ? " on" : ""}`} aria-current={sel === id ? "page" : undefined} onClick={onClick}>
-      {icon}
-      <span className="t">{t}</span>
-      {end}
-    </button>
-  );
+  const showItems: DropdownMenuItem[] = (
+    [
+      ["all", "All tasks"],
+      ["needs", "Needs you"],
+      ["working", "Working"],
+      ["ready", "Ready"],
+    ] as const
+  ).map(([v, label]) => ({ label, checked: show === v, onSelect: () => setShow(v) }));
   return (
     <aside className="cps-list" aria-label="Captains list">
       <div className="cl-h">
-        Captains
-        <span className="cps-sp" />
-        <LinkProject sh={sh} size="sm" />
+        <button type="button" className="cl-new" onClick={sh.newCaptain} data-testid="link-project">
+          <Icon name="plus" size={15} />
+          New Captain
+        </button>
+        <DropdownMenu
+          align="end"
+          title="Show"
+          items={showItems}
+          trigger={({ triggerProps }) => <IconButton {...triggerProps} size="sm" icon={<Icon name="sliders" size={14} />} label="Show" pressed={show !== "all"} data-testid="list-show" />}
+        />
       </div>
       <div className="cl-b">
-        {!caps.length ? (
-          null
-        ) : (
-          <>
-            {row("all", <span className="gi"><Icon name="grid" size={14} /></span>, "All", () => p.go({}), asks.length ? <span className="n need">{asks.length}</span> : null)}
-            {caps.map((m) => {
-              const n = asks.filter((x) => x.cap === m.id).length;
-              return row(
-                m.id,
-                <Face seed={m.look} cap off={!m.on} />,
-                ((w) => (w ? <>{m.project.name}<span className="w">{w}</span></> : m.project.name))(word({ name: m.project.name, folder: m.project.folder })),
-                () => p.go({ captain: m.id }),
-                <>
-                  {failed(m) && <span className="pd bad" role="img" aria-label="something failed" />}
-                  {n ? <span className="n need">{n}</span> : null}
-                </>,
-              );
-            })}
-          </>
-        )}
-        <div className="cl-sep" />
-        {row("sessions", <span className="gi"><Icon name="board" size={14} /></span>, "Sessions board", () => p.go({ sessions: true }))}
+        {caps.map((m) => (
+          <CapCard key={m.id} sh={sh} m={m} here={sel === m.id} goal={goal} show={show} folded={folded.includes(m.id)} onFold={() => fold(m.id)} word={word({ name: m.project.name, folder: m.project.folder })} />
+        ))}
+        {/* No Sessions board row: the board is the Sessions place's own page since 2026-12-09 (the audit's fix 5). */}
+      </div>
+      {/* Tickets, at the list's foot: All held them till it went (2026-12-09). */}
+      <div className="cl-f">
+        <button type="button" className={`li${sel === "tickets" ? " on" : ""}`} onClick={() => p.go({ tickets: true })}>
+          <span className="gi"><Icon name="clipboard" size={14} /></span>
+          <span className="t">Tickets</span>
+        </button>
       </div>
     </aside>
+  );
+}
+
+/** One Captain's card: its head (face, name, the fold's chevron, what needs you, + on hover), then its tasks. */
+function CapCard({ sh, m, here, goal, show, folded, onFold, word }: { sh: Shared; m: Cap; here: boolean; goal?: string | undefined; show: ListShow; folded: boolean; onFold: () => void; word?: string | undefined }) {
+  const { p, now } = sh;
+  const later = useLater();
+  const rows = tasksOf(m, sh.asks).sort((x, y) => rankOf(x, later) - rankOf(y, later) || y.g.at - x.g.at);
+  const [more, setMore] = useState(false);
+  // The sidebar's row says the same number (needsYouOf, the bug sweep, 2026-12-10).
+  const n = needsYouOf(m.id, sh.asks);
+  const bad = !!m.stall || m.captain?.state === "errored" || (m.plans ?? []).some((x) => x.status === "running" && x.tasks.some((t) => t.status === "failed"));
+  const open = rows.filter((r) => openState(r.s));
+  const earlier = rows.filter((r) => !openState(r.s));
+  // Its page open: what's open, and the rest behind Earlier; any other: only what's open.
+  const listed = (show === "all" ? (here && more ? rows : open) : rows.filter((r) => r.s === show)).filter((r) => r.g.key !== undefined);
+  if (show !== "all" && !listed.length) return null;
+  // Its page already open: its New task page by event (the page keeps its state); else there, the box focused.
+  const newTask = () => (here && !goal ? dispatchEvent(new CustomEvent("friday:captain-new-task", { detail: m.id })) : ((focusNext = true), p.go({ captain: m.id })));
+  const hasEarlier = here && show === "all" && !more && earlier.length > 0;
+  const earlierShown = !folded && hasEarlier;
+  // Nothing to list in it, folded or not: a one-line row, not an empty card, and no chevron with nothing to fold (Arun, 2026-12-10:
+  // "go"). A folded one with tasks keeps its chevron, or it couldn't be opened again.
+  const bare = !listed.length && !hasEarlier;
+  return (
+    <section className={`cl-card${here ? " here" : ""}`} data-folded={folded || undefined} data-bare={bare || undefined} data-testid={`cap-card-${m.id}`}>
+      <div className="cl-ch">
+        <button type="button" className="cl-name" aria-current={here && !goal ? "page" : undefined} onClick={() => p.go({ captain: m.id })}>
+          <Face seed={m.look} cap off={!m.on} />
+          <span className="t">
+            {m.project.name}
+            {word && <span className="w">{word}</span>}
+          </span>
+        </button>
+        {!bare && <button type="button" className="cl-fold" aria-expanded={!folded} aria-label={folded ? `Show ${m.project.name}'s tasks` : `Fold ${m.project.name}'s tasks`} onClick={onFold}>
+          <Icon name="chevronRight" size={11} />
+        </button>}
+        <span className="cps-sp" />
+        <span className="cl-end">
+          {bad && <span className="pd bad" role="img" aria-label="something failed" />}
+          {n ? <span className="n need">{n}</span> : null}
+        </span>
+        <IconButton className="cl-add" size="sm" icon={<Icon name="plus" size={13} />} label={`New task for ${m.project.name}`} onClick={newTask} />
+      </div>
+      {!folded && listed.length > 0 && (
+        <div className="cl-tasks" role="group" aria-label={`${m.project.name}'s tasks`}>
+          {listed.map((r) => (
+            <button key={r.g.key} type="button" className={`cp-task${goal === r.g.key && here ? " on" : ""}`} aria-current={goal === r.g.key && here ? "page" : undefined} title={`${r.g.title} · ${TASK_WORD[r.s]}`} onClick={() => p.go({ captain: m.id, goal: r.g.key })}>
+              <StateMark s={r.s} />
+              <span className="t">{r.g.title}</span>
+              <span className={`a ${r.s}`}>{r.s === "needs" ? askWord(r) : r.s === "working" ? (r.g.total > 1 ? `${r.g.done}/${r.g.total}` : "") : r.s === "ready" ? "Review" : r.s === "failed" ? "Failed" : ago(r.g.at, now)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {earlierShown && (
+        <button type="button" className="cp-more" aria-expanded={false} onClick={() => setMore(true)}>
+          Earlier<span className="cps-sp" /><span>{earlier.length}</span>
+        </button>
+      )}
+    </section>
   );
 }
 
@@ -1279,99 +1490,9 @@ function ViewMenu({ sh }: { sh: Shared }) {
 
 /* ── All ────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
 
-function AllView({ sh, gone, sideToggle }: { sh: Shared; gone: boolean; sideToggle: ReactNode }) {
-  const { caps, asks, p } = sh;
-  const [query, setQuery] = useState("");
-  const [view, setView] = useState<"open" | "done">("open");
-  const search = useRef<HTMLInputElement>(null);
-  // Every Captain's tasks in one list, the way one Captain's page has them (Arun, 2026-12-08: "Yes, rework All"): what needs you
-  // first, then what's ready, then what's working; each card names its project.
-  const q = query.trim().toLowerCase();
-  const rows = caps
-    .flatMap((m) => tasksOf(m, asks).map((r) => ({ m, r })))
-    .filter(({ m, r }) => !q || `${m.project.name} ${r.g.title}`.toLowerCase().includes(q))
-    .sort((x, y) => TASK_RANK[x.r.s] - TASK_RANK[y.r.s] || y.r.g.at - x.r.g.at);
-  const open = rows.filter(({ r }) => openState(r.s));
-  const done = rows.filter(({ r }) => !openState(r.s));
-  const list = view === "open" ? open : done;
-  // What a Captain asks that isn't any one task's.
-  const loose = asks.filter((x) => !x.goal || !caps.some((m) => m.id === x.cap && goalsOf(m).some((g) => g.key === x.goal)));
-  const looseS = looseSids(caps, [...p.working, ...p.needSids]);
-  // "/" finds, as the board's did.
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => {
-      if (e.key !== "/" || e.metaKey || e.ctrlKey || (e.target as Element | null)?.closest?.("input, textarea, [contenteditable]")) return;
-      e.preventDefault();
-      search.current?.focus();
-    };
-    addEventListener("keydown", k);
-    return () => removeEventListener("keydown", k);
-  }, []);
-  return (
-    <>
-      {!sh.narrow && (
-        <header className="cps-hd">
-          {/* The search on the left, a field with its / key, as Skills, Plugins and Settings have it (Arun, 2026-11-19). */}
-          <label className="cps-find">
-            <Icon name="search" size={14} />
-            <input
-              ref={search}
-              type="search"
-              value={query}
-              placeholder="Search tasks"
-              aria-label="Search tasks"
-              onChange={(e) => setQuery(e.currentTarget.value)}
-              onKeyDown={(e) => e.key === "Escape" && query && (e.stopPropagation(), setQuery(""))}
-            />
-            {!query && <kbd>/</kbd>}
-          </label>
-          <span className="cps-sp" />
-          {sideToggle}
-          {caps.length > 0 && <NewGoal sh={sh} />}
-        </header>
-      )}
-      <div className="cps-main simple" data-testid="captains-all">
-        {gone && <p className="cps-gone" role="status">That Captain is gone. It may have been removed.</p>}
-        <NeedsYou sh={sh} asks={loose} />
-        {caps.length > 0 && <TaskStart sh={sh} m={caps[0]!} pick={caps} />}
-        {caps.length > 0 && (
-          <section className="cps-tasks" aria-label="Tasks">
-            <div className="sec">
-              <b>{view === "open" ? "Open" : "Done"}</b>{list.length}
-              <span className="cps-sp" />
-              <SegmentedControl size="sm" value={view} onChange={setView} aria-label="Open or done tasks" options={[{ value: "open", label: "Open", count: open.length }, { value: "done", label: "Done", count: done.length }]} />
-            </div>
-            {list.map(({ m, r }) => (
-              <TaskCard key={`${m.id}:${r.g.key}`} sh={sh} m={m} r={r} showCap={caps.length > 1} />
-            ))}
-            {!list.length && <p className="cps-none">{q ? "Nothing matches." : view === "open" ? "Nothing open. Hand a Captain something above." : "Nothing done yet."}</p>}
-          </section>
-        )}
-        {looseS.length > 0 && <LooseStack sh={sh} sids={looseS} />}
-        <NoCaptain sh={sh} />
-        {/* Tickets (Ticket → PR): each ticket's stage, its plan with Start, its pull request with Merge (Tickets.tsx). */}
-        <TicketsSection identity={sh.p.identity} narrow={sh.narrow} />
-      </div>
-    </>
-  );
-}
-
-function LooseStack({ sh, sids }: { sh: Shared; sids: string[] }) {
-  const r = sh.p.recents.find((x) => x.sid === sids[0]);
-  return (
-    <button type="button" className="sr" onClick={() => sh.p.go({ sessions: true })}>
-      <span className="gi"><Icon name="chat" size={14} /></span>
-      <span className="l l1"><span className="t mu">No Captain</span></span>
-      <span className="l"><span className="t">{r?.alias || r?.title || "A session"}</span></span>
-      <span className="l l3"><Dot s={sh.p.needSids.has(sids[0]!) ? "need" : "live"} /><span className="t">{sids.length} session{sids.length === 1 ? "" : "s"}</span></span>
-      <span className="l" />
-    </button>
-  );
-}
-
 /** The narrow header: the switcher (where you are, as a menu), then Captains · Activity. */
 function NarrowHead({ sh, m, goal, tab, setTab }: { sh: Shared; m: Cap | undefined; goal: GoalRef | undefined; tab: "caps" | "act"; setTab: (t: "caps" | "act") => void }) {
-  const items: DropdownMenuItem[] = [{ label: "All", checked: !m, onSelect: () => sh.p.go({}) }, ...sh.caps.map((c) => ({ label: c.project.name, checked: m?.id === c.id, onSelect: () => sh.p.go({ captain: c.id }) })), { label: "Sessions board", divider: true, onSelect: () => sh.p.go({ sessions: true }) }];
+  const items: DropdownMenuItem[] = [...sh.caps.map((c) => ({ label: c.project.name, checked: m?.id === c.id, onSelect: () => sh.p.go({ captain: c.id }) })), { label: "Sessions board", divider: true, onSelect: () => sh.p.go({ sessions: true }) }];
   const evN = (m ? eventsOf(m, sh.now) : allEvents(sh.caps, sh.now)).filter((e) => sh.now - e.at < 864e5).length;
   return (
     <>
@@ -1425,7 +1546,7 @@ const openState = (s: TaskState) => s === "needs" || s === "ready" || s === "wor
 /** A task's state in its one word: the app's Badge, with a turning ring while it works. */
 function TaskChip({ s }: { s: TaskState }) {
   return (
-    <Badge tone={TASK_TONE[s]} className={`cps-chip ${s}`} data-testid="state-chip" {...(s === "working" ? { icon: <span className="cps-spin" aria-hidden /> } : {})}>
+    <Badge tone={TASK_TONE[s]} className={`cps-chip ${s}`} data-testid="state-chip" {...(s === "working" ? { icon: <StatusMark state="working" size="sm" label="" /> } : {})}>
       {TASK_WORD[s]}
     </Badge>
   );
@@ -1467,7 +1588,7 @@ function TaskMenu({ sh, m, g }: { sh: Shared; m: Cap; g: GoalRef }) {
  * on, every task waits for Start. A Captain set to run to ready reads as off until the switch is touched.
  */
 const STARTERS = ["Find and fix bugs", "Tighten up the tests", "What should we work on next?"];
-function TaskStart({ sh, m: m0, pick }: { sh: Shared; m: Cap; pick?: readonly Cap[] }) {
+function TaskStart({ sh, m: m0, pick, slim }: { sh: Shared; m: Cap; pick?: readonly Cap[]; /** The Line's: its box alone, over the board. */ slim?: boolean }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   // On All, which Captain gets it: the one you picked, else the first.
@@ -1475,13 +1596,14 @@ function TaskStart({ sh, m: m0, pick }: { sh: Shared; m: Cap; pick?: readonly Ca
   const m = (pick && pick.find((c) => c.id === chosen)) || m0;
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => takeFocus(box.current), [m0.id]);
-  const planFirst = (m.autonomy ?? "merge") === "ask";
   const send = async (t: string) => {
     const v = t.trim();
     if (!v || busy) return;
     setBusy(true);
     const at = Date.now();
-    if (await sh.a.say(m.id, v)) {
+    // Its plan shows and waits for your Start (Arun, 2026-12-09: "it isnt showing me the plan for me the confirm"), whatever the
+    // Captain's Show me the plan first, which only the box no longer shows.
+    if (await sh.a.say(m.id, v, { wait: true })) {
       setText("");
       markPlanning(m.id, { text: v, at });
       sh.refresh();
@@ -1492,9 +1614,9 @@ function TaskStart({ sh, m: m0, pick }: { sh: Shared; m: Cap; pick?: readonly Ca
   };
   const many = !!pick && pick.length > 1;
   return (
-    <div className="cps-start hero" data-testid="captain-start">
-      <Face seed={m.look} size={44} cap off={!m.on} />
-      <h2>{many ? "What should get done?" : `What should ${m.project.name} get done?`}</h2>
+    <div className={`cps-start hero${slim ? " slim" : ""}`} data-testid="captain-start">
+      {!slim && <Face seed={m.look} size={44} cap off={!m.on} />}
+      {!slim && <h2>{many ? "What should get done?" : `What should ${m.project.name} get done?`}</h2>}
       <form
         className="box"
         onSubmit={(e) => {
@@ -1532,25 +1654,17 @@ function TaskStart({ sh, m: m0, pick }: { sh: Shared; m: Cap; pick?: readonly Ca
             />
           )}
           <span className="cps-sp" />
-          <Switch
-            size="sm"
-            placement="end"
-            label="Show me the plan first"
-            checked={planFirst}
-            onChange={(e) => void sh.a.change(m.id, { autonomy: e.currentTarget.checked ? "ask" : "merge" })}
-            data-testid="plan-first"
-          />
-          <i className="cps-ft-sep" aria-hidden />
+          {/* No Show me the plan first here (Arun, 2026-12-09: "get rid of this"): the plan shows by default; Captain settings › Permissions changes it. */}
           <IconButton icon={<Icon name="arrowUp" size={15} />} label="Hand it over" variant="secondary" disabled={!text.trim() || busy} type="submit" />
         </div>
       </form>
-      <div className="starters">
+      {!slim && <div className="starters">
         {STARTERS.map((t) => (
           <button key={t} type="button" className="starter" onClick={() => void send(t)} disabled={busy}>
             {t}
           </button>
         ))}
-      </div>
+      </div>}
     </div>
   );
 }
@@ -1568,198 +1682,248 @@ function TaskTools({ m, g }: { m: Cap; g: GoalRef }) {
   );
 }
 
-/** One task, as a card in the page's list: its head (tools, title, state, menu), then what the state asks of you. */
-function TaskCard({ sh, m, r, showCap }: { sh: Shared; m: Cap; r: TaskRow; showCap?: boolean }) {
-  const { g, s } = r;
+/** What to do next on a Captain's page (mock B): what needs you, else what's working, else what's ready; wide, its question on it. */
+function NextCard({ sh, m, r: row }: { sh: Shared; m: Cap; r: TaskRow }) {
+  const { g, s, asks } = row;
   const { now, p } = sh;
   const open = () => p.go({ captain: m.id, goal: g.key });
   const plan = g.plan;
   const tasks = plan ? realTasks(plan) : [];
+  const ask = asks[0];
+  const isPlan = s === "needs" && (ask ? ask.kind === "plan" : plan?.status === "draft");
+  const [busy, setBusy] = useState(false);
   const [merging, setMerging] = useState(false);
-  const head = (
-    <div className="tc-h">
-      <TaskTools m={m} g={g} />
-      <button type="button" className="tc-t" onClick={open} title={g.title}>{g.title}</button>
-      {showCap && (
-        <button type="button" className="tc-cap" onClick={() => p.go({ captain: m.id })}>
-          {m.project.name}
-        </button>
-      )}
-      <span className="cps-sp" />
-      <TaskChip s={s} />
-      <TaskMenu sh={sh} m={m} g={g} />
-    </div>
-  );
-  if (s === "needs") {
-    return (
-      <article className="cps-task needs" data-testid={`task-${g.key}`}>
-        {head}
-        {r.asks.length ? (
-          <DecisionCard
-            decisions={decisionsOf(r.asks)}
-            onDecide={(id, ans, extra) => {
-              const x = r.asks.find((y) => y.id === id);
-              if (x) void sh.answer(x, ans, !!extra?.always);
-            }}
-            labels={CARD_LABELS}
-          />
-        ) : plan ? (
-          <div className="tc-b">
-            <span className="tc-s">The plan is ready: {plural(tasks.length, "step")}{((ts) => (ts.length ? `, on ${ts.join(", ")}` : ""))([...new Set(tasks.map((t) => toolName(taskTool(m, t))).filter(Boolean))])}.</span>
-            <span className="cps-sp" />
-            <Button size="sm" variant="ghost" onClick={open}>See the plan</Button>
-            <Button size="sm" variant="primary" onClick={() => sh.openReview(`plan:${m.id}:${plan.id}`)}>Start</Button>
-          </div>
-        ) : null}
-      </article>
-    );
-  }
-  if (s === "ready") {
-    const ship = plan?.shipped;
-    const part = plan?.hold && plan.status === "running" ? `${plan.hold.tasks.length} of ${tasks.length} steps ready` : null;
-    const merge = () => plan && (setMerging(true), void act(sh, `/api/managers/${m.id}/plans/${plan.id}/merge`).finally(() => setMerging(false)));
-    const facts = [part ?? plural(tasks.length, "step"), plan?.final && plan.final.status !== "none" ? `end check ${plan.final.status}` : "", ship?.branch ?? ""].filter(Boolean);
-    return (
-      <article className="cps-task ready" data-testid={`task-${g.key}`}>
-        <button type="button" className="tc-tile" onClick={open} aria-label={`Review ${g.title}`}>
-          <i className="tl-bar" /><i className="tl-ln w1" /><i className="tl-ln w2" /><i className="tl-ln w3" /><i className="tl-ln w2" />
-        </button>
-        <div className="tc-main">
-          {head}
-          <div className="tc-facts">{facts.map((f, i) => <span key={i}>{i > 0 && <Sep />}{f}</span>)}</div>
-          <div className="tc-acts">
-            <Button size="sm" variant="primary" icon={<Icon name="eye" size={13} />} onClick={open}>Review</Button>
-            {ship?.prUrl && <Button size="sm" variant="secondary" icon={<Icon name="gitPullRequest" size={13} />} onClick={() => window.open(ship.prUrl, "_blank", "noopener")}>Open PR</Button>}
-            {plan?.hold && <Button size="sm" variant="secondary" icon={<Icon name="folder" size={13} />} loading={merging} onClick={merge} data-testid="put-in-folder">Put in my folder</Button>}
-          </div>
-        </div>
-      </article>
-    );
-  }
-  if (s === "working") {
-    const busy = (m.agents ?? []).filter((x) => (agentStatus(x) === "working" || agentStatus(x) === "needs") && tasks.some((t) => t.id === x.task && t.agent === x.id));
-    const lead = busy[0];
-    const leadTask = lead ? tasks.find((t) => t.id === lead.task) : undefined;
-    const failed = tasks.find((t) => t.status === "failed");
-    const started = Math.min(...tasks.map((t) => t.started ?? Infinity));
-    const line = plan?.paused ? "Paused: nothing new starts" : failed ? `${taskTitle(failed)} failed, trying again` : lead ? clipText(lead.activity ?? (leadTask ? taskTitle(leadTask) : "Working"), 90) : g.state === "running" ? "Between steps" : "Working";
-    return (
-      <article className="cps-task working click" data-testid={`task-${g.key}`} onClick={open}>
-        {head}
-        <div className="tc-b">
-          <span className="tc-s">{line.replace(/^./, (c) => c.toUpperCase())}</span>
-          <span className="cps-sp" />
-          {g.total > 1 && <span className="tc-n">{g.done} of {g.total}</span>}
-          {started < Infinity && <span className="tc-n">{mins(now - started)}</span>}
-        </div>
-      </article>
-    );
-  }
-  // Done and Didn't finish: one quiet row.
+  const start = async () => {
+    setBusy(true);
+    if (ask) await sh.answer(ask, "approve");
+    else if (plan) await act(sh, `/api/managers/${m.id}/plans/${plan.id}/start`);
+    setBusy(false);
+  };
+  const busyAgents = (m.agents ?? []).filter((x) => (agentStatus(x) === "working" || agentStatus(x) === "needs") && tasks.some((t) => t.id === x.task && t.agent === x.id));
+  const lead = busyAgents[0];
+  const leadTask = lead ? tasks.find((t) => t.id === lead.task) : undefined;
+  const failed = tasks.find((t) => t.status === "failed");
+  const doing = plan?.paused ? "Paused: nothing new starts" : plan?.revising ? "Revising the plan" : plan?.waitWhy ? plan.waitWhy : failed ? `${taskTitle(failed)} failed, trying again` : lead ? clipText(lead.activity ?? (leadTask ? taskTitle(leadTask) : "Working"), 90) : "Between steps";
   const ship = plan?.shipped;
-  const why = s === "failed" ? (plan?.final?.why ?? tasks.find((t) => t.status === "failed")?.result ?? (g.state === "stopped" ? "Stopped" : "")) : ship?.prUrl ? "Pull request opened" : ship?.branch ? `On ${ship.branch}` : "";
+  const part = plan?.hold && plan.status === "running" ? `${plan.hold.tasks.length} of ${tasks.length} steps ready` : null;
+  const facts = [part ?? plural(tasks.length, "step"), plan?.final && plan.final.status !== "none" ? `end check ${plan.final.status}` : "", ship?.branch ?? ""].filter(Boolean);
+  const merge = () => plan && (setMerging(true), void act(sh, `/api/managers/${m.id}/plans/${plan.id}/merge`).finally(() => setMerging(false)));
+  // A plan lists every step right under its title, so no "4 steps" line above them (the polish pass, 2026-12-10).
+  const sub = isPlan ? "" : s === "working" ? doing.replace(/^./, (c) => c.toUpperCase()) : s === "ready" ? facts.join(" · ") : "";
   return (
-    <article className={`cps-task row ${s} click`} data-testid={`task-${g.key}`} onClick={open}>
-      <span className={`tc-ic ${s}`} aria-hidden><Icon name={s === "done" ? "check" : "x"} size={11} /></span>
-      <span className="tc-t">{g.title}</span>
-      {why && <span className="tc-why">{clipText(why, 70)}</span>}
-      <span className="cps-sp" />
-      {s === "failed" && (
-        <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={13} />} onClick={(e) => (e.stopPropagation(), void sh.a.say(m.id, g.goal?.ask || g.title).then((ok) => ok && markPlanning(m.id, { text: g.title, at: Date.now() })))}>
-          Try again
-        </Button>
+    <Card className={`cps-next ${s}`} data-testid={`task-${g.key}`}>
+      <div className="nx-h">
+        <StateMark s={s} />
+        <div className="nx-t">
+          <button type="button" className="tc-t" onClick={open} title={g.title}>{isPlan ? `Start the ${g.title} plan?` : g.title}</button>
+          {sub && <span className="nx-s">{sub}</span>}
+        </div>
+        <TaskTools m={m} g={g} />
+        <span className="tc-n">{s === "working" && g.total > 1 ? `${g.done} of ${g.total}` : ago(g.at, now)}</span>
+        <TaskMenu sh={sh} m={m} g={g} />
+      </div>
+      {s === "working" && g.total > 0 && <div className="nx-bar" aria-hidden><i style={{ width: `${Math.round((g.done / g.total) * 100)}%` }} /></div>}
+      {isPlan && (
+        <>
+          <ol className="cps-steps nx-steps" data-tools={tasks.some((t) => taskTool(m, t)) || undefined}>
+            {tasks.map((t, i) => (
+              <li key={t.id}>
+                <b>{i + 1}</b>
+                {tasks.some((y) => taskTool(m, y)) && <span className="i">{taskTool(m, t) && <EngineMark tool={taskTool(m, t)!} size={13} />}</span>}
+                <span className="t">{taskTitle(t)}</span>
+              </li>
+            ))}
+          </ol>
+          <div className="nx-acts">
+            <Button size="sm" variant="primary" loading={busy} onClick={() => void start()} data-testid="next-start">Start</Button>
+            <Button size="sm" variant="secondary" onClick={open}>Edit plan</Button>
+            <Button size="sm" variant="ghost" onClick={() => (putLater(`${g.key}:${s}`), ask && void sh.answer(ask, "decline"))} data-testid="not-now">Not now</Button>
+          </div>
+        </>
       )}
-      <TaskChip s={s} />
-      <span className="tc-n">{ago(g.at, now)}</span>
-    </article>
+      {s === "needs" && !isPlan && asks.length > 0 && (
+        <DecisionCard
+          decisions={decisionsOf(asks)}
+          onDecide={(id, ans, extra) => {
+            const x = asks.find((y) => y.id === id);
+            if (x) void sh.answer(x, ans, !!extra?.always);
+          }}
+          labels={CARD_LABELS}
+        />
+      )}
+      {s === "ready" && (
+        <div className="nx-acts">
+          <Button size="sm" variant="primary" icon={<Icon name="eye" size={13} />} onClick={open}>Review</Button>
+          {ship?.prUrl && <Button size="sm" variant="secondary" icon={<Icon name="gitPullRequest" size={13} />} onClick={() => window.open(ship.prUrl, "_blank", "noopener")}>Open PR</Button>}
+          {plan?.hold && <Button size="sm" variant="secondary" icon={<Icon name="folder" size={13} />} loading={merging} onClick={merge} data-testid="put-in-folder">Put in my folder</Button>}
+        </div>
+      )}
+    </Card>
   );
 }
 
-/** The left column on a Captain's page: its face, name and On switch, then its tasks with their states. */
-function CapPanel({ sh, m, sel }: { sh: Shared; m: Cap; sel?: string }) {
-  const rows = tasksOf(m, sh.asks);
-  const [more, setMore] = useState(false);
-  const recent = rows.filter((r) => openState(r.s) || sh.now - r.g.at < 86_400_000 * 2);
-  const shown = more ? rows : recent.length ? recent : rows.slice(0, 6);
-  const earlier = rows.length - shown.length;
+/** Any other open task on a Captain's page (mock B's After that): one line, its state, its progress when at work, its tools, its menu. */
+function TaskLine({ sh, m, r: row }: { sh: Shared; m: Cap; r: TaskRow }) {
+  const { g, s } = row;
+  const open = () => sh.p.go({ captain: m.id, goal: g.key });
   return (
-    <aside className="cps-list cap-panel" aria-label={`${m.project.name}'s Captain`}>
-      <div className="cp-h">
-        <Face seed={m.look} size={32} cap off={!m.on} />
-        <b className="nm" title={m.project.name}>{m.project.name}</b>
-        <Switch size="sm" aria-label={m.on ? "Captain on" : "Captain off"} checked={m.on} onChange={(e) => void sh.a.change(m.id, { on: e.currentTarget.checked })} data-testid="captain-on" />
-      </div>
-      <div className="cl-b">
-        <div className="cp-sec"><b>Tasks</b>{rows.length > 0 && <span>{rows.length}</span>}</div>
-        {!rows.length && <p className="cp-none">Nothing handed over yet.</p>}
-        {shown.map(({ g, s }) => (
-          <button key={g.key} type="button" className={`cp-task${sel === g.key ? " on" : ""}`} aria-current={sel === g.key ? "page" : undefined} onClick={() => sh.p.go({ captain: m.id, goal: g.key })}>
-            <span className="t">{g.title}</span>
-            <span className="s"><TaskChip s={s} /><span className="cps-sp" /><span className="a">{ago(g.at, sh.now)}</span></span>
-          </button>
-        ))}
-        {earlier > 0 && (
-          <button type="button" className="cp-more" aria-expanded={more} onClick={() => setMore(true)}>
-            <Icon name="chevronRight" size={12} />Earlier<span className="cps-sp" /><span>{earlier}</span>
-          </button>
-        )}
-      </div>
-    </aside>
+    <div className={`cps-tline ${s}`} role="button" tabIndex={0} onClick={open} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.currentTarget === e.target && (e.preventDefault(), open())} data-testid={`task-${g.key}`}>
+      <StateMark s={s} />
+      <span className="tln-t">
+        <span className="t">{g.title}</span>
+        {s === "working" && g.total > 0 && <span className="nx-bar" aria-hidden><i style={{ width: `${Math.round((g.done / g.total) * 100)}%` }} /></span>}
+      </span>
+      {/* One cell whatever it holds, so every line's tools, time and menu stand in the same columns. */}
+      <span className="tln-act">
+        {s === "ready" && <Button size="sm" variant="secondary" onClick={(e) => (e.stopPropagation(), open())}>Review</Button>}
+        {s === "needs" && <span className="tln-w">{askWord(row)}</span>}
+      </span>
+      <TaskTools m={m} g={g} />
+      <span className="tc-n">{s === "working" && g.total > 1 ? `${g.done} of ${g.total}` : ago(g.at, sh.now)}</span>
+      <span onClick={(e) => e.stopPropagation()}>
+        <TaskMenu sh={sh} m={m} g={g} />
+      </span>
+    </div>
   );
 }
 
 function CaptainView({ sh, m, onSettings, onDrawer, setConfirm, sideToggle }: { sh: Shared; m: Cap; onSettings: () => void; onDrawer: (d: "recap" | "changes") => void; setConfirm: (c: Confirmation) => void; sideToggle: ReactNode }) {
   const { asks, p, a } = sh;
   const mine = asks.filter((x) => x.cap === m.id);
+  // What no Captain owns (a session's go-ahead, say) lived on All; with All gone it waits on whichever Captain is open (2026-12-09).
+  const orphan = asks.filter((x) => !x.cap || !sh.caps.some((c) => c.id === x.cap));
   const goals = goalsOf(m);
+  const loose = [...orphan, ...mine.filter((x) => !x.goal || !goals.some((g) => g.key === x.goal))];
+  // The plan, once made, opens on its own page with Start, on the Line too (Arun, 2026-12-09: "it isnt showing me the plan for me the
+  // confirm"): it used to land quietly on the board.
   const planning = usePlanning(sh, m);
   const rows = tasksOf(m, asks);
-  const open = rows.filter((r) => openState(r.s));
-  const done = rows.filter((r) => !openState(r.s));
-  const [view, setView] = useState<"open" | "done">("open");
+  const later = useLater();
+  const open = rows.filter((r) => openState(r.s)).sort((x, y) => rankOf(x, later) - rankOf(y, later) || y.g.at - x.g.at);
+  const [next, ...after] = open;
+  // New task, from the header (Arun, 2026-12-09: "get rid of the describe a change box at the top ... a new task button in the header
+  // which will open up the captains new task page"): the box on a page of its own; handing it over moves on to the plan.
+  // All's New task (and N) lands here with focusNext set: straight onto the new task page, its box focused.
+  const [asking, setAsking] = useState(() => focusNext);
+  // Another Captain, or its plan begun: off the new task page, unless All's New task sent it here. Not on the first render, whose box
+  // has already taken focusNext by the time effects run.
+  useEffect(() => {
+    const on = (e: Event) => (e as CustomEvent<string>).detail === m.id && setAsking(true);
+    addEventListener("friday:captain-new-task", on);
+    return () => removeEventListener("friday:captain-new-task", on);
+  }, [m.id]);
+  // Mock B (Arun, 2026-12-10: "B"): the page shows what to do next, Activity a tab beside it rather than a third column.
+  const [pane, setPane] = useState<"next" | "activity">("next");
+  const askKey = useRef(`${m.id}|${!!planning}`);
+  useEffect(() => {
+    const k = `${m.id}|${!!planning}`;
+    if (k === askKey.current) return;
+    askKey.current = k;
+    setAsking(focusNext);
+  }, [m.id, !!planning]);
   const more: DropdownMenuItem[] = [
     { label: "Details", description: "What it noticed, decided and its notebook", onSelect: () => onDrawer("recap") },
     { label: "Changes and cost", onSelect: () => onDrawer("changes") },
+    { label: "Set up the line", onSelect: () => p.go({ captain: m.id, setup: true }) },
     { label: m.on ? "Turn it off" : "Turn it on", divider: true, onSelect: () => void a.change(m.id, { on: !m.on }) },
-    { label: "New conversation", onSelect: () => void a.newChat(m.id) },
     { label: "Remove Captain", danger: true, divider: true, onSelect: () => setConfirm({ title: `Remove ${m.project.name}'s Captain?`, body: "Its tasks and plans go with it. Your sessions and files stay.", action: "Remove", danger: true, onConfirm: async () => void (await a.remove(m.id), p.go({})) }) },
   ];
+  // While it makes the plan, the plan is the page (Arun, 2026-12-09: "the plan stuff should be the main focus"): only the way
+  // back over it, no tabs, buttons, box, numbers or board. They come back when the plan lands.
+  if (planning)
+    return (
+      <>
+        <header className="cps-hd">
+          <Back onClick={() => markPlanning(m.id, null)} />
+          <Breadcrumb items={[{ label: m.project.name, onClick: () => markPlanning(m.id, null) }, { label: "Making the plan" }]} />
+        </header>
+        <div className="cps-main plan-focus" data-testid="plan-focus">
+          {m.stall && <p className="cps-err" role="alert">{m.stall.why}</p>}
+          <NeedsYou sh={sh} asks={loose} />
+          <Planning sh={sh} m={m} pl={planning} />
+        </div>
+      </>
+    );
+  if (asking)
+    return (
+      <>
+        <header className="cps-hd">
+          <Back onClick={() => setAsking(false)} />
+          <Breadcrumb items={[{ label: m.project.name, onClick: () => setAsking(false) }, { label: "New task" }]} />
+        </header>
+        <div className="cps-main simple" data-testid="new-task">
+          <TaskStart sh={sh} m={m} />
+        </div>
+      </>
+    );
+  // A Captain with nothing yet is its new task page already; otherwise the box is behind New task.
+  const fresh = !rows.length && !(m.queue?.length ?? 0);
+  // Nothing open, only finished work: the box at the centre again, as a new Captain's, and what it did lately under it (Arun,
+  // 2026-12-10: "we need a better empty state" for "Nothing open. Hand it something with New task.").
+  const idle = !fresh && !next && !(m.queue?.length ?? 0);
+  const lately = idle ? rows.filter((r) => !openState(r.s) && r.g.key !== undefined).sort((x, y) => y.g.at - x.g.at).slice(0, 3) : [];
   return (
     <>
       <header className="cps-hd">
-        {!sh.narrow && <Back onClick={() => p.go({})} />}
-        {!sh.narrow && <Breadcrumb items={[{ label: "Captains", onClick: () => p.go({}) }, { label: m.project.name }]} />}
+        {/* Its name and its on switch, from the panel that held them before the list took its tasks (2026-12-09). */}
+        {!sh.narrow && (
+          <span className="cps-who">
+            <Face seed={m.look} size={20} cap off={!m.on} />
+            <b>{m.project.name}</b>
+            <Switch size="sm" aria-label={m.on ? "Captain on" : "Captain off"} checked={m.on} onChange={(e) => void a.change(m.id, { on: e.currentTarget.checked })} data-testid="captain-on" />
+          </span>
+        )}
         <span className="cps-sp" />
+        {!sh.narrow && !fresh && (
+          <SegmentedControl size="sm" value={pane} onChange={setPane} aria-label="Next up or Activity" options={[{ value: "next", label: "Next up" }, { value: "activity", label: "Activity" }]} />
+        )}
+        {!fresh && !(idle && pane === "next") && (
+          <Button size="sm" variant="primary" icon={<Icon name="plus" size={13} />} onClick={() => ((focusNext = true), setAsking(true))} data-testid="new-task-btn">
+            New task
+          </Button>
+        )}
         <IconButton icon={<Icon name="settings" size={16} />} label="Captain settings" onClick={onSettings} />
-        {sideToggle}
+        {sh.narrow && sideToggle}
         <DropdownMenu align="end" aria-label="More" items={more} trigger={({ triggerProps }) => <IconButton {...triggerProps} icon={<Icon name="more" size={16} />} label="More" />} />
       </header>
+      {/* No Line page (Arun, 2026-12-10: "get rid of this and the line page as well"): a Captain is its tasks. */}
+      {pane === "activity" && !sh.narrow && !fresh ? (
+        <div className="cps-main simple cap-act">
+          <ActivitySide sh={sh} scope={{ kind: "cap", m }} narrow={false} />
+        </div>
+      ) : (
       <div className="cps-main simple">
-        {m.stall && <p className="cps-err" role="alert">{m.stall.why}</p>}
+        {m.stall ? <p className="cps-err" role="alert">{m.stall.why}</p> : m.captain?.state === "errored" && m.captain.reason ? <p className="cps-err" role="alert">{m.captain.reason}</p> : null}
         {/* What it asks that isn't any one task's. */}
-        <NeedsYou sh={sh} asks={mine.filter((x) => !x.goal || !goals.some((g) => g.key === x.goal))} />
-        <TaskStart sh={sh} m={m} />
+        <NeedsYou sh={sh} asks={loose} />
+        {(fresh || idle) && <TaskStart sh={sh} m={m} />}
         {planning && <Planning sh={sh} m={m} pl={planning} />}
-        {rows.length > 0 && (
-          <section className="cps-tasks" aria-label="Tasks">
-            <div className="sec">
-              <b>{view === "open" ? "Open" : "Done"}</b>{(view === "open" ? open : done).length}
-              <span className="cps-sp" />
-              <SegmentedControl size="sm" value={view} onChange={setView} aria-label="Open or done tasks" options={[{ value: "open", label: "Open", count: open.length }, { value: "done", label: "Done", count: done.length }]} />
-            </div>
-            {(view === "open" ? open : done).map((r) => (
-              <TaskCard key={r.g.key} sh={sh} m={m} r={r} />
-            ))}
-            {view === "open" && !open.length && <p className="cps-none">Nothing open. Hand it something above.</p>}
+        {lately.length > 0 && (
+          <section className="cps-tasks cps-lately" aria-label="Done lately">
+            <div className="sec"><b>Done lately</b></div>
+            <Card className="cps-tlines">
+              {lately.map((x) => (
+                <TaskLine key={x.g.key} sh={sh} m={m} r={x} />
+              ))}
+            </Card>
           </section>
         )}
-        {(m.threads?.length ?? 0) > 0 && (
-          // Under the start box it keeps the box's column; under Goals, the page's.
-          <div className="cps-thr-sec in-start">
-            <div className="sec"><b>Threads</b>{m.threads!.length}<span className="cps-sp" /><Button size="sm" variant="ghost" icon={<Icon name="plus" size={13} />} onClick={() => newThreadIn(sh, m)}>New thread</Button></div>
-            <ThreadList sh={sh} m={m} />
-          </div>
+        {next && (
+          <section className="cps-tasks" aria-label="Tasks">
+            <NextCard sh={sh} m={m} r={next} />
+            {after.length > 0 && (
+              <>
+                <div className="sec"><b>After that</b></div>
+                <Card className="cps-tlines">
+                  {after.map((x) => (
+                    <TaskLine key={x.g.key} sh={sh} m={m} r={x} />
+                  ))}
+                </Card>
+              </>
+            )}
+          </section>
         )}
+        {/* No Threads list under the box (Arun, 2026-12-09: "get rid of this"): they're in Sessions. */}
 
         {(m.queue?.length ?? 0) > 0 && (
           <>
@@ -1767,17 +1931,21 @@ function CaptainView({ sh, m, onSettings, onDrawer, setConfirm, sideToggle }: { 
             <div className="cps-tb goals">
               {m.queue!.map((t) => (
                 <div className="tr" key={t.id}>
-                  <div className="cell"><div className="p1"><span className="t nm">{clipText(t.text, 80)}</span></div><div className="p2">queued {hhmm(t.at)}</div></div>
-                  <div className="cell"><div className="p1"><span className="t mu">Waits its turn</span></div></div>
+                  <div className="cell"><div className="p1"><span className="t nm">{clipText(t.text, 80)}</span></div><div className="p2">{t.from === "issues" ? `Issue${t.ref ? ` ${t.ref}` : ""} · ` : ""}queued {hhmm(t.at)}</div></div>
+                  <div className="cell"><div className="p1">{t.nod ? <Badge tone="warning">Waits for your OK</Badge> : <span className="t mu">Waits its turn</span>}</div></div>
                   <div className="cell" /><div className="cell" /><div className="cell" />
-                  <div className="cell r-end"><div className="p1"><Button size="sm" variant="ghost" onClick={() => void a.unqueue(m.id, t.id)}>Drop</Button></div></div>
+                  <div className="cell r-end"><div className="p1">
+                    {/* The Line's Accept, kept here since the Line went (2026-12-10). */}
+                    {t.nod && <Button size="sm" variant="primary" icon={<Icon name="check" size={13} />} onClick={() => void a.accept(m.id, t.id)} data-testid={`accept-${t.id}`}>Accept</Button>}
+                    <Button size="sm" variant="ghost" onClick={() => void a.unqueue(m.id, t.id)}>Drop</Button>
+                  </div></div>
                 </div>
               ))}
             </div>
           </>
         )}
-
       </div>
+      )}
     </>
   );
 }
@@ -1785,24 +1953,29 @@ function CaptainView({ sh, m, onSettings, onDrawer, setConfirm, sideToggle }: { 
 
 /* ── A goal ─────────────────────────────────────────────────────────────────────────────────────────────────────────── */
 
-type SideState = { kind: "activity" } | { kind: "chat" } | { kind: "monitor"; task: string };
+type SideState = { kind: "activity" } | { kind: "monitor"; task: string };
 
 function GoalView({ sh, m, g, setConfirm, side, setSide, onDrawer, sideToggle }: { sh: Shared; m: Cap; g: GoalRef; setConfirm: (c: Confirmation) => void; side: SideState; setSide: (s: SideState) => void; onDrawer: (d: "recap" | "changes") => void; sideToggle: ReactNode }) {
   const { p, a } = sh;
   const plan = g.plan;
   const editing = sh.edit === g.key && !!plan && (plan.status === "running" || plan.status === "draft") && g.state === "running";
+  const atWork = !!plan && g.state === "running" && !editing;
   const more: DropdownMenuItem[] = [
+    ...(atWork ? [{ label: "Edit task", icon: <Icon name="pencil" size={13} />, onSelect: () => sh.setEdit(g.key) }] : []),
     { label: "Details", description: "Notebook, what it noticed and decided", onSelect: () => onDrawer("recap") },
-    { label: "Changes and cost", onSelect: () => onDrawer("changes") },
+    // At work, its changes and cost are the page's own tabs.
+    ...(atWork ? [] : [{ label: "Changes and cost", onSelect: () => onDrawer("changes") }]),
     ...(g.goal?.mission && (g.goal.status === "working" || g.goal.status === "checking") ? [{ label: g.goal.mission.paused ? "Carry on the mission" : "Pause the mission", onSelect: () => void a.pauseMission(m.id, g.goal!.id, !g.goal!.mission!.paused) }, { label: "Stop the mission", danger: true, onSelect: () => void a.stopMission(m.id, g.goal!.id) }] : []),
+    ...(atWork ? [{ label: "Delete task", danger: true, divider: true, onSelect: () => deleteGoal(sh, m, g) }] : []),
   ];
   return (
     <>
       <header className="cps-hd">
         {!sh.narrow && <Back onClick={() => (editing ? sh.setEdit(null) : p.go({ captain: m.id }))} />}
-        {!sh.narrow && <Breadcrumb items={[{ label: "Captains", onClick: () => p.go({}) }, { label: m.project.name, onClick: () => p.go({ captain: m.id }) }, { label: g.title }]} />}
+        {!sh.narrow && <Breadcrumb items={[{ label: m.project.name, onClick: () => p.go({ captain: m.id }) }, { label: g.title }]} />}
         <span className="cps-sp" />
-        {!editing && <GoalControls sh={sh} m={m} g={g} labels />}
+        {!editing && <GoalControls sh={sh} m={m} g={g} labels slim={atWork} />}
+        {atWork && <WatchBell key={g.key} m={m} g={g} />}
         {sideToggle}
         <DropdownMenu align="end" aria-label="More" items={more} trigger={({ triggerProps }) => <IconButton {...triggerProps} icon={<Icon name="more" size={16} />} label="More" />} />
       </header>
@@ -1812,14 +1985,13 @@ function GoalView({ sh, m, g, setConfirm, side, setSide, onDrawer, sideToggle }:
         ) : g.state === "plan" && plan ? (
           <PlanView key={plan.id} sh={sh} m={m} g={g} />
         ) : plan && g.state === "running" ? (
-          <RunView sh={sh} m={m} g={g} side={side} setSide={setSide} />
+          <RunView key={g.key} sh={sh} m={m} g={g} side={side} setSide={setSide} />
         ) : plan ? (
-          <DoneView sh={sh} m={m} g={g} onDrawer={onDrawer} />
+          // Keyed as the plan's and the running page are (the bug sweep, 2026-12-10): one finished task's tab and picks stayed on the next.
+          <DoneView key={g.key} sh={sh} m={m} g={g} onDrawer={onDrawer} />
         ) : (
           <ThreadsGoal sh={sh} m={m} g={g} />
         )}
-        <div className="gap-auto" />
-        <Box m={m} a={a} />
       </div>
     </>
   );
@@ -1871,7 +2043,7 @@ function PlanView({ sh, m, g }: { sh: Shared; m: Cap; g: GoalRef }) {
     setAsking(true);
     const text = g.goal?.ask ?? g.title;
     const at = Date.now();
-    const ok = (await act(sh, `/api/managers/${m.id}/plans/${plan.id}/cancel`)) && (await sh.a.say(m.id, `Plan this again, differently: ${text}`));
+    const ok = (await sh.a.say(m.id, `Plan this again, differently: ${text}`, { wait: true })) && (await act(sh, `/api/managers/${m.id}/plans/${plan.id}/cancel`));
     setAsking(false);
     // Its new plan is made where you can watch it, then opens.
     if (ok) (markPlanning(m.id, { text, at }), sh.p.go({ captain: m.id }));
@@ -1931,26 +2103,86 @@ function GoalLanes({ sh, m, lanes, compact, selected, onPick, title, summary }: 
   return <AgentLanes agents={agents} tasks={lanes.tasks} from={lanes.from} to={lanes.to} {...(lanes.now ? { now: lanes.now } : {})} ticks={lanes.ticks} {...(selected !== undefined ? { selected } : {})} {...(onPick ? { onSelect: onPick } : {})} onAsk={onAsk} {...(compact ? { compact } : {})} {...(title ? { title } : {})} {...(summary ? { summary } : {})} />;
 }
 
+/** Tasks you asked to hear about when they end (the task page's bell): "captain|goal". */
+function WatchBell({ m, g }: { m: Cap; g: GoalRef }) {
+  const k = `${m.id}|${g.key}`;
+  const [on, setOn] = useState(() => watched().includes(k));
+  const flip = () => {
+    const next = !on;
+    keepWatched([...watched().filter((x) => x !== k), ...(next ? [k] : [])]);
+    setOn(next);
+    if (next && typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission().catch(() => {});
+  };
+  return <IconButton icon={<Icon name="bell" size={16} />} label={on ? "Telling you when it's done" : "Tell me when it's done"} pressed={on} onClick={flip} data-testid="watch-done" />;
+}
+
+type RunTab = "steps" | "changes" | "cost" | "notes";
+
+/** What a set of lanes changed and spent since a time: lines, files, dollars, tokens (the task page's stat cards and tabs). */
+function workOf(logs: LaneLog[], lanes: ReadonlySet<string>, since: number, until?: number) {
+  let add = 0;
+  let del = 0;
+  let usd: number | null = null;
+  let tokens = 0;
+  const files = new Set<string>();
+  for (const l of logs) {
+    if (!l.lane || !lanes.has(l.lane)) continue;
+    for (const e of l.edits) {
+      const at = (l.start ?? 0) + e.at * 1000;
+      if ((since && at < since) || (until && at > until)) continue;
+      add += e.added;
+      del += e.removed;
+      files.add(e.file);
+    }
+    for (const t of l.turns as unknown as FallTurn[]) {
+      if ((since && (t.end ?? Date.now()) < since) || (until && t.start > until)) continue;
+      const u = turnUsd(t);
+      if (u != null) usd = (usd ?? 0) + u;
+      if (t.tokens) tokens += inOf(t.tokens) + t.tokens.output;
+    }
+  }
+  return { add, del, files: files.size, usd, tokens };
+}
+const shortN = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 10_000 ? `${Math.round(n / 1000)}k` : n.toLocaleString());
+
+/**
+ * A task at work (Arun, 2026-12-10, mock B, "I like this"): its title and what waits on you with Answer; four cards (time, steps,
+ * changes, cost), each opening its tab; the agents' timeline as it was; then Steps, Changes, Cost and Notes as tabs, a step opening
+ * in place with its question, its trail and what can be done with it.
+ */
 function RunView({ sh, m, g, side, setSide }: { sh: Shared; m: Cap; g: GoalRef; side: SideState; setSide: (s: SideState) => void }) {
   const { now, est, asks } = sh;
   const plan = g.plan!;
   const tasks = realTasks(plan);
   const lanes = lanesOf(m, plan, est, now);
-  const pr = proofCounts(tasks);
   const left = planLeft(m, plan, est, now);
   const started = Math.min(...tasks.map((t) => t.started ?? Infinity));
+  const since = started < Infinity ? started : 0;
   const failed = tasks.filter((t) => t.status === "failed");
-  const mine = asks.filter((x) => x.cap === m.id && (x.goal === g.key || (x.kind === "question" && !x.goal)));
+  // The Captain's own questions with no task, never a session's in its folder (the bug sweep, 2026-12-10: your own thread's question
+  // said "Waits on you" on every task at work).
+  const mine = asks.filter((x) => x.cap === m.id && (x.goal === g.key || (x.kind === "question" && !x.goal && !x.need)));
+  const asksOf = (t: PlanTask) => (t.agent ? mine.filter((x) => x.agent === t.agent) : []);
+  const loose = mine.filter((x) => !x.agent || !tasks.some((t) => t.agent === x.agent));
   const live = tasks.filter((t) => t.started);
-  const pick0 = live.find((t) => t.status === "failed") ?? live.find((t) => t.status === "running" || t.status === "checking") ?? live.at(-1);
-  const [sel, setSel] = useState<string | null>(pick0?.id ?? null);
-  const task = tasks.find((t) => t.id === sel) ?? pick0;
+  const waitsOn = (t: PlanTask) => (t.status === "running" || t.status === "checking") && (asksOf(t).length > 0 || agentStatus(agentOf(m, t.agent) ?? ({} as never)) === "needs");
+  const waitT = tasks.find(waitsOn);
+  const pick0 = waitT ?? live.find((t) => t.status === "failed") ?? live.find((t) => t.status === "running" || t.status === "checking") ?? live.at(-1);
+  const [open, setOpen] = useState<string | null>(pick0?.id ?? null);
+  const [tab, setTab] = useState<RunTab>("steps");
+  const [pickAgent, setPickAgent] = useState<string | null>(null);
   const logs = useLaneLogs(sh.p.identity, m, true);
   const landing = landingOf(m, plan);
   const working = (m.agents ?? []).filter((x) => agentStatus(x) === "working" && tasks.some((t) => t.agent === x.id)).length;
   const notes = g.goal?.notebook ?? [];
-  const changed = changedOf(logs, new Set((m.agents ?? []).filter((x) => x.lane && tasks.some((t) => t.agent === x.id)).map((x) => x.lane!)), started < Infinity ? started : 0);
-  const [notesOpen, setNotesOpen] = useState(false);
+  const laneIds = [...new Set([...tasks.flatMap((t) => (t.lane ? [t.lane] : [])), ...(m.agents ?? []).filter((x) => x.lane && tasks.some((t) => t.agent === x.id)).map((x) => x.lane!)])];
+  const laneSet = new Set(laneIds);
+  const work = workOf(logs, laneSet, since);
+  const stepWork = (t: PlanTask) => {
+    const ln = t.lane ?? agentOf(m, t.agent)?.lane;
+    return ln && t.started ? workOf(logs, new Set([ln]), t.started, t.ended ?? undefined) : null;
+  };
+  const tools = useHandTools(sh);
   // A block's or a step's menu: the app's own right-click menu (the board's, the tree's), on the block under the pointer.
   const [menuOn, setMenuOn] = useState<string | null>(null);
   const menuTask = menuOn ? tasks.find((t) => t.id === menuOn) : undefined;
@@ -1961,66 +2193,331 @@ function RunView({ sh, m, g, side, setSide }: { sh: Shared; m: Cap; g: GoalRef; 
     const redo = (how: "retry" | "skip") => void act(sh, `/api/managers/${m.id}/plans/${plan.id}/tasks/${t.id}/${how}`);
     return [
       ...(t.agent ? [{ label: "Open agent", onSelect: () => setSide({ kind: "monitor", task: t.id }) }] : []),
-      ...(t.sid ? [{ label: "Open session", onSelect: () => sh.openTask(t.sid) }] : []),
       ...(t.status === "failed" || t.status === "blocked" ? [{ label: "Run it again", onSelect: () => redo("retry") }] : []),
       { label: "Edit the task", onSelect: () => sh.setEdit(g.key) },
       ...(t.status === "queued" || t.status === "blocked" || t.status === "failed" ? [{ label: "Skip it", danger: true, divider: true, onSelect: () => redo("skip") }] : []),
     ];
   };
-  const waits = tasks.some((t) => (t.status === "running" || t.status === "checking") && agentStatus(agentOf(m, t.agent) ?? ({} as never)) === "needs");
-  const state = plan.paused ? "Paused, agents finish the step they're on" : failed.length ? `${plural(failed.length, "step")} failed` : waits ? "Waits on you" : plan.final?.status === "checking" ? "Checking the whole task" : "Building";
+  const waits = !!waitT || mine.length > 0;
+  const state = plan.paused ? "Paused" : plan.revising ? "Revising the plan" : failed.length ? `${plural(failed.length, "step")} failed` : waits ? "Waits on you" : plan.waitWhy ? plan.waitWhy.split(":")[0]! : plan.final?.status === "checking" ? "Checking the whole task" : "Working";
+  const tone = plan.paused || plan.waitWhy ? "neutral" : plan.revising ? "info" : failed.length ? "danger" : waits ? "warning" : "info";
+  const firstAsk = (waitT ? asksOf(waitT)[0] : undefined) ?? mine[0];
+  const showStep = (id: string) => {
+    setTab("steps");
+    setOpen(id);
+    requestAnimationFrame(() => document.querySelector(`.run-steps [data-task="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+  };
+  const cost = work.usd != null ? `$${work.usd.toFixed(2)}` : "$0.00";
+  const stat = (k: string, v: ReactNode, sub: string, to: RunTab) => (
+    <Card interactive selected={tab === to && to !== "steps"} className="run-stat">
+      <button type="button" onClick={() => (setTab(to), setPickAgent(null))} data-testid={`stat-${to === "steps" && k === "Time" ? "time" : to}`}>
+        <span className="l">{k}</span>
+        <span className="v">{v}{sub && <small>{sub}</small>}</span>
+      </button>
+    </Card>
+  );
   return (
     // A block's or a step's menu is a right-click (or the menu key, ⇧F10) away; a click only picks it (Arun, 2026-12-04: "stop
     // having this pop over appear everytime i click").
     <ContextMenu items={menuItems} {...(menuTask ? { title: taskTitle(menuTask) } : {})} aria-label="Step" menuClassName="cps-blockmenu" onOpenChange={(o, el) => setMenuOn(o && el ? (taskOf(el)?.id ?? null) : null)}>
-    <div data-testid="goal-running">
+    <div data-testid="goal-running" className="run2">
       <div className="gh">
         <div>
           <h2>{g.title}</h2>
           <div className="s">
-            <Dot s={plan.paused ? "idle" : failed.length ? "bad" : waits ? "need" : "live"} />
-            {state} · {g.done} of {g.total} done{left && !plan.paused && !failed.length && !waits ? ` · about ${mins(left)} left` : ""}
-            <span className="proof-in"><ProofMarks p={pr} /></span>
-            {changed && <span className="mu">{changed}</span>}
+            <Badge tone={tone} data-testid="run-state">{state}</Badge>
+            {firstAsk || waitT ? (
+              <>
+                <span className="mu run-ask">{firstAsk ? clipText(`${firstAsk.who} asks: ${firstAsk.question}`, 90) : `${toolName(taskTool(m, waitT!)) || "An agent"} waits on you in ${taskTitle(waitT!)}`}</span>
+                <Button size="sm" variant="secondary" onClick={() => (waitT ? showStep(waitT.id) : setTab("steps"))} data-testid="run-answer">Answer</Button>
+              </>
+            ) : plan.paused ? (
+              <span className="mu">Agents finish the step they're on</span>
+            ) : null}
           </div>
-          <div className="cps-prog" aria-hidden><i style={{ width: `${g.total ? (g.done / g.total) * 100 : 0}%` }} /></div>
         </div>
       </div>
-      <NeedsYou sh={sh} asks={mine} />
+      <div className="run-stats">
+        {stat("Time", since ? mins(now - since) : "Not started", since && left && !plan.paused ? `~${mins(left)} left` : "", "steps")}
+        {stat("Steps", `${g.done} of ${g.total}`, working ? `${working} working` : "", "steps")}
+        {stat("Changes", work.files ? <><span className="add">+{shortN(work.add)}</span> <span className="del">−{shortN(work.del)}</span></> : "None yet", work.files ? plural(work.files, "file") : "", "changes")}
+        {stat("Cost", cost, work.tokens ? `${shortN(work.tokens)} tokens` : "", "cost")}
+      </div>
+      {loose.length > 0 && <NeedsYou sh={sh} asks={loose} />}
       {lanes ? (
         <div>
-          <GoalLanes sh={sh} m={m} lanes={lanes} selected={task?.id ?? null} onPick={(t) => (setSel(t.id), side.kind === "monitor" && setSide({ kind: "monitor", task: t.id }))} title="Agents" summary={<>{plural(lanes.agents.length, "agent")} · {working} working</>} />
+          <GoalLanes sh={sh} m={m} lanes={lanes} selected={open} onPick={(t) => (showStep(t.id), side.kind === "monitor" && setSide({ kind: "monitor", task: t.id }))} title="Agents" summary={<>{plural(lanes.agents.length, "agent")} · {working} working</>} />
         </div>
       ) : (
         <p className="cps-quiet">Not started</p>
       )}
-      {task && task.started && <TaskTrail sh={sh} m={m} t={task} logs={logs} onOpen={() => setSide({ kind: "monitor", task: task.id })} />}
-      <div className="lines">
-        <Line k="Landing" icon={<Icon name="gitMerge" size={13} />} end={landing.hold ? <Button size="sm" variant="secondary" onClick={() => void act(sh, `/api/managers/${m.id}/plans/${plan.id}/merge`)}>Bring it together</Button> : undefined}>
-          {landing.parts.map((x, i) => (
-            <span key={i}>{i > 0 && <Sep />}{x}</span>
-          ))}
-        </Line>
-        {notes.length > 0 && (
-          <Line k="Agent notes" icon={<Icon name="message" size={13} />} end={<Button size="sm" variant="ghost" onClick={() => setNotesOpen(!notesOpen)}>{notesOpen ? "Fold" : "Open"}</Button>}>
-            {notes.length} note{notes.length === 1 ? "" : "s"}
-            <Sep />
-            last {hhmm(notes.at(-1)!.at)} {notes.at(-1)!.by}: “{clipText(notes.at(-1)!.text, 90)}”
-          </Line>
-        )}
-        {notesOpen && (
-          <div className="cps-notes">
-            {[...notes].reverse().map((n, i) => (
-              <div className="ev" key={i}><span className="tm">{hhmm(n.at)}</span><span className="tx"><b>{n.by}</b> {n.text}</span></div>
-            ))}
-          </div>
-        )}
+      <div className="run-tabs">
+        <SegmentedControl
+          size="sm"
+          value={tab}
+          onChange={(v) => (setTab(v), setPickAgent(null))}
+          aria-label="Steps, changes, cost or notes"
+          options={[
+            { value: "steps", label: "Steps", count: g.total },
+            { value: "changes", label: "Changes", count: work.files },
+            { value: "cost", label: `Cost ${cost}` },
+            { value: "notes", label: "Notes", count: notes.length },
+          ]}
+        />
       </div>
-      <div className="sec"><b>Steps</b>{g.done} of {g.total}</div>
-      <StepList m={m} tasks={tasks} sel={task?.id ?? null} onPick={(t) => t.started && setSel(t.id)} />
+      {tab === "steps" && (
+        <Card className="run-steps" data-testid="step-list">
+          {tasks.map((t) => {
+            const ag = agentOf(m, t.agent);
+            const asks = waitsOn(t);
+            // Done, but its copy couldn't come over: on you (bring it again or leave it out), not a green tick.
+            const stuck = !!t.bringFailed && !t.applied && t.status === "done" && !t.skipped;
+            const k = stuck ? "wait" : t.status === "done" ? "ok" : t.status === "failed" ? "bad" : asks ? "wait" : t.status === "running" || t.status === "checking" ? "go" : "q";
+            const on = open === t.id;
+            const w = stepWork(t);
+            const tool = taskTool(m, t);
+            const took = t.started ? (t.ended ?? now) - t.started : 0;
+            // Any step not done (Arun, 2026-12-10: "Hand work to yes"): one at work stops its agent, its session and work kept.
+            const ctl = <StepControls sh={sh} m={m} plan={plan} t={t} tools={tools} changed={!!w && w.files > 0} onChanges={() => (setPickAgent(t.agent ?? null), setTab("changes"))} />;
+            return (
+              <div className={`rs${on ? " on" : ""} ${k}`} key={t.id} data-task={t.id}>
+                <button type="button" className="rs-row" aria-expanded={on} onClick={() => setOpen(on ? null : t.id)} data-testid={`step-${t.id}`}>
+                  <StatusMark state={K_MARK[k]} className="k" label="" />
+                  <span className="t">
+                    {taskTitle(t)}
+                    {k === "wait" && <Badge tone="warning">{stuck ? "Didn't come over" : "Waits on you"}</Badge>}
+                    {k === "bad" && <Badge tone="danger">Failed</Badge>}
+                    {t.tries > 1 && k !== "bad" && <span className="mu">try {t.tries}</span>}
+                  </span>
+                  {tool ? <Tooltip content={`${toolName(tool)}${ag?.model ? ` · ${ag.model}` : ""}`}><span className="rs-tl"><EngineMark tool={tool} size={14} /></span></Tooltip> : <span className="rs-tl" />}
+                  <span className="tm">{t.started ? mins(took) : k === "q" ? "waits its turn" : ""}</span>
+                  <span className="ch">{w && (w.add || w.del) ? <><span className="add">+{shortN(w.add)}</span> <span className="del">−{shortN(w.del)}</span></> : null}</span>
+                </button>
+                {on && (
+                  <div className="rs-open">
+                    {asksOf(t).length > 0 && <NeedsYou sh={sh} asks={asksOf(t)} />}
+                    {t.started ? (
+                      <TaskTrail sh={sh} m={m} t={t} logs={logs} onOpen={() => setSide({ kind: "monitor", task: t.id })} extra={ctl} />
+                    ) : (
+                      <div className="rs-wait">
+                        {t.status === "blocked" ? (
+                          <span className="mu">{clipText(t.result ?? "Held up by an earlier step", 120)}</span>
+                        ) : (
+                          ((before) => (
+                            <span className="rs-after">
+                              <Icon name="clock" size={13} />
+                              {before.length ? <>After <b>{before.map((x) => taskTitle(x)).join(", ")}</b></> : "Next up"}
+                            </span>
+                          ))(tasks.filter((x) => t.after.includes(x.id) && x.status !== "done"))
+                        )}
+                        <span className="cps-sp" />
+                        {ctl}
+                      </div>
+                    )}
+                    {(t.status === "running" || t.status === "checking") && ag && <TellAgent sh={sh} m={m} name={ag.name} agent={ag.id} />}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          <AddStep sh={sh} m={m} plan={plan} />
+        </Card>
+      )}
+      {(tab === "changes" || tab === "cost") && (
+        <div className={`run-work ${tab}`} data-testid={`run-${tab}`}>
+          {tab === "changes" && (
+            <div className="run-land">
+              <Icon name="gitMerge" size={13} />
+              <span className="mu">Lands</span>
+              <span>{landing.parts.map((x, i) => <span key={i}>{i > 0 && <Sep />}{x}</span>)}</span>
+              <span className="cps-sp" />
+              {landing.hold && <Button size="sm" variant="secondary" onClick={() => void act(sh, `/api/managers/${m.id}/plans/${plan.id}/merge`)}>Bring it together</Button>}
+            </div>
+          )}
+          <Suspense fallback={<p className="viz-empty" role="status">Reading the agents' work…</p>}>
+            <TaskWork key={`${tab}:${pickAgent ?? ""}`} identity={sh.p.identity} m={m as unknown as ManagerView} view={tab} lanes={laneIds} since={since} pick={pickAgent} />
+          </Suspense>
+        </div>
+      )}
+      {tab === "notes" && (
+        <Card className="run-notes" data-testid="run-notes">
+          {notes.length ? (
+            [...notes].reverse().map((n, i) => (
+              <div className="ev" key={i}><span className="tm">{hhmm(n.at)}</span><span className="tx"><b>{n.by}</b> {n.text}</span></div>
+            ))
+          ) : (
+            <p className="cps-none">The agents haven't left notes on this task yet.</p>
+          )}
+        </Card>
+      )}
     </div>
     </ContextMenu>
   );
+}
+
+/** The steps that haven't started, as the plan's edit takes them (EditGoal's rows). */
+const openSteps = (plan: Plan) => realTasks(plan).filter((t) => t.status === "queued" || t.status === "blocked").map((t) => ({ id: t.id as string | undefined, text: t.text, ...(t.tool ? { tool: t.tool } : {}) }));
+async function editSteps(sh: Shared, m: Cap, plan: Plan, rows: { id?: string | undefined; text: string; tool?: EngineTool }[]) {
+  const e = await planCall(sh, m, plan.id, "edit", { tasks: rows.map((x) => ({ ...(x.id ? { id: x.id } : {}), text: x.text, ...(x.tool ? { tool: x.tool } : {}) })) });
+  if (e && !/Nothing changed/.test(e)) sh.fail(`Couldn't change the steps: ${clipText(e, 120)}`);
+  return !e;
+}
+
+/**
+ * What you can do with one step (Arun, 2026-12-10: "add user controls over the tasks"): one waiting its turn is edited, moved,
+ * skipped, removed or handed to another tool; one at work handed over or stopped and skipped; a failed one handed to another tool
+ * (Retry and Skip are its trail's); any with changes shows them. A step that ends something asks once more, in place.
+ */
+function StepControls({ sh, m, plan, t, tools, changed, onChanges }: { sh: Shared; m: Cap; plan: Plan; t: PlanTask; tools: EngineTool[]; changed: boolean; onChanges: () => void }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [sure, setSure] = useState<"" | "remove" | "stop">("");
+  const [busy, setBusy] = useState(false);
+  const waiting = t.status === "queued" || t.status === "blocked";
+  const atWork = t.status === "running" || t.status === "checking";
+  const tool = taskTool(m, t);
+  const rows = openSteps(plan);
+  const i = rows.findIndex((x) => x.id === t.id);
+  const run = async (f: () => Promise<unknown>) => (setBusy(true), await f(), setBusy(false), setSure(""), setEditing(null));
+  const move = (by: number) => void run(() => editSteps(sh, m, plan, ((c) => (c.splice(i + by, 0, c.splice(i, 1)[0]!), c))([...rows])));
+  const redo = (how: "skip" | "bring") => act(sh, `/api/managers/${m.id}/plans/${plan.id}/tasks/${t.id}/${how}`);
+  const handTo = tools.filter((x) => x !== tool);
+  // Its copy couldn't come over (bringFailed): kept, so it can be tried again once what stopped it is fixed, or left out.
+  const stuck = !!t.bringFailed && !t.applied && !t.skipped;
+  // Hooks before the early returns below (a step's Edit or its second ask), or React counts them differently between renders.
+  const movable = waiting && i >= 0;
+  useEffect(() => {
+    if (!movable || editing !== null || sure) return;
+    const on = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || el?.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu]")) return;
+      if (!e.altKey && !e.shiftKey && e.key.toLowerCase() === "e") (e.preventDefault(), setEditing(t.text));
+      else if (e.altKey && e.key === "ArrowUp" && i > 0 && !busy) (e.preventDefault(), move(-1));
+      else if (e.altKey && e.key === "ArrowDown" && i < rows.length - 1 && !busy) (e.preventDefault(), move(1));
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  });
+  if (editing !== null)
+    return (
+      <span className="rs-edit">
+        <input
+          autoFocus
+          value={editing}
+          aria-label="What the step asks"
+          onChange={(e) => setEditing(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && editing.trim()) void run(() => editSteps(sh, m, plan, rows.map((x) => (x.id === t.id ? { ...x, text: editing.trim() } : x))));
+            if (e.key === "Escape") (e.stopPropagation(), setEditing(null));
+          }}
+        />
+        <Button size="sm" variant="primary" loading={busy} disabled={!editing.trim()} onClick={() => void run(() => editSteps(sh, m, plan, rows.map((x) => (x.id === t.id ? { ...x, text: editing.trim() } : x))))}>Save</Button>
+        <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+      </span>
+    );
+  if (sure)
+    return (
+      <span className="rs-sure" data-testid="step-sure">
+        <span>{sure === "remove" ? "Remove this step from the plan?" : `Stop ${toolName(tool) || "its agent"} and skip this step? Its work so far stays in its session.`}</span>
+        <Button size="sm" variant="destructive" loading={busy} onClick={() => void run(() => (sure === "remove" ? editSteps(sh, m, plan, rows.filter((x) => x.id !== t.id)) : redo("skip")))}>{sure === "remove" ? "Remove" : "Stop and skip"}</Button>
+        <Button size="sm" variant="ghost" onClick={() => setSure("")}>Keep</Button>
+      </span>
+    );
+  // Mock B (Arun, 2026-12-10: "B"): Hand to stays out, everything else is in ⋯ with its key. E edits, ⌥↑ and ⌥↓ move, while the step
+  // is open and nothing is being typed.
+  const rule = (t.sentWhy ?? "").replace(/\s+/g, " ").trim().slice(0, 240);
+  const lessons = m.prefs?.lessons ?? [];
+  const kept = !!rule && lessons.includes(rule);
+  const flipRule = () =>
+    void sh.a.change(m.id, { prefs: { lessons: kept ? lessons.filter((x) => x !== rule) : [...lessons, rule].slice(-10) } }).then(() =>
+      dispatchEvent(new CustomEvent("friday:notice", { detail: kept ? "Taken off the Captain's rules" : "Kept as a rule: built right first, checked for after" })),
+    );
+  const more: DropdownMenuItem[] = [
+    ...(movable
+      ? [
+          { label: "Edit", icon: <Icon name="pencil" size={13} />, shortcut: "E", onSelect: () => setEditing(t.text) },
+          { label: "Move up", icon: <Icon name="arrowUp" size={13} />, shortcut: "⌥↑", disabled: i === 0 || busy, onSelect: () => move(-1) },
+          { label: "Move down", icon: <Icon name="arrowDown" size={13} />, shortcut: "⌥↓", disabled: i === rows.length - 1 || busy, onSelect: () => move(1) },
+        ]
+      : []),
+    ...(changed ? [{ label: "See its changes", icon: <Icon name="code" size={13} />, onSelect: onChanges }] : []),
+    ...(rule ? [{ label: kept ? "Undo rule" : "Keep as a rule", description: `Check sent it back: ${clipText(rule, 80)}`, icon: <Icon name={kept ? "rewind" : "book"} size={13} />, onSelect: flipRule }] : []),
+    ...(waiting ? [{ label: "Skip", icon: <Icon name="arrowRight" size={13} />, divider: true, onSelect: () => void run(() => redo("skip")) }] : []),
+    ...(movable ? [{ label: "Remove", icon: <Icon name="trash" size={13} />, danger: true, onSelect: () => setSure("remove") }] : []),
+    ...(atWork ? [{ label: "Stop and skip", icon: <Icon name="stop" size={13} />, danger: true, divider: true, onSelect: () => setSure("stop") }] : []),
+    ...(stuck ? [{ label: "Leave it out", icon: <Icon name="arrowRight" size={13} />, danger: true, divider: true, onSelect: () => void run(() => redo("skip")) }] : []),
+  ];
+  return (
+    <span className="rs-ctl" data-testid="step-controls">
+      {stuck && <Button size="sm" variant="primary" loading={busy} onClick={() => void run(() => redo("bring"))} data-testid="bring-again">Bring it in again</Button>}
+      {t.status !== "done" && handTo.length > 0 && (
+        <DropdownMenu
+          align="end"
+          title={atWork ? `Stop ${toolName(tool) || "its agent"} and hand to` : "Hand to"}
+          items={handTo.map((x) => ({ label: ENGINE_NAMES[x] ?? x, icon: <EngineMark tool={x} size={13} />, onSelect: () => void act(sh, `/api/managers/${m.id}/plans/${plan.id}/tasks/${t.id}/hand`, { tool: x }) }))}
+          trigger={({ triggerProps }) => (
+            <Button {...triggerProps} size="sm" variant="secondary" iconRight={<Icon name="chevronDown" size={11} />} data-testid="hand-to">Hand to</Button>
+          )}
+        />
+      )}
+      {more.length > 0 && (
+        <DropdownMenu
+          align="end"
+          items={more}
+          aria-label="More for this step"
+          trigger={({ triggerProps }) => <IconButton {...triggerProps} size="sm" variant="secondary" icon={<Icon name="more" size={14} />} label="More for this step" data-testid="step-more" />}
+        />
+      )}
+    </span>
+  );
+}
+
+/** A word straight to the agent on a step at work (the task page, 2026-12-10). */
+function TellAgent({ sh, m, name, agent }: { sh: Shared; m: Cap; name: string; agent: string }) {
+  const [v, setV] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    if (!v.trim()) return;
+    setBusy(true);
+    if (await act(sh, `/api/managers/${m.id}/agents/${agent}/say`, { text: v })) (setV(""), dispatchEvent(new CustomEvent("friday:notice", { detail: `Told ${name}` })));
+    setBusy(false);
+  };
+  return (
+    <label className="rs-tell" data-testid="tell-agent">
+      <input value={v} placeholder={`Tell ${name} something`} aria-label={`Tell ${name} something`} disabled={busy} onChange={(e) => setV(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && void send()} />
+      <IconButton size="sm" icon={<Icon name="arrowUp" size={13} />} label="Send" disabled={!v.trim() || busy} onClick={() => void send()} />
+    </label>
+  );
+}
+
+/** A step added at the plan's end, while it runs (the Steps tab's foot). */
+function AddStep({ sh, m, plan }: { sh: Shared; m: Cap; plan: Plan }) {
+  const [v, setV] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const add = async () => {
+    if (!v?.trim()) return;
+    setBusy(true);
+    if (await editSteps(sh, m, plan, [...openSteps(plan), { text: v.trim() }])) setV(null);
+    setBusy(false);
+  };
+  if (plan.status !== "running") return null;
+  return v === null ? (
+    <button type="button" className="rs-add" onClick={() => setV("")} data-testid="add-step">
+      <Icon name="plus" size={13} />Add a step
+    </button>
+  ) : (
+    <span className="rs-add on">
+      <Icon name="plus" size={13} />
+      <input autoFocus value={v} placeholder="What should the next step do?" aria-label="A new step" disabled={busy} onChange={(e) => setV(e.currentTarget.value)} onKeyDown={(e) => (e.key === "Enter" ? void add() : e.key === "Escape" && (e.stopPropagation(), setV(null)))} />
+      <Button size="sm" variant="primary" loading={busy} disabled={!v.trim()} onClick={() => void add()}>Add</Button>
+      <Button size="sm" variant="ghost" onClick={() => setV(null)}>Cancel</Button>
+    </span>
+  );
+}
+
+/** The coding tools on this computer a step can be handed to (the ones Captain settings lists as installed). */
+function useHandTools(sh: Shared): EngineTool[] {
+  const { state } = useMachine(sh.p.identity);
+  return (state?.tools ?? []).filter((f) => f.path && !f.unavailable).map((f) => f.tool as EngineTool).filter((t) => (ENGINE_TOOLS as readonly string[]).includes(t));
 }
 
 /** Every step of a goal in order, one line each: done, at work, waiting on you, failed, or waiting its turn (mock v6). */
@@ -2030,11 +2527,12 @@ function StepList({ m, tasks, sel, onPick, done }: { m: Cap; tasks: PlanTask[]; 
       {tasks.map((t) => {
         const ag = agentOf(m, t.agent);
         const asks = !!ag && agentStatus(ag) === "needs" && (t.status === "running" || t.status === "checking");
-        const k = t.status === "done" ? "ok" : t.status === "failed" ? "bad" : asks ? "wait" : t.status === "running" || t.status === "checking" ? "go" : "q";
-        const line = done ? "" : k === "bad" ? clipText(t.result ?? "It failed", 90) : k === "wait" ? "Waiting on your answer" : k === "go" ? clipText(ag?.activity ?? (t.status === "checking" ? "Checking its work" : "Working"), 90) : t.status === "blocked" ? "Held up by a failed step" : k === "q" ? "Waits its turn" : "";
+        const stuck = !!t.bringFailed && !t.applied && !t.skipped;
+        const k = stuck ? "wait" : t.status === "done" ? "ok" : t.status === "failed" ? "bad" : asks ? "wait" : t.status === "running" || t.status === "checking" ? "go" : "q";
+        const line = stuck ? "Its work didn't come over" : done ? "" : k === "bad" ? clipText(t.result ?? "It failed", 90) : k === "wait" ? "Waiting on your answer" : k === "go" ? clipText(ag?.activity ?? (t.status === "checking" ? "Checking its work" : "Working"), 90) : t.status === "blocked" ? "Held up by a failed step" : k === "q" ? "Waits its turn" : "";
         const inner = (
           <>
-            <span className={`k ${k}`}>{k === "ok" ? <Icon name="check" size={11} /> : k === "bad" ? <Icon name="x" size={10} /> : null}</span>
+            <StatusMark state={K_MARK[k]} className="k" label="" />
             <span className="t">
               <span className="n">{taskTitle(t)}</span>
               {line && <span className={`l ${k}`}>{line}</span>}
@@ -2057,32 +2555,7 @@ function StepList({ m, tasks, sel, onPick, done }: { m: Cap; tasks: PlanTask[]; 
   );
 }
 
-/** All's New goal: pick the Captain; its page opens with the box ready (one Captain: straight there). */
-function NewGoal({ sh }: { sh: Shared }) {
-  const go = (id: string) => ((focusNext = true), sh.p.go({ captain: id }));
-  if (sh.caps.length === 1)
-    return (
-      <Tooltip content="New task" shortcut="N">
-        <Button size="sm" variant="primary" icon={<Icon name="plus" size={13} />} onClick={() => go(sh.caps[0]!.id)}>
-          New task
-        </Button>
-      </Tooltip>
-    );
-  return (
-    <DropdownMenu
-      align="end"
-      title="New task for"
-      items={[...sh.caps.map((c) => ({ label: c.project.name, icon: <Face seed={c.look} size={14} cap />, onSelect: () => go(c.id) }))]}
-      trigger={({ triggerProps }) => (
-        <Button {...triggerProps} size="sm" variant="primary" icon={<Icon name="plus" size={13} />} data-testid="new-goal">
-          New task
-        </Button>
-      )}
-    />
-  );
-}
-
-function TaskTrail({ sh, m, t, logs, onOpen }: { sh: Shared; m: Cap; t: PlanTask; logs: LaneLog[]; onOpen: () => void }) {
+function TaskTrail({ sh, m, t, logs, onOpen, extra }: { sh: Shared; m: Cap; t: PlanTask; logs: LaneLog[]; onOpen: () => void; /** More buttons, before its own (the task page's See its changes, Hand to). */ extra?: ReactNode }) {
   const ag = agentOf(m, t.agent);
   const log = ag?.lane ? logs.find((x) => x.lane === ag.lane) : undefined;
   const steps = trailOf(m, t, { ...(log ? { turns: log.turns, edits: log.edits, runStart: log.start } : {}), now: sh.now });
@@ -2100,13 +2573,13 @@ function TaskTrail({ sh, m, t, logs, onOpen }: { sh: Shared; m: Cap; t: PlanTask
       steps={steps}
       end={
         <span className="cps-trail-acts">
+          {extra}
           {t.status === "failed" && (
             <>
               <Button variant="secondary" size="sm" loading={redoing === "retry"} disabled={!!redoing} onClick={() => redo("retry")}>Retry</Button>
               <Button variant="ghost" size="sm" loading={redoing === "skip"} disabled={!!redoing} onClick={() => redo("skip")}>Skip it</Button>
             </>
           )}
-          {t.sid && <Button variant="ghost" size="sm" onClick={() => sh.openTask(t.sid)}>Session</Button>}
           <Button variant="ghost" size="sm" iconRight={<Icon name="chevronRight" size={11} />} onClick={onOpen}>Open agent</Button>
         </span>
       }
@@ -2115,6 +2588,68 @@ function TaskTrail({ sh, m, t, logs, onOpen }: { sh: Shared; m: Cap; t: PlanTask
 }
 const planOfTask = (m: Cap, t: PlanTask) => m.plans?.find((p) => p.tasks.includes(t));
 
+/* ── A step's proof (Arun, 2026-12-10: "the proof needs to be more detailed and informative and shown") ───────────────────── */
+
+type CrewProof = { sid: string | null; events: SessionEvent[] };
+/** Its crew's checks, tests and clips, read once for a finished task's page. */
+function useCrewProof(sh: Shared, id: string): CrewProof {
+  const [v, setV] = useState<CrewProof>({ sid: null, events: [] });
+  useEffect(() => {
+    let off = false;
+    void api<CrewProof>(sh.p.identity, `/api/managers/${id}/proof`).then((r) => !off && setV(r), () => {});
+    return () => void (off = true);
+  }, [sh.p.identity, id]);
+  return v;
+}
+/** One step's: Friday's own checks of its agent's runs while it worked on the step (newest last), and the clips of what it changed. */
+function proofFor(p: CrewProof, lane: string | undefined, t: PlanTask): { checks: SessionEvent[]; clips: SessionEvent[] } {
+  if (!lane || !t.started) return { checks: [], clips: [] };
+  const end = (t.ended ?? Date.now()) + 10 * 60_000;
+  const mine = p.events.filter((e) => (e.lane ?? "main") === lane && e.ts >= t.started! - 5000 && e.ts <= end);
+  return { checks: mine.filter((e) => e.body.type === "proof.verdict"), clips: mine.filter((e) => e.body.type === "proof.clip") };
+}
+/**
+ * A finished step's proof: Friday's check of its last run as the chat's check card draws it (what ran and passed, the review, the
+ * pages walked; it opens), the agent's own Checked line when Friday's adds to it, and the clip of a page it changed.
+ */
+function StepProof({ proof, lane, t, tool }: { proof: CrewProof; lane: string | undefined; t: PlanTask; tool: string }) {
+  const { checks, clips } = proofFor(proof, lane, t);
+  const last = checks.at(-1);
+  if (!last && !clips.length && !t.checked) return null;
+  return (
+    <div className="ds-proof" data-testid="step-proof">
+      {last && proof.sid && lane && (
+        <Suspense fallback={null}>
+          <EvidenceCard v={last.body as VerdictBody} events={proof.events} lane={lane} sid={proof.sid} invite="" agent={tool} startOpen details={false} />
+        </Suspense>
+      )}
+      {!last && t.checked && <div className="ds-kv"><span>Proof</span><p>{t.checked}</p></div>}
+      {proof.sid && clips.length > 0 && <Suspense fallback={null}>{clips.map((c) => <ProofClipCard key={c.seq} ev={c} sid={proof.sid!} invite="" />)}</Suspense>}
+    </div>
+  );
+}
+
+type DoneTab = "steps" | "changes" | "cost" | "notes" | "timeline";
+const PROOF_TONE: Record<ProofKind, "success" | "info" | "danger" | "neutral"> = { ok: "success", ck: "info", bad: "danger", nr: "neutral" };
+
+/** One of a task page's four cards: a number, a word under it, a press opening its tab (the running page's, and the finished one's). */
+function StatCard({ k, v, sub, on, onClick, testid }: { k: string; v: ReactNode; sub?: string; on?: boolean; onClick: () => void; testid: string }) {
+  return (
+    <Card interactive selected={!!on} className="run-stat">
+      <button type="button" onClick={onClick} data-testid={testid}>
+        <span className="l">{k}</span>
+        <span className="v">{v}{sub && <small>{sub}</small>}</span>
+      </button>
+    </Card>
+  );
+}
+
+/**
+ * A finished task (Arun, 2026-12-10: "even this should be better details and info ... more attention details and styling"): where
+ * it landed with its branch to copy, what it did in its own words, whole; four cards (how long, proven, changes, cost); the goal
+ * checked point by point, what's left with Make it the next task; then Steps, Changes, Cost, Notes and Timeline as tabs, a step
+ * opening on what proved it and what it reported. The running page's shape, for a task that's over.
+ */
 function DoneView({ sh, m, g, onDrawer }: { sh: Shared; m: Cap; g: GoalRef; onDrawer: (d: "recap" | "changes") => void }) {
   const { now, est } = sh;
   const plan = g.plan!;
@@ -2122,80 +2657,220 @@ function DoneView({ sh, m, g, onDrawer }: { sh: Shared; m: Cap; g: GoalRef; onDr
   const lanes = lanesOf(m, plan, est, now);
   const pr = proofCounts(tasks);
   const started = Math.min(...tasks.map((t) => t.started ?? Infinity));
+  const since = started < Infinity ? started : 0;
   const ended = Math.max(...tasks.map((t) => t.ended ?? 0), plan.final?.at ?? 0);
-  const wall = started < Infinity && ended ? ended - started : 0;
+  const wall = since && ended ? ended - since : 0;
   const ship = plan.shipped;
-  const left = (plan.verdict?.criteria ?? []).filter((c) => !c.ok);
+  const crit = plan.verdict?.criteria ?? [];
+  const left = crit.filter((c) => !c.ok);
   const stopped = g.state === "stopped";
   const logs = useLaneLogs(sh.p.identity, m, true, true);
-  const changed = changedOf(logs, new Set((m.agents ?? []).filter((x) => x.lane && tasks.some((t) => t.agent === x.id)).map((x) => x.lane!)), started < Infinity ? started : 0);
+  // Opened is seen: a finished task without a pull request leaves Ready (it said Review for ever: the Captains audit, 2026-12-10).
+  const unseen = g.state === "done" && !plan.seen && !plan.shipped?.prUrl;
+  useEffect(() => {
+    if (unseen) void act(sh, `/api/managers/${m.id}/plans/${plan.id}/seen`);
+  }, [unseen, m.id, plan.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const failedAll = stopped || plan.final?.status === "failed";
+  // Its new plan shows and waits for your Start, as every other way in (the bug sweep, 2026-12-10: on Run it started unseen).
+  const again = () => {
+    const text = g.goal?.ask || g.title;
+    const at = Date.now();
+    void sh.a.say(m.id, text, { wait: true }).then((ok) => ok && (markPlanning(m.id, { text, at }), sh.p.go({ captain: m.id })));
+  };
+  const laneIds = [...new Set([...tasks.flatMap((t) => (t.lane ? [t.lane] : [])), ...(m.agents ?? []).filter((x) => x.lane && tasks.some((t) => t.agent === x.id)).map((x) => x.lane!)])];
+  const work = workOf(logs, new Set(laneIds), since);
+  const usd = work.usd != null || plan.captainUsd ? (work.usd ?? 0) + (plan.captainUsd ?? 0) : null;
+  const notes = g.goal?.notebook ?? [];
+  const [tab, setTab] = useState<DoneTab>("steps");
+  const [open, setOpen] = useState<string | null>(null);
+  const [pickAgent, setPickAgent] = useState<string | null>(null);
+  const [whole, setWhole] = useState(false);
   const [clips, setClips] = useState(0);
-  const [how, setHow] = useState(false);
+  const crewProof = useCrewProof(sh, m.id);
   const [merging, setMerging] = useState(false);
   const [nexting, setNexting] = useState(false);
   useEffect(() => {
-    void api<{ clips: { body: { type: string } }[] }>(sh.p.identity, `/api/managers/${m.id}/clips`).then((r) => setClips(r.clips.filter((c) => c.body.type === "proof.clip").length), () => {});
-  }, [sh.p.identity, m.id]);
+    // This task's clips only: by its plan id, or an older clip by its time (clipOfPlan).
+    void api<{ clips: { ts: number; body: { type: string; plan?: unknown } }[] }>(sh.p.identity, `/api/managers/${m.id}/clips`).then((r) => setClips(r.clips.filter((c) => c.body.type === "proof.clip" && clipOfPlan(c, plan, m.plans ?? [])).length), () => {});
+  }, [sh.p.identity, m.id, plan.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const merge = () => (setMerging(true), void act(sh, `/api/managers/${m.id}/plans/${plan.id}/merge`).finally(() => setMerging(false)));
+  // Sent on from here (Arun, 2026-12-10: "a proper pipeline from the captains finishing a task to either like opening a PR or
+  // bringing it in"): where it got to decides the next step. In the folder: a pull request, or its own branch. On its branch: a pull
+  // request, or brought into your build through Land it. Pushed: a pull request. Never while it's still at work.
+  const [sending, setSending] = useState<"" | "pr" | "branch">("");
+  const send = (how: "pr" | "branch") => (setSending(how), void act(sh, `/api/managers/${m.id}/plans/${plan.id}/ship`, { how }).finally(() => setSending("")));
+  const bring = () => dispatchEvent(new CustomEvent("friday:land-page", { detail: { kind: "land", root: m.project.folder, ...(ship?.branch ? { pick: ship.branch } : {}) } }));
+  const canSend = plan.status !== "running" && !failedAll && !ship?.prUrl;
+  // Steps whose copy couldn't come over: brought in from here (each kept in its copy until then), or left out from its step.
+  const behind = tasks.filter((t) => t.bringFailed && !t.applied && !t.skipped);
+  const [bringing, setBringing] = useState(false);
+  const bringRest = async () => {
+    setBringing(true);
+    for (const t of behind) if (!(await act(sh, `/api/managers/${m.id}/plans/${plan.id}/tasks/${t.id}/bring`))) break;
+    setBringing(false);
+  };
   // Where it is first; a goal not fully met still says it landed, and Left for later carries the rest.
   const chip = stopped ? "Stopped" : plan.hold ? "Ready to merge" : ship && !ship.error ? "Landed" : plan.verdict && !plan.verdict.met ? "Not met yet" : "Ready for you";
   const good = chip === "Ready to merge" || chip === "Landed" || chip === "Ready for you";
+  const report = (plan.report ?? "").trim();
+  // A line ending without its stop gets one before the next joins it ("…to the shop" "The cart…" read as one run before).
+  const paras = report.split(/\n\s*\n/).map((x) => x.replace(/([^.!?:;,])\s*\n\s*/g, "$1. ").replace(/\s*\n\s*/g, " ").trim()).filter(Boolean);
+  const long = report.length > 420;
+  const copy = (v: string) => void navigator.clipboard?.writeText(v).then(() => dispatchEvent(new CustomEvent("friday:notice", { detail: "Copied" })), () => {});
+  const nextTask = () => {
+    const text = left.map((c) => c.text).join("; ");
+    const at = Date.now();
+    setNexting(true);
+    void sh.a.say(m.id, `Next goal: ${text}`, { wait: true }).then((ok) => (setNexting(false), ok && (markPlanning(m.id, { text, at }), sh.p.go({ captain: m.id }))));
+  };
+  const endTone = plan.final?.status === "passed" ? "success" : plan.final?.status === "failed" ? "danger" : "neutral";
+  const notProven = tasks.length - pr.ok;
   return (
-    <div data-testid="goal-done">
+    <div data-testid="goal-done" className="run2 done2">
       <div className="gh">
         <div>
           <h2>{g.title}</h2>
           <div className="s">
             <Badge tone={good ? "success" : chip === "Not met yet" ? "warning" : "neutral"} dot={good} data-testid="done-chip">{chip}</Badge>
-            {wall ? `took ${mins(wall)}` : ended ? hhmm(ended) : ""}
+            {ended ? <span className="mu">{wall ? `took ${mins(wall)} · ` : ""}finished {hhmm(ended)}</span> : null}
+            {ship?.branch && (
+              <span className="done-branch">
+                <Icon name="gitBranch" size={12} />
+                <code>{ship.branch}</code>
+                {ship.sha && <span className="mu">{ship.sha.slice(0, 7)}</span>}
+                <IconButton size="sm" icon={<Icon name="copy" size={12} />} label="Copy the branch" onClick={() => copy(ship.branch!)} />
+              </span>
+            )}
           </div>
         </div>
       </div>
-      <Card className="res" as="section">
-        <div className="res-b">
-          <div className="cps-facts">
-            <span><b>{pr.ok} of {tasks.length}</b> steps proven</span>
-            {changed && <span>{changed}</span>}
-            {ship?.branch && <span>{ship.branch}{ship.sha ? ` · ${ship.sha.slice(0, 7)}` : ""}</span>}
-            {plan.final && plan.final.status !== "none" && <span>end check {plan.final.status}</span>}
+      <Card className="done-out" as="section">
+        <div className="done-out-h">
+          <b>What it did</b>
+          <span className="cps-sp" />
+          {plan.final && plan.final.status !== "none" && <Badge tone={endTone} dot>End check {plan.final.status}</Badge>}
+        </div>
+        {ship?.error && <p className="done-err">Couldn't ship: {clipText(ship.error, 200)}</p>}
+        {paras.length ? (
+          <div className={`done-rep${long && !whole ? " clip" : ""}`}>
+            {paras.map((x, i) => <p key={i}>{x}</p>)}
           </div>
-          {ship?.error && <p className="res-sum">Couldn't ship: {clipText(ship.error, 120)}</p>}
-          {plan.report && <p className="res-sum">{clipText(plan.report.trim().replace(/([^.!?:])\s*\n+/g, "$1. ").replace(/\n+/g, " "), 260)}</p>}
-          <div className="acts">
-            {plan.hold && <Button variant="primary" size="sm" loading={merging} onClick={merge}>Merge</Button>}
-            {ship?.prUrl && <Button variant={plan.hold ? "secondary" : "primary"} size="sm" onClick={() => window.open(ship.prUrl, "_blank", "noopener")}>Open PR</Button>}
-            {clips > 0 && <Button variant="secondary" size="sm" onClick={() => onDrawer("recap")}>Watch clips</Button>}
-            <Button variant={plan.hold || ship?.prUrl ? "ghost" : "secondary"} size="sm" onClick={() => onDrawer("changes")}>Review changes</Button>
-            <Button variant="ghost" size="sm" onClick={() => onDrawer("recap")}>Details</Button>
-          </div>
+        ) : (
+          <p className="mu done-rep-none">{stopped ? "It was stopped before it finished." : "No summary from the Captain."}</p>
+        )}
+        {long && <button type="button" className="done-more" onClick={() => setWhole((v) => !v)}>{whole ? "Show less" : "Show all"}</button>}
+        <div className="acts">
+          {failedAll && <Button variant="primary" size="sm" icon={<Icon name="refresh" size={13} />} onClick={again} data-testid="try-again">Try again</Button>}
+          {plan.hold && plan.status === "running" && <Button variant="primary" size="sm" loading={merging} onClick={merge}>Merge</Button>}
+          {ship?.prUrl && <Button variant={plan.hold || failedAll ? "secondary" : "primary"} size="sm" iconRight={<Icon name="arrowUpRight" size={12} />} onClick={() => window.open(ship.prUrl, "_blank", "noopener")}>Open PR</Button>}
+          {behind.length > 0 && (
+            <Button variant="primary" size="sm" loading={bringing} onClick={() => void bringRest()} data-testid="bring-rest">
+              {behind.length === 1 ? "Bring in the step left behind" : `Bring in ${behind.length} steps left behind`}
+            </Button>
+          )}
+          {canSend && (
+            <Button variant={plan.hold || behind.length ? "secondary" : "primary"} size="sm" loading={sending === "pr"} disabled={!!sending} icon={<Icon name="gitPullRequest" size={13} />} onClick={() => send("pr")} data-testid="send-pr">
+              Open a pull request
+            </Button>
+          )}
+          {canSend && ship?.sha && <Button variant="secondary" size="sm" disabled={!!sending} onClick={bring} data-testid="bring-in">Bring it in</Button>}
+          {canSend && !ship?.sha && <Button variant="secondary" size="sm" loading={sending === "branch"} disabled={!!sending} onClick={() => send("branch")} data-testid="send-branch">Commit to a branch</Button>}
+          <Button variant={plan.hold || ship?.prUrl || failedAll || canSend ? "secondary" : "primary"} size="sm" onClick={() => (setPickAgent(null), setTab("changes"))}>Review changes</Button>
+          {clips > 0 && <Button variant="secondary" size="sm" onClick={() => onDrawer("recap")}>Watch clips</Button>}
+          <Button variant="ghost" size="sm" onClick={() => onDrawer("recap")}>Details</Button>
         </div>
       </Card>
-      <StepList m={m} tasks={tasks} done />
-      {left.length > 0 && (
-        <div className="cps-left">
-          <span className="t">Left for later: {left.map((c) => c.text).join("; ")}</span>
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={nexting}
-            onClick={() => {
-              const text = left.map((c) => c.text).join("; ");
-              const at = Date.now();
-              setNexting(true);
-              void sh.a.say(m.id, `Next goal: ${text}`).then((ok) => (setNexting(false), ok && (markPlanning(m.id, { text, at }), sh.p.go({ captain: m.id }))));
-            }}
-          >
-            Make it the next task
-          </Button>
+      <div className="run-stats">
+        <StatCard k="Took" v={wall ? mins(wall) : "—"} {...(since && ended ? { sub: `${hhmm(since)} – ${hhmm(ended)}` } : {})} onClick={() => setTab("timeline")} on={tab === "timeline"} testid="stat-took" />
+        <StatCard k="Proven" v={<>{pr.ok} of {tasks.length}<span className="sr"> steps proven</span></>} {...(notProven ? { sub: `${notProven} not` } : {})} onClick={() => setTab("steps")} testid="stat-steps" />
+        <StatCard k="Changes" v={work.files ? <><span className="add">+{shortN(work.add)}</span> <span className="del">−{shortN(work.del)}</span></> : "None"} {...(work.files ? { sub: plural(work.files, "file") } : {})} onClick={() => (setPickAgent(null), setTab("changes"))} on={tab === "changes"} testid="stat-changes" />
+        <StatCard k="Cost" v={usd != null ? `$${usd.toFixed(2)}` : "—"} {...(work.tokens ? { sub: `${shortN(work.tokens)} tokens` } : {})} onClick={() => setTab("cost")} on={tab === "cost"} testid="stat-cost" />
+      </div>
+      {crit.length > 0 && (
+        <Card className="done-goal" as="section" data-testid="done-goal">
+          <div className="done-out-h"><b>The goal, checked</b><span className="mu">{crit.length - left.length} of {crit.length} met</span></div>
+          <ul>
+            {crit.map((c, i) => (
+              <li key={i} className={c.ok ? "ok" : "no"}>
+                <StatusMark state={c.ok ? "done" : "failed"} className="k" label={c.ok ? "Met" : "Not met"} />
+                <span className="t">{c.text}{(c.proof || c.check) && <span className="mu" title={c.proof ?? c.check}>{clipText(c.proof ?? c.check ?? "", 140)}</span>}</span>
+              </li>
+            ))}
+          </ul>
+          {left.length > 0 && (
+            <div className="done-left">
+              <span>Left for later: {plural(left.length, "point")}</span>
+              <span className="cps-sp" />
+              <Button size="sm" variant="secondary" loading={nexting} onClick={nextTask}>Make it the next task</Button>
+            </div>
+          )}
+        </Card>
+      )}
+      <div className="run-tabs">
+        <SegmentedControl
+          size="sm"
+          value={tab}
+          onChange={(v) => (setTab(v), setPickAgent(null))}
+          aria-label="Steps, changes, cost, notes or timeline"
+          options={[
+            { value: "steps", label: "Steps", count: tasks.length },
+            { value: "changes", label: "Changes", count: work.files },
+            { value: "cost", label: usd != null ? `Cost $${usd.toFixed(2)}` : "Cost" },
+            { value: "notes", label: "Notes", count: notes.length },
+            ...(lanes ? [{ value: "timeline" as const, label: "Timeline" }] : []),
+          ]}
+        />
+      </div>
+      {tab === "steps" && (
+        <Card className="run-steps" data-testid="done-steps">
+          {tasks.map((t) => {
+            const k = t.status === "done" ? (t.skipped ? "skip" : "ok") : t.status === "failed" ? "bad" : "q";
+            const on = open === t.id;
+            const ln = t.lane ?? agentOf(m, t.agent)?.lane;
+            const w = ln && t.started ? workOf(logs, new Set([ln]), t.started, t.ended ?? undefined) : null;
+            const tool = taskTool(m, t);
+            const proof = proofOfTask(t);
+            return (
+              <div className={`rs${on ? " on" : ""} ${k}`} key={t.id} data-task={t.id}>
+                <button type="button" className="rs-row" aria-expanded={on} onClick={() => setOpen(on ? null : t.id)} data-testid={`step-${t.id}`}>
+                  <StatusMark state={K_MARK[k]} className="k" label="" />
+                  <span className="t">
+                    {taskTitle(t)}
+                    {t.skipped ? <Badge tone="neutral">Skipped</Badge> : <Badge tone={PROOF_TONE[proof]} dot>{PROOF_WORD[proof]}</Badge>}
+                  </span>
+                  {tool ? <Tooltip content={toolName(tool)}><span className="rs-tl"><EngineMark tool={tool} size={14} /></span></Tooltip> : <span className="rs-tl" />}
+                  <span className="tm">{t.started && t.ended ? mins(t.ended - t.started) : ""}</span>
+                  <span className="ch">{w && (w.add || w.del) ? <><span className="add">+{shortN(w.add)}</span> <span className="del">−{shortN(w.del)}</span></> : null}</span>
+                </button>
+                {on && (
+                  <div className="rs-open done-step">
+                    <StepProof proof={crewProof} lane={ln} t={t} tool={toolName(tool) || "its agent"} />
+                    {t.result && <div className="ds-kv"><span>{t.status === "failed" ? "What went wrong" : "It reported"}</span><p>{clipText(t.result, 600)}</p></div>}
+                    {!t.checked && !t.result && !proofFor(crewProof, ln, t).checks.length && <p className="mu">Nothing more on this step.</p>}
+                    <span className="rs-ctl">
+                      {w && w.files > 0 && <Button size="sm" variant="secondary" onClick={() => (setPickAgent(t.agent ?? null), setTab("changes"))}>See its changes</Button>}
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </Card>
+      )}
+      {(tab === "changes" || tab === "cost") && (
+        <div className={`run-work ${tab}`} data-testid={`run-${tab}`}>
+          <Suspense fallback={<p className="viz-empty" role="status">Reading the agents' work…</p>}>
+            <TaskWork key={`${tab}:${pickAgent ?? ""}`} identity={sh.p.identity} m={m as unknown as ManagerView} view={tab} lanes={laneIds} since={since} pick={pickAgent} />
+          </Suspense>
         </div>
       )}
-      {lanes && (
-        <>
-          <button type="button" className="cps-fold" aria-expanded={how} onClick={() => setHow((v) => !v)} data-testid="how-fold">
-            <Icon name="chevronRight" size={12} className={how ? "dn" : ""} />How it went
-          </button>
-          {how && <GoalLanes sh={sh} m={m} lanes={lanes} title="How it went" summary={<>{started < Infinity ? `${hhmm(started)} – ${hhmm(ended)} · ` : ""}{plural(tasks.length, "task")}, {plural(lanes.agents.filter((x) => !x.captain).length, "agent")}{plan.final ? " and the Captain's end check" : ""}</>} />}
-        </>
+      {tab === "notes" && (
+        <Card className="run-notes" data-testid="run-notes">
+          {notes.length ? [...notes].reverse().map((n, i) => <div className="ev" key={i}><span className="tm">{hhmm(n.at)}</span><span className="tx"><b>{n.by}</b> {n.text}</span></div>) : <p className="cps-none">The agents left no notes on this task.</p>}
+        </Card>
+      )}
+      {tab === "timeline" && lanes && (
+        <GoalLanes sh={sh} m={m} lanes={lanes} title="How it went" summary={<>{since ? `${hhmm(since)} – ${hhmm(ended)} · ` : ""}{plural(tasks.length, "step")}, {plural(lanes.agents.filter((x) => !x.captain).length, "agent")}</>} />
       )}
     </div>
   );
@@ -2260,16 +2935,9 @@ function ThreadList({ sh, m, max }: { sh: Shared; m: Cap; max?: number }) {
   );
 }
 
-/** New thread in the Captain's project: its newest thread opens with New thread up, as the sidebar's + does. */
-function newThreadIn(sh: Shared, m: Cap) {
-  const sid = (m.threads ?? []).slice().sort((a, b) => b.since - a.since)[0]?.sid;
-  if (!sid) return;
-  try {
-    sessionStorage.setItem(NEW_THREAD_ON_OPEN, sid);
-  } catch {
-    /* it opens without */
-  }
-  sh.openTask(sid);
+/** New thread in the Captain's project: Home's box in its folder, as the sidebar's + does (the 2026-12-09 audit's fix 7). */
+function newThreadIn(_sh: Shared, m: Cap) {
+  newThreadHome(m.project.folder || undefined);
 }
 
 /* ── The side panel ─────────────────────────────────────────────────────────────────────────────────────────────────── */
@@ -2313,7 +2981,8 @@ function Stream({ evs, showProject, hl, days = true }: { evs: Ev[]; showProject:
 }
 
 type Scope = { kind: "all" } | { kind: "cap"; m: Cap } | { kind: "goal"; m: Cap; goal: GoalRef };
-function ActivitySide({ sh, scope, onHide, narrow }: { sh: Shared; scope: Scope; onHide: () => void; narrow: boolean }) {
+/** onHide: the side panel's; none where it's the page's Activity tab (mock B). */
+function ActivitySide({ sh, scope, onHide, narrow }: { sh: Shared; scope: Scope; onHide?: () => void; narrow: boolean }) {
   const [cap, setCap] = useState<string>("all");
   const [kind, setKind] = useState<"all" | "need" | "bad">("all");
   const fixed = scope.kind === "goal";
@@ -2343,7 +3012,7 @@ function ActivitySide({ sh, scope, onHide, narrow }: { sh: Shared; scope: Scope;
           {live && <Badge dot>live</Badge>}
           <span className="cps-sp" />
           <DropdownMenu align="end" items={items} title="Show" trigger={({ triggerProps }) => <Button {...triggerProps} variant="ghost" size="sm" iconRight={<Icon name="chevronDown" size={12} />}>{label}</Button>} />
-          <IconButton icon={<Icon name="panelRight" size={15} />} label="Hide" onClick={onHide} />
+          {onHide && <IconButton icon={<Icon name="panelRight" size={15} />} label="Hide" onClick={onHide} />}
         </div>
       )}
       <ScrollArea style={{ flex: 1, minHeight: 0 }} fade>
@@ -2398,7 +3067,6 @@ function MonitorSide({ sh, m, g, task, onClose }: { sh: Shared; m: Cap; g: GoalR
             steps={fin}
             progress={{ done: steps.filter((s) => s.state === "done").length, total: steps.length }}
             {...(t.started ? { started: t.started } : {})}
-            {...(t.sid ? { onLog: () => sh.openTask(t.sid), logLabel: "Session" } : {})}
           />
         </Suspense>
         <div className="mon-facts">
@@ -2410,24 +3078,6 @@ function MonitorSide({ sh, m, g, task, onClose }: { sh: Shared; m: Cap; g: GoalR
         <Separator label="This task" />
         <Stream evs={evs} showProject={false} days={false} />
       </div>
-    </div>
-  );
-}
-
-/** The chat with the Captain (CaptainChat: its header, history, plan cards, needs card, autonomy and box), in the side panel. */
-function ChatSide({ m, a, onClose, open }: { m: Cap; a: ManagersApi; onClose: () => void; open: (sid: string) => void }) {
-  const [head, setHead] = useState<HTMLElement | null>(null);
-  return (
-    <div className="act cps-chat" data-testid="captain-chat-side">
-      {/* Its header (face, name, how it stands, the way back to Activity) is the panel's own top bar. */}
-      <div ref={setHead} className="act-h cps-chat-head" />
-      {head && (
-        <Suspense fallback={null}>
-          <CaptainChat key={m.id} m={m as unknown as ManagerView} api={a} headIn={head} onSettings={() => {}} open={open} onBack={onClose} panel="open" setPanel={(x) => x !== "open" && onClose()}>
-            {null}
-          </CaptainChat>
-        </Suspense>
-      )}
     </div>
   );
 }
@@ -2503,31 +3153,40 @@ function ReviewSheet({ sh, open, first, onClose }: { sh: Shared; open: boolean; 
 /* ── Empty ──────────────────────────────────────────────────────────────────────────────────────────────────────────── */
 
 function Empty({ sh }: { sh: Shared }) {
-  const projects = projectsOf(sh.p.recents, sh.caps, sh.p.working, sh.p.projects).filter((x) => x.folder).slice(0, 6);
+  const projects = projectsOf(sh.p.recents, sh.caps, sh.p.working, sh.p.projects).slice(0, 6);
   return (
     <>
       <header className="cps-hd"><b>Captains</b></header>
       <div className="cps-empty" data-testid="captains-empty">
-        <EmptyState bare icon={<Face seed="captain:empty" size={32} cap />} title="Give a project a Captain" />
-        <div className="projs">
-          {projects.map((x) => (
-            <div className="pj" key={x.folder}>
-              <Icon name="folder" size={15} />
-              <span>{x.name}</span>
-              <span className="m">{x.running ? `${x.running} session${x.running === 1 ? "" : "s"} running` : `last used ${new Date(x.last).toLocaleDateString([], { month: "short", day: "numeric" })}`}</span>
-              <Button size="sm" variant="secondary" loading={sh.adding === x.folder} onClick={() => sh.addTo(x)}>
-                Add Captain
-              </Button>
-            </div>
-          ))}
-          <button type="button" className="pj more" onClick={() => otherFolder(sh)}>
-            <Icon name="plus" size={15} />
-            <span>Another folder…</span>
-          </button>
+        {/* Refined, little motion (Arun, 2026-12-09: "not too much animations keep it simple and clean"): one rise as it opens. */}
+        <div className="cps-hero">
+          <span className="cps-hero-face" aria-hidden><Face seed="captain:empty" size={44} cap /></span>
+          <h2>Give a project a Captain</h2>
+          <ol className="cps-stations" aria-label="How its work moves">
+            {STATION_KINDS.map((k) => (
+              <li key={k}>
+                <Tooltip content={STATIONS[k].what}>
+                  <span tabIndex={0}>{STATIONS[k].name}</span>
+                </Tooltip>
+              </li>
+            ))}
+          </ol>
+          <div className="cps-hero-acts">
+            <Button variant="primary" icon={<Icon name="plus" size={14} />} onClick={sh.newCaptain} data-testid="empty-new-captain">New Captain</Button>
+            <Button variant="secondary" onClick={() => dispatchEvent(new Event("friday:from-ticket"))}>From a ticket</Button>
+          </div>
         </div>
+        {/* Only with projects to show: an "Another folder…" card alone, off to one side under the centred heading, said what New
+            Captain already does (the polish pass, 2026-12-10). */}
+        {projects.length > 0 ? (
+          <section className="cps-pj-sec" aria-label="Your projects">
+            <div className="sec"><b>Your projects</b>{projects.length > 0 && <span className="n">{projects.length}</span>}</div>
+            <ProjectCards sh={sh} list={projects} />
+          </section>
+        ) : null}
         {/* Tickets need no Captain: a ticket's own session works it (Tickets.tsx). */}
         <div className="cps-empty-tk">
-          <TicketsSection identity={sh.p.identity} narrow={sh.narrow} />
+          <TicketsSection identity={sh.p.identity} narrow={sh.narrow} quietEmpty />
         </div>
       </div>
     </>

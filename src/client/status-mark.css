@@ -1,0 +1,65 @@
+/* The one set of status marks (status-mark.tsx). 14px, or 10px small; a 2px ring (1.75px small); an open ring isn't finished, a
+   filled disc is. Nothing else in the app draws a state's mark. */
+.stm { --stm: 14px; --stm-w: 2px; position: relative; display: inline-block; flex: none; box-sizing: border-box; width: var(--stm); height: var(--stm); border-radius: 50%; vertical-align: middle; }
+.stm.stm-sm { --stm: 10px; --stm-w: 1.75px; }
+.stm > svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; fill: none; stroke: #fff; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.stm.stm-sm > svg { stroke-width: 2.1; }
+
+.stm-done { background: var(--green); }
+.stm-done.stm-quiet { background: color-mix(in srgb, var(--green) 55%, var(--text-muted)); }
+.stm-failed { background: var(--red); }
+.stm-needs { box-shadow: inset 0 0 0 var(--stm-w) var(--amber-mark, var(--amber)); }
+.stm-queued { border: 1.5px dashed var(--text-muted); }
+.stm-skipped { border: 1.5px solid var(--text-muted); }
+.stm-skipped::after { content: ""; position: absolute; top: 50%; left: 50%; width: 50%; height: 1.5px; border-radius: 1px; background: var(--text-muted); transform: translate(-50%, -50%); }
+
+/* Working: the ring stands still (its faint track, and a mask that cuts the hole); only the comet inside turns, a layer of its own,
+   by transform, so the compositor runs it without restyling the page (the 2026-11-28 perf pass). Every working mark on one clock. */
+.stm-working {
+  overflow: hidden;
+  background: color-mix(in srgb, var(--live) 18%, transparent);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--stm-w)), #000 calc(100% - var(--stm-w) + .5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - var(--stm-w)), #000 calc(100% - var(--stm-w) + .5px));
+}
+.stm-working::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 6%, color-mix(in srgb, var(--live) 14%, transparent) 30%, color-mix(in srgb, var(--live) 55%, transparent) 70%, var(--live) 96%, transparent 96.5%);
+  animation: pr-turn 1s linear infinite;
+  animation-delay: var(--sr-phase, 0ms);
+}
+@media (prefers-reduced-motion: reduce) { .stm-working::before { animation: none; } }
+html.reduce-motion .stm-working::before { animation: none; }
+
+/* Online now. */
+.stm-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: stm-halo 1.8s ease-out infinite; }
+.stm-dot.stm-rec { background: var(--red); animation-name: stm-halo-rec; }
+@keyframes stm-halo { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 45%, transparent); } 70%, 100% { box-shadow: 0 0 0 4px transparent; } }
+@keyframes stm-halo-rec { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--red) 45%, transparent); } 70%, 100% { box-shadow: 0 0 0 4px transparent; } }
+@media (prefers-reduced-motion: reduce) { .stm-dot { animation: none; } }
+html.reduce-motion .stm-dot { animation: none; }
+
+/* Every other small spinner in the app is the same comet (Arun, 2026-12-10: "there is so much variation between pages ... we need to
+   stick to one design"): what each drew for itself (a bordered arc in --live, --ink, --amber or a teammate's colour, at 0.7s to
+   1.1s) gives way to the working mark's comet, its 1s turn and its colour, at the set's two sizes. style.css's "One spinner
+   everywhere" already covers .spinner, .ring-spin and the rest; these came later or kept their own. */
+:is(.ap-ring, .skl-dots, .wf-pill-spin, .team-ring.is-work, .plc-spin, .dd-spin, .mgr-st-ring, .btl-spin, .tc-ring.is-work, .prp-spin, .ix-spin, .aq-spin, .hd-spin, .ui-awc__spin),
+.ms-step.is-now .ms-k::after, .art-badge.live::before, .gl-badge.live::before, .plc-st.run .plc-ring::after {
+  --spin-w: 2px;
+  box-sizing: border-box !important; border: 0 !important; border-radius: 50% !important;
+  background:
+    conic-gradient(from 0deg, transparent 0 6%, color-mix(in srgb, var(--spin-c, var(--live)) 14%, transparent) 30%, color-mix(in srgb, var(--spin-c, var(--live)) 55%, transparent) 70%, var(--spin-c, var(--live)) 96%, transparent 96.5%),
+    color-mix(in srgb, var(--spin-c, var(--live)) 18%, transparent) !important;
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--spin-w)), #000 calc(100% - var(--spin-w) + .5px)) !important;
+  mask: radial-gradient(farthest-side, transparent calc(100% - var(--spin-w)), #000 calc(100% - var(--spin-w) + .5px)) !important;
+  animation: pr-turn 1s linear infinite !important;
+}
+/* Small (10px) where they were 11px or less; 14px where they were 12px or more. */
+:is(.ap-ring, .wf-pill-spin, .mgr-st-ring, .btl-spin, .tc-ring.is-work, .prp-spin, .ix-spin, .aq-spin),
+.ms-step.is-now .ms-k::after, .art-badge.live::before, .gl-badge.live::before { --spin-w: 1.75px; width: 10px !important; height: 10px !important; }
+:is(.skl-dots, .team-ring.is-work, .plc-spin, .dd-spin) { width: 14px !important; height: 14px !important; }
+/* On a filled button the comet takes the label's ink. */
+.dd-send .dd-spin { --spin-c: currentColor; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.ap-ring, .skl-dots, .wf-pill-spin, .team-ring.is-work, .plc-spin, .dd-spin, .mgr-st-ring, .btl-spin, .tc-ring.is-work, .prp-spin, .ix-spin, .aq-spin, .hd-spin, .ui-awc__spin),
+  .ms-step.is-now .ms-k::after, .art-badge.live::before, .gl-badge.live::before, .plc-st.run .plc-ring::after { animation-duration: 2.4s !important; }
+}

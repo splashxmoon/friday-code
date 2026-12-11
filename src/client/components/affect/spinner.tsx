@@ -10,48 +10,21 @@ import type { ComponentPropsWithRef } from "react";
  * The styles are injected below, so no extra files are needed.
  */
 
-export type SpinnerProps = Omit<ComponentPropsWithRef<"svg">, "children" | "width" | "height" | "viewBox"> & {
+export type SpinnerProps = Omit<ComponentPropsWithRef<"span">, "children"> & {
   /** Width and height in px */
   size?: number;
   /** Announced to screen readers as a status – leave it out when text next to it already says what happens */
   label?: string;
 };
 
-export function Spinner({ size = 14, label, className, ...rest }: SpinnerProps) {
+/** Friday's one spinner (Arun, 2026-12-10, the status-marks sheet): the working comet of style.css's "One spinner everywhere". */
+export function Spinner({ size = 14, label, className, style, ...rest }: SpinnerProps) {
   return (
-    <>
-      {/* React 19 hoists this into <head> once, no matter how many spinners render */}
-      <style href="ui-spinner-clean" precedence="default">
-        {css}
-      </style>
-      <svg
-        {...rest}
-        className={["ui-spnc", className].filter(Boolean).join(" ")}
-        viewBox="0 0 16 16"
-        width={size}
-        height={size}
-        {...(label ? { role: "status", "aria-label": label } : { "aria-hidden": true })}
-      >
-        <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeOpacity="0.18" strokeWidth="1.8" />
-        <path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-      </svg>
-    </>
+    <span
+      {...rest}
+      className={["spinner ui-spnc", className].filter(Boolean).join(" ")}
+      style={{ display: "inline-block", flex: "none", width: size, height: size, ...style }}
+      {...(label ? { role: "status", "aria-label": label } : { "aria-hidden": true })}
+    />
   );
 }
-
-const css = /* css */ `
-/* One turn every --ui-spnc-speed – override it on .ui-spnc (see Theming in the docs) */
-.ui-spnc {
-  --ui-spnc-speed: 800ms;
-  display: inline-block;
-  flex: none;
-  vertical-align: middle;
-  animation: ui-spnc-turn var(--ui-spnc-speed) linear infinite;
-}
-@keyframes ui-spnc-turn { to { rotate: 360deg; } }
-
-/* Reduced motion: it still turns – it is the only sign that work goes on – but slowly */
-@media (prefers-reduced-motion: reduce) {
-  .ui-spnc { --ui-spnc-speed: 2400ms; }
-}
-`;

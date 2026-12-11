@@ -1,6 +1,7 @@
 import { call, type State } from "./Computers.js";
 import type { MenuItem } from "./ui.js";
 import { focusAgent } from "./agentFocus.js";
+import { isLocal } from "./edition.js";
 
 /**
  * Continue on… in a session's menus (spec 21): each of your computers, this one included, to move the session's coding agent to.
@@ -9,8 +10,12 @@ import { focusAgent } from "./agentFocus.js";
 
 let known: State | null = null;
 let asking: Promise<void> | null = null;
+// Linked computers are the open-source edition's: the hosted server has no such list, and each session menu logged a 404 asking
+// (the 2026-12-10 sweep; the hosted e2e specs failed on it).
 export const refreshComputers = (): Promise<void> =>
-  (asking ??= call<State>("/api/computers")
+  !isLocal()
+    ? Promise.resolve()
+    : (asking ??= call<State>("/api/computers")
     .then((s) => void (known = s))
     .catch(() => {})
     .finally(() => (asking = null)));
@@ -60,4 +65,5 @@ export function continueOnItems(sid: string, lane?: string): MenuItem[] {
 }
 
 // Read once as the page loads (the open-source edition's own page asks its own Friday), so the first menu opened already knows.
-if (typeof window !== "undefined" && typeof fetch === "function") void refreshComputers();
+// A tick late: the entry says which edition this is after its imports (this file among them) have run.
+if (typeof window !== "undefined" && typeof fetch === "function") setTimeout(() => void refreshComputers(), 0);

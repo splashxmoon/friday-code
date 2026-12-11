@@ -3,6 +3,8 @@ import { LinkHost } from "../runner/host.js";
 import { certAt, pinServer, postJson, unpinServer } from "../runner/dial.js";
 import type { Runner } from "../runner/runner.js";
 import { LINKED_AGAIN } from "./computers.js";
+import { ownSecret } from "../secrets.js";
+import { hasVault, isSealed, seal, unseal } from "./vault.js";
 
 /**
  * This computer used from another computer's Friday (Arun, 2026-10-30: "lets also add support for multi machine for coding and
@@ -146,13 +148,31 @@ export class JoinHub {
     return r ? { url: `${h.scheme}://${r.host}:${r.port}`, host: r.host, port: r.port } : { url: urlOf(h, address), host: address, port: h.port };
   }
 
+  /**
+   * The pairing kept here, its token opened. The token is kept sealed where the app has a vault (vault.ts), as the relay secret is
+   * (reach.ts): it sat plain in data.json, where anything that read the file could link to the other computer as this one. One
+   * kept plain by an earlier version is sealed as it is first read; one that can't be opened is as if this computer were not
+   * linked. The secret shield is told the token, so a tool that prints it is not kept or shown with it (security audit 2026-12-11).
+   */
   private async saved(): Promise<Hub | null> {
     const raw = await this.o.kv.get(KEY);
     try {
-      return raw ? (JSON.parse(raw) as Hub) : null;
+      const h = raw ? (JSON.parse(raw) as Hub) : null;
+      if (!h || typeof h.token !== "string") return null;
+      const token = unseal(h.token);
+      if (!token) return null;
+      ownSecret(token);
+      if (!isSealed(h.token) && hasVault()) await this.o.kv.set(KEY, JSON.stringify({ ...h, token: seal(token) }));
+      return { ...h, token };
     } catch {
       return null;
     }
+  }
+
+  /** The pairing, kept: its token sealed where there is a vault (saved). */
+  private async keep(h: Hub): Promise<void> {
+    ownSecret(h.token);
+    await this.o.kv.set(KEY, JSON.stringify({ ...h, token: seal(h.token) }));
   }
 
   /** The certificate of the Friday this computer is used from, if it's paired with one (nearby.ts says so when asked). */
@@ -226,7 +246,7 @@ export class JoinHub {
           // A pairing it had (with this computer, removed there, or with another) is replaced: told there, then forgotten here.
           await this.leave();
           const kept: Hub = { ...hub, token: r.json.token, ...(pem ? { pem } : {}), last: address, paired: codeHash(code) };
-          await this.o.kv.set(KEY, JSON.stringify(kept));
+          await this.keep(kept);
           this.error = "";
           this.start();
           return this.state();
@@ -281,10 +301,13 @@ export class JoinHub {
       if (!live()) return;
       const h = await this.saved();
       if (!h) return;
-      const order = [...(h.last ? [h.last] : []), ...h.addresses.filter((a) => a !== h.last)];
+      // A plain-HTTP link is dialled only where the wire is already private, as it is taken (parseComputerLink): an address it
+      // learned before hello() kept to that (the other computer's .local name) is never dialled with the token in the clear
+      // (security audit 2026-12-11).
+      const order = [...(h.last ? [h.last] : []), ...h.addresses.filter((a) => a !== h.last)].filter((a) => h.scheme === "https" || PRIVATE_WIRE.test(a));
       this.tried = Date.now();
       /** Why each address didn't link, the most telling kept (JoinProblem). */
-      let why: { kind: JoinProblem["kind"]; address: string } | null = null;
+      let why: { kind: JoinProblem["kind"]; address: string } | null = order.length ? null : { kind: "unreachable", address: "" };
       const RANK = { unreachable: 0, refused: 1, certificate: 2, removed: 3 } as const;
       for (const address of order) {
         if (!live()) return;
@@ -309,7 +332,7 @@ export class JoinHub {
         this.error = "";
         this.problem = null;
         wait = 2_000;
-        if (h.last !== address) await this.o.kv.set(KEY, JSON.stringify({ ...h, last: address }));
+        if (h.last !== address) await this.keep({ ...h, last: address });
         this.o.log?.(`linked to ${h.name} at ${address}`);
         void this.hello(h, address);
         const { code } = await link.closed;
@@ -330,7 +353,7 @@ export class JoinHub {
       if (why) this.said(h, why);
       if (why?.kind === "removed") {
         this.stopped = true;
-        await this.o.kv.set(KEY, JSON.stringify({ ...h, removed: true }));
+        await this.keep({ ...h, removed: true });
         this.o.onGone?.();
         return;
       }
@@ -364,9 +387,12 @@ export class JoinHub {
     const now = (Array.isArray(r.json.addresses) ? r.json.addresses : []).filter((a): a is string => typeof a === "string" && /^[\w.:-]{1,64}$/.test(a));
     const cur = await this.saved();
     if (!cur || cur.token !== h.token) return;
-    const addresses = [...new Set([...now, ...cur.addresses])].slice(0, 8);
+    // Kept as a pasted link's addresses are (parseComputerLink): over plain HTTP only Tailscale's and this computer's own. The
+    // other computer's .local name and Wi-Fi addresses were merged as they came, and the link then dialled them with the token
+    // in the clear; ones merged that way before are dropped here too (security audit 2026-12-11).
+    const addresses = [...new Set([...now, ...cur.addresses])].filter((a) => cur.scheme === "https" || PRIVATE_WIRE.test(a)).slice(0, 8);
     const version = typeof r.json.version === "string" ? r.json.version.slice(0, 40) : undefined;
-    if (addresses.join() !== cur.addresses.join() || version !== cur.version) await this.o.kv.set(KEY, JSON.stringify({ ...cur, addresses, ...(version ? { version } : {}) }));
+    if (addresses.join() !== cur.addresses.join() || version !== cur.version) await this.keep({ ...cur, addresses, ...(version ? { version } : {}) });
   }
 
   /** Friday closing: the link goes; agents it started here carry on, as a linked machine's do. */

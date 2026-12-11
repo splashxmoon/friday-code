@@ -8,6 +8,7 @@ import { openWorkflows } from "./team-workflow-view.js";
 import { choosePlace } from "./WorkMode.js";
 import { byState } from "./presence.js";
 import { isLocal } from "./edition.js";
+import { swapMode } from "./ide/mode.js";
 import "./palette.css";
 
 export interface Action {
@@ -123,8 +124,10 @@ export function baseActions(p: {
   newSession: () => void;
   goto: (
     where:
-      | "connections" | "agents" | "automations" | "people" | "board" | "review" | "needs" | "mcp" | "skills" | "usage" | "settings" | "land" | "release",
+      | "connections" | "agents" | "automations" | "people" | "board" | "review" | "needs" | "mcp" | "skills" | "usage" | "settings" | "land" | "release" | "deepdive" | "sessions-board",
   ) => void;
+  /** Home: the new-thread page, with the sidebar's Sessions. */
+  home?: () => void;
   toggleSidebar: () => void;
   showShortcuts: () => void;
   search?: () => void;
@@ -151,6 +154,10 @@ export function baseActions(p: {
         ]
       : []),
     ...(p.newAgent ? [{ id: "new-agent", label: "New agent", icon: "agent" as const, group: "Create", run: p.newAgent }] : []),
+    // Home, by name (the 2026-12-09 audit's fix 4): "New thread" read as making something, not going back.
+    ...(p.home ? [{ id: "home", label: "Home", ...(isLocal() ? { hint: shortcut("⌘⇧H") } : {}), icon: "chat" as const, group: "Go to", run: p.home }] : []),
+    // The sessions board, under Sessions now rather than Captains (fix 5).
+    ...(isLocal() ? [{ id: "sessions-board", label: "Sessions board", hint: "Needs you, working, ready", icon: "board" as const, group: "Go to", run: () => p.goto("sessions-board") }] : []),
     { id: "board", label: isLocal() ? "Captains" : "Agent Board", icon: isLocal() ? "rocket" : "board", group: "Go to", run: () => p.goto("board") },
     { id: "review", label: "Code Review", icon: "gitPullRequest", group: "Go to", run: () => p.goto("review") },
     // Land it and Release (LandPage.tsx, ReleasePage.tsx), for the project last worked in.
@@ -161,16 +168,21 @@ export function baseActions(p: {
       ? [
           { id: "mcp", label: "Plugins", hint: "Customize", icon: "sliders" as const, group: "Go to", run: () => p.goto("mcp") },
           { id: "skills", label: "Skills", hint: "Customize", icon: "sliders" as const, group: "Go to", run: () => p.goto("skills") },
+          // On the rail and nowhere in ⌘K before (the 2026-12-09 audit's fix 11).
+          { id: "deepdive", label: "Deep Dive", hint: "Your repo's wiki and questions", icon: "puzzle" as const, group: "Go to", run: () => p.goto("deepdive") },
+          // The IDE, by name: ⌘E was its only way in from the keyboard.
+          { id: "ide", label: "Open the IDE", hint: shortcut("⌘E"), icon: "code" as const, group: "Go to", run: () => swapMode() },
           // Point at it (point-key.ts) for whoever hasn't learnt its key yet (Arun, 2026-12-02).
           { id: "point", label: "Point at it", hint: shortcut("⌥⇧"), icon: "navPoint" as const, group: "Session", run: () => void dispatchEvent(new Event("friday:point-at-it")) },
         ]
       : [{ id: "needs", label: "Needs you", icon: "hand" as const, group: "Go to", run: () => p.goto("needs") }]),
     // One list of automations, the coding tools' and the crew's workflows (the "Why Crew" plan, 2026-11-13): found by either name.
-    { id: "automations", label: "Automations", icon: "zap", group: "Go to", run: () => p.goto("automations") },
+    { id: "automations", label: "Automations", icon: "automations", group: "Go to", run: () => p.goto("automations") },
     { id: "workflows", label: "Crew workflows", icon: "zap", group: "Go to", run: openWorkflows },
-    // Code and Crew from the keyboard (Arun, 2026-10-28: "iron everything and ensure we are good").
-    { id: "place-code", label: "Switch to Code", icon: "code", group: "Go to", run: () => choosePlace("code") },
-    { id: "place-team", label: "Switch to Crew", icon: "users", group: "Go to", run: () => choosePlace("team") },
+    // Sessions and Crew from the keyboard (Arun, 2026-10-28: "iron everything and ensure we are good"), named as the rail names them
+    // (2026-12-09): "Switch to Code" showed the Sessions list, not the IDE.
+    { id: "place-code", label: "Sessions", hint: "Your coding sessions", icon: "chat", group: "Go to", run: () => choosePlace("code") },
+    { id: "place-team", label: "Crew", hint: "Your agents", icon: "users", group: "Go to", run: () => choosePlace("team") },
     ...(p.local ? [] : [{ id: "agents", label: "Saved agents", icon: "agent" as const, group: "Go to", run: () => p.goto("agents") }]),
     { id: "usage", label: "Usage", icon: "usage", group: "Go to", run: () => p.goto("usage") },
     ...(p.team === false

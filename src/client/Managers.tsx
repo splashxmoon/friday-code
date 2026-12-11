@@ -65,6 +65,8 @@ export function useManagers(identity: Identity, enabled = true) {
   /** Read once at least: an empty list after that is none, not still loading (the Captain page after its only Captain is removed). */
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
+  // The list couldn't be read (the app's server down or restarting): said, with a way to try again, instead of a blank page.
+  const [unread, setUnread] = useState(false);
   const seen = useRef<Set<string> | null>(null);
   /** New threads a Captain started since the last read: the session list is told to read them in. */
   const told = (list: readonly ManagerView[]) => {
@@ -79,6 +81,7 @@ export function useManagers(identity: Identity, enabled = true) {
   const read = useCallback(async () => {
     const asOf = wrote.current;
     const got = await api<{ managers?: ManagerView[] }>(identity, "/api/managers").catch(() => null);
+    setUnread(!got?.managers);
     if (got?.managers) await v2Ready(got.managers)?.catch(() => {});
     if (got?.managers && asOf === wrote.current) (told(got.managers), setManagers(got.managers), setLoaded(true));
   }, [identity]);
@@ -114,6 +117,8 @@ export function useManagers(identity: Identity, enabled = true) {
     identity,
     managers,
     loaded,
+    unread,
+    reread: read,
     error,
     lastError: () => lastError.current,
     read,
@@ -122,13 +127,19 @@ export function useManagers(identity: Identity, enabled = true) {
     remove: (id: string) => send(`/api/managers/${id}`, "DELETE"),
     queue: (id: string, text: string) => send(`/api/managers/${id}/queue`, "POST", { text }),
     unqueue: (id: string, task: string) => send(`/api/managers/${id}/queue/${task}`, "DELETE"),
+    accept: (id: string, task: string) => send(`/api/managers/${id}/queue/${task}`, "PATCH", { accept: true }),
+    order: (id: string, ids: string[]) => send(`/api/managers/${id}/queue`, "PUT", { order: ids }),
+    /** A crew mate hired onto its roster, on a station of the Line when one is named. */
+    hire: (id: string, body: { tool: string; station?: "build" | "check"; role?: string; model?: string }) => send(`/api/managers/${id}/agents`, "POST", body),
+    /** A saved crew mate let go: off the roster and its stations. */
+    letGo: (id: string, agent: string) => send(`/api/managers/${id}/agents/${agent}`, "DELETE"),
     /** A thread's ready card put away. */
     doneReady: (id: string, sid: string, lane?: string) => send(`/api/managers/${id}/ready`, "POST", { sid, ...(lane ? { lane } : {}) }),
     /** One of its suggested next steps: onto its queue, or put away. */
     next: (id: string, at: number, take: boolean) => send(`/api/managers/${id}/next`, "POST", { at, take }),
     awaySeen: (id: string) => send(`/api/managers/${id}/away`, "POST", { seen: true }),
     /** On Run, work is a mission (one way in): what done means, if said, and the box's settings go with it. */
-    say: (id: string, text: string, opts: { done?: string; parallel?: number; budgetUsd?: number; prs?: boolean } = {}) => send(`/api/managers/${id}/say`, "POST", { text, ...opts }),
+    say: (id: string, text: string, opts: { done?: string; parallel?: number; budgetUsd?: number; prs?: boolean; wait?: boolean } = {}) => send(`/api/managers/${id}/say`, "POST", { text, ...opts }),
     newChat: (id: string) => send(`/api/managers/${id}/chat`, "POST", { new: true }),
     openChat: (id: string, at: number) => send(`/api/managers/${id}/chat`, "POST", { open: at }),
     deleteChat: (id: string, at: number) => send(`/api/managers/${id}/chat`, "POST", { delete: at }),

@@ -511,6 +511,10 @@ export function applyPrStatus(card: BoardCard, gh: PrStatus): BoardCard {
   // The checks are part of the risk: a red check is the loudest reason there is.
   const next: BoardCard = { ...card, gh, ...(card.review ? { risk: riskOf({ ...card.review, checks: gh.checks }) } : {}) };
   const set = (column: BoardColumn, status: string, detail: string, you = card.mine) => Object.assign(next, { column, status, detail, you });
+  // Its agent is at work again, or waits on its person: that is the card's news, the pull request still on it. Asked for the next
+  // thing in a session whose pull request had merged, the card sat in Idle as "Merged" while the agent ran or waited on an
+  // approval, uncounted as running (the 2026-12-10 sweep).
+  if (card.column === "working" || (card.column === "needs" && card.you)) return next;
   if (gh.state === "merged") set("idle", "Merged", "", false);
   else if (gh.state === "closed") set("idle", "Closed", "", false);
   else if (gh.mergeable === false) set("needs", "Merge conflicts", "Resolve them to merge");

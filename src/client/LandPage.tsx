@@ -50,7 +50,7 @@ const same = sameFolder;
 const VERDICT: Record<string, { text: string; tone: "success" | "warning" | "danger" | "info" | "neutral" }> = { verified: { text: "Verified", tone: "success" }, unproven: { text: "Not proven", tone: "neutral" }, failed: { text: "Failed", tone: "danger" }, checking: { text: "Checking", tone: "info" }, needs: { text: "Needs you", tone: "warning" } };
 const markOf = (s: LandStep["state"]): MarkState => (s === "ask" ? "ask" : s);
 
-export default function LandPage({ identity, root: asked, recents, onPick }: { identity: Identity; root?: string; recents: readonly RecentSession[]; /** Another project folder picked: the page's address follows. */ onPick?: (root: string) => void }) {
+export default function LandPage({ identity, root: asked, pick, recents, onPick }: { identity: Identity; root?: string; /** Only this branch picked at first. */ pick?: string | undefined; recents: readonly RecentSession[]; /** Another project folder picked: the page's address follows. */ onPick?: (root: string) => void }) {
   const folders = useMemo(() => knownFolders(recents), [recents]);
   const root = asked || folders[0] || "";
   const [data, setData] = useState<Listed | null>(null);
@@ -115,8 +115,10 @@ export default function LandPage({ identity, root: asked, recents, onPick }: { i
   // Picked at first: every session's branch that's finished (its thread's or one of Friday's copies), never one still at work.
   useEffect(() => {
     if (picked || !data) return;
+    // Brought here for one branch (a Captain's "Bring it in"): that one, when it's there.
+    if (pick && rows.some((r) => r.b.name === pick)) return setPicked(new Set([pick]));
     setPicked(new Set(rows.filter((r) => (r.k || r.b.session) && !busyRow(r)).map((r) => r.b.name)));
-  }, [data, rows, picked]);
+  }, [data, rows, picked, pick]);
   const chosen = rows.filter((r) => picked?.has(r.b.name));
   const items = chosen.map((r) => ({ name: r.b.name, files: r.b.files, verdict: r.k?.verdict ?? null }));
   const order = mergeOrder(items);
@@ -175,10 +177,10 @@ export default function LandPage({ identity, root: asked, recents, onPick }: { i
 
   if (!root)
     return (
-      <div className="page lr-page">
+      <div className="page lr-page lr-none">
         <div className="page-inner lr-inner">
           <h1 className="sr-only">Land it</h1>
-          <EmptyState title="No project yet" tall />
+          <EmptyState bare tall title="No project yet" text="Start a session in a folder and its branches land from here." action={<Button variant="primary" onClick={() => dispatchEvent(new Event("friday:new-thread"))}>New thread</Button>} />
         </div>
       </div>
     );

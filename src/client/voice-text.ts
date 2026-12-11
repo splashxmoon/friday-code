@@ -66,10 +66,34 @@ export const joinParts = (parts: string[]): string => parts.map((p) => p.trim())
  * What Whisper is told came before, so a session's own words come out as they are written: the repo and branch, then the end of
  * what is in the box (Claude Code prompts with its project's words the same way). Short: Whisper reads about 200 tokens of it.
  */
-export function promptFor(o: { repo?: string; branch?: string; text?: string }): string {
+export function promptFor(o: { repo?: string; branch?: string; text?: string; words?: readonly string[] }): string {
   const where = [o.repo ? `Repo ${o.repo}` : "", o.branch ? `branch ${o.branch}` : ""].filter(Boolean).join(", ");
   const box = (o.text ?? "").replace(/\s+/g, " ").trim().slice(-400);
-  return [where ? `${where}.` : "", box].filter(Boolean).join(" ");
+  // The names on the screen (files the agents named, the agents themselves), so "readme" is written README.md and "auth dot ts"
+  // auth.ts: the latest first, each once, 240 characters of them at most (Arun, 2026-12-10: "i feel like we can improve it").
+  const names: string[] = [];
+  let room = 240;
+  for (const w of o.words ?? []) {
+    const n = w.replace(/\s+/g, " ").trim();
+    if (!n || n.length > 40 || names.includes(n) || n.length + 2 > room) continue;
+    names.push(n);
+    room -= n.length + 2;
+  }
+  return [where ? `${where}.` : "", names.length ? `${names.join(", ")}.` : "", box].filter(Boolean).join(" ");
+}
+
+/** How long after one live pass began the next may: a little after it finished, never under 0.6 s or over 1.5 s. */
+export const livePause = (passMs: number): number => Math.round(Math.min(1500, Math.max(600, passMs + 300)));
+
+/** The names a box's page shows that speech may say: file chips' last parts and agents' names, the latest first. */
+export function namesOnPage(doc: Pick<Document, "querySelectorAll">): string[] {
+  const out: string[] = [];
+  const els = [...doc.querySelectorAll(".file-chip, .tg-tab .tg-name")].slice(-60).reverse();
+  for (const el of els) {
+    const t = (el.textContent ?? "").trim().replace(/:\d+(?:[:-]\d+)?$/, "").split(/[\\/]/).filter(Boolean).pop() ?? "";
+    if (t && !/\s{2,}/.test(t) && !out.includes(t)) out.push(t);
+  }
+  return out.slice(0, 24);
 }
 
 /** One line on turning the microphone on, for where Friday runs: the desktop app, or a browser (which asks for the page first). */

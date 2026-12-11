@@ -36,7 +36,6 @@
 .crp-err { margin: 8px 0 0; font-size: 13px; color: var(--red); }
 .crp-report { font-size: 14px; line-height: 21px; color: var(--ink); }
 .crp-report > :first-child { margin-top: 0; }
-.crp-what { border-top: 1px solid var(--border); margin-top: 14px; }
 @media (max-width: 560px) { .crp-empty { flex-wrap: wrap; } }
 /* The morning report's parts (2026-11-28): the verdict, where the work went, the criteria with their proof, what it decided. */
 .crp-chip.wait { background: color-mix(in srgb, var(--amber) 16%, transparent); color: var(--amber); }

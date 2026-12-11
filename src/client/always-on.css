@@ -38,12 +38,6 @@
 .ao-step { display: flex; align-items: center; gap: 9px; color: var(--ink); font-size: 13px; line-height: 18px; }
 .ao-step.waiting { color: var(--text-muted); }
 .ao-step.failed { color: var(--red); }
-.ao-mark { flex: none; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; }
-.ao-mark.done { color: var(--st-done); background: color-mix(in srgb, var(--st-done) 14%, transparent); }
-.ao-mark.failed { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
-.ao-mark.waiting { border: 1.5px solid var(--border-strong); }
-.ao-mark.doing { border: 2px solid var(--st-working); border-right-color: transparent; animation: spin .8s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .ao-mark.doing { animation: none; } }
 
 /* The move dialog: the computer, what moves, what's in the way, folders to map or skip. */
 .ao-move { display: flex; flex-direction: column; gap: 12px; min-height: 80px; }

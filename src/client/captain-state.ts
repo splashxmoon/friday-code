@@ -1,3 +1,4 @@
+import { asksOf, needsYouOf, type Cap } from "./captains-model.js";
 import type { BarState, LiveView } from "./Managers.js";
 
 /**
@@ -23,13 +24,16 @@ function stateOf2(x: LiveView, now: number): BarState {
   const turn = cap?.state === "running";
   const crew = (x.agents ?? []).filter((a) => a.task && plan?.tasks.some((t) => t.agent === a.id));
   const busy = crew.find((a) => a.status === "working");
-  const needs = n.asks + n.needs + (plan?.status === "draft" ? 1 : 0);
+  // What needs you, counted as its card on the Captains page counts it (the bug sweep, 2026-12-10): every plan for Start and every
+  // hold too, which the server's figure leaves out.
+  const asks = asksOf([x as unknown as Cap], [], now);
+  const needs = needsYouOf(x.id, asks);
   const working = n.working + (turn ? 1 : 0) || (pr?.checking || plan?.final?.status === "checking" ? 1 : 0);
   const count = { working, needs, crew };
   // Its oldest open question still counts past a day while a plan waits on it (`keep`), as the server's openAsks.
   const at = x.log.find((a) => a.kind === "for-you" && !a.answered && !a.dismissed && (a.keep || now - a.at < 864e5))?.at;
   if (x.stall || cap?.state === "errored") return { ...count, tone: "failed", pill: x.stall ? "Can't start" : "Errored", line: cap?.reason || x.stall?.why || "Its last turn ended on an error" };
-  if (needs) return { ...count, tone: "needs", pill: `${needs} needs you`, line: n.text, ...(at ? { at } : {}), ...(n.asks + n.needs ? {} : { act: "Start" }) };
+  if (needs) return { ...count, tone: "needs", pill: `${needs} needs you`, line: n.text, ...(at ? { at } : {}), ...(asks.every((a) => a.kind === "plan") ? { act: "Start" } : {}) };
   if (n.failed) return { ...count, tone: "failed", pill: `${n.failed} failed`, line: n.text };
   if (working) {
     const since = busy?.since ?? cap?.since;

@@ -77,7 +77,6 @@ html .sb-panel-inner .oss-rail-btn[data-active] { background: var(--card); color
 html .sb-panel-inner .oss-rail-btn > svg { width: 18px; height: 18px; }
 html .sb-panel-inner .oss-rail-sep { width: 20px; margin: 6px 0; background: var(--border); }
 html .sb-panel-inner .oss-rail-n { font: 500 10px/16px var(--font); font-variant-numeric: tabular-nums; }
-
 @media (prefers-reduced-motion: reduce) {
   html .sb-panel-inner :is(.sb-new, .sb-filter-btn, .sb-row, .oss-rail-btn, .sb-fold-chev, .sb-fold, .sb-fold-in) { transition: none !important; }
 }
@@ -101,3 +100,12 @@ html .sb-rail .rail-btn { width: 32px; height: 32px; border-radius: var(--r-md);
 html .sb-rail .rail-btn:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
 html .sb-rail .rail-btn.active { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
 html .sb-rail .rail-btn.active::before { display: none; }
+
+/* Clearer rail icons (Arun, 2026-12-10: "make the rail svg icons more clearer"): drawn at their own 20px instead of shrunk to 18, a
+   1.75 stroke so a line renders near 1.5px, not 1.1, and the resting colour at 70% ink, not 48%; hover and the open page as before. */
+html .sb-panel-inner .oss-rail-btn:not(.oss-rail-ring) { color: color-mix(in srgb, var(--ink) 70%, transparent); }
+html .sb-panel-inner .oss-rail-btn:not(.oss-rail-ring):hover { color: var(--ink); }
+html .sb-panel-inner .oss-rail-btn:not(.oss-rail-ring)[data-active] { color: var(--acc-text); }
+html .sb-panel-inner .oss-rail-btn > svg { width: 20px; height: 20px; stroke-width: 1.75; }
+/* The count sits on the button's corner, off the icon: at top 2px it covered the 20px icon's top right, the Captains rocket's nose. */
+html .sb-panel-inner .oss-rail-btn > .oss-rail-n { top: -3px; right: -4px; }

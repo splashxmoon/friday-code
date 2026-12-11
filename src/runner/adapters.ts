@@ -18,6 +18,7 @@ import { localEdition } from "../local-edition.js";
 import { mcpForAgent, type AcpMcpServer } from "./mcp-servers.js";
 import { reviewTarget } from "./tool-commands.js";
 import { ampConfig, claudeConfig, codexConfig, type FridayMcp } from "./friday-mcp.js";
+import { ampMountFile } from "./connections.js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -1652,7 +1653,10 @@ export const codex: Adapter = {
       // changes one.
       const grantRoot = str(params?.grantRoot);
       const inFolder = !grantRoot || [wire.cwd, ...(turn.dirs ?? [])].some((d) => contains(d, grantRoot));
-      if (turn.mode === "full" || (!command && turn.mode === "edits" && inFolder) || granted(card.name, card.args)) {
+      // A crew mate's Auto (guarded) is put to the runner, which answers by the go-ahead list (guardrails.ts). It was answered yes
+      // here, as a person's Auto is, so the list, the key refusal and a Captain's rules never saw Codex, the ACP tools or Muse
+      // (security audit 2026-12-11). The same holds for each approval below.
+      if ((turn.mode === "full" && !turn.guarded) || (!command && turn.mode === "edits" && inFolder) || granted(card.name, card.args)) {
         answer(true);
         return first;
       }
@@ -1681,7 +1685,7 @@ export const codex: Adapter = {
       open.set(id, answer);
       const description = morePermissions(asked);
       const writes = (Array.isArray(asked.fileSystem?.write) && asked.fileSystem.write.length > 0) || (Array.isArray(asked.fileSystem?.entries) && asked.fileSystem.entries.length > 0);
-      if (turn.mode === "full" || turn.grant?.scope === "turn") {
+      if ((turn.mode === "full" && !turn.guarded) || turn.grant?.scope === "turn") {
         answer(true);
         return [];
       }
@@ -1716,7 +1720,7 @@ export const codex: Adapter = {
       }
       // Friday's own tools only reach the agents and people in this session (messages, the board, the preview): never asked
       // about in any mode, as Claude Code is let use them in every mode. A turn held to Edits asked for each one otherwise.
-      if (server === "friday" || turn.mode === "full" || turn.grant?.scope === "turn") {
+      if (server === "friday" || (turn.mode === "full" && !turn.guarded) || turn.grant?.scope === "turn") {
         answer(true);
         return [];
       }
@@ -2539,7 +2543,7 @@ function acp(p: AcpProfile): Adapter {
         const card = acpCard(tc);
         const first = tc.toolCallId ? draw(tc, true) : [];
         // Friday's own tools (messages to the other agents, the board, the preview) in any mode, as for Claude Code and Codex.
-        if (turn.mode === "full" || ACP_FREE[turn.mode].has(tc.kind ?? "other") || granted(card) || FRIDAY_TOOL.test(str(tc.title))) {
+        if ((turn.mode === "full" && !turn.guarded) || (!turn.guarded && ACP_FREE[turn.mode].has(tc.kind ?? "other")) || granted(card) || FRIDAY_TOOL.test(str(tc.title))) {
           answer(true);
           return first;
         }
@@ -3050,6 +3054,19 @@ export const cline: Adapter = acp({
  * Amp, which speaks no ACP of its own: `amp --execute --stream-json` writes Claude Code's stream-json, so Claude Code's parser
  * reads it. It doesn't ask before it acts, and has no plan mode, so it runs only where nobody needs asking: Auto.
  */
+/**
+ * Amp's --mcp-config. With servers of the person's (connections.ts), which carry their keys, it is a file only they can read and
+ * the flag names it (security audit 2026-12-11: the JSON was on the command line, where another account reads it with ps). With
+ * Friday's own server alone it stays the JSON itself: that holds no key, only where one is kept. A file that can't be written
+ * leaves the person's servers out for the turn.
+ */
+function ampMcpConfig(t: { friday?: FridayMcp; connections?: { amp: Record<string, unknown> } }): string {
+  const own: Record<string, unknown> = t.friday ? JSON.parse(ampConfig(t.friday)) : {};
+  const theirs = t.connections?.amp ?? {};
+  if (!Object.keys(theirs).length) return JSON.stringify(own);
+  return ampMountFile({ ...theirs, ...own }) ?? JSON.stringify(own);
+}
+
 export const amp: Adapter = {
   tool: "amp",
   bins: ["amp"],
@@ -3065,7 +3082,7 @@ export const amp: Adapter = {
     "--dangerously-allow-all",
     ...(t.model && !t.resumeId ? ["--mode", t.model] : []),
     // Friday's MCP server (friday-mcp.ts); an Amp too old for the flag runs the turn again without it.
-    ...((t.friday || t.connections) && offered(t, "--mcp-config") ? ["--mcp-config", JSON.stringify({ ...(t.connections?.amp ?? {}), ...(t.friday ? JSON.parse(ampConfig(t.friday)) : {}) })] : []),
+    ...((t.friday || t.connections) && offered(t, "--mcp-config") ? ["--mcp-config", ampMcpConfig(t)] : []),
   ],
   optional: ["--mcp-config"],
   status: anyOf([], ["AMP_API_KEY"]),
@@ -3295,7 +3312,7 @@ export const muse: Adapter = {
         ask("approval/decide", { sessionId: sid, approvalId, requirementId, choiceId: pick(!!allow) }, () => []);
       };
       open.set(approvalId, answer);
-      if (turn.mode === "full" || granted(card) || (turn.mode === "edits" && MUSE_FREE_IN_EDITS.has(card.name)) || (turn.mode === "plan" && ["read", "search", "web_search", "web_fetch"].includes(card.name))) {
+      if ((turn.mode === "full" && !turn.guarded) || granted(card) || (turn.mode === "edits" && MUSE_FREE_IN_EDITS.has(card.name)) || (turn.mode === "plan" && ["read", "search", "web_search", "web_fetch"].includes(card.name))) {
         answer(true);
         return [];
       }

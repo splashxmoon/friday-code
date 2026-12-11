@@ -329,7 +329,7 @@ export function BackdropMoreRows() {
   const moves = pickedOne ? pickedOne.kind !== "image" : BUILTINS.find((b) => `b:${b.id}` === pick.id)?.moves;
   return (
     <>
-      <SetRow label="Backdrop dim" setting="backdrop-dim" help="So words read easily over it.">
+      <SetRow label="Dim" setting="backdrop-dim" help="So words read easily over it.">
         <Choice<`${Dim}`>
           label="Dim"
           disabled={none}
@@ -343,7 +343,7 @@ export function BackdropMoreRows() {
           ]}
         />
       </SetRow>
-      <SetRow label="Backdrop blur" setting="backdrop-blur" help="Softens a busy picture.">
+      <SetRow label="Blur" setting="backdrop-blur" help="Softens a busy picture.">
         <Choice<`${Blur}`>
           label="Blur"
           disabled={none}
@@ -356,11 +356,11 @@ export function BackdropMoreRows() {
           ]}
         />
       </SetRow>
-      <SetRow label="Backdrop motion" setting="backdrop-motion" help={moves === false ? "This one is still." : "Off shows a still frame. Off on its own when your computer or Appearance asks for less motion."}>
+      <SetRow label="Motion" setting="backdrop-motion" help={moves === false ? "This one is still." : "Off shows a still frame. Off on its own when your computer or Appearance asks for less motion."}>
         <Switch aria-label="Motion" disabled={none || moves === false} checked={pick.motion} onCheckedChange={(on) => choose({ motion: on })} />
       </SetRow>
       {/* The folder's path under the label, cut short with "…" at its start: a long one squeezed the label to a word a line (audit 2026-12-04). */}
-      <SetRow label="Backdrops folder" setting="backdrop-folder" sub={dir ? <code className="set-path" title={dir}>{dir}</code> : undefined}>
+      <SetRow label="Folder" setting="backdrop-folder" sub={dir ? <code className="set-path" title={dir}>{dir}</code> : undefined}>
         {files && dir && (
           <Button type="button" variant="outline" size="sm" onClick={() => void openIn(files, dir).then((err) => setNote(err || ""))}>
             Open

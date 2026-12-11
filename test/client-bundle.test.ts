@@ -148,7 +148,17 @@ for (const edition of ["hosted", "local"] as const) {
     // the first load through the box's send importing splitSeen from it, now in seen-tag.ts, and Settings › Beside you's store through
     // Attention.tsx's corner check, gone with the corner (8bb55685). What is left (468.5 local) is the ⌘⇧Space box's send and its
     // threads' news for the menu bar's mark (Attention.tsx, local-main.tsx) and the crew's always-on chip's icons.
-    const FIRST = 470;
+    // To 471 on Dec 9 2026 for Security's rail button (spec 27; Arun: "we should go with a rail button"): its route, rail place and
+    // Sidebar item live in the first screen (470.3 local); the page, its engine words and its parts load on their own.
+    // To 473 on Dec 9 2026 for the ease-of-use audit's 15 fixes (about 1.7 KB local over Security's): the rail's words, Home's default project
+    // and the thread a busy folder sends to a copy (home-folder.ts), each tool's default model (default-models.ts), the phone card's
+    // retirement, the new agent's Works in, ⌘K's new rows and the shortcut sheet's: small pieces of what the first screen draws.
+    // To 475 on Dec 10 2026, after taking 6 KB back out (480.5 before: a watched Captain's task's notice now loads after the first
+    // screen, captains-watch.tsx, and the Captains' model with it): 473.5 hosted, 474.6 local, with local models named and marked
+    // Running in the box's own picker (model-label.ts, AgentModelPicker.tsx) and Settings' sections for ⌘K.
+    // To 476 on Dec 10 2026 (475.0 local, a few bytes over): an open the tab groups leave to the caller is no longer swallowed
+    // (tab-open.ts groupsDrawn) and a file tab can read from another agent's folder (tab-layout.ts lane), both loaded with the app.
+    const FIRST = 476;
     assert.ok(kb < FIRST, `The first screen downloads ${kb.toFixed(1)} KB brotli of app.js and its static imports, ${(kb - FIRST).toFixed(1)} KB over its ${FIRST} KB budget: something now loads with the app that could wait. Load it lazily (lazy-answer.tsx, React.lazy) or say why above and raise the budget. Its biggest modules as built: ${first.biggest}.`);
     // A session link waits on the session screen too: CodeMirror (~150 KB packed) loads with the first file opened, not here
     // (mirror-editor.tsx). Nov 4 2026, merged with build/e2e-hardening: 890 KB hosted (1,048 KB before; Oct 22: 710 KB).
@@ -237,7 +247,17 @@ for (const edition of ["hosted", "local"] as const) {
     // Dec 6 2026, the browser side panel rework (Preview.tsx and its browser/ parts, now a chunk loaded with the first browser shown;
     // its hooks in preview-hooks.ts): 991.0 local, 990.1 hosted, the budget unchanged.
     // Merged Dec 6 2026 (check-audit, browser-panel, split-layout); set from the measured size after the merge.
-    const SESSION = 1004;
+    // To 1006 on Dec 9 2026 for the ease-of-use audit's 15 fixes (1005.1 local): one status word per turn and its Check it, the thread
+    // card reading check-need.ts so a docs-only change reads Done, where a crew mate's changes went, the git flow's Merge into main and
+    // its merged count. The commit line's next step loads with the git flow, lazily (Activity.tsx CommitNext).
+    // To 1008 on Dec 9 2026 for the Captain's Line (1006.0 local): the board of five stations, its cards and src/line.ts.
+    // To 1012 on Dec 10 2026 for the sweep's fixes in the session screen itself (1010.9 local): the kept "after this run"
+    // pick, a queue edit handed to the box, Push from the chat line with its read first, the PR panel naming its pull request.
+    // To 1015 on Dec 10 2026 (1013.3 local): folders, commits, commands and web addresses named in an answer are pressable
+    // (AnswerParts chips and the session's handlers for them); the commit view itself loads on its first press.
+    // To 1017 on Dec 10 2026 (1015.3 local): pull requests and whole paths in an answer are pressable, the talk key is answered
+    // anywhere in a session and the voice model warmed for someone who talks (VoiceMic.tsx), and the thread card opens the IDE.
+    const SESSION = 1017;
     assert.ok(session.kb < SESSION, `A session link downloads ${session.kb.toFixed(1)} KB brotli before it can draw, ${(session.kb - SESSION).toFixed(1)} KB over its ${SESSION} KB budget: something now loads with the session screen that could wait for the card or panel that shows it. Its biggest modules as built: ${session.biggest}.`);
   });
 }

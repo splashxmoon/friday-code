@@ -478,3 +478,8 @@ html.glass :is(.dd-card, .dd-pager-btn, .dd-steps, .dd-intro, .dd-find) { backgr
 .dd-who li { display: flex; align-items: center; gap: 8px; min-height: 26px; color: var(--ink-2); font-size: 13px; }
 .dd-who li > svg { flex: none; color: var(--text-muted); }
 .dd-who li em { color: var(--text-muted); font-style: normal; }
+
+/* The empty page's hero is bare (above: no border, no background): the card's ring further down put a frame back around it, with the
+   picture flush to its top edge and the facts on its bottom one (the polish pass, 2026-12-10). */
+.dd-home-empty > .dd-intro { background: none; box-shadow: none; }
+html.glass .dd-home-empty > .dd-intro { background: none; }

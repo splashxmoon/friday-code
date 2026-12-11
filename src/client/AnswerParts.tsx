@@ -3,10 +3,10 @@ import remarkMath from "remark-math";
 import type { Pluggable } from "unified";
 import { defaultRehypePlugins, defaultRemarkPlugins, parseMarkdownIntoBlocks, useIsCodeFenceIncomplete, type Components } from "streamdown";
 import { AgentCodeLine, useAgentCodeTokens, type AgentCodeLanguage } from "@/components/agents/agent-code";
-import { pathOf, pictureAbs, rehypeAnswer, rehypeFileChips, rehypeFileLinks, rehypePicturePaths } from "./answer-format.js";
+import { absFileOf, addressOf, commandOf, commitOf, folderOf, pathOf, pictureAbs, rehypeAnswer, rehypeFileChips, rehypeFileLinks, rehypePicturePaths, rehypeRefs } from "./answer-format.js";
 import { languageFor } from "./DiffView.js";
 import { FileIcon } from "./fileIcons.js";
-import { Icon } from "./icons.js";
+import { Icon, type IconName } from "./icons.js";
 import { IS_MAC } from "./Shortcuts.js";
 import { LiveBlock, LiveImage } from "./LiveBlock.js";
 import { localPicture } from "./LiveBlock.js";
@@ -113,6 +113,64 @@ function FileChip({ text, path, line, onOpen }: { text: string; path: string; li
     </button>
     {menu && <IdeLink menu={{ ...menu, from: chipEl.current, path, ...(line ? { line } : {}), copy, close: () => setMenu(null) }} />}
     </>
+  );
+}
+
+/** A folder the answer names: pressed, Files opens beside the chat with that folder open (SessionView's friday:open-folder). */
+function FolderChip({ text, path }: { text: string; path: string }) {
+  const [copied, copy] = useCopy(path);
+  return (
+    <button
+      type="button"
+      className="file-chip"
+      title={copied ? "Path copied" : `Show ${path} in Files`}
+      aria-label={`Show ${text} in Files`}
+      onClick={(e) => {
+        const said = e.currentTarget.closest<HTMLElement>("[data-lane]")?.dataset.lane;
+        const taken = !window.dispatchEvent(new CustomEvent("friday:open-folder", { detail: { path, from: e.currentTarget as Element, ...(said && said !== "main" ? { lane: said } : {}) }, cancelable: true }));
+        if (!taken) copy();
+      }}
+    >
+      <Icon name="folderOpen" size={14} />
+      <code>{text}</code>
+    </button>
+  );
+}
+
+/** A pull request or an issue by its number: pressed, the session opens it (its own pull request beside the chat, any other on GitHub). */
+function RefLink({ text, n }: { text: string; n: string }) {
+  return (
+    <button
+      type="button"
+      className="link-btn ans-ref"
+      title={`Open #${n}`}
+      onClick={(e) => void window.dispatchEvent(new CustomEvent("friday:open-ref", { detail: { n: Number(n), from: e.currentTarget as Element }, cancelable: true }))}
+    >
+      {text}
+    </button>
+  );
+}
+
+/**
+ * Something else an answer names that the session can open (a commit, a command): pressed, the session is asked by event and says
+ * whether it took it; where nothing does (a replay, a page with no folder), the words are copied instead.
+ */
+function AskChip({ text, ask, detail, icon, title }: { text: string; ask: string; detail: Record<string, string>; icon: IconName; title: string }) {
+  const [copied, copy] = useCopy(text);
+  return (
+    <button
+      type="button"
+      className="file-chip"
+      title={copied ? "Copied" : title}
+      onClick={(e) => {
+        const said = e.currentTarget.closest<HTMLElement>("[data-lane]")?.dataset.lane;
+        const taken = !window.dispatchEvent(new CustomEvent(ask, { detail: { ...detail, from: e.currentTarget as Element, ...(said && said !== "main" ? { lane: said } : {}) }, cancelable: true }));
+        if (!taken) copy();
+      }}
+    >
+      <Icon name={icon} size={14} />
+      <code>{text}</code>
+    </button>
   );
 }
 
@@ -235,12 +293,31 @@ function Code({ node: _node, className, children, ...rest }: CodeProps) {
     const linked = rest["data-file-link"];
     if (linked !== undefined && MEDIA.test(text)) return <MediaChip text={linked} path={text} />;
     if (linked !== undefined) return <FileChip text={linked} path={text} />;
+    // A pull request or an issue named in the words (answer-format.ts rehypeRefs): a link to it, in the sentence's own type.
+    const ref = (rest as { "data-ref"?: string })["data-ref"];
+    if (ref) return <RefLink text={text} n={ref} />;
     if (rest["data-picture"] !== undefined) return <MediaChip text={text} path={text} quiet {...(rest["data-after"] ? { after: rest["data-after"] } : {})} />;
     // A whole path on a computer to a picture (a screenshot a tool kept, /Users/…/shot.png): shown, as one in the folders is.
     if (pictureAbs(text.trim())) return <MediaChip text={text.trim()} path={text.trim()} />;
     const file = pathOf(text);
     if (file && MEDIA.test(file.path)) return <MediaChip text={text} path={file.path} />;
     if (file) return <FileChip text={text} {...file} />;
+    // A whole path on this computer: opened where the session has it (an agent's folder), else in your own editor.
+    const abs = absFileOf(text);
+    if (abs) return <FileChip text={text.trim().split("/").slice(-2).join("/")} {...abs} />;
+    const dir = folderOf(text);
+    if (dir) return <FolderChip text={text.trim()} path={dir} />;
+    const commit = commitOf(text);
+    if (commit) return <AskChip text={text.trim()} ask="friday:open-commit" detail={{ ref: commit }} icon="gitCommit" title={`Show what commit ${commit.slice(0, 9)} changed`} />;
+    const command = commandOf(text);
+    if (command) return <AskChip text={text.trim()} ask="friday:type-command" detail={{ command }} icon="terminal" title="Put this in the terminal, ready to run" />;
+    const address = addressOf(text);
+    if (address)
+      return (
+        <a className="file-chip" href={address} target="_blank" rel="noreferrer noopener" title={`Open ${address}`}>
+          <code>{text.trim()}</code>
+        </a>
+      );
     return (
       <code className={className} data-streamdown="inline-code">
         {children}
@@ -269,7 +346,7 @@ function Code({ node: _node, className, children, ...rest }: CodeProps) {
 }
 
 // Re-drawn only when what it shows changes: the tree node is new on every parse of its block, its content isn't.
-const AnswerCodeTag = memo(Code, (a, b) => a.className === b.className && textOf(a.children) === textOf(b.children) && "data-block" in a === "data-block" in b && a["data-file-link"] === b["data-file-link"] && a["data-picture"] === b["data-picture"] && a["data-after"] === b["data-after"]);
+const AnswerCodeTag = memo(Code, (a, b) => a.className === b.className && textOf(a.children) === textOf(b.children) && "data-block" in a === "data-block" in b && a["data-file-link"] === b["data-file-link"] && a["data-picture"] === b["data-picture"] && a["data-after"] === b["data-after"] && (a as { "data-ref"?: string })["data-ref"] === (b as { "data-ref"?: string })["data-ref"]);
 
 /**
  * KaTeX, loaded the first time an answer has maths in it rather than with the feed: 340 KB of script that most sessions never
@@ -327,7 +404,7 @@ const REMARK: Pluggable[] = [...Object.values(defaultRemarkPlugins), [remarkMath
 // its words alone, never "[blocked]" (answer-format.ts rehypeFileLinks; Arun, 2026-10-29).
 const { raw, sanitize, harden, ...otherRehype } = defaultRehypePlugins as Record<string, Pluggable>;
 const hardened: Pluggable = Array.isArray(harden) ? [harden[0], { ...(harden[1] as object), linkBlockPolicy: "text-only" }] : harden!;
-const REHYPE: Pluggable[] = [raw!, rehypeFileLinks, sanitize!, hardened, ...Object.values(otherRehype), [rehypeKatexOnDemand, { throwOnError: false, strict: false }], rehypeFileChips, rehypePicturePaths, rehypeAnswer];
+const REHYPE: Pluggable[] = [raw!, rehypeFileLinks, sanitize!, hardened, ...Object.values(otherRehype), [rehypeKatexOnDemand, { throwOnError: false, strict: false }], rehypeFileChips, rehypePicturePaths, rehypeRefs, rehypeAnswer];
 const COMPONENTS = { img: LiveImage, code: AnswerCodeTag } as Components;
 
 /**

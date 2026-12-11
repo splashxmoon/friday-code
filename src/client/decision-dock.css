@@ -12,7 +12,7 @@ html.dark .dkc { box-shadow: var(--aui-shadow-card, 0 0 0 1px var(--border-stron
 
 /* The head: the amber badge, who asks and how long ago (wrapping under a narrow box, never cut), the pager and Later at the end. */
 .dkd-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; min-height: 28px; padding: 0 2px 0 6px; font-size: 12px; line-height: 18px; }
-.dkc-badge { flex: none; padding: 0 6px; border-radius: var(--r-sm); background: var(--amber-soft); color: var(--amber); font-size: 11px; font-weight: 500; line-height: 18px; white-space: nowrap; }
+.dkc-badge { flex: none; padding: 0 7px; border-radius: var(--aui-radius-sm, var(--r-sm)); background: var(--amber-soft); color: var(--amber); font-size: 12px; font-weight: 500; line-height: 20px; white-space: nowrap; }
 .dkd-who { display: flex; flex: 1 1 160px; flex-wrap: wrap; align-items: center; gap: 0 5px; min-width: 0; color: var(--ink-3); }
 .dkd-who b { min-width: 0; color: var(--ink-2); font-weight: 500; overflow-wrap: anywhere; }
 .dkd-mark { display: grid; flex: none; place-items: center; width: 16px; height: 16px; }
@@ -97,7 +97,7 @@ html.dark .dkc { box-shadow: var(--aui-shadow-card, 0 0 0 1px var(--border-stron
 
 /* Folded while you type (frame 2): one pill over the box, never gone by itself. */
 .dkd-pill-row { display: flex; justify-content: center; margin: 0 0 8px; }
-.dkd-pill { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; height: 34px; padding: 0 5px 0 12px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--card); box-shadow: 0 8px 24px rgb(0 0 0 / .18); color: var(--ink); font: 500 13px/1 var(--font); white-space: nowrap; }
+.dkd-pill { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; height: 34px; padding: 0 5px 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--card); box-shadow: 0 8px 24px rgb(0 0 0 / .18); color: var(--ink); font: 500 13px/1 var(--font); white-space: nowrap; }
 :root[data-theme="light"] .dkd-pill { box-shadow: 0 6px 18px rgb(0 0 0 / .06); }
 .dkd-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
 .dkd-pill-age { color: var(--ink-3); font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
@@ -116,3 +116,22 @@ html.dark .dkc { box-shadow: var(--aui-shadow-card, 0 0 0 1px var(--border-stron
   .dkd-line-where { display: none; }
   .dkd-pill-age { display: none; }
 }
+
+/* A coding tool's form of several questions, inside the dock: the dock's head already names who asks and says Needs you, so the
+   form's own face and badge go; its title wraps in full rather than ending in "…" (Arun, 2026-12-10: "PLEASE DESIGN THIS BETTER"). */
+.dkd-body .ade .qa-h { padding: 6px 6px 2px; }
+.dkd-body .ade .qa-h .ag-face, .dkd-body .ade .qa-h .pill { display: none; }
+.dkd-body .ade .qa-h b { color: var(--ink); font-size: 14px; font-weight: 500; line-height: 20px; white-space: normal; overflow: visible; text-wrap: pretty; }
+/* The same rows as a coding tool's one question (ade/AdeCards.tsx QuestionForm .qa-rows), in the feed and in the dock. In the dock its
+   own head goes: the dock's says who asks and Needs you once. */
+.ade.qa-rows { display: flex; flex-direction: column; gap: 2px; padding: 0 6px 6px; }
+.ade.qa-rows > .qa-h { padding: 10px 8px 2px; }
+.ade.qa-rows > .qa-h b { color: var(--ink-2); font-weight: 500; }
+.ade.qa-rows .dkc-q { padding-top: 6px; }
+.qa-acts { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 2px 0 0; }
+.dkd-body .ade.qa-rows { padding: 0; border: 0; background: none; box-shadow: none; }
+.dkd-body .ade.qa-rows > .qa-h { display: none; }
+.dkd-body .ade.qa-rows .dkc-q { padding-top: 4px; }
+/* Any feed card inside the dock is flattened into it: the dock is the card, so the form's own amber outline went (it showed as
+   orange corner marks where the dock's middle scrolls). */
+.dkd-body .ade.cd { border-radius: 0; background: none; box-shadow: none; overflow: visible; }

@@ -621,6 +621,8 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
               <ToolRow
                 key={tool}
                 tool={tool}
+                // No Update in the welcome: before anything is done it reads as a problem (the 2026-12-09 audit's fix 15). Settings has it.
+                noUpdate={welcome}
                 found={tools.find((x) => x.tool === tool) ?? machine.tools.find((x) => x.tool === tool) ?? null}
                 onRecheck={refresh}
                 accounts={ACCOUNT_TOOLS.includes(tool) ? <AccountList identity={identity} tool={tools.find((x) => x.tool === tool) ?? machine.tools.find((x) => x.tool === tool) ?? { tool, name: "", path: null, loggedIn: null, source: null }} onChanged={refresh} /> : undefined}
@@ -917,6 +919,7 @@ function ToolRow({
   who,
   meters,
   quiet = false,
+  noUpdate = false,
 }: {
   /** Settings › Coding tools: who it is signed in as (its email or login, and plan), under its name once signed in. */
   who?: string;
@@ -924,6 +927,8 @@ function ToolRow({
   meters?: ReactNode;
   /** A card's head over its accounts: no state line nor actions of its own, the accounts below have them. */
   quiet?: boolean;
+  /** No Update button: the welcome's list, before anything has been done. */
+  noUpdate?: boolean;
   /** Settings › Coding tools: a tool not here says what it is, under its name, in place of "Not installed". */
   settings?: boolean;
   /** How much of its limit is left, said after "Signed in". */
@@ -1051,7 +1056,7 @@ function ToolRow({
       {meters && state === "in" && !acting && !quiet && meters}
 
       {/* A newer version of it is out: Update, the way it was installed (tool-updates.tsx). */}
-      {!acting && (state === "in" || state === "out" || state === "unknown") && <ToolUpdateButton tool={tool} />}
+      {!acting && !noUpdate && (state === "in" || state === "out" || state === "unknown") && <ToolUpdateButton tool={tool} />}
       {quiet ? null : <>
       {acting === "in" ? (
         // Waiting on the person, in another window: the way out of that is here, beside the wait.

@@ -43,6 +43,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/dass";
 import { Dot, PageTabs, Tip, type DotState } from "@/components/dass/page-bits";
+import { StatusMark } from "./status-mark.js";
 
 /**
  * Code Review: your pull requests, as an inbox.
@@ -519,6 +520,31 @@ function branchSize(card: BoardCard): { files: number; add?: number; del?: numbe
   return card.files > 0 ? { files: card.files } : null;
 }
 
+/**
+ * Whether each folder has a remote to push to, and the branch work merges into there (main, master…), read once per folder from the
+ * computer (runner describe). Unknown until read: the button stays Push & open PR, as it was.
+ */
+function useRemotes(identity: Identity, paths: string[]): Record<string, { remote: boolean; base: string }> {
+  const [got, setGot] = useState<Record<string, { remote: boolean; base: string }>>({});
+  const key = paths.join("\n");
+  useEffect(() => {
+    let live = true;
+    for (const p of paths) {
+      if (got[p]) continue;
+      void hostApi<{ folder: { remote?: string; isRepo: boolean; branches?: { name: string; remote?: true }[] } }>(identity, `/api/runner/describe?path=${encodeURIComponent(p)}&branches=1`)
+        .then((r) => {
+          if (!live || !r.folder.isRepo) return;
+          const own = (r.folder.branches ?? []).filter((b) => !b.remote).map((b) => b.name);
+          const base = ["main", "master", "trunk", "develop"].find((b) => own.includes(b)) ?? "main";
+          setGot((g) => ({ ...g, [p]: { remote: !!r.folder.remote, base } }));
+        })
+        .catch(() => {});
+    }
+    return () => void (live = false);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return got;
+}
+
 /** What a committed branch's agent is told by Push & open PR: its own commit is there, so it pushes and opens the pull request. */
 const PUSH_ASK = "Push this branch and open a pull request for it with gh pr create: a title and a short description of what changed and how it was checked. Don't merge it.";
 
@@ -563,6 +589,10 @@ function NoGitHub({ identity, recents, gh, onOpen, onConnected }: { identity: Id
   }, [read]);
   const ready = (cards ?? []).filter((c) => c.column === "ready" && !c.pr).sort((a, b) => b.at - a.at);
   const inviteOf = (sid: string) => recents.find((r) => r.sid === sid)?.invite;
+  // Where each ready branch's folder pushes, if anywhere: one with no remote ends in Merge into main, on Land it, not Push & open PR
+  // (Arun, 2026-12-09: "I need this product to be so easy to use and navigate"; the audit's fix 13).
+  const folderOf = (sid: string) => recents.find((r) => r.sid === sid)?.repos?.[0]?.path;
+  const remotes = useRemotes(identity, [...new Set(ready.map((c) => folderOf(c.sid)).filter((p): p is string => !!p))]);
 
   /** GitHub is there: the push and the pull request, the session's own way. */
   const go = async (c: BoardCard) => {
@@ -583,6 +613,24 @@ function NoGitHub({ identity, recents, gh, onOpen, onConnected }: { identity: Id
     }
   };
   const press = (c: BoardCard) => (gh.status?.connected ? void go(c) : setPushing(c));
+  /** Merge into main, for a folder with no remote (fix 13): its changes committed first, in the session, as Push & open PR does. */
+  const [merging, setMerging] = useState("");
+  const [merged, setMerged] = useState<Set<string>>(new Set());
+  const merge = async (c: BoardCard) => {
+    setSaid("");
+    const invite = inviteOf(c.sid);
+    if (c.files > 0 || !invite) return void onOpen?.(c.sid, invite);
+    setMerging(c.id);
+    try {
+      await api(identity, `/api/sessions/${encodeURIComponent(c.sid)}/merge?invite=${encodeURIComponent(invite)}`, { method: "POST", body: JSON.stringify({ lane: c.lane }) });
+      setMerged((m) => new Set(m).add(c.id));
+      void read();
+    } catch (e) {
+      setSaid((e as Error).message || "Couldn't merge it.");
+    } finally {
+      setMerging("");
+    }
+  };
   // Connecting, from the sheet: looked at every few seconds (a sign-in with gh in a terminal finishes outside the page), and once
   // GitHub is there the sheet closes and the push goes on. Done in the look itself, not after a redraw: the page shows the pull
   // requests as soon as GitHub is there, and this list with it is gone by then.
@@ -681,9 +729,20 @@ function NoGitHub({ identity, recents, gh, onOpen, onConnected }: { identity: Id
                     <KitButton variant="ghost" onClick={() => onOpen?.(c.sid, inviteOf(c.sid))}>
                       Open
                     </KitButton>
-                    <KitButton icon={<GitPullRequestIcon />} onClick={() => press(c)}>
-                      Push & open PR
-                    </KitButton>
+                    {((r) =>
+                      merged.has(c.id) ? (
+                        <span className="inline-flex items-center gap-1 text-[13px] text-[var(--text-muted)]" role="status">
+                          <CheckIcon className="size-3.5 text-[var(--green)]" /> Merged into {r?.base ?? "main"}
+                        </span>
+                      ) : r && !r.remote ? (
+                        <KitButton icon={<GitMergeIcon />} title="No remote to push to: merged here, the folder staying on its branch" disabled={merging === c.id} onClick={() => void merge(c)}>
+                          {merging === c.id ? "Merging…" : `Merge into ${r.base}`}
+                        </KitButton>
+                      ) : (
+                        <KitButton icon={<GitPullRequestIcon />} onClick={() => press(c)}>
+                          Push & open PR
+                        </KitButton>
+                      ))(remotes[folderOf(c.sid) ?? ""])}
                   </div>
                 </li>
               );
@@ -1423,26 +1482,9 @@ function nextStep(pr: PullRequest, kind: Kind): { title: string; body: string; t
 /** A part's state as a small round mark: filled when done, red when it stops the merge, dashed while it waits. */
 function StepMark({ mark, live = false }: { mark: Mark; /** Running now (checks under way): the app's own working ring, turning, rather than a dashed wait. */ live?: boolean }) {
   // Checks running (Arun, 2026-11-22: "add status ring too the checks when it is running"): the same ring a working agent wears.
-  if (live && mark === "wait")
-    return (
-      <span className="grid size-4 shrink-0 place-items-center" title="Running">
-        <TabRing state="working" />
-      </span>
-    );
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "grid size-4 shrink-0 place-items-center rounded-full [&_svg]:size-2.5",
-        mark === "ok" && "bg-[var(--ink)] text-[var(--bg)]",
-        mark === "bad" && "bg-[var(--red)] text-white",
-        mark === "wait" && "border-[1.5px] border-dashed border-[var(--border-strong)]",
-        mark === "skip" && "border-[1.5px] border-[var(--border)]",
-      )}
-    >
-      {mark === "ok" ? <CheckIcon strokeWidth={3} /> : mark === "bad" ? <XIcon strokeWidth={3} /> : null}
-    </span>
-  );
+  // Every state on the approved marks (HQ design/status-marks.html; the polish pass, 2026-12-10): passed is the green done disc,
+  // not a black one, as the merge steps of Land and Release already are.
+  return <StatusMark state={live && mark === "wait" ? "working" : mark === "ok" ? "done" : mark === "bad" ? "failed" : mark === "skip" ? "skipped" : "queued"} label="" />;
 }
 
 const REVIEW_WORD: Record<Mark, string> = { ok: "approved", bad: "changes were requested", wait: "waiting for a review", skip: "none needed on this repo" };

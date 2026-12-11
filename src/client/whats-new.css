@@ -41,6 +41,9 @@ html.glass .wn { -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-fil
 .wn-foot .btn.small { height: 28px; padding: 0 10px; border-radius: var(--r-sm); font-size: 13px; font-weight: 500; }
 .wn-foot .btn.small.ghost { border: 0; background: var(--ch-btn, var(--card)); box-shadow: 0 0 0 var(--hair) var(--border-strong), 0 1px 1px -1px rgb(0 0 0 / .1), 0 1px 2px rgb(0 0 0 / .05); color: var(--ink); }
 .wn-foot .btn.small.ghost:hover { box-shadow: 0 0 0 var(--hair) var(--border-hover), 0 1px 3px rgb(0 0 0 / .08); }
+/* Step 3's two ways out side by side: Not now, then Pick a folder (Setup.tsx; the 2026-12-09 audit's fix 3). */
+.wn-foot .ob-foot-acts { display: flex; align-items: center; gap: 8px; }
+.wn-foot .ob-foot-acts .btn.small.primary { display: inline-flex; align-items: center; gap: 6px; }
 .wn-foot .wn-back svg { width: 14px; height: 14px; }
 .wn-foot-end { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
 .wn-notes { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 12px; line-height: 16px; font-weight: 500; white-space: nowrap; cursor: pointer; }

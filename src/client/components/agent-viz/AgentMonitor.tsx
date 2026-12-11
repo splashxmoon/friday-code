@@ -257,7 +257,8 @@ export function AgentMonitor(p: AgentMonitorProps) {
         </ol>
       )}
 
-      {!folded && (asking || (live && (p.onPause || p.onCancel)) || p.progress || p.onLog) && <footer className="viz-mon-foot">
+      {/* A question has no Allow or Decline here (it's answered in the chat): no empty footer under it (the polish pass, 2026-12-10). */}
+      {!folded && (asking ? !!(p.ask!.onDecline || p.ask!.onAllow) : !!((live && (p.onPause || p.onCancel)) || p.progress || p.onLog)) && <footer className="viz-mon-foot">
         {asking ? (
           <span className="viz-mon-acts">
             {p.ask!.onDecline && (

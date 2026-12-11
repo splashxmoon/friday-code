@@ -316,7 +316,7 @@ function Panel({ anchor, close, state, me, sid, invite, identity, lane, onOpen }
                           <b className="env-mono">
                             {info.stack.ports[0]}–{info.stack.ports[1]}
                           </b>
-                          <small>PORT is {info.stack.ports[0]} for its commands, its dev server and the Preview</small>
+                          <small>PORT is {info.stack.ports[0]} for its commands, its dev server and the Browser</small>
                         </li>
                         {info.stack.moved && Object.keys(info.stack.moved).length > 0 && (
                           <li>

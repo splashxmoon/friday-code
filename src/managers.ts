@@ -5,7 +5,8 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, type EngineTool, type SessionEvent } from "./types.js";
 import { PARALLEL_MAX, type Mission } from "./missions.js";
-import { cleanPrefs, crewRanked, crossOn, dayOff, planMaxOf, planSizeText, rulesText, twinsOn, PLAN_MAX_DEFAULT, type CaptainPrefs } from "./captain-prefs.js";
+import { cleanPrefs, crewRanked, crossOn, dayOff, planMaxOf, planSizeText, rulesText, lessonsText, twinsOn, PLAN_MAX_DEFAULT, type CaptainPrefs } from "./captain-prefs.js";
+import { isCheckStep } from "./line.js";
 
 /**
  * The project Manager (spec 14; Arun, 2026-11-24: "crew mates that live in coding sessions… help manage the coding sessions", then
@@ -33,6 +34,13 @@ export interface ManagerTask {
   goal?: string;
   /** A mission's stage (missions.ts): it starts once every earlier stage's threads are ready. */
   stage?: number;
+  /** Where it came in from on the Line's Intake (line-intake.ts): a GitHub issue; none is the person's own. */
+  from?: "issues";
+  /** What it is there: "#12", or the finding's severity. */
+  ref?: string;
+  url?: string;
+  /** Waits for the person's Accept before it can start (that source is set to wait for a nod). */
+  nod?: boolean;
 }
 
 /** One line of the person's conversation with their Captain (Arun, 2026-11-25: "talk to it"). */
@@ -317,6 +325,9 @@ export interface Manager {
    * leans toward the tool that wins (winEdge in pickCrewTool).
    */
   wins?: Partial<Record<EngineTool, { won: number; lost: number }>>;
+  /** What the Line's Intake has already seen (line-intake.ts), so nothing comes in twice; and when it last looked. */
+  intakeSeen?: string[];
+  intakeAt?: number;
   /** Its lane didn't start a run on the person's message: when, and why, until it next starts one (its page says so). */
   stall?: { at: number; why: string };
   created: number;
@@ -613,6 +624,8 @@ export function cleanManager(body: unknown, had: Manager | null, key: (folder: s
     ...(had?.plans ? { plans: had.plans } : {}),
     ...(had?.agents ? { agents: had.agents } : {}),
     ...(had?.wins ? { wins: had.wins } : {}),
+    ...(had?.intakeSeen ? { intakeSeen: had.intakeSeen } : {}),
+    ...(had?.intakeAt ? { intakeAt: had.intakeAt } : {}),
     created: had?.created ?? now,
   };
 }
@@ -749,7 +762,8 @@ export const stepsUp = (m: Pick<Manager, "steppedUntil"> & { prefs?: CaptainPref
 export function nextQueued(m: Manager, running: number, now = Date.now()): ManagerTask | null {
   if (!m.on || m.level !== "run" || !m.startQueued || inQuiet(m, now) || running > 0) return null;
   // A mission's tasks start on its own rules (missions.ts missionStarts), threads at once and by stage.
-  return m.queue.find((q) => !q.goal || !m.goals?.find((g) => g.id === q.goal)?.mission) ?? null;
+  // One waiting for the person's nod (the Line's Intake) stays put until they Accept it.
+  return m.queue.find((q) => !q.nod && (!q.goal || !m.goals?.find((g) => g.id === q.goal)?.mission)) ?? null;
 }
 
 /** The queue with a task added at the end, or why not. */
@@ -1106,6 +1120,8 @@ export interface PlanTask {
   /** Skipped by the person (status done, result "Skipped by you"): what waits on it goes on without it. */
   skipped?: true;
   /** Why its last try failed, when the person had it run again: told to its fresh agent. */
+  /** Handed over from another agent part way (the task page's Hand to): who had it. */
+  handedFrom?: string;
   lastError?: string;
   /** Its copy's work brought into the project folder, where later tasks and the final check see it. */
   applied?: true;
@@ -1119,6 +1135,9 @@ export interface PlanTask {
   picked?: true;
   /** The attempt not picked (or that failed while its twin finished): done, never brought in, nothing waits on it. */
   lost?: true;
+  /** Times Check sent it back to fix what its check found (the Line's send-backs), and what it found the last time. */
+  sentBack?: number;
+  sentWhy?: string;
   /** Failed on this tool and run once more on another (Captain settings › After its tries: "Try another tool"): never on it again. */
   swapped?: EngineTool;
 }
@@ -1141,6 +1160,8 @@ export interface Plan {
   approved?: true;
   /** When the Captain was asked to revise it, while it does. */
   revising?: number;
+  /** Why nothing new starts though it runs: the Captain is off, quiet hours, a spend limit. Cleared once steps start again. */
+  waitWhy?: string;
   /** The check of the whole once its copies are together, on the Captain's own lane. */
   final?: { status: "checking" | "passed" | "failed" | "none"; at: number; why?: string };
   /** The Captain's summary for the person once everything passed. */
@@ -1422,10 +1443,27 @@ export function editTasks(plan: Plan, input: unknown, max = PLAN_TASKS_MAX): Pla
       continue;
     }
     const after = Array.isArray(raw.after) ? raw.after.filter((a): a is string => typeof a === "string" && out.some((t) => t.id === a)) : [];
-    const tool = (typeof raw.tool === "string" ? toolWord(raw.tool) : undefined) ?? (kept ? plan.tasks.find((t) => t.id === kept)?.tool : undefined);
-    out.push({ id: kept || `t_${randomBytes(3).toString("hex")}`, text, role: roleOf(typeof raw.role === "string" ? raw.role : "") || ROLE_DEFAULT, after: [...new Set(after)], status: "queued", tries: 0, ...(tool ? { tool } : {}) });
+    const old = kept ? plan.tasks.find((t) => t.id === kept) : undefined;
+    const tool = (typeof raw.tool === "string" ? toolWord(raw.tool) : undefined) ?? old?.tool;
+    // Two attempts and their judge stay what they are (the bug sweep, 2026-12-10: an edited draft lost them, so both attempts came
+    // into the folder and the judge started at once as a plain step); its title too while its words are the same.
+    const pair = { ...(old?.twin ? { twin: old.twin } : {}), ...(old?.judge ? { judge: old.judge } : {}), ...(old?.title && old.text === text ? { title: old.title } : {}) };
+    out.push({ id: kept || `t_${randomBytes(3).toString("hex")}`, text, role: roleOf(typeof raw.role === "string" ? raw.role : "") || ROLE_DEFAULT, after: [...new Set(after)], status: "queued", tries: 0, ...(tool ? { tool } : {}), ...pair });
   }
-  return out;
+  // A judge isn't on the page's list of steps: it stays while both its attempts do. One attempt left out, its judge goes too and the
+  // other attempt is a plain step.
+  const has = (id: string) => out.some((t) => t.id === id);
+  for (const j of plan.tasks) if (j.judge && j.status !== "done" && !has(j.id) && j.judge.every(has)) out.push(j);
+  const ids = new Set(out.filter((t) => !t.judge || t.judge.every(has)).map((t) => t.id));
+  return out
+    .filter((t) => ids.has(t.id))
+    .map((t) => {
+      const after = t.after.filter((a) => ids.has(a));
+      const lone = !!t.twin && !ids.has(t.twin);
+      if (!lone && after.length === t.after.length) return t;
+      const { twin: _t, ...rest } = t;
+      return { ...(lone ? rest : t), after };
+    });
 }
 
 /** Queued tasks whose earlier tasks failed or were blocked can't start: blocked too, until nothing changes. */
@@ -1451,12 +1489,16 @@ export function settleTwins(tasks: PlanTask[]): PlanTask[] {
   for (const j of tasks.filter((t) => t.judge && t.status === "queued")) {
     const [a, b] = j.judge!.map((id) => out.find((t) => t.id === id));
     if (!a || !b) continue;
-    const failed = (t: PlanTask) => t.status === "failed" || t.status === "blocked";
-    if (failed(a) && failed(b)) out = out.map((t) => (t.id === j.id ? { ...t, status: "blocked" as const, result: "Both attempts failed" } : t));
-    else if ((failed(a) && b.status === "done" && !b.lost) || (failed(b) && a.status === "done" && !a.lost)) {
+    // A skipped attempt is out of the running too: never judged against the other, nor picked over it (the bug sweep, 2026-12-10:
+    // the judge could pick the skipped one, and the finished attempt was thrown away).
+    const failed = (t: PlanTask) => t.status === "failed" || t.status === "blocked" || !!t.skipped;
+    const finished = (t: PlanTask) => t.status === "done" && !t.lost && !t.skipped;
+    if (a.skipped && b.skipped) out = out.map((t) => (t.id === j.id ? { ...t, status: "done" as const, skipped: true as const, result: "Both attempts skipped" } : t));
+    else if (failed(a) && failed(b)) out = out.map((t) => (t.id === j.id ? { ...t, status: "blocked" as const, result: "Both attempts failed" } : t));
+    else if ((failed(a) && finished(b)) || (failed(b) && finished(a))) {
       const [win, lose] = failed(a) ? [b, a] : [a, b];
       out = out.map((t) =>
-        t.id === win.id ? { ...t, picked: true as const } : t.id === lose.id ? { ...t, status: "done" as const, lost: true as const, result: `Not picked: it failed (${clip(t.result ?? "it stopped", 160)})` } : t.id === j.id ? { ...t, status: "done" as const, result: `Only ${win.title ?? "one attempt"} finished, so it's the one` } : t,
+        t.id === win.id ? { ...t, picked: true as const } : t.id === lose.id ? (t.skipped ? t : { ...t, status: "done" as const, lost: true as const, result: `Not picked: it failed (${clip(t.result ?? "it stopped", 160)})` }) : t.id === j.id ? { ...t, status: "done" as const, result: `Only ${win.title ?? "one attempt"} finished, so it's the one` } : t,
       );
     }
   }
@@ -1477,10 +1519,13 @@ export function readyTasks(plan: Plan, cap = PARALLEL_MAX): PlanTask[] {
 
 /** Where a running plan stands: going (something runs or can start), done (every task done), or stuck (failed work holds the rest). */
 export function planState(plan: Plan): "going" | "done" | "stuck" {
-  if (plan.tasks.every((t) => t.status === "done")) return "done";
+  // A copy that couldn't come over (and wasn't left out) is still the person's: never done without it, nor shipped (the bug sweep,
+  // 2026-12-10: the last step's copy failing to come over finished the plan, "All done", and it went out without that work).
+  const behind = (t: PlanTask) => !!t.bringFailed && !t.applied && !t.skipped;
+  if (plan.tasks.every((t) => t.status === "done")) return plan.tasks.some(behind) ? "stuck" : "done";
   const p = withBlocked(plan);
-  // Waiting on a copy that couldn't come over: nothing will start by itself.
-  const stuckOn = new Set(p.tasks.filter((t) => t.bringFailed && !t.applied).map((t) => t.id));
+  // Waiting on a copy that couldn't come over: nothing will start by itself. One left out is skipped, and what waits on it goes on.
+  const stuckOn = new Set(p.tasks.filter(behind).map((t) => t.id));
   if (stuckOn.size && !p.tasks.some((t) => t.status === "running" || t.status === "checking" || (t.status === "queued" && !t.after.some((a) => stuckOn.has(a))))) return "stuck";
   return p.tasks.some((t) => t.status === "running" || t.status === "checking" || t.status === "queued") ? "going" : "stuck";
 }
@@ -1635,6 +1680,37 @@ export function newAgent(m: Pick<Manager, "agents" | "project">, role: string, t
 }
 
 /** Its record with one agent put in its roster; null when it isn't there or is already in it. */
+/** A crew mate hired straight onto the roster (the Line's setup, wave 2): saved, idle, on its tool, in a role. */
+export function hireAgent(m: Manager, o: { role: string; tool: EngineTool; model?: string }, now: number): { m: Manager; agent: CaptainAgent } {
+  const agent: CaptainAgent = { ...newAgent(m, o.role, o.tool, o.model, now), saved: true };
+  return { m: { ...m, agents: [...(m.agents ?? []), agent] }, agent };
+}
+
+/** A saved crew mate let go: off the roster and off every station; one at work finishes first (null). */
+export function letGo(m: Manager, id: string): Manager | null {
+  const a = m.agents?.find((x) => x.id === id);
+  if (!a || a.status === "working" || a.status === "needs") return null;
+  const crew = m.prefs?.crew;
+  const off = (ids?: string[]) => ids?.filter((x) => x !== id);
+  const next = crew ? { ...(off(crew.build)?.length ? { build: off(crew.build)! } : {}), ...(off(crew.check)?.length ? { check: off(crew.check)! } : {}) } : undefined;
+  const prefs = m.prefs ? { ...m.prefs, ...(next && (next.build || next.check) ? { crew: next } : {}) } : undefined;
+  if (prefs && !(next && (next.build || next.check))) delete prefs.crew;
+  return { ...m, agents: m.agents!.filter((x) => x.id !== id), ...(prefs ? { prefs } : {}) };
+}
+
+/**
+ * The crew mate a step goes to from its station's crew (CaptainPrefs.crew): one that's free and whose tool is on, a check to one
+ * on another tool than the ones that wrote what it checks where there is one. Null when the station has no crew or all are busy.
+ */
+export function stationMate(m: Pick<Manager, "agents" | "prefs">, check: boolean, wrote: readonly EngineTool[] = []): CaptainAgent | null {
+  const ids = m.prefs?.crew?.[check ? "check" : "build"] ?? [];
+  const free = ids
+    .map((id) => m.agents?.find((a) => a.id === id))
+    .filter((a): a is CaptainAgent => !!a && !!a.saved && a.status !== "working" && a.status !== "needs" && !m.prefs?.tools?.[a.tool]?.off);
+  if (!free.length) return null;
+  return (check && wrote.length ? free.find((a) => !wrote.includes(a.tool)) : undefined) ?? free[0]!;
+}
+
 export function saveAgent(m: Manager, id: string): Manager | null {
   const a = m.agents?.find((x) => x.id === id);
   if (!a || a.saved) return null;
@@ -1648,12 +1724,14 @@ export function taskBrief(m: Pick<Manager, "project" | "notes"> & { prefs?: Capt
     `[Captain] You're ${agent.name}, the ${agent.role} on "${m.project.name}". ${agent.brief}`,
     `Your task: ${task.text}`,
     ask ? `It's part of what the person asked for: ${words(ask, 600)}` : "",
+    task.handedFrom ? `${task.handedFrom} was on this step and was stopped part way so you could take it over. Start it fresh from what the step asks.` : "",
     task.lastError ? `It was tried before and failed: ${words(task.lastError, 600)}. Find out why first, and try a different way if that one can't work.` : "",
     // Working as a strong engineer would, alone, overnight (Arun, 2026-11-28: "function kinda like devin bots but insanely good").
     "Work on your own to the end: read before you change, make a short plan, then do it. If your tool can run subagents (Claude Code's Task tool, Codex's agents), use them for the wide parts, like searching the codebase, reading docs, and reviewing your own diff with fresh eyes, and keep your own context for the change itself.",
     "Before you finish, prove it: run the type check, tests and linter that cover what you changed, fix what fails, and if you changed something on screen, run it and look. Don't claim what you didn't run.",
     earlier.length ? `What the others did so far:\n${earlier.map((t) => `- ${t.role}, "${t.text.slice(0, 120)}": ${t.result}`).join("\n")}` : "",
     rulesText(m.prefs),
+    lessonsText(m.prefs, isCheckStep(task)),
     notesText(m, 4),
     notebookText(goal),
     task.twin ? "Another agent is trying this same step on its own, in another copy; a reviewer picks the better of the two. Do your best version, and don't look for theirs." : "",
@@ -1723,13 +1801,18 @@ export function editPlan(plan: Plan, edits: readonly { id?: string; text: string
   if (plan.status !== "running" && plan.status !== "draft") return null;
   const open = (t: PlanTask) => t.status === "queued" || t.status === "blocked";
   const keep = new Map(edits.filter((e) => e.id).map((e) => [e.id!, e]));
-  const dropped = new Set(plan.tasks.filter((t) => open(t) && !keep.has(t.id)).map((t) => t.id));
+  // A judge isn't on the page's list of steps, so it is never dropped for being left out: it stays while both its attempts do (the
+  // bug sweep, 2026-12-10: dropped, neither attempt was ever picked, nothing waiting on them started, and the plan waited for ever).
+  // One attempt dropped, its judge goes with it and the other attempt is a plain step.
+  const left = new Set(plan.tasks.filter((t) => open(t) && !t.judge && !keep.has(t.id)).map((t) => t.id));
+  const dropped = new Set([...left, ...plan.tasks.filter((t) => open(t) && t.judge?.some((id) => left.has(id))).map((t) => t.id)]);
   const pending = plan.tasks.filter((t) => (t.status === "running" || t.status === "checking" || t.status === "done") && t.copy && !t.applied && !t.skipped && !t.lost && !t.judge && !t.bringFailed).map((t) => t.id);
   let changed = dropped.size > 0;
   const tasks: PlanTask[] = [];
   const edited: PlanTask[] = [];
-  for (const t of plan.tasks) {
-    if (dropped.has(t.id)) continue;
+  for (const t0 of plan.tasks) {
+    if (dropped.has(t0.id)) continue;
+    const t = t0.twin && dropped.has(t0.twin) ? (({ twin: _w, ...rest }) => rest)(t0) : t0;
     const e = open(t) ? keep.get(t.id) : undefined;
     const after = t.after.filter((a) => !dropped.has(a));
     if (!e) {
@@ -1741,7 +1824,8 @@ export function editPlan(plan: Plan, edits: readonly { id?: string; text: string
     const tool = e.tool === undefined ? t.tool : e.tool;
     if (text !== t.text || tool !== t.tool || after.length !== t.after.length) changed = true;
     const { title: _t, tool: _o, ...rest } = t;
-    const title = taskTitle(text);
+    // Its own title while its words stay the same: an attempt keeps its "(A)" or "(B)".
+    const title = text === t.text && t.title ? t.title : taskTitle(text);
     edited.push({ ...rest, text, after, ...(title ? { title } : {}), ...(tool ? { tool } : {}) });
   }
   // The steps you edited in the order you put them (dragged), after the ones already under way.
@@ -1783,11 +1867,34 @@ export function retryTask(plan: Plan, tid: string, now: number): Plan | null {
   const again: PlanTask = { ...rest, status: "queued", tries: 0, ...(result && result !== "An earlier task failed" ? { lastError: result } : {}) };
   return unblocked({ ...plan, tasks: plan.tasks.map((x) => (x.id === tid ? again : x)) }, now);
 }
-export function skipTask(plan: Plan, tid: string, now: number): Plan | null {
+/**
+ * A step handed to another coding tool (the task page's Hand to, Arun 2026-12-10): one waiting its turn just takes the tool; a
+ * failed or held-up one runs again on a fresh agent of that tool, with its last error, as a retry does; one at work, or waiting on
+ * you, too (Arun: "Hand work to yes"): its agent is stopped by the caller, its session and what it made kept, and the fresh agent
+ * is told it takes over. Not a done step.
+ */
+export function handTask(plan: Plan, tid: string, now: number, tool: EngineTool, from?: string): Plan | null {
   const t = plan.tasks.find((x) => x.id === tid);
-  if (!t || plan.status !== "running" || t.status === "done" || t.status === "running" || t.status === "checking") return null;
+  if (!t || plan.status !== "running" || t.status === "done") return null;
+  const to = (p: Plan): Plan => ({ ...p, tasks: p.tasks.map((x) => (x.id === tid ? { ...x, tool } : x)) });
+  if (t.status === "queued" && !t.agent) return to(plan);
+  if (t.status === "running" || t.status === "checking") {
+    const { agent: _a, sid: _s, lane: _l, copy: _c, applied: _p, started: _st, ended: _e, result: _r, ...rest } = t;
+    const { lastError: _le, ...clean } = rest;
+    const again: PlanTask = { ...clean, status: "queued", tries: 0, tool, handedFrom: from ?? "another agent" };
+    return unblocked({ ...plan, tasks: plan.tasks.map((x) => (x.id === tid ? again : x)) }, now);
+  }
+  const again = retryTask(plan, tid, now);
+  return again && to(again);
+}
+/** `atWork`: one at work too, its agent stopped by the caller (the task page's Stop and skip, 2026-12-10). */
+export function skipTask(plan: Plan, tid: string, now: number, atWork = false): Plan | null {
+  const t = plan.tasks.find((x) => x.id === tid);
+  // A done step whose copy couldn't come over can still be left out: its copy is let go, as any skipped step's.
+  const leftOver = t?.status === "done" && t.bringFailed && !t.applied;
+  if (!t || (plan.status !== "running" && !leftOver) || (t.status === "done" && !leftOver) || (!atWork && (t.status === "running" || t.status === "checking"))) return null;
   // Its copy let go: a skipped step's half-done work never comes into the folder (the audit, 2026-11-28).
-  return unblocked({ ...plan, tasks: plan.tasks.map((x) => (x.id === tid ? { ...(({ copy: _c, ...rest }) => rest)(x), status: "done" as const, skipped: true as const, result: "Skipped by you", ended: now } : x)) }, now);
+  return unblocked({ ...plan, tasks: plan.tasks.map((x) => (x.id === tid ? { ...(({ copy: _c, ...rest }) => rest)(x), status: "done" as const, skipped: true as const, result: leftOver ? "Left out by you" : "Skipped by you", ended: now } : x)) }, now);
 }
 /** Tasks blocked by a failure that's no longer failed: queued again (withBlocked blocks them again if one still is). */
 function unblocked(plan: Plan, _now: number): Plan {
@@ -2128,16 +2235,17 @@ const REVIEWS = /review|test|qa\b|security|audit/i;
  * advanced high level productivity and accuracy"): a Code Reviewer waits on every step and looks over the whole, and pickCrewTool
  * gives it a different tool from the ones that wrote it.
  */
-export function withReview<T extends { text: string; role: string; after: number[] }>(tasks: readonly T[], ask = "", o: { max?: number; add?: "auto" | "always" | "never" } = {}): (T | { text: string; role: string; after: number[] })[] {
+export function withReview<T extends { text: string; role: string; after: number[] }>(tasks: readonly T[], ask = "", o: { max?: number; add?: "auto" | "always" | "never"; sec?: "auto" | "always" | "never" } = {}): (T | { text: string; role: string; after: number[] })[] {
   const out: (T | { text: string; role: string; after: number[] })[] = [...tasks];
   const max = o.max ?? PLAN_MAX_DEFAULT;
   // Never adds a step of its own (CaptainPrefs.addReview): the plan runs as the Captain wrote it.
-  if (o.add === "never") return out;
   const builders = tasks.flatMap((t, i) => (BUILDS.test(t.role) && !REVIEWS.test(t.role) ? [i] : []));
-  // A change that touches sign-in, secrets, payments or input gets a Security Engineer's pass on it (Phase 3), if nobody has one.
-  if (builders.length && SENSITIVE.test(`${ask}\n${tasks.map((t) => t.text).join("\n")}`) && !tasks.some((t) => /security/i.test(t.role)) && out.length < max)
-    out.push({ text: "Security pass on the whole change: read every step's diff for auth and permission gaps, secrets in code or logs, injection, unsafe input and output, and risky dependencies; fix what you find with the smallest change and say how you checked each.", role: "Security Engineer", after: builders });
-  if (builders.length >= (o.add === "always" ? 1 : 2) && !tasks.some((t) => REVIEWS.test(t.role)) && out.length < max)
+  // A change that touches sign-in, secrets, payments or input gets a Security Engineer's pass on it (Phase 3), if nobody has one;
+  // every change, or none, as the Line's Check is set (CaptainPrefs.securityPass). Only what it can show is real gets fixed.
+  const sec = o.sec ?? (o.add === "never" ? "never" : "auto");
+  if (sec !== "never" && builders.length && (sec === "always" || SENSITIVE.test(`${ask}\n${tasks.map((t) => t.text).join("\n")}`)) && !tasks.some((t) => /security/i.test(t.role)) && out.length < max)
+    out.push({ text: "Security pass on the whole change: read every step's diff for auth and permission gaps, secrets in code or logs, injection, unsafe input and output, and risky dependencies. Fix only what you can show is a real problem, with the smallest change, and say how you checked each; if nothing is, say so plainly.", role: "Security Engineer", after: builders });
+  if (o.add !== "never" && builders.length >= (o.add === "always" ? 1 : 2) && !tasks.some((t) => REVIEWS.test(t.role)) && out.length < max)
     out.push({ text: "Review the whole change: read every step's diff together, fix bugs, missed cases and security problems you find with the smallest change, and run the project's checks on the result.", role: "Code Reviewer", after: tasks.map((_, i) => i) });
   return out;
 }

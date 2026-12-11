@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Icon } from "./icons.js";
 import { hostLine, openHost, type AddJob, type HostView } from "./hosts.js";
 import { MenuButton, Picker, relTime } from "./ui.js";
+import { StatusMark } from "./status-mark.js";
 
 /**
  * Your Fridays on other machines (local/hosts.ts, spec 15; Arun, 2026-11-26: "we need proper infrastructure and setup for this to
@@ -17,10 +18,7 @@ const api = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
 };
 
 function StepMark({ state }: { state: AddJob["steps"][number]["state"] }) {
-  if (state === "done") return <span className="host-step-mark done" aria-label="Done"><Icon name="check" size={11} /></span>;
-  if (state === "doing") return <span className="host-step-mark doing" aria-label="Working on it" />;
-  if (state === "failed") return <span className="host-step-mark failed" aria-label="Failed"><Icon name="x" size={11} /></span>;
-  return <span className="host-step-mark waiting" aria-label="Waiting" />;
+  return <StatusMark state={state === "doing" ? "working" : state === "waiting" ? "queued" : state} label={{ done: "Done", failed: "Failed", doing: "Working on it", waiting: "Waiting" }[state]} />;
 }
 
 /** Setting one up, or updating Friday on one: the job, followed every second until it's done. */

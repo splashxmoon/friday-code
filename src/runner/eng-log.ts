@@ -5,10 +5,12 @@
  * person's own additions to the protected paths in ~/.friday/eng.json.
  */
 import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-export const engHome = (): string => process.env.FRIDAY_HOME || path.join(homedir(), ".friday");
+// Under the test runner with no home named, a temp folder: tests that open a pull request with a stand-in gh had written twelve
+// made-up "Opened a pull request" lines into Arun's real log (found 2026-12-10).
+export const engHome = (): string => process.env.FRIDAY_HOME || (process.env.NODE_TEST_CONTEXT ? path.join(tmpdir(), "friday-test-home") : path.join(homedir(), ".friday"));
 const logFile = () => path.join(engHome(), "eng-log.jsonl");
 const prefsFile = () => path.join(engHome(), "eng.json");
 

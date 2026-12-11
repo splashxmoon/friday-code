@@ -253,12 +253,14 @@ export const FRIDAY_SKIN_JS = `(() => {
     const r = aux && aux.getBoundingClientRect();
     const shown = !!r && r.width > 0 && r.height > 0 && getComputedStyle(aux).display !== "none" && getComputedStyle(aux).visibility !== "hidden";
     const box = shown ? { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } : null;
-    const now = JSON.stringify(box);
+    const now = JSON.stringify([box, innerWidth, innerHeight]);
     if (now === lastAux) return;
     lastAux = now;
     // The IDE's notices sit in its bottom right corner, which the chat now covers: they move to beside it.
     document.documentElement.style.setProperty("--fr-aux-w", (box ? box.width : 0) + "px");
-    tell({ kind: "aux", box });
+    // With the page's own size, as these numbers count it: an IDE drawn at another zoom than Friday counts in other pixels, and
+    // Friday's chat, laid over the bar by these numbers, ran past the window's edge with its box out of sight (Arun, 2026-12-10).
+    tell({ kind: "aux", box, view: { w: innerWidth, h: innerHeight } });
   };
   let auxWatched = null;
   const auxSizes = new ResizeObserver(() => sayAux());

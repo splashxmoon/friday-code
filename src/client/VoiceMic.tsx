@@ -29,6 +29,8 @@ export interface Voice extends VoiceState {
   press(): void;
   cancel(): void;
   download(): void;
+  /** The pointer on the mic: the model starts loading before the press. */
+  warm(): void;
   /** The talk shortcut and Esc, from the box's own key handlers: true when voice took the key. */
   keyDown(e: ReactKeyboardEvent<HTMLTextAreaElement>): boolean;
   keyUp(e: ReactKeyboardEvent<HTMLTextAreaElement>): boolean;
@@ -46,6 +48,12 @@ export function useVoice(o: {
   send: () => void;
   /** The session's repo and branch, for the words Whisper should expect. */
   context?: () => { repo?: string; branch?: string };
+  /**
+   * The talk key answered anywhere on the page, not only in the box: a session's own box, so an instruction can be spoken while
+   * the agents work and you are looking at a file or the changes (Arun, 2026-12-10, voice steering: "only take instructions").
+   * Never from another place that takes typing (a terminal, an editor, another box), which keeps its own keys.
+   */
+  anywhere?: boolean;
 }): Voice {
   const on = isLocal();
   const latest = useRef(o);
@@ -72,6 +80,45 @@ export function useVoice(o: {
     }));
   // Gone from the page mid-recording (the session closed): the microphone is let go.
   useEffect(() => () => engine.current?.dispose(), []);
+  const warm = () => void ready().then((e) => e.warm());
+  // Someone who talked in the last day has the model loading as they reach for the box, so the first words don't wait for it.
+  useEffect(() => {
+    if (!on) return;
+    const talks = () => {
+      try {
+        return Date.now() - Number(localStorage.getItem("mpa.voice.used") || 0) < 24 * 3600_000;
+      } catch {
+        return false;
+      }
+    };
+    const focus = (e: FocusEvent) => e.target === latest.current.box.current && talks() && warm();
+    document.addEventListener("focusin", focus);
+    return () => document.removeEventListener("focusin", focus);
+  }, [on]); // eslint-disable-line react-hooks/exhaustive-deps
+  const anywhere = !!o.anywhere;
+  useEffect(() => {
+    if (!on || !anywhere) return;
+    const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    const down = (e: KeyboardEvent) => {
+      const box = latest.current.box.current;
+      // The box's own handler has it when the keyboard is there; a box out of sight (another thread's, a hidden pane's) isn't this one's.
+      if (e.defaultPrevented || !isTalkKey(e, PLATFORM) || !box || !box.isConnected || !box.getClientRects().length || typing(e.target)) return;
+      // Taken before what has the keyboard sees it: a tab or a button would press itself on Space.
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      held.current = true;
+      void ready().then((x) => x.talk());
+    };
+    const up = (e: KeyboardEvent) => {
+      if (!held.current || !isTalkRelease(e, PLATFORM) || typing(e.target)) return;
+      held.current = false;
+      engine.current?.release(e);
+    };
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    return () => (window.removeEventListener("keydown", down, true), window.removeEventListener("keyup", up, true));
+  }, [on, anywhere]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
     ...st,
@@ -79,6 +126,7 @@ export function useVoice(o: {
     press: () => void ready().then((e) => e.press()),
     cancel: () => engine.current?.cancel(),
     download: () => void ready().then((e) => e.download()),
+    warm,
     keyDown: (e) => {
       if (!on) return false;
       if (!isTalkKey(e, PLATFORM)) return engine.current?.key(e.nativeEvent) ?? false;
@@ -140,6 +188,7 @@ export function VoiceButton({ v, kind }: { v: Voice; kind: "prompt" | "home" }) 
         // The box keeps the keyboard, and where its caret is: the words go there.
         onMouseDown={(e) => e.preventDefault()}
         onClick={v.press}
+        onPointerEnter={v.warm}
       >
         {live ? <Icon name="stop" size={12} strokeWidth={0} className="voice-stop-mark" /> : <Icon name="mic" size={16} />}
       </button>

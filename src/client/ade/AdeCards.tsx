@@ -75,7 +75,9 @@ import type { Step } from "../Response.js";
 import type { Send } from "../useSession.js";
 import { pinned, setPinned } from "./ade-pins.js";
 import { madeIn } from "./made.js";
+import { DecisionRows } from "../DecisionDock.js";
 import "./ade.css";
+import { StatusMark } from "../status-mark.js";
 
 /**
  * The ADE session's cards in a turn (Friday Work HQ/product/designs/ade-session; Arun, 2026-12-06: "I want the coding sessions to feel
@@ -213,7 +215,12 @@ function IB({ label, children, ...b }: React.ButtonHTMLAttributes<HTMLButtonElem
   );
 }
 function Mark({ t }: { t: "ok" | "bad" | "gate" | "none" | "run" | "cancel" }) {
-  return <span className={`mk ${t}`} aria-hidden="true">{t === "ok" ? <CheckIcon /> : t === "bad" ? <XIcon /> : null}</span>;
+  // The set's marks (status-mark.tsx), in the card's 16px slot.
+  return (
+    <span className="mk" aria-hidden="true">
+      <StatusMark state={({ ok: "done", bad: "failed", gate: "needs", none: "queued", run: "working", cancel: "skipped" } as const)[t]} label="" />
+    </span>
+  );
 }
 
 /** Whether this card is the one open in the side panel now: its Open then says so. */
@@ -818,6 +825,9 @@ function askOf(events: readonly SessionEvent[], to: number): string {
 
 // ── Questions as forms (frame 8) ───────────────────────────────────────────────────────────────
 
+/** "Self-host (Recommended)": the tag the tool put in the label, said once as the row's own tag instead. */
+const RECOMMENDED = /\s*\((?:recommended|suggested)\)\s*$/i;
+
 export function QuestionForm({ sid, invite, lane, state, asks, text, send, viewer }: { sid: string; invite: string; lane: string; state: SessionState; asks: Ask[]; text: string; send: Send; viewer: boolean }) {
   const [answers, setAnswers] = useState<(string | undefined)[]>(() => asks.map((a) => ((k) => (k >= 0 ? a.options[k]!.label : undefined))(pickedIn(text, a))));
   const [files, setFiles] = useState<Attachment[]>([]);
@@ -864,11 +874,46 @@ export function QuestionForm({ sid, invite, lane, state, asks, text, send, viewe
   useEffect(() => {
     const el = card.current;
     if (!el) return;
+    // The rows answer on their own press (and their own field on Enter): the form's Enter would send the agent's pick as well.
+    if (el.classList.contains("qa-rows")) return;
     const key = (e: KeyboardEvent) => e.key === "Enter" && !e.shiftKey && !(e.target instanceof HTMLTextAreaElement) && el.contains(document.activeElement) && (e.preventDefault(), void go());
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
   });
   const who = agentNameFor(state, lane);
+  // One question with one answer and choices to pick from: the decision card's rows (DecisionDock.tsx), here and in the dock (Arun,
+  // 2026-12-10: "PLEASE DESIGN THIS BETTER"; the three narrow tiles cut the question off, said Needs you twice and squeezed each
+  // choice's words). The question in full, each choice a numbered row with its detail under it, the agent's pick first and tagged,
+  // one press to answer, a last row for your own words. Several questions, several picks or a file keep the form below.
+  const one = asks.length === 1 && !asks[0]!.multi && asks[0]!.options.length > 0 && !wantsFile ? asks[0]! : null;
+  if (one) {
+    const k = picks[0] ?? -1;
+    const rec = one.options.find((o) => RECOMMENDED.test(o.label)) ?? (k >= 0 ? one.options[k] : undefined);
+    return (
+      <section ref={card} className="ade cd need qa-rows" aria-label={`${who} is asking`} data-ade="ask" data-needs={lane}>
+        <div className="qa-h">
+          <span className="ag-face need">{agentLook(state, lane, 16).mark}</span>
+          <b>{who}</b>
+          <span className="pill need"><span className="dot" />Needs you</span>
+        </div>
+        <DecisionRows
+          id={0}
+          question={one.question}
+          more={[]}
+          options={one.options.map((o) => ({ label: o.label.replace(RECOMMENDED, ""), send: askReply([one], [{ key: o.key, label: o.label }]), ...(o.detail ? { detail: o.detail } : {}) }))}
+          recommended={rec?.label.replace(RECOMMENDED, "")}
+          onAnswer={(t) => (viewer ? Promise.resolve(false) : send({ type: "instruct", text: t, ...laneArg(lane) }).then((r) => r.ok))}
+        />
+        {!viewer && (
+          <div className="qa-acts">
+            <button type="button" className="dkc-link" disabled={busy} onClick={() => void go(true)}>
+              Decide for me
+            </button>
+          </div>
+        )}
+      </section>
+    );
+  }
   return (
     <section ref={card} className="ade cd need" aria-label={`${who} is asking`} data-ade="ask" data-needs={lane}>
       <div className="qa-h">
@@ -936,7 +981,6 @@ export function QuestionForm({ sid, invite, lane, state, asks, text, send, viewe
         </div>
       )}
       <div className="qa-f">
-        <span className="kbd">↵</span> to send
         <span className="sp" />
         {!viewer && <Btn onClick={() => void go(true)} disabled={busy}>Decide for me</Btn>}
         {!viewer && <Btn kind="pri" icon={<SendIcon />} onClick={() => void go()} disabled={busy || (!answered && !files.length)}>{busy ? "Sending…" : asks.length > 1 ? "Send answers" : "Send answer"}</Btn>}

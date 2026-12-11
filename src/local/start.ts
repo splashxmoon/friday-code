@@ -14,6 +14,7 @@ import { keptKey, localKey } from "./local-key.js";
 import { keyServer } from "../runner/dial.js";
 import { PhoneAccess, reachable } from "./phone.js";
 import { relayBase } from "./reach.js";
+import { ownSecret } from "../secrets.js";
 import { JoinHub } from "./join.js";
 import { systemTailscale, tailnetTargets } from "./tailnet.js";
 import { Nearby } from "./nearby.js";
@@ -293,6 +294,13 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
   const outside = { token: outsideToken(home), shim: writeOutsideShim(home) };
   // And everything else only with this install's key (local-key.ts): no other account or sandboxed program on this computer drives Friday.
   const key = localKey(home);
+  // Keys an earlier version kept plain, sealed now rather than at the next change to their file (security audit 2026-12-11).
+  void (async () => {
+    const [{ sealKept }, { sealKeptModels }, { readSaved }] = await Promise.all([import("../runner/connections.js"), import("../runner/own-models.js"), import("../runner/github.js")]);
+    for (const f of [sealKept, sealKeptModels, readSaved]) await (f as () => Promise<unknown>)().catch((e: Error) => console.error("[friday] couldn't seal kept keys:", e.name));
+  })();
+  // The secret shield knows these by value: a tool that prints one is never kept or shown with it (secrets.ts ownSecret).
+  for (const own of [secret, outside.token, key]) ownSecret(own);
 
   const port = await freePort(o.port ?? Number(process.env.PORT ?? 4321));
   const url = `http://127.0.0.1:${port}`;

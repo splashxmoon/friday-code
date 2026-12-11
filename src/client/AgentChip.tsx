@@ -1,4 +1,5 @@
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { shortModelName } from "../model-label.js";
 import type { AgentNow } from "../agent-state.js";
 import type { SessionEvent } from "../types.js";
 import type { AccountChoice, EffortChoice } from "./AgentModelPicker.js";
@@ -153,7 +154,7 @@ export function ModelChip(p: HowMenuProps & Opener & { keys?: boolean }) {
   return (
     <>
       <button ref={btn} type="button" className="achip mchip" data-open={open || undefined} aria-haspopup="dialog" aria-expanded={open} aria-label={label} onClick={() => setOpen(!open)}>
-        <span className="achip-name">{model}</span>
+        <span className="achip-name" title={shortModelName(model) !== model ? model : undefined}>{shortModelName(model)}</span>
         {when && <span className="mchip-next">{when}</span>}
         {effort && <span className="mchip-effort">· {effort === "Medium" ? "Med" : effort}</span>}
         {held && (

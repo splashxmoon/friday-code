@@ -280,7 +280,7 @@ function Chevron({ dir }: { dir: "prev" | "next" }) {
  * ↑/↓ between them, Enter or its number answers, ↓ from the last into the field), the recommended one first and tagged; and the
  * row for your own words, which sends on Enter (Shift+Enter for a new line). Pressed, it says what went while it goes.
  */
-function DecisionRows({ question, more, recommend, options, recommended, onAnswer }: { id: number; question: string; more: string[]; recommend?: string | undefined; options: { label: string; send: string; detail?: string }[]; recommended?: string | undefined; onAnswer: (text: string) => Promise<boolean> }) {
+export function DecisionRows({ question, more, recommend, options, recommended, onAnswer }: { id: number; question: string; more: string[]; recommend?: string | undefined; options: { label: string; send: string; detail?: string }[]; recommended?: string | undefined; onAnswer: (text: string) => Promise<boolean> }) {
   const qid = useId();
   const [sent, setSent] = useState<{ text: string; state: "sending" | "sent" } | null>(null);
   const [draft, setDraft] = useState("");

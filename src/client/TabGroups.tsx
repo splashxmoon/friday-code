@@ -6,7 +6,7 @@ import type { Send } from "./useSession.js";
 import type { Identity } from "./storage.js";
 import * as L from "./tab-layout.js";
 import { KIND_ICON, KIND_NAME, VIEW_MENU } from "./tab-layout.js";
-import { OPEN_TAB, takeWaiting, TERM_SPLIT, THREAD_DRAG, threadDrag, type OpenTabAsk } from "./tab-open.js";
+import { groupsDrawn, OPEN_TAB, takeWaiting, TERM_SPLIT, THREAD_DRAG, threadDrag, type OpenTabAsk } from "./tab-open.js";
 import { Badge } from "./components/affect/badge.js";
 import { Button } from "@/components/ui/button";
 import { useAgents } from "./agentFocus.js";
@@ -133,7 +133,8 @@ export function TabGroups(p: TabGroupsProps) {
   const cardOn = !!p.views && p.card !== undefined;
   const [layout, setLayout] = useState<L.Layout>(() => {
     const read = (k: string) => localStorage.getItem(k);
-    const l = L.load(sid, read);
+    // A Thread tab kept very wide opens at its own width again: the chat first, on load.
+    const l = L.narrowCard(L.load(sid, read), L.CARD_OPEN + 160, L.CARD_OPEN);
     // The Thread tab is the Focus layout's alone: the Classic one keeps the card over the chat. It is opened, where it is
     // wanted, once the groups have a width to give it (below).
     if (!p.views) return L.withoutCard(l);
@@ -166,7 +167,8 @@ export function TabGroups(p: TabGroupsProps) {
   const fix = useCallback(
     // At least CARD_OPEN, or the side panel's width where that is wider, the chat keeping its least; a window too narrow for both
     // folds the groups into one bar as it does for any (need).
-    (l: L.Layout) => (cardNow.current ? L.withCard(l, Math.min(Math.max(L.CARD_OPEN, panelWidth(sid)), Math.max(L.CARD_MIN, (root.current?.clientWidth || innerWidth) - L.CHAT_MIN - 1))) : L.withoutCard(l)),
+    // Opened at its own width, not the old side panel's (that was up to 980px, leaving the chat its least).
+    (l: L.Layout) => (cardNow.current ? L.withCard(l, Math.min(L.CARD_OPEN, Math.max(L.CARD_MIN, (root.current?.clientWidth || innerWidth) - L.CHAT_MIN - 1))) : L.withoutCard(l)),
     [sid],
   );
   const change = useCallback((f: (l: L.Layout) => L.Layout) => setLayout((l) => fix(f(l))), [fix]);
@@ -297,9 +299,10 @@ export function TabGroups(p: TabGroupsProps) {
       take(d);
     };
     addEventListener(OPEN_TAB, on);
+    const gone = groupsDrawn(sid);
     // What was asked before these drew (the session screen asks as the page opens; this chunk loads after it).
     for (const d of takeWaiting(sid)) take(d);
-    return () => removeEventListener(OPEN_TAB, on);
+    return () => (removeEventListener(OPEN_TAB, on), gone());
   }, [sid, take, p.views]);
   /**
    * An address for this thread's browser (previewBus openInPreview: a link to localhost pressed in the chat, a server an agent started,
@@ -435,7 +438,19 @@ export function TabGroups(p: TabGroupsProps) {
     // Only what can be done here now: a group of one tab has nothing to split off or close (Arun, 2026-12-05: "these buttons dont
     // work", on Split right, Split down, Close others and Close all files shown for a group of one tab).
     const two = L.canSplit(live.current, gid);
+    // The tabs the bar has no room to show (scrolled under the pinned Thread tab, or past its end), by name: a press under the
+    // Thread tab lands on Thread, so they were out of reach without scrolling the strip (Arun's sweep, 2026-12-10).
+    const row = root.current?.querySelector<HTMLElement>(`.tg-bar[data-group="${gid}"] .tg-tabs`);
+    const box = row?.getBoundingClientRect();
+    const pin = row?.hasAttribute("data-pin") ? ((row.firstElementChild as HTMLElement | null)?.offsetWidth ?? 0) : 0;
+    const out = !row || !box || !g ? [] : g.tabs.filter((t) => {
+      const el = t.id === g.active ? null : row.querySelector<HTMLElement>(`:scope > .tg-tab[data-tab="${CSS.escape(t.id)}"]`);
+      if (!el || (pin && el === row.firstElementChild)) return false;
+      const r = el.getBoundingClientRect();
+      return r.left + r.width / 2 < box.left + pin || r.left + r.width / 2 > box.right;
+    });
     const items: (MenuItem | false)[] = [
+      ...(out.length ? [{ heading: "Out of sight" }, ...out.map((t) => ({ label: nameOf(t), onSelect: () => change((l) => L.activate(l, t.id)) })), { heading: "" }] : []),
       { heading: "This group" },
       two && { label: "Split right", hint: shortcut("⌘\\"), onSelect: () => change((l) => L.split(l, gid, "right")) },
       two && { label: "Split down", onSelect: () => change((l) => L.split(l, gid, "down")) },
@@ -603,6 +618,9 @@ export function TabGroups(p: TabGroupsProps) {
     const here = () => getMode() === "agents" && !!root.current?.getClientRects().length && !document.querySelector("[role=dialog][aria-modal=true]");
     const key = (e: KeyboardEvent) => {
       if (!here()) return;
+      // On a Mac, Ctrl with a letter in a terminal is the shell's: Ctrl+W deletes a word, Ctrl+P is the line before. The tab bar took
+      // them as its own, so Ctrl+W closed the terminal tab mid-command (the 2026-12-10 sweep). ⌘ is the app's there.
+      if (e.ctrlKey && !e.metaKey && /Mac/i.test(navigator.platform) && (e.target as Element | null)?.closest?.(".xterm")) return;
       const mod = e.metaKey || e.ctrlKey;
       const l = live.current;
       const g = l.groups[l.focus];
@@ -862,8 +880,10 @@ export function TabGroups(p: TabGroupsProps) {
         aria-label={hasThread ? "Chat" : nameOf(g.tabs.find((t) => t.id === g.active) ?? g.tabs[0]!)}
         // Not by the header's buttons at a bar's end (a browser's, .tg-end): they are the window's, and the band's side panel menu
         // giving the keyboard to the Thread tab's group had it taken back by the bar its button sits in.
-        onPointerDownCapture={(e) => live.current.focus !== gid && !(e.target as HTMLElement).closest?.(".tg-end") && change((l) => L.focusGroup(l, gid))}
-        onFocusCapture={(e) => live.current.focus !== gid && !(e.target as HTMLElement).closest?.(".tg-end") && change((l) => L.focusGroup(l, gid))}
+        // Not on a tab's ×: focusing the group redrew its bar under the press, and the release landed off the × (2026-12-10, once the
+        // project overview's header button went and the bars were laid out wider), so the tab stayed open.
+        onPointerDownCapture={(e) => live.current.focus !== gid && !(e.target as HTMLElement).closest?.(".tg-end, .tg-x") && change((l) => L.focusGroup(l, gid))}
+        onFocusCapture={(e) => live.current.focus !== gid && !(e.target as HTMLElement).closest?.(".tg-end, .tg-x") && change((l) => L.focusGroup(l, gid))}
       >
         {!narrow &&
           (split.headed(gid) ? (

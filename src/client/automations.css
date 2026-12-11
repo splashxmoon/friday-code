@@ -67,7 +67,8 @@ html .automations-page .auto-blank > .auto-tile { box-shadow: inset 0 0 0 1px va
 
 /* What starts it: a 20px chip, radius 4 with its 12px icon, neutral (colour is for state). */
 html .automations-page .auto-when {
-  height: 20px; gap: 4px; padding: 0 6px 0 4px; border: 0; border-radius: 4px; background: var(--at-glow); box-shadow: inset 0 0 0 var(--hair) var(--border);
+  /* The kit Badge md's size and corner (the polish pass, 2026-12-10: 4px corners and 4px padding, its own size). */
+  height: 20px; gap: 4px; padding: 0 7px 0 6px; border: 0; border-radius: var(--aui-radius-sm, var(--r-sm)); background: var(--at-glow); box-shadow: inset 0 0 0 var(--hair) var(--border);
   font-size: 12px; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink-2);
 }
 html .automations-page .auto-when svg { width: 12px; height: 12px; color: var(--text-muted); }

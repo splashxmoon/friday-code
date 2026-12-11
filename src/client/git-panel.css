@@ -168,4 +168,7 @@
 .gx-subject { flex: 1; min-width: 0; font-weight: 400; font-size: 13px; }
 .gx-when { flex: none; color: var(--faint); font-size: 12px; }
 .gx-hunks { padding: 4px 8px 10px 26px; }
+/* Arun, 2026-12-11: "fix this line cutting through the cards". The commits' line stops at an open commit's files and picks up
+   under them: the files sit above it on the panel's own colour, as the dot does. */
+.gx-commit .gx-hunks { position: relative; z-index: 1; background: var(--bg); }
 .gitp-error { margin: 0 14px; }

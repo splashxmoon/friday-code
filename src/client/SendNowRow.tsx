@@ -11,7 +11,7 @@ import "./send-now-row.css";
  * instead of queuing as well"). `blocked`: why it can't be pressed now, said beside it (its tool offline, a question to answer,
  * somebody else driving). `cut`: pressed already, by anyone: it says so until the agent has it.
  */
-export function SendNowRow({ send, notify, lane, cut, blocked, mine, shortcut }: { send: Send; notify: (m: string) => void; lane: string; cut: boolean; blocked: string | null; mine: boolean; shortcut: string }) {
+export function SendNowRow({ send, notify, lane, cut, handed, blocked, mine, shortcut }: { send: Send; notify: (m: string) => void; lane: string; cut: boolean; /** Send now was pressed for it in the queue: it is with the agent, and this press stops the step. */ handed?: boolean; blocked: string | null; mine: boolean; shortcut: string }) {
   const [sending, setSending] = useState(false);
   // Pressed, it shows at once; a tool that takes a while to stop gets the button back after a while, as the queue's does.
   useEffect(() => {
@@ -32,14 +32,14 @@ export function SendNowRow({ send, notify, lane, cut, blocked, mine, shortcut }:
   };
   return (
     <div className={cn("delivery queued sn-row", mine && "justify-end")} data-testid="send-now-row">
-      <span className="pulse-dot" /> {busy ? "Cutting this step short" : "Queued for the next step"}
+      <span className="pulse-dot" /> {busy ? "Cutting this step short" : handed ? "Sent, read at its next step" : "Queued for the next step"}
       {!busy && (
         <>
           <span className="sn-sep" aria-hidden>
             ·
           </span>
           <button type="button" className="sn-btn" disabled={!!blocked} title={blocked ?? `Send it now, cutting the current step short (${shortcut} in the box)`} onClick={() => void press()}>
-            Send now
+            {handed ? "Stop this step" : "Send now"}
           </button>
           {blocked && <span className="sn-why">{blocked}</span>}
         </>

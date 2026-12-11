@@ -1,0 +1,105 @@
+/* A Captain's setup as one step form (LineSetupPage; Arun, 2026-12-11, approved mock Friday Work HQ/design/captain-step-form/v2). */
+.lsf { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); color: var(--ink); animation: fw-page-in 0.22s ease-out both; }
+.lsf-top { height: 52px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px 0 20px; border-bottom: 1px solid var(--border); }
+.lsf-heading { margin: 0; font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.lsf-proj { color: var(--text-muted); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.lsf-sp { flex: 1; }
+.lsf-saved { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-muted); }
+
+/* The steps across: a thin bar each, ticked when done; the ones behind can be gone back to. */
+.lsf-prog { display: flex; gap: 6px; justify-content: center; margin: 0; padding: 18px 24px 0; list-style: none; }
+.lsf-seg { flex: 0 1 120px; min-width: 0; }
+.lsf-seg button { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 7px; width: 100%; cursor: default; }
+.lsf-seg button:not(:disabled) { cursor: pointer; }
+.lsf-seg button:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: 4px; }
+.lsf-seg i { height: 3px; border-radius: 2px; background: var(--border); transition: background-color 0.2s ease; }
+.lsf-seg[data-state="done"] i { background: var(--ink); }
+.lsf-seg[data-state="on"] i { background: var(--accent); }
+.lsf-seg span { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lsf-seg[data-state="on"] span { color: var(--ink); }
+.lsf-seg[data-state="todo"] span { opacity: 0.6; }
+.lsf-seg button:not(:disabled):hover .lsf-seg-t { color: var(--ink); }
+
+.lsf-main { flex: 1; min-height: 0; overflow-y: auto; display: flex; justify-content: center; gap: 40px; padding: 40px 32px 40px; }
+.lsf-form { width: 600px; min-width: 0; }
+.lsf-actions { display: flex; align-items: center; gap: 8px; margin-top: 32px; }
+.lsf-step { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.lsf-title { margin: 0 0 24px; font-size: 24px; font-weight: 650; letter-spacing: -0.02em; outline: none; }
+.lsf-label { display: flex; align-items: center; gap: 8px; margin: 26px 0 10px; font-size: 13px; font-weight: 550; }
+.lsf-err { margin: 0 0 14px; color: var(--red, #dc2626); font-size: 13px; }
+.lsf-none { color: var(--text-muted); }
+
+.lsf-grid { display: grid; gap: 10px; }
+.lsf-grid.c2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.lsf-grid.c3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.lsf-list { display: grid; gap: 8px; }
+.lsf-search { margin-bottom: 12px; }
+
+/* A big choice. */
+.ui-crdc.lsf-pick { --ui-crdc-pad: 14px; gap: 12px; min-height: 108px; }
+.ui-crdc.lsf-pick.off { opacity: 0.5; cursor: default; }
+/* The title is the button, stretched over its card (the kit's own pattern); other controls sit above it. */
+.lsf-hit { all: unset; box-sizing: border-box; font-size: 13.5px; font-weight: 550; display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.lsf-hit::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.lsf-hit:disabled { cursor: default; }
+.lsf-hit:focus-visible { outline: none; }
+.ui-crdc:has(.lsf-hit:focus-visible) { box-shadow: var(--focus-ring); }
+.lsf-badge, .lsf-end { position: relative; z-index: 1; }
+.lsf-pick .lsf-badge { position: absolute; top: 12px; right: 12px; z-index: 1; }
+.lsf-ic { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--hover); color: var(--ink); flex: none; }
+.lsf-pick.on .lsf-ic { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.ui-crdc.lsf-pick.on, .ui-crdc.lsf-c.on { box-shadow: 0 0 0 1.5px var(--accent) inset, 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
+
+/* A card holding one row, or a summary of rows. */
+.ui-crdc.lsf-c, .ui-crdc.lsf-sum { --ui-crdc-pad: 0; gap: 0; overflow: hidden; }
+.lsf-c.dim .lsf-row > b { color: var(--text-muted); }
+.lsf-taken { opacity: 0.55; }
+.lsf-more { border-style: dashed; box-shadow: none; }
+.lsf-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 10px 14px; min-width: 0; }
+label.lsf-row { cursor: pointer; }
+.lsf-row > b { font-weight: 550; display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lsf-word { font-weight: 450; color: var(--text-muted); font-size: 12.5px; }
+.lsf-end { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; }
+.lsf-av { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--hover); color: var(--ink); flex: none; }
+.lsf-sum .lsf-row + .lsf-row { border-top: 1px solid var(--border); }
+.lsf-k { width: 92px; flex: none; display: flex; align-items: center; gap: 8px; font-weight: 550; }
+.lsf-txt { color: var(--text-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lsf-mates { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.lsf-mate { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 2px 0 6px; border-radius: var(--r-sm); background: var(--hover); font-size: 12.5px; font-weight: 500; }
+
+.lsf-pair { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 24px; }
+/* Plans with: its model and its step-up side by side, as on Captain settings (Arun, 2026-12-11). */
+.lsf-pair .mgr-runs { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 8px; width: 100%; }
+.lsf-pair .mgr-runs > .mgr-runs-pick, .lsf-pair .mgr-runs > .mgr-runs-up { min-width: 0; width: 100%; height: 32px; }
+.lsf-pair .mgr-runs-pick .agent-pill { width: 100%; height: 32px; justify-content: flex-start; overflow: hidden; }
+.lsf-num { width: 140px; }
+.lsf-label-box { width: 240px; }
+.lsf-prefix { width: 150px; }
+.lsf-note { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--hover); font-size: 12.5px; }
+.ui-crdc__desc code, .lsf-form code { font: 12px/1.4 var(--mono); }
+
+.lsf-days { display: flex; gap: 4px; }
+.lsf-days button { width: 32px; height: 32px; border-radius: 7px; border: 1px solid var(--border); background: var(--card); color: var(--text-muted); font: 600 12px/1 inherit; cursor: pointer; }
+.lsf-days button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.lsf-days button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* How it will run, beside the form. */
+.lsf-side { width: 300px; flex: none; padding-top: 34px; }
+.ui-crdc.lsf-line { --ui-crdc-pad: 0; gap: 0; padding: 6px 0; position: sticky; top: 0; }
+.lsf-line h3 { margin: 0 0 6px; padding: 8px 14px 0; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.lsf-st { position: relative; display: flex; gap: 10px; align-items: flex-start; padding: 8px 14px; }
+.lsf-st:not(:last-child)::after { content: ""; position: absolute; left: 24.5px; top: 30px; bottom: -8px; width: 1.5px; background: var(--border); }
+.lsf-dot { position: relative; z-index: 1; width: 22px; height: 22px; flex: none; border-radius: 6px; display: grid; place-items: center; background: var(--hover); color: var(--text-muted); }
+.lsf-st[data-state="set"] .lsf-dot { background: var(--ink); color: var(--bg); }
+.lsf-st[data-state="now"] .lsf-dot { background: var(--accent); color: #fff; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.lsf-st > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.lsf-st b { font-size: 13px; font-weight: 550; }
+.lsf-st em { font-style: normal; font-size: 12.5px; color: var(--text-muted); }
+
+
+/* A narrow window: the line goes, the form takes the width. */
+@media (max-width: 1100px) {
+  .lsf-side { display: none; }
+  .lsf-grid.c3 { grid-template-columns: 1fr; }
+  .lsf-pick { min-height: 0; }
+}
