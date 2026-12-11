@@ -34,6 +34,9 @@ const READS = new Set([
   "on", "once", "off", "removeListener", "emit", "duplicate", "disconnect", "quit", "connect", "status", "options",
 ]);
 
+/** Not commands: handed on as they are (multi and pipeline return a builder, not an answer). */
+const NOT_COMMANDS = new Set(["multi", "pipeline", "duplicate", "on", "once", "off", "removeListener", "emit", "status", "options", "subscribe", "psubscribe", "unsubscribe", "punsubscribe", "quit", "disconnect", "connect"]);
+
 /** A row of data.json. A log's has its file, and how many entries the file holds and its size when that is all it holds. */
 type Dumped = { k: string; t: "string" | "list" | "hash" | "set" | "zset"; v: unknown; px?: number; /** A log kept in a file of its own (logs/). */ file?: string; n?: number; b?: number };
 
@@ -147,6 +150,17 @@ async function load(r: Redis, logs: LogStore, rows: Dumped[], home: string): Pro
  * log's entries (LRANGE, LINDEX) has them read from its file first, without holding the server up (logs.ts warm), so the mock's
  * own synchronous read finds them in memory.
  */
+/**
+ * The mock answers in a microtask: with no socket between Friday and its store, a run of store calls never let the loop reach
+ * its timers or sockets, and a burst of work over a long session became one block of a minute and more (user report
+ * 2026-12-11: "held up 86s"). An answer waits for the loop's next turn once it has run 20 ms without one.
+ */
+let ranSince = performance.now();
+function breathe<T>(v: T): T | Promise<T> {
+  if (performance.now() - ranSince < 20) return v;
+  return new Promise((r) => setImmediate(() => ((ranSince = performance.now()), r(v))));
+}
+
 function watched(r: Redis, changed: () => void, logs: LogStore): Redis {
   const at = (key: string, i: unknown) => {
     const n = parseInt(String(i), 10);
@@ -163,12 +177,17 @@ function watched(r: Redis, changed: () => void, logs: LogStore): Redis {
           if (!logs.has(key)) return (v as (...a: unknown[]) => unknown).apply(target, args);
           const s = at(key, args[1]);
           const e = name === "lrange" ? at(key, args[2]) + 1 : s + 1;
-          return logs.warm(key, s, e).then(() => (v as (...a: unknown[]) => unknown).apply(target, args));
+          return logs.warm(key, s, e).then(() => (v as (...a: unknown[]) => Promise<unknown>).apply(target, args)).then(breathe);
         };
-      if (READS.has(name)) return v.bind(target);
+      if (NOT_COMMANDS.has(name)) return v.bind(target);
+      const call = (args: unknown[]) => {
+        const out = (v as (...a: unknown[]) => unknown).apply(target, args);
+        return out instanceof Promise ? out.then(breathe) : out;
+      };
+      if (READS.has(name)) return (...args: unknown[]) => call(args);
       return (...args: unknown[]) => {
         changed();
-        return (v as (...a: unknown[]) => unknown).apply(target, args);
+        return call(args);
       };
     },
   });

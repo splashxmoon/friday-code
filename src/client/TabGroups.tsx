@@ -1134,7 +1134,9 @@ function shortBar(row: HTMLElement) {
     // getBoundingClientRect, not offsetWidth: a tab's mark is an <svg>, which has no offsetWidth, and its NaN left every bar long,
     // a narrow group's front tab running under its + so its × could not be clicked (local-thread-tab, 2026-12-06).
     for (const c of kids) whole += c === name ? name.scrollWidth : c.getBoundingClientRect().width;
-    need += Math.max(k.classList.contains("on") ? 104 : 96, Math.ceil(whole));
+    // Tabs as wide as their names (2026-12-11): each counts at its whole width up to a short readable one, so the views fold to
+    // their marks only when even short named tabs can't fit, never while a cut name would do (Arun: the PR tab "is so small").
+    need += k.dataset.tab === "card:card" ? Math.ceil(whole) : Math.min(Math.ceil(whole), k.classList.contains("on") ? 96 : 88);
   }
   bar.toggleAttribute("data-short", need > room + 1);
 }

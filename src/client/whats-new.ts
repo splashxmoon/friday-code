@@ -33,7 +33,7 @@ export const WHATS_NEW: WhatsNewNotes = {
   summary: "A Captain for every project, and a pull request in one press.",
   bento: {
     headline: "Your own personal software factory.",
-    also: ["GPT-6.3 Astra in Codex", "Task pages with step controls", "Notes sent to the agent at once", "Diffs with cleaner line numbers"],
+    also: ["Long chats stay fast", "Edit files right in their tab", "GPT-6.3 Astra in Codex", "Tabs as wide as their names"],
     tiles: [
       { art: "steps", title: "A Captain for every project", line: "Pick the project, who plans and how it ships." },
       { art: "note", title: "Notes on any line", line: "Leave a few, send them all at once." },

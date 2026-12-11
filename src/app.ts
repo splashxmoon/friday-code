@@ -123,6 +123,10 @@ import { checkStateOf, checkWords } from "./check-state.js";
 import { explainRun } from "./explain.js";
 import { riskOf } from "./review-risk.js";
 import { errorHead } from "./error-head.js";
+
+/** What a provider says when it has nothing left to give: learning waits an hour after one, rather than trying every turn. */
+export const OUT_OF_ALLOWANCE = /add credits|insufficient (credits|balance|quota)|credit balance|out of credits|quota exceeded|exceeded your (current )?quota|usage limit|allowance/i;
+let learnPausedUntil = 0;
 import { cliLlm } from "./builder-cli.js";
 import { NeedsYou, type NeedsDeps } from "./needs-you.js";
 import { AgentMesh } from "./agent-mesh.js";
@@ -623,7 +627,14 @@ export async function createApp(o: AppOptions) {
       for (const id of threadsToSettle(events, state.threads, lane)) await store.append(sid, { id: "system", name: "System", kind: "system" }, { type: "thread.resolved", id, auto: { lane } });
     })().catch((e) => closingOr("[threads]", e));
     // A coding tool that couldn't answer is a line, not a stack trace each run (2026-11-04 end-to-end check: 33 of them).
-    if (o.decisionLog) void learnFromRun(sid, lane).catch((e) => console.warn(`[brain] couldn't learn from ${sid}/${lane}: ${errorHead(String((e as Error)?.message ?? e))}`));
+    // A provider out of credits or allowance is let be for an hour, not asked again after every turn (user report 2026-12-11:
+    // "repeated background learning failures reporting insufficient provider credits").
+    if (o.decisionLog && Date.now() >= learnPausedUntil)
+      void learnFromRun(sid, lane).catch((e) => {
+        const why = String((e as Error)?.message ?? e);
+        if (OUT_OF_ALLOWANCE.test(why)) learnPausedUntil = Date.now() + 60 * 60_000;
+        console.warn(`[brain] couldn't learn from ${sid}/${lane}: ${errorHead(why)}${OUT_OF_ALLOWANCE.test(why) ? " (paused for an hour)" : ""}`);
+      });
     if (o.decisionLog) void checkAfterRun(sid, lane).catch((e) => closingOr("[checks]", e));
     // A crew mate's "the tests pass", checked against its turn, and run when nothing in it backs the claim (claims.ts).
     if (o.local) void checkClaim(sid, lane).catch((e) => closingOr("[claims]", e));

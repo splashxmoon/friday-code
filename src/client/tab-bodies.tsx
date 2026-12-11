@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import type { SessionState } from "../session/projection.js";
 import { driverOf } from "../session/projection.js";
 import type { DiffFile, Member, SessionEvent } from "../types.js";
@@ -163,6 +163,15 @@ function BrowserBody({ tab, ctx, cwd, asNote }: { tab: Tab; ctx: BodyCtx; cwd: s
   return <PreviewPanel shown={ctx.shown} identity={identity} cwd={cwd} sid={sid} invite={invite} send={send} onClose={ctx.close} bare asNote={asNote} onPage={ctx.onPage} page={{ id: tab.key, ...(tab.url ? { url: tab.url } : {}), ...(tab.ask ? { ask: tab.ask } : {}) }} agents={agents} proof={proof} />;
 }
 
+/**
+ * A file's tab is its editor, as the side panel's file view is: typed in and saved with ⌘S (Arun, 2026-12-11: "allow to be able to
+ * type and edit in the file view too"). Its unsaved text is held here, for as long as the tab is drawn.
+ */
+function EditableFile({ FileView, ...p }: { FileView: BodyCtx["kit"]["FileView"] } & Omit<ComponentProps<BodyCtx["kit"]["FileView"]>, "draft" | "onDraft">) {
+  const [draft, setDraft] = useState<string | undefined>(undefined);
+  return <FileView {...p} {...(draft !== undefined ? { draft } : {})} onDraft={setDraft} />;
+}
+
 export default function TabBody({ tab, ctx }: { tab: Tab; ctx: BodyCtx }) {
   const { sid, invite, identity, state, events, me, send } = ctx;
   const { WithPatches, FileView, PreviewPanel, TerminalPanel, ChangesPanel, CommitBox, ConflictBar, FilesPanel, GitPanel, reviewVia, TreePanel } = ctx.kit;
@@ -176,7 +185,7 @@ export default function TabBody({ tab, ctx }: { tab: Tab; ctx: BodyCtx }) {
         <WithPatches sid={sid} invite={invite}>
           <div className="tg-file">
             <PathHead path={tab.key} code={{ line: tab.line }} />
-            <FileView path={tab.key} {...(change && !tab.lane ? { change } : {})} {...(tab.lane ? { lane: tab.lane } : {})} state={state} sid={sid} invite={invite} canEdit={false} viewer={me.role === "viewer"} {...(tab.line ? { line: tab.line } : {})} onDraft={() => {}} />
+            <EditableFile FileView={FileView} path={tab.key} {...(change && !tab.lane ? { change } : {})} {...(tab.lane ? { lane: tab.lane } : {})} state={state} sid={sid} invite={invite} send={send} canEdit={canDrive && me.role !== "viewer"} viewer={me.role === "viewer"} {...(tab.line ? { line: tab.line } : {})} />
           </div>
         </WithPatches>
       );

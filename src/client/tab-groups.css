@@ -41,7 +41,7 @@
   transition: background-color .12s ease, color .12s ease;
 }
 .tg-tab:hover { color: var(--ink); background: color-mix(in srgb, var(--hover) 60%, transparent); }
-.tg-tab.on { min-width: 104px; background: var(--bg); color: var(--ink); font-weight: 500; }
+.tg-tab.on { min-width: 96px; background: var(--bg); color: var(--ink); font-weight: 500; }
 /* The tab in front runs into the page under it: the bar's line is covered under it. */
 .tg-tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--bg); }
 /* The group with the keyboard: a line on top of its tab in front. */
@@ -278,7 +278,9 @@ html.desktop-mac[data-band="session"][data-tabs] #band-slot :is(button, a, [role
 .tg-tab[data-tab="card:card"] { flex: none; }
 /* One width for every tab in a bar, threads and views alike, as a browser's are: each 200px, all giving way together as the bar
    fills, a long name cut with an ellipsis (Arun, 2026-12-06: "should these tabs all be one consistent size???? like in width"). */
-.tg-tab, .tg-bar .thr-tab { flex: 0 1 200px; width: 200px; min-width: 72px; max-width: 200px; }
+/* Each tab as wide as its name, up to 200px, since 2026-12-11 (Arun: "these should be dynamic... so much empty space", of a
+   side panel whose PR tab had gone to its mark beside two 200px tabs). */
+.tg-tab, .tg-bar .thr-tab { flex: 0 1 auto; width: auto; min-width: 72px; max-width: 200px; }
 /* The thread strip and the other tabs give way together in a narrow pane, rather than the strip holding its 136px. */
 .tg-bar .thr-tabs { min-width: 72px; }
 /* A thread's tab gives way only to where its name still reads: its ring and its agent's mark come first, and at 72px the name was
@@ -287,12 +289,12 @@ html.desktop-mac[data-band="session"][data-tabs] #band-slot :is(button, a, [role
 .tg-bar .thr-tab { min-width: 104px; }
 /* Three thread tabs at most now (threads.tsx tabbedThreads; the 2026-12-09 audit's fix 6), so each keeps room for its name: a dozen
    letters or so before the strip scrolls. */
-.tg-bar .thr-tab { min-width: min(160px, 100%); }
+.tg-bar .thr-tab { min-width: min(104px, 100%); }
 .tg-bar .thr-name { flex: 1 1 auto; white-space: nowrap; }
 .tg-bar[data-short] .tg-tab[data-view]:not(.on) { width: auto; max-width: none; }
 /* The Thread tab is one of the bar's equal tabs too, giving way last: never under its mark, name and count (max-content: a fixed
    96px was 17px short of them, and cut it to "Th…" with its group dragged narrow; Arun, 2026-12-07). */
-.tg-tab[data-tab="card:card"] { flex: 0 1 200px; min-width: max-content; }
+.tg-tab[data-tab="card:card"] { flex: none; min-width: max-content; }
 /* Not gone short, a side view keeps its whole name: the bar goes to marks before any name loses a letter (13px tab type). */
 @media (min-width: 561px) { .tg-bar:not([data-short]) .tg-tab[data-view] { min-width: max-content; } }
 /* A narrow window (420 and the like): the tab in front keeps its whole name and the others fold to their marks, where each was cut
@@ -304,3 +306,8 @@ html.desktop-mac[data-band="session"][data-tabs] #band-slot :is(button, a, [role
   .tg-tab.on { flex: 0 1 auto; width: auto; min-width: 96px; max-width: min(36vw, 160px); }
   .tg-bar .tg-tabs { gap: 3px; }
 }
+
+/* A side view gone to its mark is a real target, not a sliver, and the PR view says "PR" beside its mark (Arun, 2026-12-11: "the
+   PR side panel header button is so small"). */
+.tg-bar[data-short] .tg-tab[data-view]:not(.on) { padding: 0 13px; }
+.tg-bar[data-short] .tg-tab[data-tab="pr:pr"]:not(.on)::after { content: "PR"; margin-left: 6px; font: 500 12px/1 var(--font); color: inherit; }
