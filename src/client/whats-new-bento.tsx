@@ -289,6 +289,46 @@ function Art({ art }: { art: BentoArt }) {
         <div className="wnb-add"><Icon name="plus" size={12} />Add agent</div>
       </>
     );
+  // 0.4.16 (2026-12-11): the "Your own personal software factory" cover's tiles.
+  if (art === "steps")
+    return (
+      <div className="wnb-card wnb-rows wnb-steps">
+        <div className="wnb-line">{tick}<span>Project</span><em>web-app</em></div>
+        <div className="wnb-line">{tick}<span>Plans with</span><em><EngineMark tool="claude" size={11} /> Claude Code · <EngineMark tool="codex" size={11} /> Codex</em></div>
+        <div className="wnb-line"><span className="wnb-mk live" aria-hidden="true" /><span>Ships as</span><em>Pull request</em></div>
+        <div className="wnb-btns"><i>Back</i><i className="p">Continue</i></div>
+      </div>
+    );
+  if (art === "note")
+    return (
+      <div className="wnb-card wnb-note">
+        <code className="wnb-add-line">4 + ## Notes</code>
+        <div className="wnb-row"><b>You</b><span>on line 4</span><span className="wnb-chip">On it</span></div>
+        <p>One line is enough.</p>
+      </div>
+    );
+  if (art === "commit")
+    return (
+      <div className="wnb-card wnb-commit">
+        <div className="wnb-btns"><i>Commit</i><i className="p">Commit and open PR</i></div>
+      </div>
+    );
+  if (art === "search")
+    return (
+      <div className="wnb-card wnb-rows wnb-search">
+        <p className="wnb-typed">slack</p>
+        <div className="wnb-row"><SlackMark size={13} /><b>Slack</b><span>Connections</span></div>
+        <div className="wnb-line">{tick}<span>Morning brief in Slack</span></div>
+      </div>
+    );
+  if (art === "sealed")
+    return (
+      <div className="wnb-card wnb-rows wnb-sealed">
+        <div className="wnb-line">{tick}<span>Keys sealed</span></div>
+        <div className="wnb-line">{tick}<span>Agents kept from keys</span></div>
+        <div className="wnb-line">{tick}<span>Old phones cut off</span></div>
+      </div>
+    );
   if (art === "git")
     return (
       <div className="wnb-card wnb-git">

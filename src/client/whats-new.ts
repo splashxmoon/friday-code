@@ -23,21 +23,23 @@ export interface WhatsNewNotes {
 }
 
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
-export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways";
+export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed";
 
+// 0.4.16 (2026-12-11), as its cover ("Your own personal software factory", HQ release-covers/0.4.16).
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.15",
-  title: "The crew works overnight",
-  summary: "Coding tools that check their own work, Slack and Linear, and Friday on your iPhone.",
+  // Shipped in 0.4.17: 0.4.16 went out with 0.4.15's sheet still here, so it showed nothing new.
+  version: "0.4.17",
+  title: "Your own personal software factory",
+  summary: "A Captain for every project, and a pull request in one press.",
   bento: {
-    headline: "The crew works overnight.",
-    also: ["Mates wake on GitHub, Slack, email", "A morning brief with the costs", "On your plate, under Home's box", "Park a chat, come back to it"],
+    headline: "Your own personal software factory.",
+    also: ["GPT-6.3 Astra in Codex", "Task pages with step controls", "Notes sent to the agent at once", "Diffs with cleaner line numbers"],
     tiles: [
-      { art: "night", title: "The crew works while you sleep", line: "Only what you allow, each step logged with Undo." },
-      { art: "done", title: "Coding tools finish the job", line: "They check before they say done." },
-      { art: "phone", title: "Friday on your iPhone", line: "In public beta. Pair it in Settings." },
-      { art: "chat", title: "Slack and Linear", line: "Mention or assign Friday." },
-      { art: "ways", title: "Knows your repo's ways", line: "Commands, PR template, commits." },
+      { art: "steps", title: "A Captain for every project", line: "Pick the project, who plans and how it ships." },
+      { art: "note", title: "Notes on any line", line: "Leave a few, send them all at once." },
+      { art: "commit", title: "A pull request in one press", line: "Message, checks, push and PR." },
+      { art: "search", title: "Settings, redone", line: "Search finds every row." },
+      { art: "sealed", title: "29 security fixes", line: "From a full audit of the app." },
     ],
   },
 };
