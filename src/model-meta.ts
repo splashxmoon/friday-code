@@ -27,6 +27,7 @@ const META: Record<string, ModelMeta> = {
   "claude-sonnet-4-6": { strength: 2, ctx: "200k" },
   "claude-haiku-4-5": { strength: 1, ctx: "200k" },
   // Codex.
+  "gpt-6.3-astra": { strength: 3, ctx: "1M" },
   "gpt-6.2-astra": { strength: 3, ctx: "400k" },
   "gpt-6.2-sol": { strength: 2, ctx: "400k" },
   "gpt-6.1-terra": { strength: 2, ctx: "400k" },

@@ -33,6 +33,8 @@ export const addTokens = (a: Tokens, b: Tokens): Tokens => ({ input: a.input + b
  * only GPT-5 and 5.1 were here, so every GPT-6 turn came to no price). Writing to the cache costs nothing extra.
  */
 const OPENAI: Record<string, [number, number, number]> = {
+  // GPT-6.3 Astra (2026-12-11): 6.2's price up to 272k in; past that OpenAI charges a long-context rate.
+  "gpt-6.3-astra": [8, 40, 0.4],
   "gpt-6.2-astra": [8, 40, 0.4],
   "gpt-6.2-sol": [2, 10, 0.1],
   "gpt-6.1-sol": [2, 10, 0.1],

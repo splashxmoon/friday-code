@@ -609,9 +609,11 @@ export const ENGINE_MODEL_INFO: Record<EngineTool, EngineModelInfo[]> = {
     // GPT-6.2 Astra and Sol (2026-11-17), as Codex 0.170 lists them (model/list): Sol its default now (Arun, 2026-11-19: "offer the
     // latest models that came out").
     { group: "Latest", id: "gpt-6.2-sol", label: "GPT-6.2 Sol", blurb: "Codex's default: the workhorse for coding and everyday work." },
-    { group: "Latest", id: "gpt-6.2-astra", label: "GPT-6.2 Astra", blurb: "Frontier intelligence, for the most demanding work, at a lower price than 6 Astra." },
+    // GPT-6.3 Astra (OpenAI, 2026-12-11), at 6.2 Astra's price with a 1M context (Arun, 2026-12-11: "add GPT 6.3 Astra").
+    { group: "Latest", id: "gpt-6.3-astra", label: "GPT-6.3 Astra", blurb: "Frontier intelligence, for the most demanding work, at 6.2 Astra's price." },
     { group: "Latest", id: "gpt-6.1-terra", label: "GPT-6.1 Terra", blurb: "Balanced, for straightforward work at a lower cost." },
     { group: "Latest", id: "gpt-6-luna", label: "GPT-6 Luna", blurb: "Fast and affordable, for easier tasks." },
+    { group: "More models", id: "gpt-6.2-astra", label: "GPT-6.2 Astra", blurb: "gpt-6.2-astra" },
     { group: "More models", id: "gpt-6.1-sol", label: "GPT-6.1 Sol", blurb: "gpt-6.1-sol" },
     { group: "More models", id: "gpt-6-astra", label: "GPT-6 Astra", blurb: "gpt-6-astra" },
     { group: "More models", id: "gpt-6-sol", label: "GPT-6 Sol", blurb: "gpt-6-sol" },

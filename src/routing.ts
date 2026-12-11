@@ -170,7 +170,8 @@ export interface ModelFit {
 const ROUTABLE: Partial<Record<EngineTool, string[]>> = {
   claude: ["opus", "sonnet", "haiku", "fable"],
   // 6.2 Astra in 6 Astra's place (as able, for less); both Sols, so its figures decide between them (2026-11-19).
-  codex: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6-luna"],
+  // 6.3 Astra in 6.2 Astra's place, same price (2026-12-11).
+  codex: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.3-astra", "gpt-6-luna"],
 };
 
 /** Whether a model is one this tool can be routed to: one routed on another tool is never carried over to it (hub.ts autoRoute). */

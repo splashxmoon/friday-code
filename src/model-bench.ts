@@ -44,6 +44,9 @@ export const BENCH: Record<string, Bench> = {
   // under 6.1 Sol; Astra at $8 in (20% under 6 Astra) with 22% fewer output tokens, Sol at 6.1's price.
   "codex:gpt-6.2-sol": { solve: 0.77, cost: 0.21, inPrice: 2, est: true },
   "codex:gpt-6.2-astra": { solve: 0.79, cost: 0.71, inPrice: 8, est: true },
+  // GPT-6.3 Astra (2026-12-11), no SWE-bench Pro yet: Artificial Analysis's index puts it a point under Fable 5.2 (64 vs 65), at 6.2's
+  // price; an estimate until a coding score is out.
+  "codex:gpt-6.3-astra": { solve: 0.8, cost: 0.71, inPrice: 8, est: true },
   // Friday's own agent: its everyday model (Nemotron 3 Ultra, free; SWE-bench Verified 70.7 puts it near 0.46 on Pro) and Friday Pro
   // (Claude Sonnet 5.5, SWE-bench Pro 81.3). Friday's model costs the person nothing; Friday Pro draws on a scarce window instead.
   "friday:base": { solve: 0.46, cost: 0, est: true },
