@@ -179,10 +179,10 @@ function watched(r: Redis, changed: () => void, logs: LogStore): Redis {
           const e = name === "lrange" ? at(key, args[2]) + 1 : s + 1;
           return logs.warm(key, s, e).then(() => (v as (...a: unknown[]) => Promise<unknown>).apply(target, args)).then(breathe);
         };
-      if (NOT_COMMANDS.has(name)) return v.bind(target);
+      // Marked changed as before (a MULTI's or a pipeline's writes included); only a command's own answer waits for the loop.
       const call = (args: unknown[]) => {
         const out = (v as (...a: unknown[]) => unknown).apply(target, args);
-        return out instanceof Promise ? out.then(breathe) : out;
+        return !NOT_COMMANDS.has(name) && out instanceof Promise ? out.then(breathe) : out;
       };
       if (READS.has(name)) return (...args: unknown[]) => call(args);
       return (...args: unknown[]) => {
