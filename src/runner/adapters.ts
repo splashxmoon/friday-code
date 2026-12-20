@@ -2895,6 +2895,15 @@ export const goose: Adapter = acp({
   status: anyOf([], ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"]),
 });
 
+// Standalone Rovo CLI handles its own sign-in. An installed binary alone says nothing about the account.
+export const rovo: Adapter = acp({
+  tool: "rovo",
+  bins: ["rovo"],
+  login: [],
+  logout: [],
+  args: () => ["acp"],
+});
+
 export const gemini: Adapter = acp({
   tool: "gemini",
   bins: ["gemini"],
@@ -4287,7 +4296,7 @@ export const crush: Adapter = {
   },
 };
 
-export const ADAPTERS: Record<EngineTool, Adapter> = { claude, codex, cursor, copilot, opencode, gemini, antigravity, qwen, goose, devin, junie, kiro, droid, grok, cline, kilo, amp, muse, pi, aider, crush, auggie, acp: custom };
+export const ADAPTERS: Record<EngineTool, Adapter> = { claude, codex, cursor, copilot, opencode, gemini, antigravity, qwen, goose, rovo, devin, junie, kiro, droid, grok, cline, kilo, amp, muse, pi, aider, crush, auggie, acp: custom };
 
 // ── finding the executables ──────────────────────────────────────────
 

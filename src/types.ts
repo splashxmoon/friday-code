@@ -240,7 +240,7 @@ export type SessionOptionsPatch = Partial<Omit<SessionOptions, "policy">> & { po
  * holds a key for these: the CLI runs on the host's machine, under their login,
  * and a small runner relays the session to it.
  */
-export type EngineTool = "claude" | "codex" | "cursor" | "copilot" | "opencode" | "gemini" | "antigravity" | "devin" | "junie" | "kiro" | "droid" | "grok" | "cline" | "kilo" | "amp" | "muse" | "qwen" | "goose" | "pi" | "aider" | "crush" | "auggie" | "acp";
+export type EngineTool = "claude" | "codex" | "cursor" | "copilot" | "opencode" | "gemini" | "antigravity" | "devin" | "junie" | "kiro" | "droid" | "grok" | "cline" | "kilo" | "amp" | "muse" | "qwen" | "goose" | "rovo" | "pi" | "aider" | "crush" | "auggie" | "acp";
 
 /** What a person sees about a coding tool before and after it is on their machine. Its runner side is in runner/adapters.ts. */
 export interface ToolInfo {
@@ -353,6 +353,17 @@ export const TOOL_INFO: Record<EngineTool, ToolInfo> = {
   // Goose configures its providers interactively (`goose configure`); over ACP it runs `goose acp`. Its mark is black as it ships,
   // so where a mark is drawn in its tint, a grey that reads on both themes.
   goose: { name: "Goose", blurb: "The Agentic AI Foundation's coding agent", docs: "https://goose-docs.ai/", install: { windows: "irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 | iex", unix: "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash" }, tint: "#71717a" },
+  rovo: {
+    name: "Rovo CLI",
+    blurb: "Atlassian's coding agent",
+    docs: "https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta/p1",
+    install: {
+      windows: "irm https://acli.atlassian.com/plugins/rovodev/install.ps1 | iex",
+      unix: "bash <(curl -fsSL https://teamwork-graph.atlassian.com/cli/rovo-install)",
+    },
+    tint: "#1868db",
+    note: "Run `rovo` in a terminal and sign in with Atlassian before your first conversation.",
+  },
   // Mario Zechner's minimal coding agent, over its own RPC mode (runner/adapters.ts pi). It signs in inside itself, with /login.
   pi: {
     name: "Pi",
@@ -667,6 +678,7 @@ export const ENGINE_MODEL_INFO: Record<EngineTool, EngineModelInfo[]> = {
   ],
   qwen: [],
   goose: [],
+  rovo: [],
   // Pi lists the models of every provider it is signed in to, read from its first turn.
   pi: [],
   // Aider and Crush take any model their provider has, typed by name: no fixed list.

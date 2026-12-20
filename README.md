@@ -109,6 +109,7 @@ No API keys and no new plan: Friday drives the coding tools signed in on your co
   </tr>
   <tr>
     <td align="center" width="120"><img src="docs/assets/tools/goose.svg" width="32" height="32" alt="" /><br /><sub>Goose</sub></td>
+    <td align="center" width="120"><img src="docs/assets/tools/rovo.svg" width="32" height="32" alt="" /><br /><sub>Rovo CLI</sub></td>
     <td align="center" width="120"><img src="docs/assets/tools/auggie.svg" width="32" height="32" alt="" /><br /><sub>Auggie</sub></td>
     <td align="center" width="120"><img src="docs/assets/tools/aider.svg" width="32" height="32" alt="" /><br /><sub>Aider</sub></td>
     <td align="center" width="120"><img src="docs/assets/tools/crush.svg" width="32" height="32" alt="" /><br /><sub>Crush</sub></td>
@@ -180,6 +181,7 @@ Keep AI teammates on your computer, each with a name, a role, a memory and its o
 | **Qwen Code** | `npm install -g @qwen-code/qwen-code` | run `qwen` once and sign in |
 | **Pi** | `npm install -g @mariozechner/pi-coding-agent` | run `pi` once and type `/login` (or set a provider's API key) |
 | **Goose** | **Windows** `irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh \| bash` | run `goose configure` and pick a provider |
+| **[Rovo CLI](https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta/p1)** | **Windows** `irm https://acli.atlassian.com/plugins/rovodev/install.ps1 \| iex` <br> **Mac/Linux** `bash <(curl -fsSL https://teamwork-graph.atlassian.com/cli/rovo-install)` | run `rovo` once and sign in with Atlassian |
 | **Auggie** | `npm install -g @augmentcode/auggie` | `auggie auth login` |
 | **Aider** | **Windows** `powershell -ExecutionPolicy ByPass -c "irm https://aider.chat/install.ps1 \| iex"` <br> **Mac/Linux** `curl -LsSf https://aider.chat/install.sh \| sh` | set a provider's API key (e.g. `ANTHROPIC_API_KEY`) |
 | **Crush** | `npm install -g @charmland/crush` | `crush login` (or a provider's API key) |
@@ -274,7 +276,7 @@ No. Friday runs on your computer at `127.0.0.1`, with no account, and the work r
 Friday only uses the tools it finds. Its setup screen shows which are installed and signed in, and can sign the rest in for you.
 
 **Which coding agents does it support?**
-Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Antigravity CLI, OpenCode, Devin CLI, Junie, Kiro, Factory Droid, Grok Build, Cline, Kilo Code, Amp, Muse Code, Qwen Code, Pi, Goose, Auggie, Aider, Crush, and any agent that speaks the Agent Client Protocol (ACP).
+Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI, Antigravity CLI, OpenCode, Devin CLI, Junie, Kiro, Factory Droid, Grok Build, Cline, Kilo Code, Amp, Muse Code, Qwen Code, Pi, Goose, Rovo CLI, Auggie, Aider, Crush, and any agent that speaks the Agent Client Protocol (ACP).
 
 **Does it cost anything, or use my API keys?**
 Friday is free and MIT licensed. The work runs on each tool's own plan and sign-in, so there are no keys to paste and nothing extra to pay. If you'd like Friday Code, Friday's own agent, too, give it a key of yours or a model on your computer in Settings › Your models: then it runs on that.

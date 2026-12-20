@@ -48,7 +48,7 @@ const CHECK = /\b(?:tests?|suite|specs?|e2e|vitest|jest|pytest|mocha|playwright|
 /** A server, a watcher or a log tail: left running on purpose, never a check. */
 const LONG_LIVED = /\b(?:dev|serve|server|watch|--watch|start|tail|logs?|metro|storybook|preview)\b/i;
 /** The coding tools and their helpers themselves: never taken for the check they run. */
-const TOOL = /(?:^|[\\/\s])(?:claude|codex|cursor-agent|cursor|agent|amp|opencode|gemini|copilot|kilo|pi|aider|crush|droid|qwen|goose|antigravity)(?:\.exe)?(?:\s|$)|mcp|friday-guard|app-server/i;
+const TOOL = /(?:^|[\\/\s])(?:claude|codex|cursor-agent|cursor|agent|amp|opencode|gemini|copilot|kilo|pi|aider|crush|droid|qwen|goose|rovo|antigravity)(?:\.exe)?(?:\s|$)|mcp|friday-guard|app-server/i;
 
 /** Whether a process's command line is a check of the work (its suite, types, lint, a build). */
 export function checkLine(cmd: string): boolean {

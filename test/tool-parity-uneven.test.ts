@@ -158,7 +158,7 @@ test("Muse's allowance: five hours and the week, in the wire's camelCase or its 
 });
 
 test("every tool with no readable allowance says why instead of 'Not shared', and invents no numbers", () => {
-  for (const t of ["aider", "goose", "crush", "pi", "qwen", "auggie", "junie"] as const) {
+  for (const t of ["aider", "goose", "rovo", "crush", "pi", "qwen", "auggie", "junie"] as const) {
     assert.ok(SAID_LIMITS[t]?.why, t);
     assert.doesNotMatch(SAID_LIMITS[t]!.why, /\d+ (?:requests|messages|%)/, `${t} names no figure`);
   }

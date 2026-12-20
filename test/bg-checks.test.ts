@@ -10,7 +10,7 @@ test("a command line reads as a check of the work only when it is one: suites, t
   assert.equal(shownCommand("/usr/local/bin/node /repo/node_modules/.bin/vitest run"), "node /repo/node_modules/.bin/vitest run");
   assert.equal(shownCommand(`cmd.exe /c "npm run typecheck"`), "npm run typecheck");
   for (const yes of [`/bin/zsh -lc "npm test"`, "bash -c 'pytest -q'", "node node_modules/.bin/tsc --noEmit", "cargo test", "go test ./...", "npx playwright test", "npm run lint", "npm run build", `sh -c "npx eslint src"`]) assert.ok(checkLine(yes), yes);
-  for (const no of ["npm run dev", "vite --port 5173", "node server.js", "tail -f app.log", "codex app-server", "/Applications/Cursor.app/x/cursor-agent --print", "node /x/friday-mcp.mjs", "sleep 30", `/bin/zsh -lc "git status"`]) assert.ok(!checkLine(no), no);
+  for (const no of ["npm run dev", "vite --port 5173", "node server.js", "tail -f app.log", "codex app-server", "rovo run check the tests", "/Applications/Cursor.app/x/cursor-agent --print", "node /x/friday-mcp.mjs", "sleep 30", `/bin/zsh -lc "git status"`]) assert.ok(!checkLine(no), no);
 });
 
 test("the checks under a tool are the highest ones in its tree, found by parent or, once it has exited, by its process group", () => {
