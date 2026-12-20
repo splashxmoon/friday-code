@@ -44,7 +44,7 @@ test("a repo sent whole: a clone there at the same commit, origin the repo's own
     const again = await seedRepo(await packRepo(r.mac), r.box);
     assert.equal(again.reused, true);
   } finally {
-    rmSync(r.dir, { recursive: true, force: true });
+    rmSync(r.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -58,6 +58,6 @@ test("a repo too big to send, or a folder there that is another repo, says so", 
     g(other, "remote", "add", "origin", "https://github.com/someone/else.git");
     await assert.rejects(seedRepo(await packRepo(r.mac), r.box), /isn't a clone of/);
   } finally {
-    rmSync(r.dir, { recursive: true, force: true });
+    rmSync(r.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

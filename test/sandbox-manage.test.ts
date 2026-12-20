@@ -254,9 +254,12 @@ test("running sandboxes say what they take, lost ones show, and they stop, clear
     await writeFile(path.join(s.bin, "state", "up"), "");
     // s1 runs, and so does a container whose note is gone.
     await writeFile(path.join(s.bin, "state", "running"), `abcdef123456|${laneHash(keys[0]!)}\nfedcba654321|00000000000000aa\n`);
-    await m.listSandboxes(true);
-    await new Promise((r) => setTimeout(r, 300));
-    const rows = await m.listSandboxes(true);
+    // The stats are read in the background; a slow machine takes longer than a fast one to have them.
+    let rows = await m.listSandboxes(true);
+    for (let i = 0; i < 50 && rows.find((r) => r.session === "s1")?.cpu === undefined; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      rows = await m.listSandboxes(true);
+    }
     const s1 = rows.find((r) => r.session === "s1")!;
     assert.equal(s1.running, true);
     assert.equal(s1.startedAt, Date.parse("2026-12-01T18:00:00+0000"));
