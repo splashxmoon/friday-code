@@ -48,7 +48,7 @@ test("a repo sent whole: a clone there at the same commit, origin the repo's own
     // The thread's work, uncommitted on the Mac, carried over as a move is, into the seeded clone.
     writeFileSync(path.join(r.mac, "c.txt"), "work\n");
     const moved = await unpackWork(made.path, await packWork(r.mac), "codex");
-    assert.equal(readFileSync(path.join(moved.path, "c.txt"), "utf8"), "work\n");
+    assert.equal(readFileSync(path.join(moved.path, "c.txt"), "utf8").replace(/\r\n/g, "\n"), "work\n");
     // Sent again: the clone there is brought up to date, not made twice.
     const again = await seedRepo(await packRepo(r.mac), r.box);
     assert.equal(again.reused, true);
