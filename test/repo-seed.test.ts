@@ -25,6 +25,15 @@ const rig = () => {
   return { dir, origin, mac, box: path.join(dir, "box") };
 };
 
+/** A test's temporary folder, cleared; one Windows still holds open (EBUSY) is left for the system to tidy, never a failure. */
+function clear(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EBUSY" && (e as NodeJS.ErrnoException).code !== "EPERM") throw e;
+  }
+}
+
 test("a repo sent whole: a clone there at the same commit, origin the repo's own URL, and a move lands in it with no GitHub", async () => {
   const r = rig();
   try {
@@ -44,7 +53,7 @@ test("a repo sent whole: a clone there at the same commit, origin the repo's own
     const again = await seedRepo(await packRepo(r.mac), r.box);
     assert.equal(again.reused, true);
   } finally {
-    rmSync(r.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    clear(r.dir);
   }
 });
 
@@ -58,6 +67,6 @@ test("a repo too big to send, or a folder there that is another repo, says so", 
     g(other, "remote", "add", "origin", "https://github.com/someone/else.git");
     await assert.rejects(seedRepo(await packRepo(r.mac), r.box), /isn't a clone of/);
   } finally {
-    rmSync(r.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    clear(r.dir);
   }
 });
