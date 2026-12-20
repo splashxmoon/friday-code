@@ -34,10 +34,14 @@ export interface GroupWireDeps {
   outOf: (t: EngineTool) => boolean;
   /** app.ts openThread: a thread of a split opened under its parent, in a copy of its own; its sid. */
   openThread(sid: string, lane: string, t: SplitThread, ask: Ask, split: string, brief?: string): Promise<string>;
+  /** app.ts closeLinked: a linked thread closed from the split's card, once nothing would be lost. */
+  closeLinked?(parent: string, child: string, by: string): Promise<{ ok: true } | { ok: false; error: string }>;
   splitAsked: Map<string, Ask>;
   /** A folder's repository, the same for its worktrees: the project a switch is kept for. */
   commonDir(cwd: string): Promise<string>;
   friday: ActorRef;
+  /** app.ts: whether a change keeps an agreement, on the cheapest model under the day's cap (GroupDeps.checkAgreement). */
+  checkAgreement?: (sid: string, request: string) => Promise<string | null>;
 }
 
 const ownerOf = (s: SessionState) => ({ id: s.ownerId, name: s.members[s.ownerId]?.name ?? "" });
@@ -56,17 +60,18 @@ export function groupWatch(d: GroupWireDeps): GroupWatch {
   const groups = new GroupWatch({
     state: (sid) => d.store.state(sid),
     events: (sid) => d.store.events(sid),
+    ...(d.checkAgreement ? { checkAgreement: d.checkAgreement } : {}),
     gone: async (sid) => (await d.store.buried(sid)) || !(await d.store.exists(sid)),
     append: (sid, body, lane) => d.store.append(sid, d.friday, body, lane ? { lane } : {}),
-    instruct: async (sid, lane, text) => {
-      const r = await d.store.append(sid, d.friday, { type: "instruction", text, interrupt: false }, { lane });
+    instruct: async (sid, lane, text, o) => {
+      const r = await d.store.append(sid, d.friday, { type: "instruction", text, interrupt: false, ...(o?.agreement ? { agreement: true as const } : {}) }, { lane });
       if (r.ok) void d.bus.wake(sid, lane);
       return r.ok;
     },
     open: async (parent, t, o) => {
       const here = await d.store.state(parent);
       const ask = d.splitAsked.get(`${parent}:${t.split}`) ?? { folder: "", work: false };
-      return d.openThread(parent, driverLane(here), { title: t.title, task: t.task, does: t.does, ...(t.after.length ? { after: t.after } : {}), ...(t.owns.length ? { owns: t.owns } : {}), ...(!o.tool && t.ask ? t.ask : {}) }, { ...ask, ...(o.tool ? { tool: o.tool } : t.tool ? { tool: t.tool as EngineTool } : {}), ...(t.shared ? { shared: true } : {}) }, t.split, o.brief);
+      return d.openThread(parent, driverLane(here), { title: t.title, task: t.task, does: t.does, ...(t.after.length ? { after: t.after } : {}), ...(t.owns.length ? { owns: t.owns } : {}), ...(!o.tool && t.ask ? t.ask : {}), ...(t.computer ? { computer: t.computer } : {}) }, { ...ask, ...(o.tool ? { tool: o.tool } : t.tool ? { tool: t.tool as EngineTool } : {}), ...(t.shared ? { shared: true } : {}) }, t.split, o.brief);
     },
     stop: async (sid) => {
       const st = await d.store.state(sid);
@@ -102,9 +107,9 @@ export function groupWatch(d: GroupWireDeps): GroupWatch {
     },
     // The running merged branch: the finished threads merged off the parent's own folder, kept on friday/<branch>-together, not checked
     // (thread-combine.ts rehearse; the parent's agent checks what Bring together lands).
-    rehearse: async (parent, threads) => {
+    rehearse: async (parent, threads, agreements) => {
       const target = (await d.store.state(parent)).engines[MAIN_LANE]?.cwd;
-      return target ? rehearse(target, threads, null) : { ok: false, note: "No folder" };
+      return target ? rehearse(target, threads, null, agreements) : { ok: false, note: "No folder" };
     },
     bring: async (parent, sids, split) => d.core.split?.act(parent, d.friday, { type: "split.act", action: "bring", sids, auto: true, ...(split ? { id: split } : {}) }),
     // The computer's own load, which a test run isn't testing: under `npm test` (scripts/test-group.mjs testEnv) a busy machine held a
@@ -173,10 +178,10 @@ export function groupWatch(d: GroupWireDeps): GroupWatch {
           // Named for its task when it has one, as any thread is; with none, "<tool> beside <parent>" until the person's first message
           // names it and its branch (core.ts instruct, nameFromFirst).
           const task = cmd.action === "link" ? titleFromMessage(cmd.task ?? "") : "";
-          const title = cmd.action === "move" ? `${name} from ${here.title}`.slice(0, 80) : task || `${name} beside ${here.title}`.slice(0, 80);
+          const title = cmd.action === "move" ? `${name} from ${here.title}`.slice(0, 80) : cmd.title?.trim().slice(0, 80) || task || `${name} beside ${here.title}`.slice(0, 80);
           try {
             // Its model and account when the dialog named them (design B, Arun 2026-12-14), checked in openThread as a split's are.
-            const run = cmd.action === "link" && (cmd.model || cmd.account) ? { tool, ...(cmd.model ? { model: cmd.model } : {}), ...(cmd.account ? { account: cmd.account } : {}) } : {};
+            const run = { ...(cmd.action === "link" && (cmd.model || cmd.account) ? { tool, ...(cmd.model ? { model: cmd.model } : {}), ...(cmd.account ? { account: cmd.account } : {}) } : {}), ...(cmd.action === "link" && cmd.computer && /^[\w.:@-]{1,120}$/.test(cmd.computer) ? { computer: cmd.computer } : {}) };
             const child = await d.openThread(sid, driverLane(here), { title, task: brief, does: "", ...run }, { tool, folder, work: false, ...(cmd.shared && cmd.action === "link" ? { shared: true } : {}) }, "", brief.trim() ? `${brief}\n\n(Started by ${laneName(here, driverLane(here))} from "${here.title}". You are a linked thread of it, in your own copy of the code.)` : "");
             if (cmd.action === "move") await d.core.handle(sid, ownerOf(here), { type: "lane.remove", laneId: lane });
             else if (!task) await d.store.append(child, d.friday, { type: "session.updated", options: { nameFromFirst: true } });
@@ -184,6 +189,30 @@ export function groupWatch(d: GroupWireDeps): GroupWatch {
           } catch (e) {
             return { ok: false, error: (e as Error).message };
           }
+        }
+        case "note": {
+          // Said to a linked thread from its ⋯ on the split's card: an instruction from the person, to its driver.
+          const child = String(cmd.sid ?? "");
+          const text = String(cmd.text ?? "").trim().slice(0, 6000);
+          const kid = child ? await d.store.state(child).catch(() => null) : null;
+          if (!kid || kid.options.parent !== sid) return { ok: false, error: "That isn't a linked thread of this one." };
+          if (!text) return { ok: false, error: "Say what to tell it." };
+          const r = await d.store.append(child, actor, { type: "instruction", text, interrupt: false, attachments: [] }, { lane: driverLane(kid) });
+          if (!r.ok) return { ok: false, error: "It couldn't be reached. Open it to see why." };
+          void d.bus.wake(child, driverLane(kid));
+          return { ok: true };
+        }
+        case "close": {
+          if (!d.closeLinked) return { ok: false, error: "Closing threads isn't here." };
+          const r = await d.closeLinked(sid, String(cmd.sid ?? ""), actor.name || "You");
+          if (r.ok) groups.schedule(sid, 200);
+          return r;
+        }
+        case "retool": {
+          const tool = (ENGINE_TOOLS as string[]).includes(String(cmd.tool)) ? (cmd.tool as EngineTool) : null;
+          if (!tool) return { ok: false, error: "Pick a coding tool." };
+          const r = await groups.retool(sid, String(cmd.sid ?? ""), tool);
+          return r.ok ? { ok: true, sid: r.sid, invite: signInvite(d.secret, r.sid, "owner") } : r;
         }
         case "adopt":
         case "unlink": {

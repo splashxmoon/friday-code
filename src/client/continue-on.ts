@@ -20,6 +20,9 @@ export const refreshComputers = (): Promise<void> =>
     .catch(() => {})
     .finally(() => (asking = null)));
 
+/** The list as last read (null before the first answer): the plan card's and the live card's computer pickers read it. */
+export const knownComputers = (): State | null => known;
+
 /** One of your computers by the name it has here (what the lane and the move say), when the list has been read. */
 export const computerName = (id: string): string | undefined => known?.computers.find((c) => c.id === id)?.name;
 

@@ -33,7 +33,9 @@ export const REATTACH_START_WAIT_MS = 45_000;
  * the messages queued for them waited for good (Arun, 2026-12-09: "I want this product to be reliable and solid").
  */
 export function workWaiting(state: SessionState, lane: string): boolean {
-  return pendingFor(state, lane).length > 0 || runOf(state, lane).status === "running";
+  // Friday's agreement notes between linked threads are read at the lane's next turn, never a reason to start one after a restart.
+  const notes = new Set(state.agreementNotes ?? []);
+  return pendingFor(state, lane).some((q) => !notes.has(q)) || runOf(state, lane).status === "running";
 }
 
 /**

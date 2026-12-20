@@ -60,14 +60,6 @@ Und wenn einem Agent das Kontingent ausgeht, übernimmt ein anderer seine Aufgab
 </tr>
 </table>
 
-### Dein persönlicher KI-Engineer
-
-Friday arbeitet wie dein eigener KI-Engineer, einer pro Projekt (in der App heißt er Captain). Sag dem Captain eines Projekts, was du willst. Er schreibt einen Plan, setzt auf jeden Schritt einen Agent an und hält die Arbeit bis zum Ende in Gang: Er beantwortet die Fragen seiner Agents oder fragt dich, versucht es erneut oder schreibt den Plan um, wenn ein Schritt scheitert, führt die Teile zusammen, prüft sie und sagt dir dann, was sich geändert hat. Jeder Agent arbeitet in seiner eigenen Kopie deines Projekts, also landet nichts in deinem Ordner, bevor es geprüft ist.
-
-- **Du bestimmst, wie weit er geht:** Ask first, Ask before bringing in oder Run to ready. Ist ein Ziel erreicht, lässt er die Arbeit in deinem Ordner, committet auf einen Branch, pusht oder öffnet einen Pull Request. Er merged nie für dich.
-- **Abends ein Ziel setzen, morgens den Bericht lesen.** Er schreibt zuerst auf, was fertig bedeutet, arbeitet in Runden, bis jedes Kriterium erfüllt ist, und führt die Prüfung jedes Kriteriums selbst aus. Ein Kriterium ohne Nachweis wird nie als fertig angezeigt.
-- **Spezialisten statt „Coder 2“:** Architektur-, Frontend-, Backend-, Security-, Test- und QA-Engineers, ein Code-Reviewer und mehr, jeder mit eigenem Briefing. Riskante Schritte bekommen zwei Versuche mit verschiedenen Tools, und ein Reviewer behält den besseren.
-
 ### Friday IDE
 
 Dein Editor, dein Terminal und deine Extensions, mit dem Chat jedes Agents direkt daneben. Bearbeite direkt mit ⌘K, lass zwei oder drei Coding-Tools um dieselbe Anfrage antreten und behalte das beste Ergebnis, und hol dir ein Selbst-Review vor dem Pull Request.

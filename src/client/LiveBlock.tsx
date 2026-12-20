@@ -106,13 +106,15 @@ canvas,svg,img{max-width:100%}.chart{position:relative;height:260px}`;
 
 /**
  * Chart.js in Friday's look without the agent asking: the library sets `window.Chart` when it loads, before any chart is
- * made, so defaults and the series colours are set at that moment. A chart that names its own colours keeps them.
+ * made, so defaults and the series colours are set at that moment. A chart that names its own colours keeps them; one naming
+ * them as CSS variables (`var(--series-1)`, which a canvas cannot read and drew black: Arun, 2026-12-18 "visual colors are bad")
+ * gets the variable's colour, and a filled line in its own line colour a light tint of it rather than a solid block.
  */
 const chartTheme = (t: Theme) => `<script>(()=>{const T=${JSON.stringify(t)};let C;Object.defineProperty(window,"Chart",{configurable:true,get(){return C},set(v){C=v;try{const d=v.defaults;d.font.family='Inter,ui-sans-serif,system-ui,sans-serif';d.font.size=12;d.color=T.muted;d.borderColor=T.grid;d.maintainAspectRatio=false;d.animation.duration=500;
 const p=d.plugins;p.legend.labels.usePointStyle=true;p.legend.labels.boxWidth=8;p.legend.labels.padding=14;p.legend.labels.color=T.muted;Object.assign(p.tooltip,{backgroundColor:T.raised,titleColor:T.fg,bodyColor:T.fg,borderColor:T.border,borderWidth:1,padding:10,cornerRadius:8,boxPadding:4,usePointStyle:true});if(p.colors)p.colors.enabled=false;
 d.elements.bar.borderRadius=4;d.elements.bar.borderSkipped="start";d.elements.line.borderWidth=2;d.elements.line.tension=.3;d.elements.point.radius=0;d.elements.point.hoverRadius=4;d.elements.arc.borderWidth=2;d.elements.arc.borderColor=T.surface;
 d.scale.grid.color=T.grid;d.scale.border.display=false;d.scale.ticks.color=T.muted;
-v.register({id:"friday",beforeUpdate(ch){const round=["pie","doughnut","polarArea"].includes(ch.config.type);ch.data.datasets.forEach((ds,i)=>{if(ds.backgroundColor||ds.borderColor)return;if(round){ds.backgroundColor=ch.data.labels.map((_,j)=>T.series[j%8]);return}const c=T.series[i%8];ds.borderColor=c;ds.backgroundColor=(ds.type||ch.config.type)==="line"?c+"22":c;if((ds.type||ch.config.type)==="line"&&ds.fill===undefined)ds.fill=ch.data.datasets.length===1})}})}catch(e){}}})})()</script>`;
+v.register({id:"friday",beforeUpdate(ch){const round=["pie","doughnut","polarArea"].includes(ch.config.type);const cs=getComputedStyle(document.documentElement);const fix=(c)=>typeof c==="string"&&c.includes("var(")?c.replace(/var\\((--[\\w-]+)(?:,([^)]*))?\\)/g,(_,n,f)=>cs.getPropertyValue(n).trim()||(f||"").trim()||T.series[0]):Array.isArray(c)?c.map(fix):c;ch.data.datasets.forEach((ds,i)=>{for(const k of ["backgroundColor","borderColor","pointBackgroundColor","pointBorderColor","hoverBackgroundColor","hoverBorderColor"])if(ds[k]!==undefined)ds[k]=fix(ds[k]);const line=(ds.type||ch.config.type)==="line";if(line&&ds.fill&&typeof ds.backgroundColor==="string"&&ds.backgroundColor===ds.borderColor&&/^#[0-9a-f]{6}$/i.test(ds.backgroundColor))ds.backgroundColor+="22";if(ds.backgroundColor||ds.borderColor)return;if(round){ds.backgroundColor=ch.data.labels.map((_,j)=>T.series[j%8]);return}const c=T.series[i%8];ds.borderColor=c;ds.backgroundColor=(ds.type||ch.config.type)==="line"?c+"22":c;if((ds.type||ch.config.type)==="line"&&ds.fill===undefined)ds.fill=ch.data.datasets.length===1})}})}catch(e){}}})})()</script>`;
 
 /** Mermaid in Friday's look: its own surfaces, borders and type, rounded boxes and soft curves. */
 const mermaidInit = (t: Theme, dark: boolean) =>

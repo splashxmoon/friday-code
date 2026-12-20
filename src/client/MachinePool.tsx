@@ -251,7 +251,7 @@ export function PoolSection() {
   const others = p.machines.filter((m) => !m.here);
   return (
     <SetSection id="agent-pool" title="Agent slots">
-      <SetRow label="Spread agent work across your computers" setting="agent-pool" help="A Captain's parts and a hub's tasks start on whichever computer has room, in its own clone of the repo on your branch. What you start yourself stays where you start it." sub={others.length ? undefined : "No other computers yet"}>
+      <SetRow label="Spread agent work across your computers" setting="agent-pool" help="A hub's tasks start on whichever computer has room, in its own clone of the repo on your branch. What you start yourself stays where you start it." sub={others.length ? undefined : "No other computers yet"}>
         <Switch checked={p.settings.spread} onCheckedChange={(on) => save({ spread: on })} aria-label="Spread agent work across your computers" />
       </SetRow>
       {/* Orchestration across computers (2026-12-18): a split's linked threads go where there's room, on by default. */}

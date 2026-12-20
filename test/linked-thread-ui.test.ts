@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { modelOptions } from "../src/client/linked-models.js";
 import { ENGINE_MODEL_INFO } from "../src/types.js";
-import { captainMenu, MERGE_WORDS, mergeNow, queuedWhy } from "../src/client/group-strip.js";
+import { groupMenu, MERGE_WORDS, mergeNow, queuedWhy } from "../src/client/group-strip.js";
 import type { GroupView, StripTask } from "../src/group-run.js";
 import type { CombineView } from "../src/thread-split.js";
 import type { SessionEvent } from "../src/types.js";
@@ -52,17 +52,17 @@ test("the group's header says where the merge is from the server's live word, no
 test("the ⋯ menu stops each working thread by its name, and all of them when more than one works", () => {
   const sent: Record<string, unknown>[] = [];
   const ctx = { me: { role: "owner" }, events: [] } as unknown as Ctx;
-  const labels = (v: GroupView) => captainMenu(ctx, v, (c) => void sent.push(c)).flatMap((i) => (i && "label" in i ? [i.label] : []));
+  const labels = (v: GroupView) => groupMenu(ctx, v, (c) => void sent.push(c)).flatMap((i) => (i && "label" in i ? [i.label] : []));
   const four = view({ tasks: [task("Alert reporting gaps", "running"), task("Pi monitor", "idle"), task("Pentest box", "done"), task("Detection gaps", "done")] });
   assert.deepEqual(labels(four), ["Start splits on their own while Away", "Ship when green: open a PR, fix its CI", "Stop Alert reporting gaps"]);
   const two = view({ tasks: [task("Rates", "running", "r1"), task("Tax", "running", "t1"), task("Docs", "done")] });
   assert.deepEqual(labels(two), ["Start splits on their own while Away", "Ship when green: open a PR, fix its CI", "Stop Rates", "Stop Tax", "Stop all 2"]);
-  const items = captainMenu(ctx, two, (c) => void sent.push(c));
+  const items = groupMenu(ctx, two, (c) => void sent.push(c));
   for (const i of items) if (i && "label" in i && i.label === "Stop Tax") i.onSelect();
   assert.deepEqual(sent.at(-1), { type: "split.act", action: "stopall", sid: "t1" });
   assert.deepEqual(labels(view({ tasks: [task("Docs", "done")] })), ["Start splits on their own while Away", "Ship when green: open a PR, fix its CI"], "nothing working, nothing to stop");
   const viewer = { me: { role: "viewer" }, events: [] } as unknown as Ctx;
-  assert.equal(captainMenu(viewer, two, () => {}).filter((i) => i && "label" in i).length, 0);
+  assert.equal(groupMenu(viewer, two, () => {}).filter((i) => i && "label" in i).length, 0);
 });
 
 /** Arun, 2026-12-15, mock A: the agents' talk leads with what it is and how it came out. */

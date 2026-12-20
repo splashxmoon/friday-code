@@ -41,7 +41,7 @@ import type { CardPress } from "./types.js";
  * timeline: what happened, or what will, in order: a launch week, an incident, a deploy.
  */
 
-export type UiKind = "choices" | "table" | "chart" | "compare" | "form" | "sources" | "pictures" | "changes" | "run" | "select" | "goahead" | "stats" | "draft" | "slots" | "matrix" | "links" | "file" | "timeline" | "visual";
+export type UiKind = "choices" | "table" | "chart" | "compare" | "form" | "sources" | "pictures" | "changes" | "run" | "select" | "goahead" | "stats" | "draft" | "slots" | "matrix" | "links" | "file" | "timeline" | "visual" | "signin";
 /** What a shown file is, by its name: how the chat draws it (gen-ui.ts show). */
 export type VisualAs = "image" | "video" | "audio" | "pdf" | "doc" | "sheet" | "page" | "text" | "url";
 /**
@@ -86,6 +86,8 @@ export interface TimelineEvent {
   detail?: string;
   tone?: Tone;
   tag?: string;
+  /** Work going on since then (epoch ms): the card draws its clock. */
+  since?: number;
 }
 export interface MatrixRow {
   label: string;
@@ -172,6 +174,8 @@ export interface UiCard {
   submit?: string;
   /** sources, links: the pages. */
   links?: LinkItem[];
+  /** signin (Friday's own, never an agent's): a coding tool to sign in on a computer just set up, before a thread starts there. */
+  signin?: { key: string; machine: string; name: string; tool: string; toolName: string; state: "waiting" | "done" | "here"; thread: string };
   /** The buttons at its foot (changes, run, select). */
   actions?: UiAction[];
   /** The call that drew it waits for the press, which comes back as its answer. */

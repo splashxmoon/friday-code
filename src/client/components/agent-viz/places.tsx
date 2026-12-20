@@ -1,6 +1,5 @@
-// The four agent pictures where they sit in the app, each fed from what that place already has (no new reads): a Captain's goal as
-// its crew (the Captain window), every Captain as a fleet (the Agent Board), a session's subagents as crews (the status bar's
-// tray), an agent at work as a monitor (the thread card's Agents, Running now), and a crew workflow's runs as a relay (its run card
+// The four agent pictures where they sit in the app, each fed from what that place already has (no new reads): a session's subagents
+// as crews (the status bar's tray), an agent at work as a monitor (the thread card's Agents, Running now), and a crew workflow's runs as a relay (its run card
 // in the room). Each host loads this file lazily, so neither the first screen nor the session screen carries any of it.
 import { useMemo, useState, type ReactNode } from "react";
 import { describeCall } from "../../../activity-line.js";
@@ -9,18 +8,15 @@ import type { RoomRun } from "../../../team-workflow-model.js";
 import { ENGINE_MODEL_INFO, ENGINE_NAMES, MAIN_LANE, type EngineTool, type Member, type SessionEvent } from "../../../types.js";
 import { EngineMark } from "../../BrandMarks.js";
 import { Icon, type IconName } from "../../icons.js";
-import { useManagers, type ManagerView } from "../../Managers.js";
-import type { Identity } from "../../storage.js";
 import { BlobFace } from "../../teammate-face.js";
 import { Face, useTeamNow } from "../../Teammates.js";
 import { listOf } from "../../team-workflow-view.js";
 import type { SubTask } from "../../Tasks.js";
 import type { Send } from "../../useSession.js";
 import { AgentCrew } from "./AgentCrew.js";
-import { AgentFleet } from "./AgentFleet.js";
 import { AgentHandoff } from "./AgentHandoff.js";
 import { AgentMonitor } from "./AgentMonitor.js";
-import { captainCrew, captainFleet, hubMonitor, sessionCrews, threadMonitor, workflowRelay, type HubLike, type Marks, type StepKind } from "./adapters.js";
+import { hubMonitor, sessionCrews, workflowRelay, type HubLike, type Marks, type StepKind } from "./adapters.js";
 import { useTick, type VizStatus } from "./viz-parts.js";
 
 const STEP_ICON: Record<StepKind, IconName> = { read: "file", edit: "pencil", run: "terminalSquare", search: "search", web: "globe", ask: "message", hand: "handoff", check: "shield", git: "gitCommit", start: "play", say: "message", other: "zap" };
@@ -29,43 +25,11 @@ const marks: Marks = {
   step: (k) => <Icon name={STEP_ICON[k]} size={11} />,
   face: (seed) => (
     <span className="viz-face">
-      <BlobFace seed={seed} size={18} hat />
+      <BlobFace seed={seed} size={18} />
     </span>
   ),
 };
 const names: Partial<Record<EngineTool, string>> = ENGINE_NAMES;
-
-/** A Captain's goal as its crew: the Captain over the goal's threads; its switcher moves between the goals still on. */
-export function CaptainCrew({ m, goal, open }: { m: ManagerView; goal?: string; open: (sid: string) => void }) {
-  const now = useTick(true, 15_000);
-  const [g, setG] = useState(goal);
-  const crew = captainCrew(m, { goal: g, now, marks, names, open });
-  // Inside its goal's card, which already names the goal: a header only when there are goals to switch between.
-  return <AgentCrew {...crew} onProject={setG} titleIcon={<Icon name="flag" size={14} />} words={{ working: "Running", done: "Ready" }} label={`${m.project.name}'s crew`} className="viz-in-captain" bare={(crew.projects?.length ?? 0) < 2} />;
-}
-
-/** Every Captain side by side, each summing up its threads; a press on one opens its threads beside it. */
-export function CaptainFleet({ identity, onOpen }: { identity: Identity; onOpen: (sid: string) => void }) {
-  const { managers } = useManagers(identity);
-  const now = useTick(true, 15_000);
-  const agents = useMemo(() => captainFleet(managers, { now, marks, names, open: onOpen }), [managers, now, onOpen]);
-  if (!managers.length)
-    return (
-      <p className="viz-empty" role="status">
-        No Captains yet. Add one to a project in the sidebar and its threads show up here.
-      </p>
-    );
-  return <AgentFleet agents={agents} title="Captains" words={{ working: "Running", done: "Ready" }} subWord={["thread", "threads"]} label="Every Captain and its threads" />;
-}
-
-/** One of a Captain's threads as a monitor, opened from Running now: its Log opens the Captain's window. */
-export function ThreadMonitor({ m, sid, progress, onOpen, onPause, paused }: { m: ManagerView; sid: string; progress: { done: number; of: number } | null; onOpen: () => void; onPause?: () => void; paused?: boolean }) {
-  const now = useTick(true, 5000);
-  const t = m.threads?.find((x) => x.sid === sid);
-  if (!t) return null;
-  const p = threadMonitor(m, t, { now, marks, names, progress });
-  return <AgentMonitor {...p} onLog={onOpen} logLabel="Open" {...(onPause ? { onPause, pauseLabel: paused ? "Carry on" : "Pause" } : {})} className="viz-in-running" />;
-}
 
 /** "Running npm test" → "Ran npm test": a step said as done, as the Agents hub says them. */
 const PAST: Record<string, string> = { Reading: "Read", Looking: "Looked", Searching: "Searched", Editing: "Edited", Writing: "Wrote", Running: "Ran", Starting: "Started", Checking: "Checked", Fetching: "Fetched", Asking: "Asked", Handing: "Handed", Making: "Made", Adding: "Added", Using: "Used" };

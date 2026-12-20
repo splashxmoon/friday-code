@@ -209,6 +209,8 @@ export function hubOf(state: SessionState, events: SessionEvent[], meId = "", /*
     if (now.held?.kind === "approval" && ask) return { ...rest, line: ask.items.length ? `${needsYou ? "Needs you" : now.word}: ${clip(ask.items[0]!, 44)}` : rest.now.word };
     if (now.held?.kind === "ask" && decision) return { ...rest, line: `${needsYou ? "Needs a decision" : now.word}: ${clip(decision.question, 44)}` };
     if (now.held) return { ...rest, line: rest.now.word };
+    // Being started on another computer (place-step.ts): the step in a few words, the thread's top line has the rest.
+    if (lane === MAIN_LANE && state.placing && !state.engines[MAIN_LANE]?.online) return { ...rest, line: state.placing.step === "failed" ? clip(`Couldn't start · ${state.placing.why ?? "on " + state.placing.name}`, 60) : `${now.word} · ${state.placing.name}` };
     if (now.phase === "working") return { ...rest, line: doingNow(events, lane, streaming?.(lane) ?? null)?.text ?? "Working" };
     if (now.phase === "paused") return { ...rest, line: "Paused" };
     // Out of usage, its own or its account's (limited.ts), with when it comes back; once that has passed, ready again.

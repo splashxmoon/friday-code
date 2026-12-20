@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { MACHINES_TOOL } from "../src/agent-mesh.js";
 import { helperFor } from "../src/beside.js";
 import { ComputerAdds, type SshScript } from "../src/local/add-computer.js";
-import { checkHost, checkMachineArgs, machinesTool, machineVerdict, runLine, runOutput, sshCheckResult, vmTools, type MachineComputer, type TermLinks } from "../src/local/machines.js";
+import { checkHost, checkMachineArgs, foundPlaces, machinesTool, machineVerdict, runLine, runOutput, sshCheckResult, vmTools, type MachineComputer, type TermLinks } from "../src/local/machines.js";
 import { slimTools } from "../src/orchestration.js";
 import { initialState } from "../src/session/projection.js";
 import type { EngineMode, SessionEvent } from "../src/types.js";
@@ -356,4 +356,54 @@ test("offered to a lone coding session too, and the ⌘⇧Space box sends machin
   assert.deepEqual(slimTools([{ name: "manage_machines" }, { name: "list_agents" }]).map((x) => x.name), ["manage_machines"]);
   for (const said of ["make a Linux VM and link it", "link my VM", "set up a VM", "link this computer to Friday", "make my box a headless Friday host", "ssh into the build server and check disk"]) assert.equal(helperFor(said, null), "code", said);
   assert.equal(helperFor("book a flight to Lima", null), "mate");
+});
+
+// ── "Runs on": what is found to set up, and setting one up (Arun, 2026-12-19: "if the agent knows if you have an VM already setup …
+// add it to the runs on … help the user set it up in the chat") ──
+
+test("found places: each machine once, none already linked, VM hosts with their VM, patterns skipped, a new VM last", () => {
+  const got = foundPlaces({
+    vms: [{ name: "ubuntu-dev", tool: "orbstack", state: "stopped", ssh: "ubuntu-dev@orb" }],
+    sshHosts: ["gpu-box", "orb", "lima-dev", "*.corp", "MacM4", "nas"],
+    peers: [
+      { name: "nas", dns: "nas.tail1.ts.net", online: true, action: "ssh" },
+      { name: "phone", dns: "phone.tail1.ts.net", online: true, action: null },
+      { name: "old", dns: "old.tail1.ts.net", online: false, action: null },
+    ],
+    linked: [{ name: "MacM4", host: "Mac.local" }],
+    vmTools: ["orbstack"],
+  });
+  assert.deepEqual(
+    got.map((p) => [p.id, p.line]),
+    [
+      ["vm:orbstack:ubuntu-dev", "OrbStack VM · stopped"],
+      ["tailnet:nas.tail1.ts.net", "Tailscale · online"],
+      ["ssh:gpu-box", "~/.ssh/config"],
+      ["new-vm", "OrbStack is installed"],
+    ],
+  );
+  assert.equal(foundPlaces({ vms: [], sshHosts: [], peers: [], linked: [], vmTools: [] }).length, 0, "nothing found, nothing offered");
+});
+
+test("setting up a found ~/.ssh/config host: checked and linked on the chat's card, answering with the computer it became", async () => {
+  const computers: MachineComputer[] = [];
+  const ssh: SshScript = async (_host, script) => {
+    if (script.includes("FRIDAY_OS")) return { code: 0, out: "FRIDAY_OS Linux 6.8.0 x86_64\nFRIDAY_NODE v22.11.0\nFRIDAY_GIT 2.43.0\nFRIDAY_CURL /usr/bin/curl\n" };
+    if (script.startsWith("uname")) return { code: 0, out: "Linux x86_64\n" };
+    if (script.includes("FRIDAY_STEP install")) return { code: 0, out: "FRIDAY_STEP install\nFRIDAY_INSTALLED\n" };
+    setTimeout(() => computers.push({ id: "0123456789abcdef", name: "gpu-box", connected: true, platform: "linux" }), 20);
+    return { code: 0, out: "FRIDAY_STEP service\nFRIDAY_DONE systemd\n" };
+  };
+  const adds = new ComputerAdds({ code: async () => ({ link: "friday://computer?h=192.168.1.5&p=55214&c=ABCDEFGH" }), linked: () => computers.map((c) => ({ id: c.id, label: c.name })), ssh, waitMs: 3000 });
+  const s = fakeStore();
+  const tool = machinesTool({ ...base(s), computers: async () => computers, ssh, adds });
+  const r = await tool.setUp("s1", "main", "ssh:gpu-box");
+  assert.deepEqual(r, { ok: true, id: "0123456789abcdef", name: "gpu-box" });
+  assert.equal(s.last().card.title, "Linked gpu-box");
+
+  // One that wants a password stops at the check, said on the card, and nothing is linked.
+  const s2 = fakeStore();
+  const no = await machinesTool({ ...base(s2), ssh: async () => ({ code: 255, out: "x@y: Permission denied (publickey,password)." }), adds }).setUp("s1", "main", "ssh:locked");
+  assert.equal(no.ok, false);
+  assert.equal(s2.last().card.events![0]!.when, "Failed");
 });

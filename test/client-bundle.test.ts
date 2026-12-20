@@ -173,7 +173,14 @@ for (const edition of ["hosted", "local"] as const) {
     // row says it in its first frame, so it can't wait.
     // To 480 on Dec 16 2026 (479.6 local, +1.3): the sidebar row says the computer a thread runs on ("Running on MacM4"), the box
     // its Sandbox pill again and the rail asks this computer's usage, all in the first frame (Arun's asks the same evening).
-    const FIRST = 480;
+    // To 481 on Dec 19 2026 (480.7 local, +0.7): the Between agents row in Details and its open state (sent-store.ts), the
+    // linked-threads card's broken-agreement line and the plan card's drafted-agreements line; the section itself loads lazily.
+    // To 482 on Dec 19 2026 (481.2 local): the orchestration controls' computer list, read by the Sidebar's Continue on as well
+    // (continue-on.ts knownComputers), and the linked-thread dialog's Runs on.
+    // Down to 476 on Dec 19 2026 (475.4 local, 474.4 hosted, from 480.7): Captains removed (Arun, 2026-12-19: "remove captains as well
+    // everything with it"): the rail place, the sidebar strips, the watcher and the Captain parts of Needs you.
+    // Merged the same day: 477 (476.4 local, 475.6 hosted), the Captains' drop under the orchestration controls' rise.
+    const FIRST = 477;
     assert.ok(kb < FIRST, `The first screen downloads ${kb.toFixed(1)} KB brotli of app.js and its static imports, ${(kb - FIRST).toFixed(1)} KB over its ${FIRST} KB budget: something now loads with the app that could wait. Load it lazily (lazy-answer.tsx, React.lazy) or say why above and raise the budget. Its biggest modules as built: ${first.biggest}.`);
     // A session link waits on the session screen too: CodeMirror (~150 KB packed) loads with the first file opened, not here
     // (mirror-editor.tsx). Nov 4 2026, merged with build/e2e-hardening: 890 KB hosted (1,048 KB before; Oct 22: 710 KB).
@@ -321,7 +328,13 @@ for (const edition of ["hosted", "local"] as const) {
     // screenshot that was already loaded (ChatPictures.tsx) instead of an empty tile.
     // To 1052 on Dec 18 2026 (1051.2 local, 1051.0 hosted, +0.2): Running on the rail, its route and its ⌘K line (orchestration across
     // computers); the page itself (WorkView.tsx) loads when it opens.
-    const SESSION = 1052;
+    // To 1054 on Dec 19 2026 (1053.1 local, +1.1): the same Between agents row, card lines and agreement flags, merged with the
+    // Captains, Usage and Automations polish; the Between agents section (between-agents.tsx) loads when it opens.
+    // To 1055 on Dec 19 2026 (1054.1 local): the session screen opens the linked-thread dialog from the split's live card too
+    // (friday:link-thread), with the orchestration controls' computer list.
+    // Down to 1049 the same day (1048.4 local, 1047.5 hosted, from 1053.1): Captains removed, as above.
+    // Merged the same day: 1050 (1049.4 local, 1048.8 hosted).
+    const SESSION = 1050;
     assert.ok(session.kb < SESSION, `A session link downloads ${session.kb.toFixed(1)} KB brotli before it can draw, ${(session.kb - SESSION).toFixed(1)} KB over its ${SESSION} KB budget: something now loads with the session screen that could wait for the card or panel that shows it. Its biggest modules as built: ${session.biggest}.`);
   });
 }

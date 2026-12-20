@@ -9,6 +9,7 @@ import { Badge, Button, CodeBlock, Dialog } from "@/components/affect";
 import { cn } from "@/lib/utils";
 import { commandShort, folderShown, workspaceLine, workspaceMark, type WorkspaceInfo } from "../workspace-model.js";
 import { MAIN_LANE } from "../types.js";
+import { placeLine } from "../place-step.js";
 import type { SessionState } from "../session/projection.js";
 import type { Identity } from "./storage.js";
 import { hostApi } from "./local.js";
@@ -16,6 +17,7 @@ import { useNow } from "./presence.js";
 import { Icon } from "./icons.js";
 import { openIn, openTargets, type OpenTarget } from "./openIn.js";
 import { drivingLane } from "./group-data.js";
+import { machineNamed, machineOnline, useMachines } from "./sidebar-machines.js";
 import "./workspace-sheet.css";
 
 /** The workspace of the thread's driving lane, if Friday made one for it. */
@@ -45,10 +47,24 @@ export function makingWorktree(state: Pick<SessionState, "options" | "engines">,
 export function WorkspaceHead({ state, sid, identity, invite }: { state: SessionState; sid: string; identity: Identity | null; invite?: string }) {
   const ws = threadWorkspace(state);
   const [open, setOpen] = useState(false);
-  const live = ws?.state === "making" || ws?.setup?.state === "running" || (!ws && !!state.options.parent);
+  const placing = state.placing;
+  const live = ws?.state === "making" || ws?.setup?.state === "running" || (!ws && !!state.options.parent) || (!!placing && placing.step !== "failed");
   const now = useNow(live ? 1000 : 60_000);
   const making = makingWorktree(state, ws);
   const [since] = useState(Date.now);
+  // Being started on another computer: the step it is on, never "Making the worktree" while Friday sends, clones or waits on a
+  // sign-in there (place-step.ts).
+  if (placing) {
+    const p = placeLine(placing, Math.max(now, placing.at));
+    return (
+      <div className="ws-head" data-testid="workspace-head">
+        <span className={cn("ws-line", `is-${p.tone}`)} aria-live="polite" data-step={placing.step}>
+          <i className="ws-ring" aria-hidden />
+          <span>{p.text}</span>
+        </span>
+      </div>
+    );
+  }
   if (making) {
     const s = Math.max(0, Math.round((now - since) / 1000));
     return (
@@ -87,6 +103,7 @@ export function WorkspaceHead({ state, sid, identity, invite }: { state: Session
 export function WorkspaceRow({ state, sid, identity, invite }: { state: SessionState; sid: string; identity: Identity; invite?: string }) {
   const ws = threadWorkspace(state);
   const [open, setOpen] = useState(false);
+  const known = useMachines(ws?.kind === "machine");
   if (!ws) return null;
   const line = workspaceLine(ws);
   return (
@@ -96,7 +113,7 @@ export function WorkspaceRow({ state, sid, identity, invite }: { state: SessionS
           <Icon name={ws.kind === "machine" ? "server" : ws.kind === "container" ? "box" : "gitBranch"} size={14} />
         </span>
         <span className="tc-text">
-          {ws.kind === "machine" ? ws.machine ?? "Another computer" : KIND_WORD[ws.kind]}
+          {ws.kind === "machine" ? (ws.machine ? machineNamed(known, ws.machine) || ws.machine : "Another computer") : KIND_WORD[ws.kind]}
           {/* The branch is the row under it (Details' branch switcher): this says what the branch doesn't. */}
           <span className="tc-dim">{ws.state === "gone" ? " · removed" : ws.state === "parked" ? " · parked" : ws.repos?.length ? ` · ${ws.repos.length + 1} repos` : ws.ports ? ` · ports ${ws.ports[0]} to ${ws.ports[1]}` : ""}</span>
         </span>
@@ -181,22 +198,33 @@ export function WorkspaceSheet({ ws: given, sid, identity, invite, onClose }: { 
   const terminal = targets.find((t) => !t.editor && t.id !== "files");
   // Each repo's ports, named by repo, when the thread works in more than one.
   const ported = [ws, ...repos].filter((w) => w.ports);
-  const facts: [string, React.ReactNode][] = [
-    ["Kind", ws.kind === "machine" ? `Another computer, ${ws.machine ?? "paired"}${ws.boxed ? ", in a container" : ""}` : `${KIND_WORD[ws.kind]}${ws.kind === "worktree" ? " on this computer" : ""}`],
-    ["Branch", <code key="b">{ws.branch}</code>],
-    ...(ws.base ? ([["From", <code key="f">{ws.base}{ws.baseSha ? ` @ ${ws.baseSha.slice(0, 7)}` : ""}</code>]] as [string, React.ReactNode][]) : []),
-    ["Folder", many ? <span key="p" className="ws-many">{[ws, ...repos].map((w) => <span key={w.path}><b>{repoName(w)}</b> <code className="ws-path" title={w.path}>{folderShown(w.path)}</code></span>)}</span> : <code key="p" className="ws-path" title={ws.path}>{folderShown(ws.path)}</code>],
+  // Another computer's: which one, linked now or not, said under the title (Arun, 2026-12-19, sheet mock 1), not as a "Kind" fact.
+  const away = ws.kind === "machine";
+  const known = useMachines(away && !!ws.machine);
+  // The computer by the name you gave it here, not the host name it calls itself (machineNamed).
+  const where = away && ws.machine ? machineNamed(known, ws.machine) || ws.machine : ws.machine;
+  const online = away && where ? machineOnline(known, where) : undefined;
+  const facts: [string, React.ReactNode, string?][] = [
+    ...(away ? [] : ([["Kind", `${KIND_WORD[ws.kind]}${ws.kind === "worktree" ? " on this computer" : ""}`]] as [string, React.ReactNode][])),
+    ...(away && ws.boxed ? ([["Runs in", "A container"]] as [string, React.ReactNode][]) : []),
+    ["Branch", <code key="b">{ws.branch}</code>, ws.branch],
+    ...(ws.base ? ([["From", <code key="f">{shortSha(ws.base)}{ws.baseSha ? ` at ${ws.baseSha.slice(0, 7)}` : ""}</code>]] as [string, React.ReactNode][]) : []),
+    ["Folder", many ? <span key="p" className="ws-many">{[ws, ...repos].map((w) => <span key={w.path}><b>{repoName(w)}</b> <code className="ws-path" title={w.path}>{folderShown(w.path)}</code></span>)}</span> : <code key="p" className="ws-path" title={ws.path}>{folderShown(ws.path)}</code>, many ? undefined : ws.path],
     ...(ported.length ? ([["Ports", many ? <span key="o" className="ws-many" data-testid="workspace-ports">{ported.map((w) => <span key={w.path}><b>{repoName(w)}</b> <span className="mono">{w.ports![0]} to {w.ports![1]}</span></span>)}</span> : <span key="o" className="mono" data-testid="workspace-ports">{ws.ports![0]} to {ws.ports![1]}</span>]] as [string, React.ReactNode][]) : []),
-    ...(ws.deps && ws.deps !== "none" ? ([["Dependencies", ws.deps === "clone" ? "Its own copy (copy-on-write)" : ws.deps === "install" ? "Its own install" : "Linked to your folder's, read-only"]] as [string, React.ReactNode][]) : []),
-    ...(ws.madeIn !== undefined ? ([["Made in", `${(ws.madeIn / 1000).toFixed(1)} s`]] as [string, React.ReactNode][]) : []),
-    ...(ws.back ? ([["Back here", <span key="bk"><code>{ws.back.branch}</code>{ws.back.commits ? ` · ${ws.back.commits} commit${ws.back.commits === 1 ? "" : "s"}` : ""}{ws.back.changed ? ` · ${ws.back.changed} not committed` : ""}</span>]] as [string, React.ReactNode][]) : []),
+    ...(ws.deps && ws.deps !== "none" ? ([["Dependencies", ws.deps === "clone" ? "Its own copy" : ws.deps === "install" ? "Its own install" : "Linked to your folder's, read-only"]] as [string, React.ReactNode][]) : []),
+    ...(ws.madeIn !== undefined ? ([["Ready in", `${(ws.madeIn / 1000).toFixed(1)} s`]] as [string, React.ReactNode][]) : []),
   ];
   return (
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
       title={ws.name}
-      description={ws.state === "parked" ? "Parked: its folder is put away, its branch and any uncommitted work kept. It comes back when the thread is opened." : ws.state === "gone" ? `Removed: its folder is gone, its branch ${ws.branch} kept.` : undefined}
+      description={away && ws.state !== "gone" ? (
+        <span className="ws-where" data-testid="workspace-where">
+          {online !== undefined && <i className="ws-where-dot" data-on={online || undefined} />}
+          {online === false ? `On ${where ?? "another computer"}, not linked now` : `Running on ${where ?? "another computer"}`}
+        </span>
+      ) : ws.state === "parked" ? "Parked: its folder is put away, its branch and any uncommitted work kept. It comes back when the thread is opened." : ws.state === "gone" ? `Removed: its folder is gone, its branch ${ws.branch} kept.` : undefined}
       size="md"
       footer={
         <div className="ws-foot">
@@ -229,19 +257,31 @@ export function WorkspaceSheet({ ws: given, sid, identity, invite, onClose }: { 
     >
       <div className="ws-sheet" data-testid="workspace-sheet">
         <dl className="ws-facts">
-          {facts.map(([k, v]) => (
+          {facts.map(([k, v, copy]) => (
             <div key={k} className="ws-fact">
               <dt>{k}</dt>
               <dd>{v}</dd>
+              {copy ? <CopyButton text={copy} what={k.toLowerCase()} /> : <span aria-hidden="true" />}
             </div>
           ))}
         </dl>
-        {ws.kind === "machine" && (
-          <div className="ws-open">
+        {away && (
+          <div className="ws-bring">
+            <span className="ws-bring-text">
+              <b>{ws.back ? "Its work is here" : "Bring its work here"}</b>
+              {ws.back ? (
+                <span data-testid="workspace-back">
+                  <code>{ws.back.branch}</code>
+                  {ws.back.commits ? ` · ${ws.back.commits} commit${ws.back.commits === 1 ? "" : "s"}` : ""}
+                  {ws.back.changed ? ` · ${ws.back.changed} not committed` : ""}
+                </span>
+              ) : (
+                <span>Its branch comes as a bundle. Nothing is pushed.</span>
+              )}
+            </span>
             <Button variant={ws.back ? "secondary" : "primary"} size="sm" disabled={busy === "bring"} onClick={() => void bring()}>
-              {busy === "bring" ? "Bringing it back…" : ws.back ? "Bring back again" : "Bring back here"}
+              {busy === "bring" ? "Bringing it back…" : ws.back ? "Bring back again" : "Bring back"}
             </Button>
-            <span className="ws-quiet">{ws.back ? "Its branch is here, nothing pushed." : "Its branch comes here as a bundle; nothing is pushed."}</span>
           </div>
         )}
         {ws.kind !== "machine" && (files || editor || terminal) && (
@@ -300,6 +340,17 @@ function SetupSection({ ws, repo, sid, identity, onWs }: { ws: WorkspaceInfo; re
     setBusy("");
   };
   const badge = s ? SETUP_BADGE[s.state] : null;
+  // No setup: one quiet line, where to add one on hover (sheet mock 1).
+  if (!s || s.state === "none")
+    return (
+      <section className="ws-setup ws-setup-none" aria-label={repo ? `Setup for ${repo}` : "Setup"} data-testid="workspace-setup" data-repo={repo ?? ""} title="Add a workspace block to .friday/actions.json, or set this computer's own in Environment.">
+        <Icon name="wrench" size={13} />
+        <span>
+          <b>No setup</b>
+          {repo ? ` in ${repo}` : " for this repo"}
+        </span>
+      </section>
+    );
   const elapsed = s?.since ? Math.round(((s.ended ?? now) - s.since) / 1000) : 0;
   return (
     <section className="ws-setup" aria-label={repo ? `Setup for ${repo}` : "Setup"} data-testid="workspace-setup" data-repo={repo ?? ""}>
@@ -312,10 +363,7 @@ function SetupSection({ ws, repo, sid, identity, onWs }: { ws: WorkspaceInfo; re
           </Badge>
         )}
       </div>
-      {!s || s.state === "none" ? (
-        <p className="ws-quiet">{repo ? "No shared setup in this repo." : "This repo has no shared setup. Add a workspace block to .friday/actions.json, or set this computer's own in Environment."}</p>
-      ) : (
-        <>
+      <>
           {s.state === "approval" && <p className="ws-ask">{repo ? `${repo} wants` : "This repo wants"} to run {s.commands.length === 1 ? "this command" : `these ${s.commands.length} commands`} in each new workspace. Allow them on this computer?</p>}
           {s.from && <p className="ws-quiet" data-testid="workspace-setup-from">From {s.from}</p>}
           <ol className="ws-cmds">
@@ -332,8 +380,7 @@ function SetupSection({ ws, repo, sid, identity, onWs }: { ws: WorkspaceInfo; re
           </ol>
           {s.state === "failed" && s.at !== undefined && <p className="ws-fail">Failed at “{commandShort(s.commands[s.at] ?? s.personal ?? "")}”{s.exit !== undefined ? ` (exit ${s.exit})` : ""}. The workspace still works; the app may not run until it's fixed.</p>}
           {(log?.length || s.log?.length) && s.state !== "approval" ? <CodeBlock code={logShown(setupLines(log, s.log, live), s.state === "failed")} filename={s.state === "failed" ? "What the failing step said" : "Setup log"} maxHeight={220} wrap /> : null}
-        </>
-      )}
+      </>
       <div className="ws-acts">
         {s?.state === "approval" && (
           <>
@@ -365,5 +412,23 @@ function SetupSection({ ws, repo, sid, identity, onWs }: { ws: WorkspaceInfo; re
       </div>
       {err && <p className="ws-fail">{err}</p>}
     </section>
+  );
+}
+
+/** A commit's 7 characters, where a base is given as a whole commit; a branch name as it is. */
+const shortSha = (base: string): string => (/^[0-9a-f]{40}$/i.test(base) ? base.slice(0, 7) : base);
+
+/** A fact's copy button: the whole branch or folder, said done for a moment. */
+function CopyButton({ text, what }: { text: string; what: string }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return;
+    const t = setTimeout(() => setDone(false), 1400);
+    return () => clearTimeout(t);
+  }, [done]);
+  return (
+    <button type="button" className="icon-btn tiny ws-copy" aria-label={done ? "Copied" : `Copy the ${what}`} title={done ? "Copied" : `Copy the ${what}`} onClick={() => void navigator.clipboard?.writeText(text).then(() => setDone(true), () => {})}>
+      <Icon name={done ? "check" : "copy"} size={12} />
+    </button>
   );
 }

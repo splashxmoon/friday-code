@@ -1,8 +1,8 @@
 import { ALL, useFocusedAgent } from "../agentFocus.js";
 import { linksInstead } from "../group-data.js";
 import { switchToFriday } from "../swap-friday.js";
-import { AgentChip, type ChipAgent, ModelChip } from "../AgentChip.js";
-import { AgentSwitch, EngineMark, switchesAgent, useToolChoice } from "../AgentSwitch.js";
+import { AgentChip, type ChipAgent } from "../AgentChip.js";
+import { AgentSwitch, EngineMark, switchesAgent } from "../AgentSwitch.js";
 import { ArrowUpIcon, EyeIcon, HandIcon, MessageSquareIcon, PlayIcon, UsersIcon, XIcon } from "lucide-react";
 import { CommandsDialog } from "../CommandsDialog.js";
 import { ContextMenu, MenuButton, type MenuItem } from "../ui.js";
@@ -85,8 +85,6 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
   const [toAll, setToAll] = useState(false);
   // The two chips' menus: the agent menu, and the model menu (⌘J opens it, with its keys shown).
   const [whoOpen, setWhoOpen] = useState(false);
-  const [chipOpen, setChipOpen] = useState(false);
-  const [chipKeys, setChipKeys] = useState(false);
   // The agent chip's "Add an agent": the rest of the old Send to menu, opened where the row was.
   const [addAt, setAddAt] = useState<{ x: number; y: number } | null>(null);
   const others = Object.entries(state.members).filter(([id, m]) => id !== me.id && !m.removed).length;
@@ -344,7 +342,7 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
   const myTool = !!state.engines[lane]?.tool && state.engines[lane]!.hostId === me.id && !(isLocal() && state.options.team);
   const laneAccounts = useLaneAccountChoice(ctx, lane);
   const chipModel = useLaneChipModel(ctx, lane, events);
-  const toolChoice = useToolChoice({ state, me, identity: ctx.identity, sid, invite, lane, events, notify, send, ...(ctx.onConnect ? { onSetup: ctx.onConnect } : {}) });
+  const pickWrap = useRef<HTMLSpanElement>(null);
   const chipReach = useLaneChipReach(ctx, lane);
   // The folders it has been given, shown in the box as chips you can take back (Arun, 2026-11-05: "add something to show that the
   // folder was uploaded"): a toast that went was the only sign.
@@ -549,7 +547,9 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
   // Who it is and which model are one decision, so for whoever may rewire this lane they are one picker; everyone else keeps the model pill beside theirs.
   const agentAndModelAreOne = switchesAgent({ state, me, lane, ...(ctx.onConnect ? { onSetup: ctx.onConnect } : {}) });
   // The only agent here, a coding tool's: the box says it as the new-session box does, in one pill (audit CODE-14 A).
-  const onePill = toolPick && targets.length === 1 && !toPeople && mode !== "view" && !!state.engines[lane]?.tool;
+  // Friday Code on a model of yours too (Arun, 2026-12-19: local models had a pill for who and another for the model, "it should be
+  // the default model picker thing we have in the coding sessions").
+  const onePill = toolPick && targets.length === 1 && !toPeople && mode !== "view" && (!!state.engines[lane]?.tool || (isLocal() && !state.options.team));
   // Several agents here: one chip for who it goes to and what it runs on, one menu of two columns (design A, Arun 2026-12-06:
   // "build it so i can see on my local build"; mock https://claude.ai/artifact/3tTcczqgUYXK1Na3CiFw2i).
   // Two chips under the box, who and what it runs on, each with its own short menu (the refined design, Arun 2026-12-06: "looks good
@@ -1082,10 +1082,8 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
                 e.preventDefault();
                 e.stopPropagation();
                 // The model menu, with its keys beside the labels; for everyone or the people here, who it goes to.
-                if (!toPeople && !chipAll && chipModel) {
-                  setChipKeys(true);
-                  setChipOpen((o) => !o);
-                } else setWhoOpen((o) => !o);
+                if (!toPeople && !chipAll && chipModel) pickWrap.current?.querySelector<HTMLButtonElement>("button.model-choice")?.click();
+                else setWhoOpen((o) => !o);
                 return;
               }
               // A list of commands or files that is open takes the arrows, Enter and Escape.
@@ -1232,23 +1230,28 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
                     {!toPeople && !chipAll && chipModel && (
                       <>
                         {whoChip && <span className="achip-bar" aria-hidden="true" />}
-                        <ModelChip
-                          agent={{ name: `${targetName(lane)}`, mark: <EngineMark tool={state.engines[lane]?.tool ?? ""} size={12} /> }}
-                          model={chipModel}
-                          effort={effortChoice({ state, me, lane, send, notify })}
-                          reach={slim ? null : chipReach}
-                          {...(slim ? { tools: toolChoice } : {})}
-                          {...(slim && !whoChip ? { tool: { mark: <EngineMark tool={state.engines[lane]?.tool ?? ""} size={14} />, name: state.engines[lane]?.tool ? ENGINE_NAMES[state.engines[lane]!.tool!] : "Friday Code" } } : {})}
-                          accounts={laneAccounts}
-                          open={chipOpen}
-                          keys={chipKeys}
-                          onOpen={(o) => {
-                            setChipOpen(o);
-                            // Opened with ⌘J from the box, closed: the box has the keyboard again.
-                            if (!o && chipKeys) setTimeout(() => textarea.current?.focus(), 0);
-                            if (!o) setChipKeys(false);
-                          }}
-                        />
+                        {/* The new thread page's own picker (AgentModelPicker, through AgentSwitch): one design of the tool and model
+                            everywhere (Arun, 2026-12-19: "do the same for the coding session model picker too"). */}
+                        <span className="achip-pick" ref={pickWrap}>
+                          <AgentSwitch
+                            modelOnly={!!whoChip}
+                            state={state}
+                            me={me}
+                            identity={ctx.identity}
+                            sid={sid}
+                            invite={invite}
+                            lane={lane}
+                            events={events}
+                            notify={notify}
+                            plan={ctx.plan}
+                            onFridayModel={(id) => send({ type: "settings.update", model: id })}
+                            onThinking={(t) => send({ type: "settings.update", thinking: t })}
+                            effort={effortChoice({ state, me, lane, send, notify })}
+                            accounts={laneAccounts}
+                            send={send}
+                            {...(ctx.onConnect ? { onSetup: ctx.onConnect } : {})}
+                          />
+                        </span>
                       </>
                     )}
                     {addAt && <ContextMenu at={addAt} items={addItems} onClose={() => setAddAt(null)} width={targetWidth} />}
@@ -1306,7 +1309,7 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
             {!chipped && !(state.options.team && mode === "suggest") && (mode === "view" || !agentAndModelAreOne || !effortChoice({ state, me, lane, send, notify })) && <EffortPill state={state} me={me} lane={lane} send={send} notify={notify} />}
             {!slim && sandboxEl}
             {/* In the agent chip's menu now; the hosted edition keeps the pill for whose messages may run it how far. */}
-            {mode !== "view" && !toPeople && toolPick && !(chipped && isLocal()) && !(slim && !!chipReach) && <ReachPill ctx={ctx} lane={lane} />}
+            {mode !== "view" && !toPeople && toolPick && !(slim && !!chipReach) && <ReachPill ctx={ctx} lane={lane} />}
             {/* A crew works toward a goal by running on its own (TeamControls.tsx), as the open-source edition's does. */}
           </PromptInputTools>
           <div className="flex items-center gap-1 composer-send">

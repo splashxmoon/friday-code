@@ -116,6 +116,9 @@ function remote(machine: string): TermApi {
  * app's own. None in a browser with no machine picked.
  */
 /** This computer's own shells: the desktop app's, else (the open-source edition in a browser) over its own Friday. */
+/** One of your other computers' shells, by its id (open-source edition): a coding tool's sign-in there, on a card in the chat. */
+export const computerTerminalApi = (id: string): TermApi => remote(id);
+
 export function hereTerminalApi(): TermApi {
   return window.fridayDesktop?.terminal ?? remote("here");
 }

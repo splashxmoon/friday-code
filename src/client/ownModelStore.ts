@@ -43,9 +43,37 @@ export function loadOwnModels(identity: Identity, force = false): Promise<void> 
 export function useOwnModels(identity?: Identity): OwnChoice[] {
   const s = useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), () => state);
   useEffect(() => {
-    if (identity?.id) void loadOwnModels(identity);
+    if (!identity?.id) return;
+    void loadOwnModels(identity);
+    // A local model started anywhere (Settings › Local models, an agent, Ollama) is pickable within seconds, not after "Use in a
+    // session" (Arun, 2026-12-19: "be able to pick instantly after a model is started running"): asked again as soon as the window
+    // comes back to the front, and every few seconds while a picker is open (useOwnModelsLive). Not on a timer otherwise: an idle
+    // page stays quiet (it asked every five seconds, 12 of an idle minute's 29 requests, 2026-12-20).
+    const again = () => document.visibilityState === "visible" && Date.now() - at > 4000 && void loadOwnModels(identity, true);
+    addEventListener("focus", again);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      removeEventListener("focus", again);
+      document.removeEventListener("visibilitychange", again);
+    };
   }, [identity?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   return s.models;
+}
+
+/** While a picker is open: the list asked again now and every few seconds, one shared request however many ask. */
+export function useOwnModelsLive(identity?: Identity): void {
+  useEffect(() => {
+    if (!identity?.id) return;
+    const again = () => document.visibilityState === "visible" && Date.now() - at > 4000 && void loadOwnModels(identity, true);
+    again();
+    const t = setInterval(again, 5000);
+    return () => clearInterval(t);
+  }, [identity?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** A local model the page sees running whose own model this store doesn't have yet: asked again now. */
+export function ownModelsMissing(identity: Identity, ownIds: string[]): void {
+  if (ownIds.some((id) => !state.models.some((m) => m.id === id))) void loadOwnModels(identity, true);
 }
 
 /** What an own model is called: its name when it is one of yours, and plainly an own model when it is somebody else's. */

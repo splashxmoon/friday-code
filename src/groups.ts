@@ -1,13 +1,12 @@
 import { capBack } from "./orchestration.js";
 import type { TaskState } from "./orchestration.js";
 import type { SplitThread } from "./thread-split.js";
-import { MAIN_LANE, type SessionEvent } from "./types.js";
+import { MAIN_LANE, NO_AGENT_TOOLS, type EngineTool, type SessionEvent } from "./types.js";
 
 /**
- * Spec 31 phase 3: linked threads as a group, with a Captain role (Arun, 2026-12-14: "make me proud and go all out"; "keep it one
+ * Spec 31 phase 3: linked threads as a group (Arun, 2026-12-14: "make me proud and go all out"; "keep it one
  * agent per thread"). A group is a parent thread and the threads started from it: each its own copy, its own one agent. The parent's
  * driver plans the split and is woken when a child ends; Friday's watcher (group-run.ts) does the watching with no model calls.
- * "Captain" is only the name of that role, on the group strip's menu: no page, no face, no settings.
  *
  * What is pure lives here, so every rule is a test (test/groups.test.ts): the group read from the parent's log, the task list with
  * its dependencies, which waiting task may start, the budget and its pause at 80%, what the watcher raises and when, the escalation
@@ -37,6 +36,8 @@ export interface GroupTask {
   tool?: string;
   /** What the split asked it to run on (thread-run.ts), as written: checked when it starts. */
   ask?: { tool?: string; model?: string; account?: string };
+  /** The computer picked for it on the plan card (SplitThread.computer): "here" or a linked computer's id. */
+  computer?: string;
   startedAt?: number;
   replaced?: string[];
   /** It works in the parent's own worktree (file claims keep it apart from the others there). */
@@ -63,7 +64,7 @@ export interface Escalation {
  * heard it, what is open, and whether they were brought together, so the new driver neither redoes their parts nor waits blind. ""
  * for a thread that never split.
  */
-export function groupBrief(g: Group): string {
+export function groupBrief(g: Group, agreements = ""): string {
   if (!isGroup(g)) return "";
   const said: Partial<Record<WatchKind, string>> = { finished: "finished", failed: "failed its checks", blocked: "blocked", cut: "cut off", quiet: "quiet a while", stuck: "stuck", crossover: "touching another's files", settle: "waiting on a clash to be settled", retried: "sent back to carry on", woke: "handed back to this thread", replaced: "restarted on another tool", claim: "waiting on a file another holds" };
   const last = new Map<string, WatchKind>();
@@ -79,6 +80,7 @@ export function groupBrief(g: Group): string {
     lines.join("\n"),
     open.length ? `Waiting on this thread to decide:\n${open.join("\n")}` : "",
     g.ended ? "They were brought together already." : "",
+    agreements,
   ].filter(Boolean).join("\n");
 }
 
@@ -116,7 +118,7 @@ export function groupOf(events: readonly SessionEvent[]): Group {
       case "split.answered":
         if (b.answer !== "start") break;
         if (typeof b.budget === "number" && b.budget > 0) g.budget = b.budget;
-        for (const t of b.threads ?? proposed.get(b.id) ?? []) g.tasks.push({ split: b.id, title: t.title, does: t.does, task: t.task, after: t.after ?? [], owns: t.owns ?? [], ...(b.shared ? { shared: true } : {}), ...(t.tool || t.model || t.account ? { ask: { ...(t.tool ? { tool: t.tool } : {}), ...(t.model ? { model: t.model } : {}), ...(t.account ? { account: t.account } : {}) } } : {}) });
+        for (const t of b.threads ?? proposed.get(b.id) ?? []) g.tasks.push({ split: b.id, title: t.title, does: t.does, task: t.task, after: t.after ?? [], owns: t.owns ?? [], ...(b.shared ? { shared: true } : {}), ...(t.tool || t.model || t.account ? { ask: { ...(t.tool ? { tool: t.tool } : {}), ...(t.model ? { model: t.model } : {}), ...(t.account ? { account: t.account } : {}) } } : {}), ...(t.computer ? { computer: t.computer } : {}) });
         break;
       case "thread.started": {
         const at = b.split ? g.tasks.find((t) => t.split === b.split && t.title === b.title) : g.tasks.find((t) => t.sid === b.sid);
@@ -191,6 +193,14 @@ export const PAUSE_AT = 0.8;
 
 /** A task's thread is finished, as the record has it: done (said, or proven). */
 export const finishedState = (s: TaskState | undefined): boolean => s === "done" || s === "done-unchecked";
+
+/**
+ * A thread that can't answer an agreement proposed to it now: its task finished or stopped short, the person stopped it (`stopped`:
+ * projection.ts state.stopped for its lane; a Stop writes run.pause, not a run.ended, so taskState doesn't read it as cut), or its
+ * tool has none of Friday's tools (Aider, Pi). It isn't woken for one; the parent's driver answers for it (group-run.ts unanswered).
+ */
+export const cantAnswer = (s: TaskState | undefined, tool?: EngineTool | string, stopped = false): boolean =>
+  finishedState(s) || s === "cut" || (stopped && s !== "running") || (!!tool && NO_AGENT_TOOLS.has(tool as EngineTool));
 
 /**
  * The waiting tasks that may start now: each thread it waits on (by title, in its split) finished, fewer than `max` running (the
@@ -363,7 +373,7 @@ export function ladder(failures: number): "retry" | "parent" | "person" {
 // ── What the parent's driver and a child are told ───────────────────────────────────────────────────────────────────────────────
 
 /** A child's task as its agent is told it: the task, what it owns and what the others own, and that Friday reports back for it. */
-export function childBrief(t: Pick<SplitThread, "title" | "task" | "owns">, all: readonly Pick<SplitThread, "title" | "owns">[], parent: { title: string; asker: string; sid: string }, checks: readonly string[] = []): string {
+export function childBrief(t: Pick<SplitThread, "title" | "task" | "owns">, all: readonly Pick<SplitThread, "title" | "owns">[], parent: { title: string; asker: string; sid: string }, checks: readonly string[] = [], agreements = ""): string {
   const others = all.filter((x) => x.title !== t.title && x.owns?.length).map((x) => `${x.title}: ${x.owns!.join(", ")}`);
   const owns = t.owns?.length ? `\n\nYou own: ${t.owns.join(", ")}.${others.length ? ` Other linked threads own: ${others.join("; ")}. If you must change one of their files, you may, but say so in your last message.` : ""}` : others.length ? `\n\nOther linked threads own: ${others.join("; ")}. Leave their files alone unless you must, and say so if you do.` : "";
   // "(Started by … from …)" is how the thread knows its parent (orchestration.ts linkedSids): kept word for word.
@@ -373,7 +383,9 @@ export function childBrief(t: Pick<SplitThread, "title" | "task" | "owns">, all:
   // only do one big check when we are bringing everything in"): a thread runs only the tests its change touches, never the whole suite,
   // so four threads don't run four suites at once (the load went past 100 on 2026-12-14).
   const prove = checks.length ? `\n\nBefore you finish, run only the tests your change touches${checks.some((c) => /tsc|typecheck/.test(c)) ? " and the type check" : ""}, after your last edit. Don't run the whole suite: it runs once, on everything together, when the threads are brought together. End your last message with one line per check: "Checks: <command> → passed" or "→ failed: <what failed>".` : "";
-  return `${t.task}${owns}${prove}\n\n(Started by ${parent.asker} from "${parent.title}". You are one linked thread of it, in your own copy of the code; Friday tells it when you finish, so you needn't message it. Don't start threads of your own.)`;
+  // The group's agreements (agreements.ts agreementsText), so a thread started after one was made builds to it from its first turn.
+  const agreed = agreements ? `\n\n${agreements}` : "";
+  return `${t.task}${owns}${prove}${agreed}\n\n(Started by ${parent.asker} from "${parent.title}". You are one linked thread of it, in your own copy of the code; Friday tells it when you finish, so you needn't message it. Don't start threads of your own.)`;
 }
 
 /** What the parent's driver is told when children end, batched: one line each, their last words capped (F6). */
@@ -450,14 +462,17 @@ export interface Clash {
 export function clashes(g: Group, kids: (sid: string) => { state: TaskState; changed: readonly string[] } | undefined): Clash[] {
   const out: Clash[] = [];
   for (const w of g.watched) {
-    if (w.kind !== "crossover" || !w.detail || g.watched.some((x) => x.kind === "settle" && x.detail === w.detail) || out.some((c) => c.file === w.detail)) continue;
+    // A claim line ("<file> · <title>", group-run.ts claim) stands for the crossover it replaces, once the thread did change the file.
+    const file = w.kind === "crossover" ? w.detail : w.kind === "claim" ? w.detail?.split(" · ")[0] : undefined;
+    if (!file || g.watched.some((x) => x.kind === "settle" && x.detail === file) || out.some((c) => c.file === file)) continue;
     const by = g.tasks.find((t) => t.sid === w.sid);
-    const owner = g.tasks.find((t) => t !== by && t.sid && (!by || t.split === by.split) && owned(w.detail!, t.owns));
+    const owner = g.tasks.find((t) => t !== by && t.sid && (!by || t.split === by.split) && owned(file, t.owns));
     const a = by?.sid ? kids(by.sid) : undefined;
     const o = owner?.sid ? kids(owner.sid) : undefined;
-    if (!by?.sid || !owner?.sid || !a || !o || !o.changed.some((f) => f === w.detail)) continue;
+    if (!by?.sid || !owner?.sid || !a || !o || !o.changed.some((f) => f === file)) continue;
+    if (w.kind === "claim" && !a.changed.some((f) => f === file)) continue;
     const working = [a.state === "running" ? by.title : "", o.state === "running" ? owner.title : ""].filter(Boolean);
-    if (working.length) out.push({ file: w.detail, by: { sid: by.sid, title: by.title }, owner: { sid: owner.sid, title: owner.title }, working });
+    if (working.length) out.push({ file, by: { sid: by.sid, title: by.title }, owner: { sid: owner.sid, title: owner.title }, working });
   }
   return out;
 }

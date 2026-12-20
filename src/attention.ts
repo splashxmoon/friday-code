@@ -323,6 +323,8 @@ export interface RowFacts {
   files: number;
   added: number;
   removed: number;
+  /** The computer it is being started on, before its agent is there (place-step.ts): its row's end names it. */
+  going?: string;
   /** Its latest proof clip, when it shows the change as it is now (projection.ts clips): the menu bar's Done rows lead with it. */
   clip?: { file: string; page: string; durationMs: number };
 }
@@ -339,14 +341,16 @@ export function rowFactsOf(state: SessionState): RowFacts | null {
   const e = state.engines[MAIN_LANE]?.cwd ? state.engines[MAIN_LANE] : Object.values(state.engines).find((x) => x.cwd);
   // A worktree's folder is `<repo>-<id>`: the row names the repo (SessionView.tsx reposOf).
   const at = e?.copyOf ?? e?.cwd;
-  const folder = at ? (at.split(/[\\/]/).filter(Boolean).pop() ?? "").replace(/-[0-9a-f]{8}$/, "") : (state.upload?.name ?? "");
+  // Being started on another computer: its repo, and the computer it is going to, before there is a folder (place-step.ts).
+  const going = !at && state.placing && state.placing.step !== "failed" ? state.placing.name : "";
+  const folder = at ? (at.split(/[\\/]/).filter(Boolean).pop() ?? "").replace(/-[0-9a-f]{8}$/, "") : (going && state.placing?.repo) || (state.upload?.name ?? "");
   const branch = e?.branch ?? "";
-  if (!folder && !files) return null;
+  if (!folder && !files && !going) return null;
   // A clip of a lane's change as it stands: made after its diff was last seen (a later edit makes it an earlier change's), newest first.
   const clip = Object.entries(state.clips ?? {})
     .filter(([lane, c]) => c.seq >= (state.diffs[lane]?.seq ?? 0))
     .sort((x, y) => y[1].seq - x[1].seq)[0]?.[1];
-  return { sid: state.id, ...(folder ? { folder } : {}), ...(branch ? { branch } : {}), files, added, removed, ...(clip ? { clip: { file: clip.file, page: clip.page, durationMs: clip.durationMs } } : {}) };
+  return { sid: state.id, ...(folder ? { folder } : {}), ...(going ? { going } : {}), ...(branch ? { branch } : {}), files, added, removed, ...(clip ? { clip: { file: clip.file, page: clip.page, durationMs: clip.durationMs } } : {}) };
 }
 
 export function prOf(state: SessionState): SessionPr | null {

@@ -1,6 +1,7 @@
 import { carriedOn, cutShort, limitHit, planLimitHit, policyFlagged, signedOut } from "./limit-reset.js";
 import { driverOf, roleOf, runOf, type SessionState } from "./session/projection.js";
 import { liveMachine, MAIN_LANE } from "./types.js";
+import { placeNeedsYou, placeWord } from "./place-step.js";
 
 /**
  * One agent's state, worked out once, for every place that shows it: the header's agent tab, the feed's status line, the sidebar's
@@ -214,6 +215,17 @@ export function agentState(state: SessionState, lane: string, meId: string, o: A
   }
   const run = runOf(state, lane);
   const base = { needsYou: false, held: null };
+  // Being started on another computer (place-step.ts): setting up, waiting on a sign-in there, or why it couldn't start, never
+  // "Offline" for an agent that isn't there yet (boat-pr80, 2026-12-19).
+  if (state.placing && lane === MAIN_LANE && !state.engines[MAIN_LANE]?.online) {
+    const p = state.placing;
+    if (p.step === "failed") return { ...base, phase: "failed", word: placeWord(p), error: { plain: p.why || "it couldn't start there", raw: p.why || "" } };
+    if (placeNeedsYou(p)) {
+      const mine = !!meId && (roleOf(state, meId) === "owner" || state.engines[MAIN_LANE]?.hostId === meId);
+      return { phase: mine ? "needs" : "waiting", word: mine ? placeWord(p) : `Waiting on a sign-in on ${p.name}`, needsYou: mine, held: null };
+    }
+    return { ...base, phase: "working", word: placeWord(p) };
+  }
   if (run.status === "running") return { ...base, phase: "working", word: PHASE_WORD.working };
   if (run.status === "paused") return { ...base, phase: "paused", word: PHASE_WORD.paused };
   const engine = state.engines[lane];
@@ -231,7 +243,8 @@ export function agentState(state: SessionState, lane: string, meId: string, o: A
     }
   }
   if (o.limited) return { ...base, phase: "limited", word: PHASE_WORD.limited, until: o.limited.until };
-  if (away) return { ...base, phase: "offline", word: PHASE_WORD.offline };
+  // On another computer: which one is away, and that its turn keeps going there.
+  if (away) return { ...base, phase: "offline", word: engine?.computer && engine.machine ? `${engine.machine} is offline` : PHASE_WORD.offline };
   if (state.stopped?.[lane] !== undefined) return { ...base, phase: "stopped", word: PHASE_WORD.stopped };
   const plan = state.planDone?.[lane];
   const ran = state.finished?.[lane] !== undefined;

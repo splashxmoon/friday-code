@@ -68,7 +68,7 @@ export interface Project {
   name: string;
   collapsed: boolean;
   createdAt: number;
-  /** Where it lives on this computer, once picked for its Captain: its new threads start there (Arun, 2026-12-05: "Build it"). */
+  /** Where it lives on this computer, once picked: its new threads start there (Arun, 2026-12-05: "Build it"). */
   folder?: string;
 }
 

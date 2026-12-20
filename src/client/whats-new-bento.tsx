@@ -385,6 +385,52 @@ function Art({ art }: { art: BentoArt }) {
         </div>
       </div>
     );
+  // 0.4.20 (2026-12-20, "Any computer. Every step."): Runs on, a computer set up step by step, an agreement kept, usage per account.
+  if (art === "runson")
+    return (
+      <div className="wnb-card wnb-rows wnb-agents wnb-runson">
+        <div className="wnb-row"><i className="wnb-dot" /><b>This Mac</b><span>MacBook Pro</span></div>
+        <div className="wnb-row cur"><i className="wnb-dot" /><b>boat</b><span>Linux VM · UTM</span><span className="wnb-go">Set up and link</span></div>
+        <div className="wnb-row"><i className="wnb-dot" /><b>edai400</b><span>ssh</span><span className="wnb-chip held">Linked</span></div>
+        <div className="wnb-row"><i className="wnb-dot off" /><b>Studio</b><span>Tailscale · asleep</span></div>
+      </div>
+    );
+  if (art === "placesteps")
+    return (
+      <div className="wnb-card wnb-rows wnb-steps">
+        <div className="wnb-line">{tick}<span>Sending the repo</span><em>2.1 MB</em></div>
+        <div className="wnb-line">{tick}<span>Cloning on boat</span><em>4 s</em></div>
+        <div className="wnb-line"><span className="wnb-mk live" aria-hidden="true" /><span>Signing in Codex</span><em>now</em></div>
+        <div className="wnb-line wnb-later"><span className="wnb-mk todo" aria-hidden="true" /><span>Starting the thread</span></div>
+      </div>
+    );
+  if (art === "agree")
+    return (
+      <div className="wnb-card wnb-agree">
+        <div className="wnb-who"><EngineMark tool="claude" size={11} /><EngineMark tool="codex" size={11} />Agreed between agents</div>
+        <p>The API returns cents; the web app formats them.</p>
+        <div className="wnb-line">{tick}<span>Kept in the code</span></div>
+      </div>
+    );
+  if (art === "calm")
+    return (
+      <div className="wnb-card wnb-rows wnb-agents wnb-calm">
+        <div className="wnb-row cur"><b>Round the cart total</b><span className="wnb-df"><span className="a">+12</span><span className="d">−3</span></span></div>
+        <div className="wnb-row"><span>Tax test for 0.005</span><span className="wnb-chip">PR open</span></div>
+        <div className="wnb-row"><span>Cents in the API</span><span className="wnb-chip merged">Merged</span></div>
+      </div>
+    );
+  if (art === "usage")
+    return (
+      <div className="wnb-card wnb-usage">
+        {([["claude", "Claude · Max", "62% · 3 h", 62], ["codex", "Codex · Pro", "18% · Mon", 18]] as const).map(([t, name, when, pct]) => (
+          <div key={t} className="wnb-acct">
+            <div className="wnb-who"><EngineMark tool={t} size={11} /><b>{name}</b><em>{when}</em></div>
+            <i className="wnb-track"><i style={{ width: `${pct}%` }} /></i>
+          </div>
+        ))}
+      </div>
+    );
   // 0.4.16 (2026-12-11): the "Your own personal software factory" cover's tiles.
   if (art === "steps")
     return (

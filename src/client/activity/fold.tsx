@@ -370,6 +370,13 @@ export const ShipCard = lazy(() => import("../ShipCard.js"));
 
 export const HIDDEN = new Set<string>([
   "workspace.state", // spec 32: the thread's workspace line and sheet say it, never the feed
+  "place.step", // the thread's live line and its agent's word say it, never the feed
+  // Agreements between linked threads: the Between agents card and the next turn's Friday note say them, never a row of their own.
+  "agreement.proposed",
+  "agreement.answered",
+  "agreement.made",
+  "agreement.broken",
+  "agreement.kept",
   // A group of linked threads (spec 31 phase 3, groups.ts): its budget, pause, what the watcher saw, what it asked the person and
   // their answer, Friday's own checks. What it put to the person (group.escalated), an update (group.update) and the end check are drawn.
   "group.budget",

@@ -7,6 +7,9 @@
  * said in the card's few lines. The work is thread-combine.ts's; the card is client/ThreadSplit.tsx.
  */
 
+import { outsideRepo, repoPath, type Agreement } from "./agreements.js";
+import type { EventBody, SessionEvent } from "./types.js";
+
 /** One thread of a split: its name, its task as its agent is told it, and what it does in a few words for the card. */
 export interface SplitThread {
   title: string;
@@ -23,6 +26,11 @@ export interface SplitThread {
   tool?: string;
   model?: string;
   account?: string;
+  /**
+   * Which of your computers it runs on, picked on the plan card (Arun, 2026-12-19: "starting threads ... on different machines"):
+   * "here" for this one, else a linked computer's id (local/computers.ts). Absent: Friday places it (placeLinked), as before.
+   */
+  computer?: string;
 }
 
 export const MAX_SPLIT = 4;
@@ -46,7 +54,8 @@ export function cleanSplit(raw: unknown): SplitThread[] | null {
     const tool = word(o.tool, 40).toLowerCase();
     const model = word(o.model, 60);
     const account = word(o.account, 60);
-    out.push({ title, task, does: (said || firstSentence(task)).slice(0, 120), ...(after.length ? { after } : {}), ...(owns.length ? { owns } : {}), ...(tool ? { tool } : {}), ...(model ? { model } : {}), ...(account ? { account } : {}) });
+    const computer = typeof o.computer === "string" && /^[\w.:@-]{1,120}$/.test(o.computer) ? o.computer : "";
+    out.push({ title, task, does: (said || firstSentence(task)).slice(0, 120), ...(after.length ? { after } : {}), ...(owns.length ? { owns } : {}), ...(tool ? { tool } : {}), ...(model ? { model } : {}), ...(account ? { account } : {}), ...(computer ? { computer } : {}) });
   }
   // A wait on a thread that isn't in the split, or on itself, is dropped; so is a loop (each waits on the other): they'd never start.
   const titles = new Set(out.map((t) => t.title));
@@ -68,6 +77,104 @@ function waitsOn(all: readonly SplitThread[], from: string, target: string, seen
 }
 
 const firstSentence = (s: string) => (s.replace(/\s+/g, " ").trim().match(/^.*?[.!?](\s|$)/)?.[0] ?? s).trim().replace(/[.!?]$/, "");
+
+/**
+ * An agreement Friday drafts with a split (agent coordination, spec 2026-12-18 goal 5): a shape two or more of its threads share,
+ * between them by title. Pressing Start makes each one agreed (agreement.made in the parent's log) once its threads have started.
+ */
+export interface DraftAgreement {
+  title: string;
+  terms: string;
+  /** Repo-relative, forward slashes; a folder ends in "/". */
+  files: string[];
+  /** The split's thread titles it binds: two at least. */
+  between: string[];
+}
+
+export const MAX_DRAFTED = 6;
+
+/**
+ * Drafted agreements as an agent gave them, cleaned: at most MAX_DRAFTED, each with a title (80 at most) and terms (1,500 at most),
+ * between at least two of the split's `titles` (else dropped). Paths go through repoPath against `roots` and `dirs`; one still absolute or up
+ * out of the repo is dropped, and an entry left with no files is dropped, as propose_agreement refuses both.
+ */
+export function cleanAgreements(raw: unknown, titles: readonly string[], roots: readonly string[] = [], dirs: readonly string[] = []): DraftAgreement[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DraftAgreement[] = [];
+  for (const r of raw) {
+    if (out.length >= MAX_DRAFTED) break;
+    if (!r || typeof r !== "object") continue;
+    const o = r as Record<string, unknown>;
+    const title = typeof o.title === "string" ? o.title.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+    const terms = typeof o.terms === "string" ? o.terms.trim().slice(0, 1500) : "";
+    if (!title || !terms) continue;
+    const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+    const between: string[] = [];
+    for (const name of strings(o.between)) {
+      const want = name.replace(/\s+/g, " ").trim();
+      const t = titles.find((x) => x === want) ?? titles.find((x) => x.toLowerCase() === want.toLowerCase());
+      if (t && !between.includes(t)) between.push(t);
+    }
+    if (between.length < 2) continue;
+    // A file in another repo the thread works in (multi-repo): under that repo's folder name (agreements.ts repoPath).
+    const files = [...new Set(strings(o.files).map((f) => repoPath(f.trim(), roots, dirs)).filter((f) => f && !outsideRepo(f)))].slice(0, 20);
+    // No file inside the repo: nothing to check it against, as propose_agreement refuses it.
+    if (!files.length) continue;
+    out.push({ title, terms, files, between });
+  }
+  return out;
+}
+
+/** A started split's drafted agreements, each with its threads' titles as they started (renamed on Start, by place). */
+function draftsOf(events: readonly SessionEvent[]): { id: string; split: string; a: DraftAgreement; names: string[]; seq: number }[] {
+  const out: { id: string; split: string; a: DraftAgreement; names: string[]; seq: number }[] = [];
+  for (const e of events) {
+    const p = e.body;
+    if (p.type !== "split.proposed" || !p.agreements?.length) continue;
+    const ans = events.find((x) => x.body.type === "split.answered" && x.body.id === p.id);
+    if (ans?.body.type !== "split.answered" || ans.body.answer !== "start") continue;
+    const final = ans.body.threads;
+    const rename = new Map(final && final.length === p.threads.length ? p.threads.map((t, i) => [t.title, final[i]!.title] as const) : []);
+    p.agreements.forEach((a, i) => {
+      const id = `${p.id}-${i + 1}`;
+      out.push({ id, split: p.id, a, names: a.between.map((t) => rename.get(t) ?? t), seq: ans.seq });
+    });
+  }
+  return out;
+}
+
+/**
+ * The agreement.made events due now for started splits' drafted agreements: one per draft as soon as two or more of its threads have
+ * started (their thread.started in this log), between those sids; made again, same id (the split's and its place), with the fuller
+ * between when another of its threads starts. Nothing when its last made one already has every started one. A split dismissed, done
+ * here, or not answered yet has none.
+ */
+export function draftedMade(events: readonly SessionEvent[]): Extract<EventBody, { type: "agreement.made" }>[] {
+  const out: Extract<EventBody, { type: "agreement.made" }>[] = [];
+  const last = new Map(events.flatMap((e) => (e.body.type === "agreement.made" ? [[e.body.id, e.body.between] as const] : [])));
+  for (const d of draftsOf(events)) {
+    const sids: string[] = [];
+    for (const n of d.names) {
+      const s = events.find((e) => e.body.type === "thread.started" && e.body.split === d.split && e.body.title === n);
+      if (s?.body.type === "thread.started" && !sids.includes(s.body.sid)) sids.push(s.body.sid);
+    }
+    if (sids.length < 2) continue;
+    const had = last.get(d.id);
+    if (had && sids.every((s) => had.includes(s))) continue;
+    out.push({ type: "agreement.made", id: d.id, title: d.a.title, terms: d.a.terms, files: d.a.files, between: sids });
+  }
+  return out;
+}
+
+/**
+ * A started split's drafted agreements not made yet (fewer than two of their threads started), as agreements between titles: a brief
+ * built for the first of them to start (the others start beside it) keeps to them from its first turn. None once the group has ended.
+ */
+export function draftsWaiting(events: readonly SessionEvent[]): Agreement[] {
+  const made = new Set(events.flatMap((e) => (e.body.type === "agreement.made" ? [e.body.id] : [])));
+  const ended = (split: string) => events.some((e) => e.body.type === "group.ended" && (!e.body.split || e.body.split === split));
+  return draftsOf(events).filter((d) => !made.has(d.id) && !ended(d.split)).map((d) => ({ id: d.id, title: d.a.title, terms: d.a.terms, files: d.a.files, between: d.names, status: "agreed", by: "friday", waitingOn: [], seq: d.seq }));
+}
 
 /** A step of bringing threads together, as the card lists it. */
 export type StepMark = "wait" | "run" | "done" | "fail" | "ask" | "skip";
@@ -122,6 +229,8 @@ export interface CombineView {
   /** The checks' last lines, when they failed. */
   out?: string;
   files?: number;
+  /** Agreements between the threads still broken as they were brought together, one line each: said, never a stop. */
+  broken?: string[];
 }
 
 /** The commit's message: the opener's title, then one line per thread, each with what it did. */
@@ -199,4 +308,27 @@ export function relabel(text: string, ours: string, theirs: string): string {
 export function took(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+/**
+ * Where an agent said a thread runs (start_session runs_on; Arun, 2026-12-19: "friday should pick this up and have a thread within our
+ * edge project … to show the thread and its chat"), as a SplitThread.computer: "here", a linked computer's id, a found machine's id
+ * (local/machines.ts foundPlaces: a VM, an ~/.ssh/config host, a Tailscale machine), "new-vm", or any other SSH host ("ssh:<host>"),
+ * set up and linked when the thread starts. "" for what can't be a place.
+ */
+export function resolveRunsOn(
+  said: string,
+  k: { here?: string; computers: { id: string; name: string; host?: string }[]; found: { id: string; name: string }[] },
+): string {
+  const raw = said.replace(/\s+/g, " ").trim();
+  const low = raw.toLowerCase().replace(/^(the|my|our)\s+/, "").replace(/\s+(vm|box|machine|computer|server)$/, "");
+  if (!low) return "";
+  const bare = (x: string) => x.toLowerCase().replace(/^[^@]*@/, "").replace(/\.local$/, "");
+  if (/^(here|this( computer| mac| pc| machine)?|local(ly)?)$/.test(low) || (k.here && bare(k.here) === bare(raw))) return "here";
+  const c = k.computers.find((x) => x.id === raw || x.name.toLowerCase() === low || x.name.toLowerCase() === raw.toLowerCase() || (x.host && bare(x.host) === bare(raw)));
+  if (c) return c.id;
+  const f = k.found.find((x) => x.id === raw || x.name.toLowerCase() === low || x.name.toLowerCase() === raw.toLowerCase());
+  if (f) return f.id;
+  if (/^(a )?new( linux)?( vm)?$/.test(low)) return k.found.some((x) => x.id === "new-vm") ? "new-vm" : "";
+  return /^[\w.-]+(@[\w.:-]+)?$/.test(raw) && !raw.startsWith("-") && raw.length <= 100 ? `ssh:${raw}` : "";
 }

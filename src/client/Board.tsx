@@ -34,8 +34,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/dass";
 import { Count, Dot, Tip, type DotState } from "@/components/dass/page-bits";
 
-/** Every Captain and its threads side by side (agent-viz/places.tsx, Agent Fleet): the board's Captains view, loaded when picked. */
-const CaptainFleet = lazy(() => import("./components/agent-viz/places.js").then((m) => ({ default: m.CaptainFleet })));
 /** While you were away, once, over the board (BoardAway.tsx). */
 const BoardAway = lazy(() => import("./BoardAway.js"));
 /** The Timeline view (BoardTimeline.tsx), a chunk of its own, loaded when picked. */
@@ -648,7 +646,7 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
   );
 }
 
-export function Board({ identity, recents, projects, onOpen: openAgents, onNew, onReview, solo = false, needs = [], off, embedded = false, onBack }: { identity: Identity; recents: RecentSession[]; projects: Project[]; onOpen: (sid: string) => void; onNew: () => void; /** A pull request asked of you: Code Review. */ onReview?: () => void; solo?: boolean; /** What the Needs you page lists, not put off (Attention.tsx). */ needs?: NeedMark[]; off?: Set<string>; /** The Captains page's sessions board (CaptainsPage.tsx): its header is the page's, so none of its own. */ onBack?: () => void; embedded?: boolean }) {
+export function Board({ identity, recents, projects, onOpen: openAgents, onNew, onReview, solo = false, needs = [], off, onBack }: { identity: Identity; recents: RecentSession[]; projects: Project[]; onOpen: (sid: string) => void; onNew: () => void; /** A pull request asked of you: Code Review. */ onReview?: () => void; solo?: boolean; /** What the Needs you page lists, not put off (Attention.tsx). */ needs?: NeedMark[]; off?: Set<string>; onBack?: () => void }) {
   // Code's chats in the folders these sessions work in (and the one Code has open), beside them, each marked "Code" and opening in
   // Code, never as a page of Agents (Arun, 2026-11-20: "Agents' own board shows Code chats for the same folder, read-only rows
   // that open in Code"). They are listed here only: App keeps them out of Agents' sidebar and its own list.
@@ -663,15 +661,13 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
   const { items: needItems, load: loadNeeds } = useNeedItems(identity, recents);
   /**
    * Something waiting on you with no session card of its own, opened (`id` as needs-you.ts has it): its session when it names one,
-   * a review asked of you in Code Review, a Captain's ask on that Captain's page; else the Needs you page on the hosted service, and
+   * a review asked of you in Code Review; else the Needs you page on the hosted service, and
    * here, where it is answered, a fresh read of this strip. On this computer it "opened" the board it was on, a Back step more each
    * time (the bug sweep, 2026-12-10).
    */
   const openWait = (id: string, sid?: string) => {
     if (sid) return onOpen(sid);
     if (id.startsWith("review~") && onReview) return onReview();
-    const cap = isLocal() ? /^cap~([^~]+)~/.exec(id) : null;
-    if (cap) return void dispatchEvent(new CustomEvent("friday:captain", { detail: cap[1] }));
     if (!isLocal()) return openAgents("");
     void loadNeeds();
   };
@@ -743,9 +739,7 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
     if (document.activeElement === document.body) heading.current?.focus();
   }, [cards]);
   const [query, setQuery] = useState("");
-  // Arun, 2026-12-11: "get rid of the timeline and captains buttons". The board is the only view here; the Captains have their
-  // own page in the sidebar.
-  const fleet = false;
+  // Arun, 2026-12-11: "get rid of the timeline and captains buttons". The board is the only view here.
   const [view, setViewNow] = useState<BoardView>("board");
   const setView = (v: BoardView) => {
     setViewNow(v);
@@ -931,14 +925,14 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
       {/* Its columns go by the board's own width, not the window's (Arun, 2026-10-22: "make this four columns"): with the
           sidebar open a wide window still had room for four, and got two. */}
       <div className="page-inner @container">
-        {embedded ? <h1 ref={heading} tabIndex={-1} className="sr-only">Sessions board</h1> : <PageHeader title={isLocal() ? "Sessions board" : "Agent Board"} titleRef={heading} />}
+        <PageHeader title={isLocal() ? "Sessions board" : "Agent Board"} titleRef={heading} />
         {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(null)} />}
 
         {/* One row: finding on the left, which cards and the week on the right, all 32px and centred on one line. */}
         <div className="page-top flex flex-wrap items-center gap-2">
           {/* Back to where you came from (Arun, 2026-12-11: "add a back button here"). */}
           {/* Bigger, and says Back (Arun, 2026-12-11). */}
-          {!embedded && <Button className="bd-back" variant="ghost" size="md" icon={<Icon name="arrowLeft" size={20} />} onClick={() => (onBack ? onBack() : history.back())}>Back</Button>}
+          <Button className="bd-back" variant="ghost" size="md" icon={<Icon name="arrowLeft" size={20} />} onClick={() => (onBack ? onBack() : history.back())}>Back</Button>
           <div className="relative w-full max-w-[340px] min-w-[220px] flex-1">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
             <Input
@@ -989,7 +983,7 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
             <span ref={setRangeSlot} className="contents" />
             {/* The kit's tray (Agent Inbox's Board/List switch): a count only when there is one, the one waiting on you amber (Arun,
                 2026-11-07: "make the space next to needs you dynamic"). */}
-            <SegmentedControl<"all" | "you" | "captains">
+            <SegmentedControl<"all" | "you">
               aria-label="Show"
               variant="tray"
               value={onlyYou ? "you" : "all"}
@@ -1003,18 +997,12 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
         </div>
 
         {/* While you were away, once, over whichever view is up; starting with what waits goes to the lanes, where it is answered. */}
-        {!fleet && !!cards?.length && (
+        {!!cards?.length && (
           <Suspense fallback={null}>
             <BoardAway cards={cards} needs={open} onStart={startWaiting} />
           </Suspense>
         )}
-        {fleet ? (
-          <div className="board-fleet">
-            <Suspense fallback={null}>
-              <CaptainFleet identity={identity} onOpen={onOpen} />
-            </Suspense>
-          </div>
-        ) : view === "timeline" && (cards === null ? !failed : cards.length > 0) ? (
+        {view === "timeline" && (cards === null ? !failed : cards.length > 0) ? (
           // Nothing drawn while the first reading is out: the lanes' placeholders are the Board view's, not this one's.
           cards === null ? null : <Suspense fallback={null}>
             <BoardTimeline rangeSlot={rangeSlot} identity={identity} cards={shown.filter((c) => c.sid)} sids={[...recents.map((r) => r.sid), ...codeSids]} projectOf={projectOf} projects={projects} needs={open} onOpen={onOpen} onAnswer={(n, v) => void answer(n, v)} solo={solo} query={query} />
@@ -1189,7 +1177,7 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
               (audit REST-30). */}
           {!!cards?.length && (
             <div className="stb-end rv-status-keys" aria-hidden>
-              {fleet ? null : view === "timeline" ? (
+              {view === "timeline" ? (
                 <>
                   <span><kbd>J</kbd><kbd>K</kbd> Agent</span>
                   <span><kbd>←</kbd><kbd>→</kbd> Block</span>

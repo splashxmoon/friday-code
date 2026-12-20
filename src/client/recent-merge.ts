@@ -1,5 +1,5 @@
 import type { RecentSession } from "./storage.js";
-import { normFolder } from "./project-captain.js";
+import { normFolder } from "./project-folders.js";
 
 /**
  * A remembered thread's folders as a new report of it comes in. One an agent opened (RecentSession.openedFrom) stays filed in its

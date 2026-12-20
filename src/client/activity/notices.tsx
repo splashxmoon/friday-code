@@ -210,9 +210,9 @@ export function askLabel(ev: Ev<"instruction">): string {
           : ev.body.verify
             ? `Friday sent its check back to the agent · try ${/\(try (\d+) of/.exec(t)?.[1] ?? "2"} of 3`
           : t.startsWith("The check failed: ")
-            ? "The Captain sent the failing check back to the agent"
+            ? "Friday sent the failing check back to the agent"
             : t.startsWith("[Friday] The parts of ")
-              ? "The Captain asked the agent to look over the parts together"
+              ? "Friday asked the agent to look over the parts together"
               : wakeOf(t)
                 ? `Friday woke it: ${wakeOf(t)!.reason}`
                 : t.startsWith("[Goal] ")

@@ -526,7 +526,11 @@ export function ContextGauge({ events, model = "", identity, tool, lane, solo = 
   // A coding tool's context is what it said of it (agent.usage), not Friday's own count; until it has said, there is no figure
   // to show, and "0%" with "context 0 of 200k" beside a card saying "Not reported yet" disagreed with itself (2026-10-27 audit).
   // Friday's agent on an own model: the step's request as its server counted it, against the window its server said (agent/window.ts).
-  const ownCtx = !tool && used && used.type === "agent.message" && used.context && used.window ? { used: used.context, window: used.window, instr: used.instr ?? 0, reply: used.reply ?? 4096 } : null;
+  // The last step that said it, as the ring's own test does (feed.tsx ownRing): a later step without the figures left the ring showing
+  // and its card falling back to the coding tools' limits (Arun, 2026-12-19: "this should be the context but it is opening the usage
+  // limits card thing").
+  const sized = useLogFold<SessionEvent | undefined>(events, () => undefined, (was, e) => (e.body.type === "agent.message" && !!e.body.context && !!e.body.window && (!lane || (e.lane ?? MAIN_LANE) === lane) ? e : was), `${lane ?? ""}|sized`)?.body;
+  const ownCtx = !tool && sized && sized.type === "agent.message" && sized.context && sized.window ? { used: sized.context, window: sized.window, instr: sized.instr ?? 0, reply: sized.reply ?? 4096 } : null;
   const ctxUsed = tool ? (live?.used ?? 0) : (ownCtx?.used ?? tokens);
   const ctxWindow = tool ? (live?.window ?? WINDOW) : (ownCtx?.window ?? WINDOW);
   const reported = !!five || (tool ? !!live : tokens > 0);

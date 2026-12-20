@@ -1,7 +1,7 @@
 import { packConversation, placeConversation } from "./carry-conversation.js";
 import { packWork, receiveWork, sameWork, unpackWork } from "./move.js";
+import { packRepo, seedRepo } from "./repo-seed.js";
 import { computerAllow, computerStatus, setComputerUse } from "./computer.js";
-import { cleanCrewRules, type CrewRules } from "../captain-prefs.js";
 import { accountEmail, readLimits } from "./limits.js";
 import { findApp, forgetLoginStatus, loginStatusQuick } from "./adapters.js";
 import { isUnknown, orElse, probeTool } from "./tool-probe.js";
@@ -270,6 +270,9 @@ export const HOST_METHODS = [
   "mcpapp.call",
   "gh-login",
   "clone",
+  // A repo sent whole to one of your computers that has no copy, so it never needs GitHub for it (repo-seed.ts).
+  "repo.pack",
+  "repo.seed",
   "start",
   "stop",
   // The folders beside its own that a running agent may work in, changed from the chat.
@@ -986,7 +989,9 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         if (!("fixed" in r) && !("fallback" in r)) return { ...(r.url ? { url: r.url } : {}), ...(r.open ? { open: true } : {}), command: [a.bins[0], ...a.login].join(" "), opened: true, browser: true };
       }
       const how = await launcher(bin);
-      const argv = [how.command, ...how.prefix, ...a.login];
+      // `device`: signed in from another computer's Friday (thread-signin.ts), whose browser can't reach this one's local callback
+      // (Codex's 127.0.0.1:1455): the tool's own device code sign-in, a page and a code typed there instead.
+      const argv = [how.command, ...how.prefix, ...a.login, ...(params.device === true && tool === "codex" ? ["--device-auth"] : [])];
       const terminal = () => inTerminal(argv, env);
       // The tools spoken to over ACP sign in their own ways (a device code typed on the vendor's site, a choice of provider, the
       // tool itself asking as it starts), none of them a code pasted back here: their own terminal shows whatever they ask.
@@ -1267,6 +1272,14 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       const parent = str(params.parent, 600);
       return { folder: await cloneRepo(str(params.repo, 400), parent ? at(parent) : undefined) };
     }
+    case "repo.pack":
+      return packRepo(at(str(params.cwd, 600)));
+    case "repo.seed": {
+      const parent = str(params.parent, 600);
+      const b = typeof params.bundle === "string" ? params.bundle : "";
+      if (!b) throw new Error("Nothing was sent to make the repo from.");
+      return { folder: await seedRepo({ bundle: b, head: str(params.head, 64), branch: str(params.branch, 200), remote: str(params.remote, 400), name: str(params.name, 100) }, parent ? at(parent) : undefined) };
+    }
     case "start": {
       // A lane brought back by itself (the page's quiet reconnect, `ifOffline`) that this computer already has attached, or on its
       // way back (stayAttached keeps it here while it waits to retry): left as it is. Started again, it took the lane from the
@@ -1426,15 +1439,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         mode: (["plan", "edits", "full"].includes(String(params.mode)) ? params.mode : "full") as EngineMode,
         // Chosen automatically for the host's own work: what was picked by hand, which everyone else's turns are held to.
         ...(["plan", "edits", "full"].includes(String(params.handMode)) ? { handMode: params.handMode as EngineMode } : {}),
-        // Full access is what a person's full mode is (runner.ts autoGuarded); a Captain's own agent, acting on its own, is held to the
-        // go-ahead list as a crew mate is (`guard`).
-        // A restart that doesn't say (a model or account switch, a reconnect) keeps what the lane had.
-        // A Captain's crew mate's rules (captain-prefs.ts); a restart that doesn't say keeps what the lane had.
-        ...((): { rules?: CrewRules } => {
-          const r = params.rules === undefined ? ctx.runners.get(`${sid}|${str(params.lane, 40) || "main"}`)?.crewRules : cleanCrewRules(params.rules);
-          return r ? { rules: r } : {};
-        })(),
-        ...(params.guard === true || (params.guard === undefined && !str(params.keepAs, 40) && ctx.runners.get(`${sid}|${str(params.lane, 40) || "main"}`)?.guarded) ? { guard: true } : {}),
+        // Full access is what a person's full mode is (runner.ts autoGuarded).
         // In a Docker sandbox (sandbox.ts); a restart that doesn't say keeps what the lane had.
         ...((): { sandbox?: { network: boolean } } => {
           const sb = params.sandbox as { network?: unknown } | undefined | null;

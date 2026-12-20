@@ -2,6 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import { ThreadsCtx } from "./threads-data.js";
 import { Button, Dialog, SegmentedControl, Select, type SelectOption } from "@/components/affect";
 import { ENGINE_NAMES, type EngineModelInfo, type EngineTool } from "../types.js";
+import { usePlaceOpts } from "./thread-places.js";
 import { EngineMark } from "./BrandMarks.js";
 import { useEngineModelInfo } from "./EngineModelPill.js";
 import { modelOptions } from "./linked-models.js";
@@ -41,6 +42,9 @@ export function LinkedThreadDialog({ title, parent, identity, send, tool: picked
   const [err, setErr] = useState("");
   // In this thread's own worktree rather than a copy (Arun's go, 2026-12-14): Friday keeps them apart file by file.
   const [shared, setShared] = useState(false);
+  // Which of your computers it runs on (thread-places.tsx; Arun 2026-12-19), once another is linked: "" lets Friday place it.
+  const places = usePlaceOpts();
+  const [where, setWhere] = useState("");
   // The tool's models as the message box's picker has them (Arun, 2026-12-16: "not loading up the models"): Antigravity, Cursor and
   // the ACP tools have no built-in list, so this computer's own answer is asked for, as the picker does.
   const models = useEngineModelInfo(tool ?? "claude", identity);
@@ -52,7 +56,7 @@ export function LinkedThreadDialog({ title, parent, identity, send, tool: picked
     if (!tool) return;
     setBusy(true);
     setErr("");
-    const r = await send({ type: "group.act", action: "link", tool, ...(model ? { model } : {}), ...(account ? { account } : {}), ...(shared ? { shared: true } : {}) });
+    const r = await send({ type: "group.act", action: "link", tool, ...(model ? { model } : {}), ...(account ? { account } : {}), ...(shared ? { shared: true } : {}), ...(where ? { computer: where } : {}) });
     if (!r.ok) return void (setErr(r.error ?? "It didn't open."), setBusy(false));
     onClose();
     if (r.sid) {
@@ -127,6 +131,17 @@ export function LinkedThreadDialog({ title, parent, identity, send, tool: picked
                 );
               })}
             </div>
+          </div>
+        )}
+        {places && (
+          <div className="lt-two">
+            <Select
+              label="Runs on"
+              size="sm"
+              value={where}
+              onChange={(v) => setWhere(String(v ?? ""))}
+              options={[{ value: "", label: "Any computer" }, ...places.map((o) => ({ value: o.id, label: o.here ? `${o.name} (this computer)` : o.name, icon: <Icon name="monitor" size={14} />, disabled: !o.connected }))]}
+            />
           </div>
         )}
         <div className="lt-where">

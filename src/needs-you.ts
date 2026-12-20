@@ -64,8 +64,6 @@ export interface NeedsDeps {
   checks?: { answer(wid: string, me: Me, repo: string, entry: string, take: boolean): Promise<unknown> };
   /** Hosted Crew: the workspace's asks, and a keeper's answer to one. */
   crew?: { asks(wid: string): Promise<CrewAskLike[]>; answer(wid: string, me: Me, id: string, take: boolean, note?: string): Promise<unknown> };
-  /** Project Captains (managers.ts): their open questions for the person, and an answer to one (or put away, with null). */
-  captains?: { asks(): Promise<CaptainAskLike[]>; answer(id: string, at: number, text: string | null): Promise<unknown>; start(id: string, plan: string): Promise<unknown> };
   /** The open-source edition's crew workflows: runs waiting at a Your OK, and the answer to one (team-workflows.ts). */
   workflows?: { asks(): Promise<WorkflowAskLike[]>; answer(id: string, run: string, ok: boolean, said: string): Promise<unknown> };
   /** `/friday` asks on pull requests from people with write access, held for the person's OK (pr-commands.ts), and the answer. */
@@ -100,16 +98,6 @@ export interface PrAskLike {
   comments: { url: string }[];
 }
 
-/** A Captain's question for the person: which Captain, when it asked, what, about which project and thread. */
-export interface CaptainAskLike {
-  id: string;
-  at: number;
-  text: string;
-  project: string;
-  sid?: string;
-  /** A plan of its waiting for the person's Start (Ask first): Start runs it. Counted by the sidebar, so listed here too. */
-  plan?: string;
-}
 
 /** A crew workflow's run waiting at its Your OK step. */
 export interface WorkflowAskLike {
@@ -138,7 +126,6 @@ type Act =
   | { do: "workflow"; id: string; run: string }
   | { do: "prcmd"; id: string }
   | { do: "ship"; id: string }
-  | { do: "captain"; id: string; at: number; plan?: string }
   | { do: "check"; repo: string; entry: string }
   | { do: "open" };
 
@@ -454,38 +441,6 @@ export function crewNeed(a: CrewAskLike, board?: SessionState): Found {
   };
 }
 
-/** A project Captain's question: answered in your own words, which it passes on to the thread, or put away. */
-export function captainNeed(a: CaptainAskLike): Found {
-  if (a.plan)
-    return {
-      need: {
-        id: `cap~${a.id}~plan~${a.plan}`,
-        kind: "crew",
-        who: `${a.project}'s Captain`,
-        where: { title: a.project, ...(a.sid ? { sid: a.sid } : {}) },
-        text: a.text,
-        since: a.at,
-        blocks: { agents: 0, tasks: 1 },
-        choices: [{ label: "Start", value: "start" }],
-        free: false,
-      },
-      act: { do: "captain", id: a.id, at: a.at, plan: a.plan },
-    };
-  return {
-    need: {
-      id: `cap~${a.id}~${a.at}`,
-      kind: "crew",
-      who: `${a.project}'s Captain`,
-      where: { title: a.project, ...(a.sid ? { sid: a.sid } : {}) },
-      text: a.text,
-      since: a.at,
-      blocks: { agents: 1, tasks: 0 },
-      choices: [{ label: "Put away", value: "away" }],
-      free: true,
-    },
-    act: { do: "captain", id: a.id, at: a.at },
-  };
-}
 
 /**
  * A workflow waiting at its Your OK: on this list as everywhere else that waits on you. It showed only on the canvas and in the
@@ -628,7 +583,6 @@ export class NeedsYou {
     if (this.d.workflows) for (const a of await this.d.workflows.asks().catch(() => [] as WorkflowAskLike[])) found.push(workflowNeed(a));
     if (this.d.prCommands) for (const a of await this.d.prCommands.asks().catch(() => [] as PrAskLike[])) found.push(prAskNeed(a));
     if (this.d.ship) for (const a of await this.d.ship.asks().catch(() => [] as ShipAskLike[])) found.push(shipNeed(a));
-    if (this.d.captains) for (const a of await this.d.captains.asks().catch(() => [] as CaptainAskLike[])) found.push(captainNeed(a));
     if (this.d.crew && wid) {
       const asks = (await this.d.crew.asks(wid).catch(() => [])).filter((a) => a.keeper.id === me.id && a.status === "open");
       for (const a of asks) found.push(crewNeed(a, a.board ? states.get(a.board.sid) : undefined));
@@ -776,10 +730,6 @@ export class NeedsYou {
         case "ship":
           if (!this.d.ship || !choice) return { ok: false, status: 400, error: "Try again or Leave it." };
           await this.d.ship.answer(a.id, answer === "yes");
-          break;
-        case "captain":
-          if (a.plan) await this.d.captains!.start(a.id, a.plan);
-          else await this.d.captains!.answer(a.id, a.at, choice ? null : text);
           break;
         case "check":
           if (!this.d.checks) return { ok: false, status: 400, error: "Open it to answer." };

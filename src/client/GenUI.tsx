@@ -1,4 +1,4 @@
-import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, CheckIcon, ChevronRightIcon, PencilLineIcon, ShieldCheckIcon, Undo2Icon, BarChart3Icon, CircleDotIcon, CopyIcon, FileCodeIcon, FileDiffIcon, FileTextIcon, GitPullRequestIcon, GlobeIcon, Maximize2Icon as ExpandIcon, MonitorPlayIcon, HistoryIcon, LayoutGridIcon, LinkIcon, ListChecksIcon, MailIcon, MessageSquareIcon, type LucideIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, CheckIcon, XIcon, ChevronRightIcon, PencilLineIcon, ShieldCheckIcon, Undo2Icon, BarChart3Icon, CircleDotIcon, CopyIcon, FileCodeIcon, FileDiffIcon, FileTextIcon, GitPullRequestIcon, GlobeIcon, Maximize2Icon as ExpandIcon, MonitorPlayIcon, HistoryIcon, LayoutGridIcon, LinkIcon, ListChecksIcon, MailIcon, MessageSquareIcon, type LucideIcon } from "lucide-react";
 import { AtSignIcon, CalendarClockIcon, Columns2Icon, FlaskConicalIcon, ImagesIcon, ScaleIcon, TableIcon, TextCursorInputIcon, TrendingDownIcon, TrendingUpIcon, VideoIcon } from "./gen-ui-marks.js";
 import { tickEvery } from "./presence.js";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
@@ -20,6 +20,13 @@ import { Picker } from "./ui.js";
 import { MachineTimeline, isMachineRun } from "./MachineTimeline.js";
 import "./gen-ui.css";
 // What an agent showed (show), only once such a card is drawn: none of it loads with the session screen.
+const SignInShell = lazy(() => import("./Terminal.js").then((m) => ({ default: m.SignInShell })));
+const endShell = (id: string) => void import("./Terminal.js").then((m) => m.endSignInShell(id));
+const typeShell = (id: string, text: string) => void import("./Terminal.js").then((m) => m.typeIntoSignIn(id, text));
+/** Where ChatGPT turns device code sign-in on, which Codex's sign-in from another computer needs. */
+const CHATGPT_SECURITY = "https://chatgpt.com/#settings/Security";
+/** How long a device code lasts (Codex: 15 minutes). */
+const CODE_MS = 15 * 60_000;
 const VisualCard = lazy(() => import("./gen-ui-visual.js").then((m) => ({ default: m.VisualCard })));
 const ItemView = lazy(() => import("./gen-ui-visual.js").then((m) => ({ default: m.ItemView })));
 import { openItem } from "./gen-ui-open.js";
@@ -74,6 +81,7 @@ const DRAW: Record<UiCard["kind"], (p: CardProps) => ReactNode> = {
   run: (p) => <Run {...p} />,
   select: (p) => <Select {...p} />,
   goahead: (p) => <GoAhead {...p} />,
+  signin: (p) => <SignInCard {...p} />,
   stats: (p) => <Stats {...p} />,
   draft: (p) => <Draft {...p} />,
   slots: (p) => <Slots {...p} />,
@@ -155,7 +163,7 @@ const MARK: Partial<Record<UiCard["kind"], Mark>> = { choices: ListChecksIcon, v
 const DRAFT_ON: Record<NonNullable<UiCard["channel"]>, { icon: Mark; word: string }> = { email: { icon: MailIcon, word: "Email" }, x: { icon: AtSignIcon, word: "Post on X" }, linkedin: { icon: LayoutGridIcon, word: "LinkedIn post" }, chat: { icon: MessageSquareIcon, word: "Chat message" }, post: { icon: PencilLineIcon, word: "Post" }, doc: { icon: FileTextIcon, word: "Doc" }, sms: { icon: MessageSquareIcon, word: "Text message" } };
 
 /** The card every kind shares: its mark, title, a line under it, what sits at its right, then the thing, then its foot. */
-function Shell({ card, aside, children, foot, className, tag }: { card: UiCard; aside?: ReactNode; children?: ReactNode; foot?: ReactNode; className?: string; tag?: ReactNode }) {
+function Shell({ card, aside, children, foot, className, tag, fold }: { card: UiCard; aside?: ReactNode; children?: ReactNode; foot?: ReactNode; className?: string; tag?: ReactNode; /** The chevron folds the card to one line (a progress timeline's current step) instead of making it denser. */ fold?: { open: boolean; set: (open: boolean) => void; label: [string, string] } }) {
   const [compact, setCompact] = useState(false);
   const Mark = card.kind === "draft" ? DRAFT_ON[card.channel ?? "post"].icon : MARK[card.kind];
   return (
@@ -169,10 +177,17 @@ function Shell({ card, aside, children, foot, className, tag }: { card: UiCard; 
         action={
           <div className="gc-aside">
             {aside}{tag}
-            <button className="gc-density" type="button" aria-pressed={compact} aria-label={compact ? "Show detailed card" : "Show compact card"}
-              title={compact ? "Detailed" : "Compact"} onClick={() => setCompact(!compact)}>
-              <ChevronRightIcon aria-hidden="true" />
-            </button>
+            {fold ? (
+              <button className="gc-density gc-fold" type="button" aria-expanded={fold.open} aria-label={fold.open ? fold.label[1] : fold.label[0]}
+                title={fold.open ? "Fold" : "Unfold"} onClick={() => fold.set(!fold.open)}>
+                <ChevronRightIcon aria-hidden="true" />
+              </button>
+            ) : (
+              <button className="gc-density" type="button" aria-pressed={compact} aria-label={compact ? "Show detailed card" : "Show compact card"}
+                title={compact ? "Detailed" : "Compact"} onClick={() => setCompact(!compact)}>
+                <ChevronRightIcon aria-hidden="true" />
+              </button>
+            )}
           </div>
         }
       />
@@ -1352,9 +1367,14 @@ function FileCard({ card, lane }: CardProps) {
 }
 
 /** Timeline: what happened, or what will, in order, on a thin rail. */
-function Timeline({ card, id }: CardProps) {
+/** The step words of a timeline that follows work as it goes (local/machines.ts Card: a VM made, a computer linked, a command run). */
+const STEP_WHEN = new Set(["Done", "Now", "Next", "Failed", "Note", "Stopped", "Skipped"]);
+
+function Timeline(props: CardProps) {
+  const { card, id } = props;
   if (isMachineRun(id, card)) return <MachineTimeline card={card} />;
   const events = card.events ?? [];
+  if (events.length && events.every((e) => STEP_WHEN.has(e.when))) return <Steps {...props} />;
   return (
     <Shell card={card} className="gc-timeline">
       <ol className="tl">
@@ -1382,5 +1402,258 @@ export function GenCard(props: Parameters<typeof GenCardDrawn>[0]) {
     <Guard where="card" reset={props.ev.seq} fallback={(c) => <GuardLine caught={c} label="This card couldn't be shown" />}>
       <GenCardDrawn {...props} />
     </Guard>
+  );
+}
+
+/**
+ * A coding tool to sign in on a computer Friday just set up, before a thread starts there (Arun, 2026-12-19: "if needed it can have a
+ * gen UI prompt thing for me to click to sign into"). Friday's own card, never an agent's: its buttons ask Friday, not the agent. Sign
+ * in runs the tool's own sign-in in a shell on that computer, right in the card; Friday sees it signed in and the thread starts there.
+ */
+/**
+ * The page and code a sign-in printed in its shell: the last web link (a device page, or the tool's own sign-in page) and a device
+ * code like ABCD-EFGH, its colours taken out. A link the shell wrapped is still one line in what it printed.
+ */
+export function signInFound(text: string): { url: string; code: string; paste?: boolean } {
+  const plain = text.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g, "");
+  const urls = plain.match(/https:\/\/[^\s'"`<>)\]]+/g) ?? [];
+  // Not the gh install page the sign-in line itself names, echoed back by the shell ahead of the real sign-in page.
+  const url = urls.map((u) => u.replace(/[.,;:]+$/, "")).filter((u) => !/^https:\/\/(127\.0\.0\.1|localhost)/.test(u) && !/^https:\/\/cli\.github\.com\/?$/.test(u)).pop() ?? "";
+  const code = plain.match(/\b([A-Z0-9]{4}-[A-Z0-9]{4,6})\b/g)?.pop() ?? "";
+  // The other way a sign-in goes from afar: its page shows a code to paste back into the tool (Claude Code's "Paste code here").
+  const paste = /paste (the )?(authori[sz]ation )?code|enter (the )?(authori[sz]ation )?code (here|below)|code here if prompted/i.test(plain);
+  return { url, code, ...(paste && !code ? { paste: true } : {}) };
+}
+
+function SignInCard({ card }: CardProps) {
+  const s = card.signin;
+  const [shell, setShell] = useState<{ id: string; line: string; machine: string } | null>(null);
+  const [page, setPage] = useState("");
+  const [busy, setBusy] = useState<"" | "start" | "here">("");
+  const [err, setErr] = useState("");
+  const [found, setFound] = useState<{ url: string; code: string; paste?: boolean }>({ url: "", code: "" });
+  const [pasted, setPasted] = useState("");
+  const [sentCode, setSentCode] = useState(false);
+  const [copied, setCopied] = useState<"" | "link" | "code">("");
+  // The person's control over a sign-in that went wrong (Arun, 2026-12-19: "we need better user control to retry"): when its shell
+  // ended without signing in, or its code ran out, it says so; Start over drops it and starts a fresh one, with a new code.
+  const [ended, setEnded] = useState(false);
+  const [codeAt, setCodeAt] = useState(0);
+  const lastCode = useRef("");
+  const tick = useNow(!!codeAt && !ended);
+  const expired = !!codeAt && tick - codeAt > CODE_MS;
+  const copy = async (what: "link" | "code", text: string) => {
+    await navigator.clipboard.writeText(text).catch(() => {});
+    setCopied(what);
+    setTimeout(() => setCopied(""), 1600);
+  };
+  if (!s) return null;
+  const waiting = s.state === "waiting";
+  const ask = async (action: "start" | "here") => {
+    setBusy(action);
+    setErr("");
+    try {
+      const r = await fetch("/api/computers/signin", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: s.key, action }) });
+      const b = (await r.json().catch(() => ({}))) as { error?: string; line?: string; url?: string; command?: string; machine?: string };
+      if (!r.ok || b.error) throw new Error(b.error || "Friday couldn't reach that computer.");
+      if (action === "start") {
+        setEnded(false);
+        setFound({ url: "", code: "" });
+        setCodeAt(0);
+        if (b.line && b.machine) setShell({ id: `signin-${s.key}-${Date.now().toString(36)}`, line: b.line, machine: b.machine });
+        else if (b.url) setPage(b.url);
+        else if (b.command) setPage(b.command);
+      }
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const over = () => {
+    if (shell) endShell(shell.id);
+    setShell(null);
+    void ask("start");
+  };
+  const codex = s.tool === "codex";
+  const tag = waiting ? <Badge tone="warning">Needs you</Badge> : s.state === "done" ? <Badge tone="success">Signed in</Badge> : <Badge>Here instead</Badge>;
+  return (
+    <Shell
+      card={card}
+      className="gc-signin"
+      tag={tag}
+      foot={
+        waiting ? (
+          <Foot meta={err ? <span className="gc-signin-err" role="alert">{err}</span> : undefined}>
+            <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => void ask("here")}>
+              Run it here instead
+            </Button>
+            {shell ? (
+              <Button size="sm" variant={ended || expired ? "primary" : "secondary"} disabled={!!busy} onClick={over} title="Drop this sign-in and start a fresh one, with a new code">
+                {busy === "start" ? "Starting…" : "Start over"}
+              </Button>
+            ) : (
+              <Button size="sm" variant="primary" disabled={!!busy} onClick={() => void ask("start")}>
+                {busy === "start" ? "Opening…" : `Sign in on ${s.name}`}
+              </Button>
+            )}
+          </Foot>
+        ) : undefined
+      }
+    >
+      <ul className="gc-signin-steps">
+        <li data-ok="">Friday installed and linked</li>
+        <li data-ok={s.state === "done" ? "" : undefined} data-wait={waiting ? "" : undefined}>
+          {s.state === "done" ? `${s.toolName} signed in` : `${s.toolName} isn't signed in there`}
+        </li>
+      </ul>
+      {waiting && shell && found.url && (
+        <ol className="gc-signin-do" aria-label="Sign in">
+          <li>
+            <span className="gc-signin-n">1</span>
+            <span className="gc-signin-what">Open the sign-in page</span>
+            <span className="gc-signin-acts">
+              <Button size="sm" variant="primary" onClick={() => window.open(found.url, "_blank", "noopener")}>Open page</Button>
+              <Button size="sm" variant="secondary" onClick={() => void copy("link", found.url)}>{copied === "link" ? "Copied" : "Copy link"}</Button>
+            </span>
+          </li>
+          {found.paste && (
+            <li>
+              <span className="gc-signin-n">2</span>
+              <form
+                className="gc-signin-paste"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!pasted.trim() || !shell) return;
+                  typeShell(shell.id, pasted.trim());
+                  setPasted("");
+                  setSentCode(true);
+                }}
+              >
+                <input aria-label="The code the sign-in page gave you" placeholder="Paste the code the page gives you" value={pasted} onChange={(e) => setPasted(e.target.value)} autoComplete="off" spellCheck={false} />
+                <Button size="sm" variant="primary" type="submit" disabled={!pasted.trim()}>{sentCode ? "Send again" : "Send"}</Button>
+              </form>
+            </li>
+          )}
+          {found.code && (
+            <li>
+              <span className="gc-signin-n">2</span>
+              <span className="gc-signin-what">
+                Enter this code there <code className="gc-signin-code" data-old={expired ? "" : undefined}>{found.code}</code>
+                {codeAt > 0 && <span className="gc-signin-left">{expired ? "expired" : `${clockOf(CODE_MS - (tick - codeAt))} left`}</span>}
+              </span>
+              <span className="gc-signin-acts">
+                <Button size="sm" variant="secondary" onClick={() => void copy("code", found.code)}>{copied === "code" ? "Copied" : "Copy code"}</Button>
+              </span>
+            </li>
+          )}
+        </ol>
+      )}
+      {waiting && shell && (ended || expired) && (
+        <p className="gc-signin-note" role="status">
+          {expired ? "That code ran out." : `The sign-in on ${s.name} ended before ${s.toolName} was signed in.`} Start over for a fresh one.
+        </p>
+      )}
+      {waiting && shell && codex && found.code && (
+        <p className="gc-signin-help">
+          ChatGPT says device code sign-in is off? Turn it on in{" "}
+          <a href={CHATGPT_SECURITY} target="_blank" rel="noreferrer">ChatGPT Security Settings</a>, then Start over.
+        </p>
+      )}
+      {waiting && shell && (
+        <details className="gc-signin-term" open={!found.url}>
+          <summary>{found.url ? "Terminal" : `Starting ${s.toolName}'s sign-in on ${s.name}…`}</summary>
+          <div className="gc-signin-shell">
+            <Suspense fallback={null}>
+              <SignInShell id={shell.id} run={shell.line} machine={shell.machine} onEnd={() => setEnded(true)} onOutput={(text) => {
+                const f = signInFound(text);
+                setFound((was) => (was.url === f.url && was.code === f.code && !!was.paste === !!f.paste ? was : f));
+                if (f.code && f.code !== lastCode.current) {
+                  lastCode.current = f.code;
+                  setCodeAt(Date.now());
+                }
+              }} />
+            </Suspense>
+          </div>
+        </details>
+      )}
+      {waiting && page && (
+        <p className="gc-signin-page">
+          {/^https?:/.test(page) ? <a href={page} target="_blank" rel="noreferrer">Open the sign-in page</a> : <>Run <code>{page}</code> on {s.name}.</>}
+        </p>
+      )}
+    </Shell>
+  );
+}
+
+/**
+ * Work followed as it goes, step by step (Arun, 2026-12-19: "design this better and add more better states and line up properly with
+ * the time icon at the top for the rail thing"): each step's mark on a rail under the card's own icon, its words under the card's
+ * title. Done a green tick, at work a turning ring, next a hollow ring, failed a red cross, stopped or skipped a dash; the rail is
+ * solid where the work has been and dashed where it has yet to go. Its state at the head, and how far it has got under the title.
+ * Folded, one line: the step at work, the one that failed, or the last. It starts folded once everything is done, open otherwise.
+ */
+function Steps({ card, answer, sender }: CardProps) {
+  const events = card.events ?? [];
+  const steps = events.filter((e) => e.when !== "Note");
+  const failed = events.findIndex((e) => e.when === "Failed");
+  const now = events.findIndex((e) => e.when === "Now");
+  const stopped = events.some((e) => e.when === "Stopped");
+  const done = steps.filter((e) => e.when === "Done").length;
+  const state = failed >= 0 ? "failed" : now >= 0 ? "working" : stopped ? "stopped" : steps.some((e) => e.when === "Next") ? "waiting" : "done";
+  const [open, setOpen] = useState<boolean | null>(null);
+  const shown = open ?? state !== "done";
+  // Live: a clock on the step at work, ticking every second while it goes.
+  const ticking = now >= 0 && events[now]?.since != null;
+  const clock = useNow(ticking);
+  const actions = card.actions ?? [];
+  const focus = failed >= 0 ? failed : now >= 0 ? now : events.length - 1;
+  const rows = shown ? events.map((e, i) => [e, i] as const) : [[events[focus]!, focus] as const];
+  const tag =
+    state === "working" ? <Badge tone="info" live>Working</Badge>
+    : state === "failed" ? <Badge tone="danger">Failed</Badge>
+    : state === "done" ? <Badge tone="success">Done</Badge>
+    : state === "stopped" ? <Badge>Stopped</Badge>
+    : <Badge>Waiting</Badge>;
+  const far = steps.length > 1 ? `${done} of ${steps.length} steps done` : "";
+  const note = card.note && !/^(working|done|stopped|still going)\.?$|^stopped: /i.test(card.note.trim()) ? card.note : "";
+  return (
+    <Shell
+      card={{ ...card, note: [note, far].filter(Boolean).join(" · ") }}
+      className="gc-steps"
+      tag={tag}
+      fold={{ open: shown, set: setOpen, label: ["Show every step", "Show only the current step"] }}
+      foot={
+        actions.length ? (
+          answer || sender.sending ? (
+            <Sent text={answer ? actions.find((a) => a.name === answer.action)?.label ?? answer.action : sender.sending!} sending={!answer} />
+          ) : (
+            <Actions actions={actions} onPress={(a, note) => sender.go(a.name, a.label, note ? { note } : {})} />
+          )
+        ) : undefined
+      }
+    >
+      <ol className="sp" data-open={shown ? "" : undefined} aria-label={`${card.title}: steps`}>
+        {rows.map(([e, i]) => (
+          <li key={`${i}-${e.title}`} className="sp-e" data-s={e.when.toLowerCase()} aria-current={i === now ? "step" : undefined}>
+            <span className="sp-m" aria-hidden="true">
+              <i>{e.when === "Done" ? <CheckIcon /> : e.when === "Failed" ? <XIcon /> : null}</i>
+            </span>
+            <div className="sp-body">
+              <span className="sp-t">
+                <span className="sr-only">{e.when === "Now" ? "Working: " : e.when === "Next" ? "Next: " : e.when === "Failed" ? "Failed: " : e.when === "Done" ? "Done: " : ""}</span>
+                {e.title}
+              </span>
+              {e.detail && <span className="sp-d">{e.detail}</span>}
+            </div>
+            {e.when === "Now" && e.since != null ? (
+              <span className="sp-tag sp-clock" title="How long this step has been going">{clockOf(clock - e.since)}</span>
+            ) : (
+              e.tag && e.tag !== "live" && <span className="sp-tag">{e.tag}</span>
+            )}
+          </li>
+        ))}
+      </ol>
+    </Shell>
   );
 }

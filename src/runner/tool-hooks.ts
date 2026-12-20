@@ -87,6 +87,16 @@ export function liveFrom(e: Record<string, unknown>): { state: LiveState; step?:
 }
 
 /**
+ * Whether a lane gets the write guard: Claude Code, not in a sandbox, and either working in a worktree shared with other linked
+ * threads or with its dependencies a link to the person's own folder. A linked thread in a worktree of its own gets none: what its
+ * group holds or owns is a warning, never a refused write.
+ */
+export function guardWanted(o: { tool?: string; sandbox?: unknown; share?: boolean }, deps?: string): boolean {
+  if (o.tool !== "claude" || o.sandbox) return false;
+  return !!o.share || deps === "link";
+}
+
+/**
  * Claude Code's `--settings` for a turn in a Friday stream (spec 32): a PreToolUse hook on writes and commands that waits for the
  * runner's answer (friday-mcp.ts GUARD_SHIM). Only given where there is something to guard: a worktree shared with other linked
  * threads (file claims), or one whose dependencies are a link to the person's own folder.
@@ -96,12 +106,12 @@ export function guardSettings(t: { node: string; script: string; urlFile: string
 }
 
 /**
- * The guard's answer to a PreToolUse event: deny a write to a file another thread holds. `holder` names that thread, or null. The
+ * The guard's answer to a PreToolUse event: deny a write to a file another thread sharing this worktree has changed and not committed. `holder` names that thread, or null. The
  * reason is what the tool reads, so it says what to do instead.
  */
 export function guardAnswer(holder: string | null, file: string): Record<string, unknown> | null {
   if (!holder) return null;
-  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `"${holder}" has changed ${file} and not committed it yet; it shares this worktree. Don't write it now: work on another file, or wait and try again once "${holder}" commits.` } };
+  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `"${holder}" is working on ${file}, so this write was stopped. Ask that thread (ask_session) or leave the file to it.` } };
 }
 
 /** The file a write's PreToolUse event is about, or null for anything else. */

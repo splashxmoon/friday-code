@@ -385,7 +385,7 @@ export function traceInfo(text: string): { looks: boolean; error: string; paths:
   // Python and Ruby put the error last, under "Traceback"; the others first.
   const pyLast = /^Traceback \(most recent call last\)/.test(lines[0] ?? "") ? lines[lines.length - 1] : undefined;
   const error = looks ? (pyLast ?? lines.find((l) => /(error|exception|panic|fatal|thread '.+' panicked)/i.test(l) && !frames.includes(l)) ?? lines[0] ?? "").trim().slice(0, 200) : "";
-  const paths = looks ? [...new Set([...t.matchAll(/(\/(?:Users|home|private|var|opt|srv|workspace|code)\/[^\s:()'"]+|[A-Z]:\\[^\s:()'"]+)/g)].map((m) => m[1]!).filter((p) => !/node_modules|site-packages|\/usr\/lib|\.rustup|\/go\/pkg/.test(p)))].slice(0, 20) : [];
+  const paths = looks ? [...new Set([...t.matchAll(/(\/(?:Users|home|private|var|tmp|Volumes|root|opt|srv|workspace|code|mnt)\/[^\s:()'"]+|[A-Z]:\\[^\s:()'"]+)/g)].map((m) => m[1]!).filter((p) => !/node_modules|site-packages|\/usr\/lib|\.rustup|\/go\/pkg/.test(p)))].slice(0, 20) : [];
   return { looks, error, paths };
 }
 

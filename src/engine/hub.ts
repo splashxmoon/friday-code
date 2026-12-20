@@ -46,6 +46,7 @@ import { localEdition } from "../local-edition.js";
 import type { MateApps } from "../mate-apps.js";
 import { isOwnModel, ownModelParts } from "../own-model-id.js";
 import { groupBrief, groupOf } from "../groups.js";
+import { agreementsOf, agreementsText } from "../agreements.js";
 import {
   CLI_ID,
   engineName,
@@ -296,7 +297,7 @@ export interface RunnerParams {
   handMode?: string;
   /** Full access (EngineInfo.fullAccess). */
   fullAccess?: boolean;
-  /** Held to the go-ahead list though it is nobody's crew mate: a Captain's own agent (EngineInfo.guarded). */
+  /** Held to the go-ahead list: a crew mate's lane (EngineInfo.guarded). */
   guarded?: boolean;
   /** Its tool runs in a Docker sandbox (EngineInfo.sandbox). */
   sandbox?: { network: boolean };
@@ -1937,7 +1938,7 @@ class LaneHost {
       if (!brief0) this.leadSaid = "";
       else if (lead && fromPerson) this.leadSaid = lead;
       // Freehand: the people's words alone (freehandPrompt), none of what follows here is added to them.
-      const turn = free ? freehandPrompt(events, pending) : promptFor(events, pending, updates, lead, [backNote(state, events, this.lane), newNotes(events, this.lane), baseNote(events, this.lane)].filter(Boolean).join("\n\n"), agentTools);
+      const turn = free ? freehandPrompt(events, pending) : promptFor(events, pending, updates, lead, [backNote(state, events, this.lane), newNotes(events, this.lane), baseNote(events, this.lane)].filter(Boolean).join("\n\n"), agentTools, this.sid);
       if (updates.length && !free) void this.append({ type: "mesh.read", upTo: updates.at(-1)!.seq }).catch((e) => console.error("[engine] read:", e));
       const { attachments } = turn;
       // One of the tool's own commands ("/compact", "/prompts:review"), sent alone: offered to the runner as typed too, since
@@ -2813,7 +2814,17 @@ export function copyNote(events: readonly SessionEvent[], from: string, to: stri
   return `\n\n[Friday] ${fromName} worked in a copy of its own at ${a.cwd}, so its changes are not in your folder yet. If the task builds on them, bring them in first: \`git -C ${q} add -A -N && git -C ${q} diff HEAD | git apply --3way\`, then check what landed.`;
 }
 
-export function promptFor(events: SessionEvent[], seqs: number[], updates: MeshPost[] = [], lead = "", back = "", agentTools = true): { prompt: string; attachments: Attachment[] } {
+/** The titles the agreement events in a log wrote for their threads (fromTitle, byTitle), by sid. */
+function agreementNames(events: readonly SessionEvent[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const e of events) {
+    if (e.body.type === "agreement.proposed") out.set(e.body.from, e.body.fromTitle);
+    else if (e.body.type === "agreement.answered") out.set(e.body.by, e.body.byTitle);
+  }
+  return out;
+}
+
+export function promptFor(events: SessionEvent[], seqs: number[], updates: MeshPost[] = [], lead = "", back = "", agentTools = true, self = ""): { prompt: string; attachments: Attachment[] } {
   const bySeq = new Map(events.map((e) => [e.seq, e]));
   const attachments: Attachment[] = [];
   const parts: string[] = [];
@@ -2843,7 +2854,9 @@ export function promptFor(events: SessionEvent[], seqs: number[], updates: MeshP
     const elsewhere = h ? copyNote(events, h.fromLane, ev.lane ?? MAIN_LANE, h.fromName) : "";
     // A parent thread's linked threads, where each stands, when its tool is switched (groups.ts groupBrief): the old record alone
     // left the new driver redoing their parts or not knowing what it was waiting on.
-    const linked = h ? groupBrief(groupOf(events)) : "";
+    // With the group's agreements (agreements.ts), so the new driver keeps to what its threads agreed: its own thread named "this
+    // thread", the others by their titles (its tasks', else as the agreement events wrote them), else their ids.
+    const linked = h ? ((g) => groupBrief(g, agreementsText(agreementsOf(events), (s) => (s && s === self ? "this thread" : (g.tasks.find((t) => t.sid === s)?.title ?? agreementNames(events).get(s) ?? s)))))(groupOf(events)) : "";
     parts.push(
       h
         ? `${h.fromName} handed this to you. Why: ${h.reason}${h.carried.length ? `\nAlready established:\n${h.carried.map((c) => `- ${c}`).join("\n")}` : ""}${cut ? `\n\n[Friday] ${CUT_OFF_CHECK}` : ""}${elsewhere}${brief ? `\n\n[Friday] What ${h.fromName} already did, from the session's record. ${cut ? "Read it for what was tried and found, then trust the code and the tests over it" : "Treat it as done and known: don't re-read files or re-run commands to rediscover it; check something only where you are about to rely on it or change it"}.\n\n${brief}` : ""}${linked ? `\n\n${linked}` : ""}\n\nThe task: ${b.text}${files}`

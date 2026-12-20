@@ -4,6 +4,7 @@ import { EngineMark } from "./BrandMarks.js";
 import { accountViews, inUseAccount, RailRing, type AccountView } from "./gauge.js";
 import type { Identity } from "./storage.js";
 import { useToolLimits } from "./toolLimits.js";
+import { UmLimits, type UmLevel } from "@/components/affect-pro/usage-meter";
 
 /**
  * A coding tool's accounts, each with who it is, how much of its week and its 5 hours is used, and where it stands (Arun, 2026-11-17:
@@ -32,6 +33,26 @@ function Bar({ name, row }: { name: string; row: AccountView["five"] }) {
   );
 }
 
+/**
+ * On the Usage page, an account's windows as the tool cards' limit tiles (Arun, 2026-12-18: "Restyle Accounts"): each window's
+ * name, its used share in its band, when it starts over, and a thin bar, so an account reads like the cards over it.
+ */
+function Tiles({ v }: { v: AccountView }) {
+  const lvl = (u: number): UmLevel => (u >= 90 ? "hot" : u >= 70 ? "warm" : "ok");
+  const rows = [
+    ["Week", v.week],
+    ["5 hours", v.five],
+    ...v.more.map((r) => [r.label.replace(/^(?:\S+ · )?Weekly · (.+)$/, "$1 week"), r] as const),
+  ] as const;
+  return (
+    <UmLimits
+      items={rows.flatMap(([label, r]) =>
+        r && r.used !== null ? [{ key: label, label, value: r.used, level: lvl(r.used), ...(r.resets ? { when: r.resets.replace(/^Resets in /, "in ") } : {}), text: r.text ?? `${Math.round(r.used)}% used${r.resets ? `. ${r.resets}` : ""}` }] : [],
+      )}
+    />
+  );
+}
+
 /** "Resets in 2h 05m" → "2h", for the ring's middle when a used-up 5 hours says when it's back. */
 
 export function AccountRow({ tool, v, inUse, page = false, end, act, below }: { tool: EngineTool; v: AccountView & { /** Something to know that isn't a limit (the same login as another): amber, never out of usage. */ warn?: string }; inUse: boolean; page?: boolean; end?: ReactNode; /** Under its name and email: a press of its own (Use for new sessions), kept out of the bars' way. */ act?: ReactNode; /** Across the row under its bars: its confirm, rename or error, in the row it is about. */ below?: ReactNode }) {
@@ -56,10 +77,14 @@ export function AccountRow({ tool, v, inUse, page = false, end, act, below }: { 
         {act}
       </div>
       <div className="acg-bars">
-        <Bar name="Weekly" row={v.week} />
-        <Bar name="5-hour" row={v.five} />
-        {/* A model's own week, on the Usage page ("Weekly · Fable" as "Fable week"): the card over the rail keeps to the two. */}
-        {page && v.more.map((r) => <Bar key={r.label} name={r.label.replace(/^(?:\S+ · )?Weekly · (.+)$/, "$1 week")} row={r} />)}
+        {page ? (
+          !v.off && <Tiles v={v} />
+        ) : (
+          <>
+            <Bar name="Weekly" row={v.week} />
+            <Bar name="5-hour" row={v.five} />
+          </>
+        )}
         {!v.week && !v.five && !v.out && <span className="acg-none">No reading yet: its limits show after its next turn.</span>}
         {v.off && <span className="acg-none">Its limits show once it's signed in.</span>}
       </div>

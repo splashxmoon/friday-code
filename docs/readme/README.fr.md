@@ -60,14 +60,6 @@ Et quand un agent n'a plus de quota, un autre reprend sa tâche avec un historiq
 </tr>
 </table>
 
-### Votre ingénieur IA personnel
-
-Friday travaille comme votre propre ingénieur IA, un par projet (dans l'app, c'est le Captain du projet). Dites au Captain d'un projet ce que vous voulez. Il écrit un plan, met un agent sur chaque étape et fait avancer le travail jusqu'au bout : il répond aux questions de ses agents ou vous les pose, réessaie ou réécrit le plan quand une étape échoue, rassemble les morceaux, les vérifie, puis vous dit ce qui a changé. Chaque agent travaille dans sa propre copie de votre projet, donc rien n'arrive dans votre dossier avant d'être vérifié.
-
-- **Vous choisissez jusqu'où il va :** Ask first, Ask before bringing in ou Run to ready. Quand un objectif est atteint, il laisse le travail dans votre dossier, committe sur une branche, pousse, ou ouvre une pull request. Il ne fusionne jamais à votre place.
-- **Fixez un objectif le soir, lisez le rapport le matin.** Il écrit d'abord ce que « terminé » veut dire, travaille par tours jusqu'à ce que chaque critère soit rempli, et lance lui-même la vérification de chaque critère. Un critère sans preuve n'apparaît jamais comme terminé.
-- **Des spécialistes, pas « Coder 2 » :** ingénieurs architecture, frontend, backend, sécurité, test et QA, un relecteur de code et d'autres, chacun avec ses propres consignes. Les étapes risquées sont tentées deux fois sur des outils différents, et un relecteur garde la meilleure.
-
 ### Friday IDE
 
 Votre éditeur, votre terminal et vos extensions, avec la discussion de chaque agent juste à côté. Modifiez sur place avec ⌘K, lancez deux ou trois outils de code en parallèle sur une même demande et gardez le meilleur résultat, et obtenez une auto-relecture avant la pull request.

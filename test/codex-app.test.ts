@@ -377,3 +377,15 @@ test("a crew mate's Auto (guarded) puts each approval to the runner, which holds
   const own = opened({ mode: "full", ask: true });
   assert.deepEqual(own.say({ id: 5, method: "item/commandExecution/requestApproval", params: { threadId: "thr_1", turnId: "t", itemId: "c1", command: "gh pr merge 12", startedAtMs: 1 } }).filter((o) => o.kind === "ask"), []);
 });
+
+test("a web search is drawn with what it looked for, which Codex fills in only as it completes", () => {
+  const s = opened();
+  s.notify("turn/started", { threadId: "thr_1", turn: { id: "turn_1", status: "inProgress" } });
+  assert.deepEqual(s.notify("item/started", { threadId: "thr_1", turnId: "turn_1", item: { id: "w1", type: "webSearch", query: "", action: { type: "other" } } }), [], "nothing to say yet");
+  const done = s.notify("item/completed", { threadId: "thr_1", turnId: "turn_1", item: { id: "w1", type: "webSearch", query: "", action: { type: "search", query: "hue swupdate2 install", queries: ["hue swupdate2 install"] } } });
+  const step = done.find((o) => o.kind === "message") as Extract<AdapterOut, { kind: "message" }>;
+  assert.deepEqual(step.toolCalls.map((c) => [c.name, JSON.parse(c.arguments)]), [["web_search", { query: "hue swupdate2 install" }]]);
+  const page = s.notify("item/completed", { threadId: "thr_1", turnId: "turn_1", item: { id: "w2", type: "webSearch", query: "", action: { type: "openPage", url: "https://developers.meethue.com/" } } });
+  const opened2 = page.find((o) => o.kind === "message") as Extract<AdapterOut, { kind: "message" }>;
+  assert.deepEqual(JSON.parse(opened2.toolCalls[0]!.arguments), { query: "", url: "https://developers.meethue.com/" });
+});

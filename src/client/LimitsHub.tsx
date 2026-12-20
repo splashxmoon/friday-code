@@ -30,6 +30,7 @@ import { cn } from "@/lib/utils";
 import { Badge, Button as KitButton } from "@/components/affect";
 import { EmptyState, surface } from "@/components/dass";
 import { AccountCardsView } from "./gauge.js";
+import { UmDays, UmHero, UmLimits, UmMeter, UmNote, UsageMeterCard } from "@/components/affect-pro/usage-meter";
 import { UsageAccounts } from "./usage-accounts.js";
 import type { Identity } from "./storage.js";
 import "./limits-group.css";
@@ -86,33 +87,39 @@ function paceAt(w: Win, f: Forecast | null): number | null {
   return at !== null && at > w.used + 1 ? Math.min(100, at) : null;
 }
 
-/** One window as a bar on the card: its name, how full, where the pace ends, and how long until it resets. */
-function WinBar({ w, history, now, bare }: { w: Win; history: History; now: number; /** The card's only window: the bar alone under its figure. */ bare?: boolean }) {
-  const f = forecastOf(w, history[idOf(w)] ?? [], now);
-  const tick = paceAt(w, f);
-  const used = Math.round(w.used);
-  const name = shortName(w);
-  const tip = `${name}: ${used}% used${w.resetsAt ? `, resets ${resetWhen(w)} (in ${until(w.resetsAt, now)})` : ""}. ${paceLine(w, f, now)}.`;
-  const meter = (
-    <span className="lh-meter" role="meter" aria-label={`${name} used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} aria-valuetext={tip}>
-      <i className={`lh-meter-fill ${level(w.used)}`} style={{ width: `${Math.min(100, w.used)}%` }} />
-      {tick !== null && <i className="lh-meter-tick" style={{ left: `${tick}%` }} />}
-    </span>
-  );
-  if (bare) return <div className="lh-wrow bare" title={tip}>{meter}</div>;
-  return (
-    <li className="lh-wrow" title={tip}>
-      <span className="lh-wrow-name">{name}</span>
-      {meter}
-      <span className={`lh-wrow-n ${level(w.used)}`}>{used}%</span>
-      <span className="lh-wrow-in">{w.resetsAt ? resetShort(w.resetsAt, now) : "—"}</span>
-    </li>
-  );
+/** One window, said in a sentence for its meter's hover and for screen readers. */
+function winText(w: Win, f: Forecast | null, now: number): string {
+  return `${shortName(w)}: ${Math.round(w.used)}% used${w.resetsAt ? `, resets ${resetWhen(w)} (in ${until(w.resetsAt, now)})` : ""}. ${paceLine(w, f, now)}.`;
 }
 
 /**
- * A tool, said as one number: what is left of the window it will run out of first, when that resets and where its pace ends,
- * then each of its windows on the same scale (Arun, 2026-11-08: "easy to glance at and fully understand", design C).
+ * Where an even pace would put this window, for a card with no readings yet to forecast from (a month's allowance, a tool just
+ * opened): how much of the window has gone by and where it ends if it goes on as it has. Nothing in its first twentieth, when a
+ * guess says nothing.
+ */
+function evenPace(w: Win, now: number): { text: string; warn: boolean } | null {
+  if (!w.minutes || !w.resetsAt || w.used <= 0) return null;
+  const span = w.minutes * 60_000;
+  const goneMs = span - (w.resetsAt * 1000 - now);
+  const gone = goneMs / span;
+  if (gone < 0.05 || gone > 1) return null;
+  const ends = Math.round(w.used / gone);
+  // How far in, as people count it: hours and minutes of a short window, the day of a long one.
+  const m = Math.round(goneMs / 60_000);
+  const into =
+    w.minutes <= 1440
+      ? `${m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m` : `${m}m`} into ${ofName(w)}`
+      : `Day ${Math.min(Math.round(w.minutes / 1440), Math.floor(goneMs / 86_400_000) + 1)} of ${Math.round(w.minutes / 1440)}`;
+  return ends >= 100 ? { text: `${into} · at this rate it runs out before it resets`, warn: true } : { text: `${into} · on course to end near ${ends}%`, warn: false };
+}
+
+/** A plan as the tool says it, with a capital: Codex says "pro". */
+const planCase = (p: string) => p.charAt(0).toUpperCase() + p.slice(1);
+
+/**
+ * A tool as affectUI's Usage Meter (Arun, 2026-12-18, layout A): the name, its plan and when the window it meets first resets, what
+ * is left of that window as the headline with its meter and where the pace ends, the week of days, the tool's other windows as thin
+ * meters in a grid, and what the plan costs at the foot. Out of usage, the headline is the 0% left and when it's back.
  */
 function ToolCard({ tool, wins, plan, note, roomy, history, now, cost, onCost, account }: { /** Whose figures these are, for a tool with more than one account here: the tool's own sign-in's. */ account?: string; tool: EngineTool; wins: Win[]; plan: string | null; note: string; roomy: boolean; history: History; now: number; cost: number | undefined; onCost: (usd: number | null) => void }) {
   // The five-hour first, then the week, then the rest (a model's own week, a month's allowance): the same order on every card.
@@ -122,80 +129,80 @@ function ToolCard({ tool, wins, plan, note, roomy, history, now, cost, onCost, a
   const f = hero ? forecastOf(hero, history[idOf(hero)] ?? [], now) : null;
   const out = !!hero && hero.used >= 100;
   const lv = hero ? level(hero.used) : "ok";
-  // The strip of days: a week, all the history keeps (limitHistory.ts).
   const five = order.find(isFiveHour);
   const strip = dayStrip(five, history, now);
+  // Its plan without the tool's name again ("Antigravity Starter Quota" on Antigravity's card).
+  const planName = plan ? planCase(plan).replace(new RegExp(`^${ENGINE_NAMES[tool].split(/\s+/)[0]!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+`, "i"), "") || planCase(plan) : null;
+  const others = hero ? order.filter((w) => w !== hero) : [];
+  const even = hero ? evenPace(hero, now) : null;
+  const when = hero?.resetsAt ? `${out ? "Back" : "Resets"} ${resetShort(hero.resetsAt, now)}` : hero ? "Reset time not reported" : null;
   return (
-    <section className={cn("lh-card", out && "out")} data-level={hero ? lv : undefined} aria-label={ENGINE_NAMES[tool]}>
-      <header className="lh-card-head">
-        <EngineMark tool={tool} size={16} />
-        <b>{ENGINE_NAMES[tool]}</b>
-        {/* With two accounts, these figures are the tool's own sign-in's: said, so they aren't read as the one in use (Arun,
-            2026-11-26). Every account's are in Accounts below. */}
-        {account && <span className="lh-card-acct">{account}</span>}
-        {/* Its plan as a chip after the name, without the tool's name again ("Antigravity Starter Quota" on Antigravity's card), and
-            the first to give way: the tool's own name read "A." beside it (Arun, 2026-11-20: "fix this design please"). */}
-        {plan && (
-          <Badge size="md" className="lh-planchip" title={plan}>
-            {plan.replace(new RegExp(`^${ENGINE_NAMES[tool].split(/\s+/)[0]!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+`, "i"), "") || plan}
-          </Badge>
-        )}
-        {roomy && (
-          <Badge size="md" tone="success" dot className="lh-room" title="Of your coding tools, the one with the most left of its fullest limit">
-            Most room
-          </Badge>
-        )}
-        {/* Out is a state, said in red beside the name, and when it's back at the end of the line. */}
-        {out && (
+    <UsageMeterCard
+      label={ENGINE_NAMES[tool]}
+      out={out}
+      {...(hero ? { level: lv } : {})}
+      title={
+        <>
+          <EngineMark tool={tool} size={16} />
+          <b>{ENGINE_NAMES[tool]}</b>
+          {/* With two accounts, these figures are the tool's own sign-in's: said, so they aren't read as the one in use (Arun,
+              2026-11-26). Every account's are in Accounts below. */}
+          {account && <span className="lh-card-acct">{account}</span>}
+        </>
+      }
+      // Its state on the right, once: out, or the one with the most room. The used share isn't said here too: the headline says
+      // what's left of the same window, and two numbers for one thing read as two things.
+      badge={
+        out ? (
           <Badge size="md" tone="danger" dot className="lh-outchip">
             Out of usage
           </Badge>
-        )}
-        {out && hero.resetsAt && <span className="lh-card-reset num">resets {resetWhen(hero)}</span>}
-      </header>
-      {/* Out, the card is the chip, the reset and its meters, as the polish mock draws it: the headline, the days and the cost come
-          back with the window. */}
-      {hero && !out ? (
-        <div className="lh-hero">
-          {/* What's left as the headline, with what it is of on the same line; the countdown is the rows' when there are rows. */}
-          <p className="lh-hero-n">
-            <span className={`lh-hero-big ${lv}`}>{Math.max(0, Math.round(100 - hero.used))}%</span>
-            <span className="lh-hero-unit">
-              left of its {ofName(hero)}
-              {hero.resetsAt ? (
-                // On a narrow card the rows already say when it resets, so the headline keeps to one line without it.
-                <span className={cn(order.length > 1 && "lh-hero-reset")}>
-                  {" "}· resets {resetWhen(hero)}
-                  {order.length === 1 && <span className="num">, in {until(hero.resetsAt, now)}</span>}
-                </span>
-              ) : (
-                " · reset time not reported"
-              )}
-            </span>
-          </p>
+        ) : roomy ? (
+          <Badge size="md" tone="success" dot className="lh-room" title="Of your coding tools, the one with the most left of its fullest limit">
+            Most room
+          </Badge>
+        ) : undefined
+      }
+      sub={
+        planName || when ? (
+          <>
+            {planName && <span title={plan ?? undefined}>{planName}</span>}
+            {planName && when && <i className="sep" aria-hidden />}
+            {when && <span className="num" title={hero?.resetsAt ? `Resets ${resetWhen(hero)}` : undefined}>{when}</span>}
+          </>
+        ) : undefined
+      }
+      footer={out ? undefined : <CostLine tool={tool} plan={plan} cost={cost} onCost={onCost} />}
+    >
+      {hero ? (
+        <>
+          <UmHero value={`${Math.max(0, Math.round(100 - hero.used))}%`} unit={`left of its ${ofName(hero)}`} level={lv} />
+          <UmMeter value={hero.used} tick={paceAt(hero, f)} level={lv} label={`${shortName(hero)} used`} text={winText(hero, f, now)} />
           {/* The pace only once it says something: "Pace shows after a few readings" sat on every fresh card. */}
-          {f && <p className={cn("lh-hero-pace", f.fullAt && "warn")}>{paceLine(hero, f, now)}</p>}
-          {order.length === 1 && <WinBar w={hero} history={history} now={now} bare />}
-        </div>
+          {f && !out && <UmNote {...(f.fullAt ? { level: "warm" as const } : {})}>{paceLine(hero, f, now)}</UmNote>}
+          {!f && !out && even && <UmNote {...(even.warn ? { level: "warm" as const } : {})}>{even.text}</UmNote>}
+        </>
       ) : (
-        !hero && <p className="lh-none">{note}</p>
+        <p className="lh-none">{note}</p>
       )}
-      {(order.length > 1 || out) && (
-        <ul className="lh-wrows" aria-label={`${ENGINE_NAMES[tool]}'s limits`}>
-          {order.map((w) => (
-            <WinBar key={idOf(w)} w={w} history={history} now={now} />
-          ))}
-        </ul>
+      {!out && strip && (
+        <UmDays
+          label="Per day"
+          aside={strip.avg !== null ? `avg ${strip.avg}% of a window` : undefined}
+          aria={`${shortName(five!)} limit's highest each day: ${strip.read.map((d) => `${d.label} ${d.peak}%`).join(", ")}`}
+          days={strip.days.map((d, i) => ({ key: d.label, name: i === strip.days.length - 1 ? new Date(now).toLocaleDateString([], { weekday: "short" }) : d.label, value: d.peak, title: d.peak === null ? `${d.label}: not read` : `${d.label}: highest ${d.peak}%`, ...(i === strip.days.length - 1 ? { today: true } : {}), ...(d.peak !== null && d.peak >= 100 ? { hot: true } : {}) }))}
+        />
       )}
-      {!out && strip && <DayStrip w={five!} strip={strip} />}
-      {!out && <CostLine tool={tool} plan={plan} cost={cost} onCost={onCost} />}
-    </section>
+      <UmLimits
+        items={others.map((w) => ({ key: idOf(w), label: shortName(w), value: w.used, level: level(w.used), ...(w.resetsAt ? { when: resetShort(w.resetsAt, now) } : {}), text: winText(w, forecastOf(w, history[idOf(w)] ?? [], now), now) }))}
+      />
+    </UsageMeterCard>
   );
 }
 
 /**
- * A tool's five-hour window day by day: the highest it stood each of the last seven days, today in ink and a day it ran out in
- * red. Only once the readings kept here (limitHistory.ts, a week of them) cover two days or more; a fresh card has nothing to show.
+ * A tool's five-hour window day by day: the highest it stood each of the last seven days. Only once the readings kept here
+ * (limitHistory.ts, a week of them) cover two days or more; a fresh card has nothing to show.
  */
 function dayStrip(w: Win | undefined, history: History, now: number) {
   if (!w) return null;
@@ -203,22 +210,6 @@ function dayStrip(w: Win | undefined, history: History, now: number) {
   const read = days.filter((d) => d.peak !== null);
   if (read.length < 2) return null;
   return { days, read, avg: read.length ? Math.round(read.reduce((n, d) => n + d.peak!, 0) / read.length) : null };
-}
-function DayStrip({ w, strip }: { w: Win; strip: NonNullable<ReturnType<typeof dayStrip>> }) {
-  const { days, read, avg } = strip;
-  return (
-    <div className="lh-days">
-      <div className="lh-days-head">
-        <span className="lh-days-lbl">Per day</span>
-        {avg !== null && <span className="num">avg {avg}% of a window</span>}
-      </div>
-      <div className="lh-days-bars" role="img" aria-label={`${shortName(w)} limit's highest each day: ${read.map((d) => `${d.label} ${d.peak}%`).join(", ")}`}>
-        {days.map((d, i) => (
-          <i key={d.label} className={cn(i === days.length - 1 && "today", d.peak === null ? "none" : d.peak >= 100 && "hot")} style={d.peak === null ? undefined : { height: `${Math.max(4, d.peak)}%` }} title={d.peak === null ? `${d.label}: not read` : `${d.label}: highest ${d.peak}%`} />
-        ))}
-      </div>
-    </div>
-  );
 }
 
 function CostLine({ tool, plan, cost, onCost }: { tool: EngineTool; plan: string | null; cost: number | undefined; onCost: (usd: number | null) => void }) {
@@ -229,7 +220,7 @@ function CostLine({ tool, plan, cost, onCost }: { tool: EngineTool; plan: string
   if (editing)
     return (
       <form
-        className="lh-cost"
+        className="lh-cost-row"
         onSubmit={(e) => {
           e.preventDefault();
           const v = text.trim() === "" ? null : Number(text.replace(/[$,\s]/g, ""));
@@ -248,7 +239,7 @@ function CostLine({ tool, plan, cost, onCost }: { tool: EngineTool; plan: string
       </form>
     );
   return (
-    <div className="lh-cost">
+    <div className="lh-cost-row">
       <span className={cn("lh-cost-n", usd === undefined && "unknown")}>{usd === undefined ? "Cost unknown" : `$${usd % 1 ? usd.toFixed(2) : usd} / month`}</span>
       <span className="lh-cost-src">{cost !== undefined ? "your figure" : list ? `${list.tier} list price` : ""}</span>
       <KitButton variant="ghost" size="sm" className="ml-auto" onClick={() => (setText(usd !== undefined ? String(usd) : ""), setEditing(true))}>
@@ -338,7 +329,7 @@ export function LimitsHub({ read, identity }: { read: Read; /** For the accounts
   return (
     <div className="flex flex-col gap-5">
       {/* No chips over the cards: the same percentages and resets were said three and four times (audit REST-11, Arun 2026-11-04). */}
-      <div className={single ? "grid grid-cols-[minmax(300px,1fr)_minmax(0,2fr)] items-start gap-3 max-md:grid-cols-1" : "lh-cards"}>
+      <div className={single ? "grid grid-cols-[minmax(300px,1fr)_minmax(0,2fr)] items-start gap-3 max-md:grid-cols-1" : "lh-cards"} style={single ? undefined : { gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${tools.length > 3 ? 260 : 300}px), 1fr))` }}>
         {tools.map((t) => (
           <ToolCard
             key={t}
@@ -386,11 +377,15 @@ export function LimitsHub({ read, identity }: { read: Read; /** For the accounts
         <section className="lh-history" aria-label="Five-hour limits through the week">
           <div className="lh-section-head">
             <h3 className="m-0 text-[13px] font-semibold text-[var(--ink)]">The week, hour by hour</h3>
-            <span className="lh-legend" aria-hidden>
-              <i className="lh-hcell" /> <i className="lh-hcell ok" style={{ opacity: 0.55 }} /> <i className="lh-hcell ok" /> <i className="lh-hcell warm" /> <i className="lh-hcell hot" /> full
+            {/* Each swatch said: what a cell's colour means, in the limit's own words. */}
+            <span className="lh-legend inline-flex items-center gap-3" aria-hidden>
+              <span className="inline-flex items-center gap-1.5"><i className="lh-hcell" /> Not read</span>
+              <span className="inline-flex items-center gap-1.5"><i className="lh-hcell ok" style={{ opacity: 0.5 }} /><i className="lh-hcell ok" /> Under 70%</span>
+              <span className="inline-flex items-center gap-1.5"><i className="lh-hcell warm" /> 70%+</span>
+              <span className="inline-flex items-center gap-1.5"><i className="lh-hcell hot" /> 90%+</span>
             </span>
           </div>
-          <div className="lh-heats">
+          <div className="lh-heats" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 360px), 1fr))" }}>
             {fives.map(heat)}
           </div>
         </section>

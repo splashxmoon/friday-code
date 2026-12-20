@@ -40,7 +40,10 @@ import { ARTIFACT_TOOLS } from "./artifacts.js";
 import { CHROME_INSTRUCTIONS, CHROME_TOOL } from "./chrome-safety.js";
 import type { GoAhead } from "./guardrails.js";
 import { proofText, taskProof } from "./team-proof.js";
-import { BACK_CHARS, capBack, leadOf, loneDriver, mayWrite, NOT_LINKED, SOLO_INSTRUCTIONS, slimTools, linkedSids, taskState } from "./orchestration.js";
+import { BACK_CHARS, capBack, driverLane, leadOf, loneDriver, mayWrite, NOT_LINKED, SOLO_INSTRUCTIONS, slimTools, linkedSids, taskState } from "./orchestration.js";
+import { agreementsOf, agreementsText, outsideRepo, repoPath } from "./agreements.js";
+import { cantAnswer, groupOf } from "./groups.js";
+import { factsOf as threadFacts } from "./group-run.js";
 import { fileThere, keepProofShot, postProof, PROOF_TOOL } from "./team-proof-tool.js";
 
 /** How long one of Friday's tools may have been waiting before a message handed to the agent's turn stops it (AgentMesh.giveWay). */
@@ -137,6 +140,7 @@ export const cut = (text: string, n = MAX_TEXT): string => (text.length > n ? `$
 const FRIDAY: ActorRef = { id: "friday", name: "Friday", kind: "system" };
 const agentActor = (name: string): ActorRef => ({ id: "agent", name, kind: "agent" });
 const str = (v: unknown) => (typeof v === "string" ? v : "");
+const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 /**
  * A check's output kept from both ends: its command and first lines, and the end where runners print what failed. Cut from the
@@ -393,6 +397,44 @@ export const MESH_TOOLS: MeshToolDef[] = [
     inputSchema: obj({ text: { type: "string", description: "The update, one to three sentences, naming files and functions exactly." } }, ["text"]),
     annotations: { destructiveHint: false, openWorldHint: false },
   },
+  // Agreements between linked threads (agent coordination, src/agreements.ts): written once in the group's root log, so each thread
+  // keeps to the shapes the others build against.
+  {
+    name: "propose_agreement",
+    description:
+      "Linked threads only. Propose an agreement to other threads in your group about a shape they build against: an API, a schema, a type, an event, or wording. Not for anything only you use. They answer it with answer_agreement at the end of their current turn; nobody is interrupted. To change an agreement, propose the new one with replaces.",
+    inputSchema: obj(
+      {
+        to: { type: "array", items: { type: "string" }, description: "The threads it binds besides yours, by title or id (list_sessions shows them)." },
+        title: { type: "string", description: "A short name, such as \"Cart API\"." },
+        terms: { type: "string", description: "Exactly what is agreed, one to three sentences: names, fields, types, status codes." },
+        files: { type: "array", items: { type: "string" }, description: "The files it covers, repo-relative; a folder ends in /." },
+        replaces: { type: "string", description: "The id of the agreement this one changes, from list_agreements." },
+      },
+      ["to", "title", "terms", "files"],
+    ),
+    annotations: { destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: "answer_agreement",
+    description: "Answer an agreement another linked thread proposed to yours: accept to build against it, or decline with a note saying what you need instead. The id comes with the proposal, or from list_agreements.",
+    inputSchema: obj(
+      {
+        id: { type: "string", description: "The proposal's id." },
+        answer: { type: "string", enum: ["accept", "decline"] },
+        note: { type: "string", description: "Why, or what you need instead (for a decline)." },
+        thread: { type: "string", description: "The parent thread only, when Friday asks it to answer for a thread that can't: that thread's title or id." },
+      },
+      ["id", "answer"],
+    ),
+    annotations: { destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: "list_agreements",
+    description: "The agreements in your group of linked threads, and the proposals waiting on your answer with their ids.",
+    inputSchema: obj({}, []),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
   {
     name: "wait_for_agent",
     description: "Wait until another agent finishes what it is working on, then get what it said at the end: for work that depends on its (an API it is writing, a migration it is running). Returns at once if it is idle. Also returns early if it posts an update or messages you.",
@@ -482,7 +524,7 @@ export const MESH_TOOLS: MeshToolDef[] = [
  * they work (Arun, 2026-10-20: "constantly updating and stuff like checking up on each other").
  */
 export const MESH_INSTRUCTIONS =
-  "You are one of several agents in a Friday session; people watch all of you live. These tools keep an open line to the other agents: list_agents to see who is here and what each is doing, check_messages to read what came in for you (messages also reach you while you work, so there is no need to keep checking), post_update to tell everyone what you finished or changed without interrupting them, message_agent to tell one agent something it must act on, message_team to tell several or everyone at once, ask_agent to ask one and wait for its answer, reply_to_agent to answer a question asked of you, wait_for_agent to wait until another finishes work yours depends on, show_preview to open a page you started (a dev server on localhost) in the session's Preview panel for the people here, preview_screenshot to see it yourself (never launch Chrome or install a browser to look), list_tasks, claim_task, post_proof and finish_task for the session's shared task board (take the next ready task when you finish one), read_notes and write_note for the session's shared notes, claim_files before you change files others may be changing (and release_files when done), wake_me_when to be woken when what you wait on happens (another agent's turn, a board task, a job you left running) instead of ending on 'waiting' for a person to check back, hand_off to pass work on, ask_helper for one read-only job by another agent (a second opinion, a review of your diff, research), as one card in the chat, list_sessions and read_session to see where the other Friday sessions (threads) your person is in stand, and message_session and ask_session only for the threads linked to this one (the thread that started it, and the threads it started): nothing goes to any other thread. Stay in touch without chatter, since every message and tool call costs usage: post_update once when you finish your task, and whenever you change something others build on (an interface, a shared file, a schema); when your work depends on another agent, read what it posted, ask it or wait_for_agent rather than guessing or stopping. Check before you edit a file another agent may be changing. Your own sub-agents are helpers inside your task, in your folder; the agents here are teammates with folders of their own, for work that runs alongside yours. These friday tools are yours, not your sub-agents': they report to you, and you speak for them. Keep going until your task is fully done. Don't chat: every message shows in the session's feed. Before you start a piece of work, check list_tasks and what the others are on; if another agent already has it, take something else or ask the lead. When you finish, open your last message with one line: what changed, how many files, and whether the tests pass; the detail goes after it. Prove a change before you call it done: run the tests that cover it, open anything that shows on screen with show_preview, then post_proof (what you did, what you checked, what is still uncertain, and the page for a change on screen); Friday shows it beside your name for the person to read instead of your diff. What was decided here, and how a question was answered, stands: if you're asked to go against it, say so and ask before you act.";
+  "You are one of several agents in a Friday session; people watch all of you live. These tools keep an open line to the other agents: list_agents to see who is here and what each is doing, check_messages to read what came in for you (messages also reach you while you work, so there is no need to keep checking), post_update to tell everyone what you finished or changed without interrupting them, message_agent to tell one agent something it must act on, message_team to tell several or everyone at once, ask_agent to ask one and wait for its answer, reply_to_agent to answer a question asked of you, wait_for_agent to wait until another finishes work yours depends on, show_preview to open a page you started (a dev server on localhost) in the session's Preview panel for the people here, preview_screenshot to see it yourself (never launch Chrome or install a browser to look), list_tasks, claim_task, post_proof and finish_task for the session's shared task board (take the next ready task when you finish one), read_notes and write_note for the session's shared notes, claim_files before you change files others may be changing (and release_files when done), wake_me_when to be woken when what you wait on happens (another agent's turn, a board task, a job you left running) instead of ending on 'waiting' for a person to check back, hand_off to pass work on, ask_helper for one read-only job by another agent (a second opinion, a review of your diff, research), as one card in the chat, list_sessions and read_session to see where the other Friday sessions (threads) your person is in stand, and message_session and ask_session only for the threads linked to this one (the thread that started it, and the threads it started): nothing goes to any other thread. Linked threads that share a shape (an API, a schema, a type, an event, wording) agree it with propose_agreement, answer proposals with answer_agreement, and see them with list_agreements. Stay in touch without chatter, since every message and tool call costs usage: post_update once when you finish your task, and whenever you change something others build on (an interface, a shared file, a schema); when your work depends on another agent, read what it posted, ask it or wait_for_agent rather than guessing or stopping. Check before you edit a file another agent may be changing. Your own sub-agents are helpers inside your task, in your folder; the agents here are teammates with folders of their own, for work that runs alongside yours. These friday tools are yours, not your sub-agents': they report to you, and you speak for them. Keep going until your task is fully done. Don't chat: every message shows in the session's feed. Before you start a piece of work, check list_tasks and what the others are on; if another agent already has it, take something else or ask the lead. When you finish, open your last message with one line: what changed, how many files, and whether the tests pass; the detail goes after it. Prove a change before you call it done: run the tests that cover it, open anything that shows on screen with show_preview, then post_proof (what you did, what you checked, what is still uncertain, and the page for a change on screen); Friday shows it beside your name for the person to read instead of your diff. What was decided here, and how a question was answered, stands: if you're asked to go against it, say so and ask before you act.";
 
 /**
  * A page on this machine from what an agent gave (http://localhost:5173/x, localhost:5173, 5173), as the Preview opens it.
@@ -954,6 +996,10 @@ export const BOARD_TOOL: MeshToolDef = {
   annotations: { destructiveHint: false, openWorldHint: false },
 };
 
+/** The agreement tools and their sentence in MESH_INSTRUCTIONS: offered only in a group of linked threads (listingFor). */
+export const AGREEMENT_TOOLS = ["propose_agreement", "answer_agreement", "list_agreements"] as const;
+const AGREEMENT_SENTENCE = " Linked threads that share a shape (an API, a schema, a type, an event, wording) agree it with propose_agreement, answer proposals with answer_agreement, and see them with list_agreements.";
+
 function meshListingOf(screenshot: boolean): { tools: MeshToolDef[]; instructions: string } {
   if (screenshot) return { tools: MESH_TOOLS, instructions: MESH_INSTRUCTIONS };
   return { tools: MESH_TOOLS.filter((t) => t.name !== "preview_screenshot"), instructions: MESH_INSTRUCTIONS.replace(/ preview_screenshot to see it yourself \([^)]*\),/, "") };
@@ -1211,6 +1257,10 @@ export class AgentMesh {
    * (merge, test, one PR, the morning brief) while the person is away. Set by the app; null or "" adds nothing.
    */
   teamDone: ((sid: string, lead: string) => Promise<string | null>) | null = null;
+  /** Paths another member of this thread's group of linked threads holds or owns (group-run.ts heldInGroup); set by the app. */
+  groupHeld: ((sid: string, paths: string[]) => Promise<{ path: string; title: string; why?: string }[]>) | null = null;
+  /** The root (parent) of this thread's group of linked threads, where its agreements are written (group-run.ts rootOf); null: no group. Set by the app. */
+  groupRoot: ((sid: string) => Promise<string | null>) | null = null;
 
   /** manage_task: the lead cancels, retries or reassigns a board task (BOARD_TOOL). */
   async manageTask(sid: string, lane: string, args: Record<string, unknown>): Promise<MeshResult> {
@@ -1276,7 +1326,9 @@ export class AgentMesh {
     // keeps the list it was given for its conversation, and a thread that gains a helper lane or a linked thread later still hears
     // their messages as instructions; the shim looks again while it holds the lone set and tells the tool (tools/list_changed).
     const [state, events] = await Promise.all([this.store.state(sid).catch(() => null), this.store.events(sid).catch(() => [] as SessionEvent[])]);
-    if (!state || !loneDriver(state, events)) return l;
+    if (!state) return l;
+    // Not in a group of linked threads (no thread started from it, and not one itself): no agreement tools, nor the words for them.
+    if (!loneDriver(state, events)) return state.options.parent || groupOf(events).tasks.some((t) => t.sid) ? l : { tools: l.tools.filter((t) => !(AGREEMENT_TOOLS as readonly string[]).includes(t.name)), instructions: l.instructions.replace(AGREEMENT_SENTENCE, "") };
     const tools = slimTools(l.tools);
     const extra = l.instructions.includes("The browser tool is Friday's own browser") ? " The browser tool is Friday's own browser, in the thread's Browser panel where the people here watch." : "";
     // What it shows the person (spec 18's cards) keeps its own words.
@@ -1521,6 +1573,12 @@ export class AgentMesh {
           return await this.finish(sid, lane, str(args.id), str(args.report), args.blocked === true, args.decline === true);
         case "post_update":
           return await this.post(sid, lane, str(args.text));
+        case "propose_agreement":
+          return await this.proposeAgreement(sid, lane, { to: strs(args.to), title: str(args.title), terms: str(args.terms), files: strs(args.files), replaces: str(args.replaces) });
+        case "answer_agreement":
+          return await this.answerAgreement(sid, lane, { id: str(args.id), answer: str(args.answer), note: str(args.note), thread: str(args.thread) });
+        case "list_agreements":
+          return await this.listAgreements(sid);
         case "propose_send": {
           if (!str(args.body).trim()) return { output: "Give the exact text that would go out as body.", isError: true };
           // Inside a standing rule the person set (or granted in the chat), it goes out without a card (crew audit, 2026-12-16).
@@ -1846,7 +1904,11 @@ export class AgentMesh {
     const paths = [...new Set(raw.map(cleanPath).filter(Boolean))].slice(0, 40);
     if (!paths.length) return { output: "Name the files, from the project's root (src/api/orders.ts), or a folder ending in /.", isError: true };
     const state = await this.store.state(sid);
-    const taken = paths.flatMap((p) => heldBy(state, lane, p).map((h) => ({ p, h })));
+    const taken = paths.flatMap((p) => heldBy(state, lane, p).map((h) => ({ p, h: { name: h.name, why: h.why } as { name: string; why?: string } })));
+    // Held across the group of linked threads too: named like a hold here, and not held.
+    const rest = paths.filter((p) => !taken.some((t) => t.p === p));
+    const inGroup = rest.length && this.groupHeld ? await this.groupHeld(sid, rest).catch(() => []) : [];
+    for (const g of inGroup) if (rest.includes(g.path)) taken.push({ p: g.path, h: { name: g.title, ...(g.why ? { why: g.why } : {}) } });
     const free = paths.filter((p) => !taken.some((t) => t.p === p));
     if (free.length) await this.store.append(sid, agentActor(laneName(state, lane)), { type: "files.held", paths: free, ...(why.trim() ? { why: clip(why.trim(), 120) } : {}) }, { lane });
     const others = taken.map((t) => `- ${t.p}: ${t.h.name}${t.h.why ? `, for ${t.h.why}` : ""}`);
@@ -3465,6 +3527,171 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
       }),
     ].filter(Boolean);
     return parts.length ? parts.join("\n\n") : "Nothing new from the other agents.";
+  }
+
+  /** This thread's group of linked threads: its root (where agreements are written) and every member with its title. Null: no group. */
+  private async groupFor(sid: string): Promise<{ root: string; members: { sid: string; title: string }[] } | null> {
+    const root = this.groupRoot ? await this.groupRoot(sid).catch(() => null) : null;
+    if (!root) return null;
+    const [g, rootState] = await Promise.all([this.store.events(root).then(groupOf), this.store.state(root)]);
+    const members = [{ sid: root, title: rootState.title }];
+    for (const t of g.tasks) if (t.sid && !members.some((m) => m.sid === t.sid)) members.push({ sid: t.sid, title: t.title });
+    return members.some((m) => m.sid === sid) ? { root, members } : null;
+  }
+
+  /**
+   * A thread of `sid`'s group named by id or title, as message_session picks a session (peers.ts pick): the id, the whole title, or a
+   * part of the title only one has. Anything outside the group, or a member `sid` may not write to (orchestration.ts mayWrite), is
+   * refused with the not-linked words.
+   */
+  private async groupMember(sid: string, members: { sid: string; title: string }[], to: string): Promise<{ ok: true; sid: string } | { ok: false; error: string }> {
+    const want = to.trim().replace(/^"|"$/g, "");
+    const low = want.toLowerCase();
+    const part = members.filter((m) => low && m.title.toLowerCase().includes(low));
+    const found = members.find((m) => m.sid === want) ?? members.find((m) => m.title.toLowerCase() === low) ?? (part.length === 1 ? part[0] : undefined);
+    if (found) {
+      if (found.sid === sid) return { ok: true, sid };
+      const [mine, mineEv, theirs, theirsEv] = await Promise.all([this.store.state(sid), this.store.events(sid), this.store.state(found.sid), this.store.events(found.sid)]);
+      return mayWrite({ sid, state: mine, events: mineEv }, { sid: found.sid, state: theirs, events: theirsEv }) ? { ok: true, sid: found.sid } : { ok: false, error: NOT_LINKED };
+    }
+    const elsewhere = (want && (await this.store.exists(want).catch(() => false))) || (this.peers?.nearby ? (await this.peers.nearby(sid, MAIN_LANE).catch(() => [])).some((x) => x.s.title.toLowerCase() === low) : false);
+    if (elsewhere) return { ok: false, error: NOT_LINKED };
+    return { ok: false, error: `No thread in this group is called "${want}". The group: ${members.filter((m) => m.sid !== sid).map((m) => `"${m.title}" [id ${m.sid}]`).join(", ")}.` };
+  }
+
+  /**
+   * A line from Friday to a linked thread's driver, read when its current turn ends; `wake` starts it if it is idle. Not sent to a
+   * thread that is gone or can't answer (finished, stopped, or on a tool without Friday's tools): any queued line starts a turn, and
+   * a finished thread would be started again for news it has no use for. False when it wasn't sent.
+   */
+  private async tellThread(target: string, text: string, wake: boolean): Promise<boolean> {
+    if (!(await this.store.exists(target).catch(() => false))) return false;
+    const [st, ev] = await Promise.all([this.store.state(target).catch(() => null), this.store.events(target).catch(() => [] as SessionEvent[])]);
+    if (!st) return false;
+    const f = threadFacts(target, "", st, ev);
+    if (cantAnswer(f.state, st.engines[f.lane]?.tool, !!st.stopped?.[f.lane])) return false;
+    const at = driverLane(st);
+    const sent = await this.store.append(target, FRIDAY, { type: "instruction", text, interrupt: false, hop: 1, agreement: true }, { lane: at });
+    if (sent.ok && wake) void this.bus.wake(target, at);
+    return sent.ok;
+  }
+
+  /** propose_agreement: an agreement proposed to other threads of the group, written in its root's log; each is asked to answer it. */
+  async proposeAgreement(sid: string, lane: string, req: { to: string[]; title: string; terms: string; files: string[]; replaces: string }): Promise<MeshResult> {
+    const grp = await this.groupFor(sid);
+    if (!grp) return { output: "Agreements are for linked threads. This thread isn't in a group of them.", isError: true };
+    const title = clip(req.title.trim(), 120);
+    const terms = clip(req.terms.trim(), 1200);
+    if (!title || !terms) return { output: "Give the agreement a title and its terms.", isError: true };
+    if (!req.to.length) return { output: "Say which threads it binds in to: the titles or ids of the other threads in your group.", isError: true };
+    const to: string[] = [];
+    for (const name of req.to) {
+      const r = await this.groupMember(sid, grp.members, name);
+      if (!r.ok) return { output: r.error, isError: true };
+      if (r.sid !== sid && !to.includes(r.sid)) to.push(r.sid);
+    }
+    if (!to.length) return { output: "Name at least one other thread in your group: an agreement is between threads.", isError: true };
+    const state = await this.store.state(sid);
+    const e = state.engines[driverLane(state)];
+    const roots = [e?.cwd ?? "", ...(e?.root && e.root !== e.cwd ? [e.root] : [])].filter(Boolean);
+    // A file in another repo this thread works in (multi-repo) is named under that repo's folder name.
+    const files = [...new Set(req.files.map((f) => repoPath(f.trim(), roots, e?.dirs ?? [])).filter(Boolean))];
+    if (!files.length) return { output: "Name the files it covers, repo-relative (a folder ends in /).", isError: true };
+    // Still absolute, or up out of the repo, once made relative to this thread's own copy: not a file the group shares.
+    const outside = files.find(outsideRepo);
+    if (outside) return { output: `${outside} isn't inside this repo. Name the files it covers repo-relative (a folder ends in /).`, isError: true };
+    const replaces = req.replaces.trim();
+    const titleOf = (s: string) => grp.members.find((m) => m.sid === s)?.title ?? s;
+    if (replaces) {
+      const old = agreementsOf(await this.store.events(grp.root)).find((a) => a.id === replaces && a.status !== "proposed");
+      if (!old) return { output: `There's no agreement "${replaces}" in this group to replace. list_agreements shows them with their ids.`, isError: true };
+      if (!old.between.includes(sid)) return { output: `Only the threads "${old.title}" binds can change it: ${old.between.map(titleOf).join(", ")}. Ask one of them with message_session.`, isError: true };
+    }
+    const id = randomBytes(5).toString("hex");
+    const done = await this.store.append(grp.root, agentActor(laneName(state, lane)), { type: "agreement.proposed", id, title, terms, files, from: sid, fromTitle: titleOf(sid), to, ...(replaces ? { replaces } : {}) });
+    if (!done.ok) return { output: "That didn't go through. Try again.", isError: true };
+    const ask = `[Friday] "${titleOf(sid)}" proposes an agreement${replaces ? " in place of an earlier one" : ""}: "${title}": ${terms} (files: ${files.join(", ")}). At the end of your current turn, answer it with answer_agreement, id ${id}: accept to build against it, or decline with a note saying what you need instead.`;
+    // A thread that can't answer (finished, stopped, or on Aider or Pi) isn't woken for it: the parent's driver answers for it at the
+    // next turn's end in the group (group-run.ts unanswered).
+    const later: string[] = [];
+    for (const t of to) {
+      const [st, ev] = await Promise.all([this.store.state(t), this.store.events(t)]);
+      // Read as the group's watcher reads it (group-run.ts factsOf): a done turn's last words count, as they do there.
+      const f = threadFacts(t, "", st, ev);
+      if (cantAnswer(f.state, st.engines[f.lane]?.tool, !!st.stopped?.[f.lane])) later.push(t);
+      else await this.tellThread(t, ask, true);
+    }
+    const forThem = later.length ? ` ${later.map(titleOf).join(", ")} can't answer now, so "${titleOf(grp.root)}" answers for ${later.length === 1 ? "it" : "them"}.` : "";
+    return { output: `Proposed "${title}" to ${to.map(titleOf).join(", ")}. Build against it once they accept; until then carry on with the rest.${forThem}` };
+  }
+
+  /** answer_agreement: a thread the proposal went to accepts or declines it; once every one accepts, the whole group is told. */
+  async answerAgreement(sid: string, lane: string, req: { id: string; answer: string; note: string; thread?: string }): Promise<MeshResult> {
+    const grp = await this.groupFor(sid);
+    if (!grp) return { output: "Agreements are for linked threads. This thread isn't in a group of them.", isError: true };
+    if (req.answer !== "accept" && req.answer !== "decline") return { output: "Say which: accept or decline.", isError: true };
+    const id = req.id.trim();
+    const events = await this.store.events(grp.root);
+    const prop = events.findLast((e) => e.body.type === "agreement.proposed" && e.body.id === id)?.body;
+    if (prop?.type !== "agreement.proposed") return { output: `There's no proposal "${id}" in this group. list_agreements shows the ones waiting on you.`, isError: true };
+    const a = agreementsOf(events).find((x) => x.id === id);
+    if (!a) return { output: `"${prop.title}" is no longer open: it was declined or replaced.`, isError: true };
+    if (a.status !== "proposed") return { output: `"${prop.title}" is already agreed.`, isError: true };
+    const titleOf = (s: string) => grp.members.find((m) => m.sid === s)?.title ?? s;
+    const state = await this.store.state(sid);
+    // The parent's driver answers for a thread that can't (Friday asks it to: group-run.ts unanswered), naming it: kept as forThread.
+    // Anyone else answers only a proposal made to its own thread.
+    let who = sid;
+    if (req.thread?.trim()) {
+      if (sid !== grp.root || lane !== driverLane(state)) return { output: "Only the parent thread's agent answers for another thread.", isError: true };
+      // A thread unlinked since is named by its id (Friday's ask names it so: it has no title in the group any more).
+      const r = prop.to.includes(req.thread.trim()) ? { ok: true as const, sid: req.thread.trim() } : await this.groupMember(sid, grp.members, req.thread);
+      if (!r.ok) return { output: r.error, isError: true };
+      who = r.sid;
+      if (!prop.to.includes(who)) return { output: `"${prop.title}" wasn't proposed to "${titleOf(who)}".`, isError: true };
+      // Only for a thread that can't answer itself (finished, stopped, unlinked, or on Aider or Pi): a live one answers its own.
+      if (who !== sid && grp.members.some((m) => m.sid === who)) {
+        const [st, ev] = await Promise.all([this.store.state(who), this.store.events(who)]);
+        const f = threadFacts(who, "", st, ev);
+        if (!cantAnswer(f.state, st.engines[f.lane]?.tool, !!st.stopped?.[f.lane])) return { output: `"${titleOf(who)}" can still answer "${prop.title}" itself. Leave it to that thread.`, isError: true };
+      }
+    } else if (!prop.to.includes(sid)) return { output: `"${prop.title}" wasn't proposed to this thread, so it isn't yours to answer.`, isError: true };
+    if (!a.waitingOn.includes(who)) return { output: `${who === sid ? "You" : `"${titleOf(who)}"`} already accepted "${prop.title}". It waits on ${a.waitingOn.map(titleOf).join(", ")}.`, isError: true };
+    const note = clip(req.note.trim(), 600);
+    const done = await this.store.append(grp.root, agentActor(laneName(state, lane)), { type: "agreement.answered", id, by: sid, byTitle: titleOf(sid), answer: req.answer, ...(note ? { note } : {}), ...(who !== sid ? { forThread: who } : {}) });
+    if (!done.ok) return { output: "That didn't go through. Try again.", isError: true };
+    const yours = who === sid ? "your" : `"${titleOf(who)}"'s`;
+    if (req.answer === "decline") {
+      await this.tellThread(prop.from, `[Friday] "${titleOf(who)}" declined "${prop.title}"${note ? `: ${note}` : "."} Propose it again changed, or build without it.`, true);
+      return { output: `Declined. "${titleOf(prop.from)}" is told${note ? `, with ${yours} note` : ""}. Carry on with your own work.` };
+    }
+    // Announced by the one answer that completed it: the fold just before this answer still waited on exactly this thread. Two
+    // accepts landing at once each read the log after both were written, and both said "Agreed".
+    const after = await this.store.events(grp.root);
+    const before = agreementsOf(after.filter((e) => e.seq < done.seq)).find((x) => x.id === id);
+    const now = agreementsOf(after).find((x) => x.id === id);
+    const completed = before?.status === "proposed" && before.waitingOn.length === 1 && before.waitingOn[0] === who;
+    if (!completed) return { output: now?.status === "agreed" ? `Accepted. "${prop.title}" is agreed. Build against it.` : `Accepted. "${prop.title}" still waits on ${(now?.waitingOn ?? []).map(titleOf).join(", ")}; build against it once they accept.` };
+    // Each thread it binds hears it once, at its next turn (the parent only when it is one of them); only the proposer, who may be
+    // waiting on it, is started if idle.
+    const line = `[Friday] Agreed in this group: "${prop.title}": ${prop.terms}`;
+    const bound = now?.between ?? [prop.from, ...prop.to];
+    for (const s of bound) if (grp.members.some((m) => m.sid === s)) await this.tellThread(s, line, s === prop.from);
+    return { output: `Accepted. "${prop.title}" is agreed and ${bound.filter((s) => s !== sid && s !== who).map(titleOf).join(", ") || "the threads it binds"} ${bound.length > 2 ? "are" : "is"} told. Build against it.` };
+  }
+
+  /** list_agreements: the group's agreements (agreementsText), and the proposals waiting on this thread's answer with their ids. */
+  async listAgreements(sid: string): Promise<MeshResult> {
+    const grp = await this.groupFor(sid);
+    if (!grp) return { output: "Agreements are for linked threads. This thread isn't in a group of them.", isError: true };
+    const list = agreementsOf(await this.store.events(grp.root));
+    const titleOf = (s: string) => grp.members.find((m) => m.sid === s)?.title ?? s;
+    const waiting = list.filter((a) => a.status === "proposed" && a.waitingOn.includes(sid));
+    const parts = [
+      agreementsText(list, titleOf),
+      waiting.length ? ["Waiting on your answer (answer_agreement with the id):", ...waiting.map((a) => `- id ${a.id}: "${a.title}" from ${titleOf(a.by)}: ${a.terms} (files: ${a.files.join(", ")})`)].join("\n") : "",
+    ].filter(Boolean);
+    return { output: parts.length ? parts.join("\n\n") : "No agreements in this group yet." };
   }
 
   /** post_update: a team update every other agent reads at its next check or turn. Wakes nobody. */

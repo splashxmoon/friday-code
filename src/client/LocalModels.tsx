@@ -7,7 +7,7 @@ import { machineError } from "./GitHubConnect.js";
 import { Icon } from "./icons.js";
 import { hostApi, useMachine } from "./local.js";
 import { setPendingModel } from "./localModelStore.js";
-import { loadOwnModels } from "./ownModelStore.js";
+import { loadOwnModels, ownModelsMissing } from "./ownModelStore.js";
 import { Button, Choice, Input } from "./settings-kit.js";
 import { SetDialog, SetMore, SetRow, Status } from "./settings/kit.js";
 import type { Identity } from "./storage.js";
@@ -46,7 +46,9 @@ function LocalModelsCard({ identity }: { identity: Identity }) {
 
   const load = async (fresh = false) => {
     try {
-      setList(await call<List>(identity, "models.local.list", { fresh }));
+      const got = await call<List>(identity, "models.local.list", { fresh });
+      setList(got);
+      ownModelsMissing(identity, got.rows.filter((r) => r.phase === "running" && r.ownId).map((r) => r.ownId!));
       setError("");
     } catch (e) {
       setError(machineError(e));

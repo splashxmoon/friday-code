@@ -13680,14 +13680,3 @@ html.dark :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-tr
 /* The chat's "Go to the latest message": fades and rises in, never blinks (conversation.tsx ConversationScrollButton). */
 .conv-latest { transition: opacity var(--t-hover) var(--ease-out), translate var(--t-hover) var(--ease-out), background-color var(--t-hover) var(--ease-out); }
 .conv-latest:not([data-shown]) { opacity: 0; translate: 0 4px; pointer-events: none; }
-
-/* Captains' rules, back with the Captains page (2026-12-15): the 12-12 CSS sweep dropped them while Captains were gone. */
-.setup-hint { margin: 0; line-height: 1.5; }
-.hero-bot { margin-bottom: 14px; }
-.hero-icon {
-  display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--r-lg);
-  background: var(--card); border: 1px solid var(--border-strong); color: var(--acc-text); margin-bottom: 20px;
-}
-.hero-icon.small { width: 38px; height: 38px; margin-bottom: 12px; }
-.rv-next { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card); }
-.rv-next { padding: 16px 18px; border: 0; border-radius: var(--r-xl); background: var(--card); box-shadow: inset 0 0 0 1px var(--border); }

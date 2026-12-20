@@ -160,9 +160,21 @@
 
 .grp-link-mark { display: inline-grid; place-items: center; width: 16px; height: 16px; }
 .grp-link-note { margin: 6px 4px 0; color: var(--text-muted); font-size: 12px; line-height: 16px; }
+/* An agreement still broken as the threads came together: a dim line each, a red dot before it. */
+.grp-live-broken { display: flex; align-items: baseline; gap: 8px; margin: 6px 4px 0; color: var(--text-muted); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.grp-live-broken > i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--red); transform: translateY(-1px); }
 
 /* A split's threads as one live card (SplitLive): mark, name, what it runs on, where it stands; the row opens the thread. */
 .grp-live-rows > li { gap: 8px; }
+/* The computer it runs on, once another is linked: a hairline chip, a green dot while that computer is there (between-agents.css .ba-pc). */
+.grp-live-pc { display: inline-flex; flex: none; align-items: center; gap: 4px; max-width: 120px; height: 18px; padding: 0 6px; border-radius: 6px; box-shadow: inset 0 0 0 var(--hair, 1px) var(--border); color: var(--text-muted); font-size: 11px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grp-live-pc > i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.grp-live-pc.is-off > i { background: var(--text-muted); opacity: 0.6; }
+.grp-live-more { display: inline-flex; flex: none; margin: -4px -4px -4px 0; }
+.grp-live-note { display: flex; align-items: center; gap: 6px; margin: 8px 4px 0; }
+.grp-live-note > :first-child { flex: 1; min-width: 0; }
+.grp-live-foot { justify-content: flex-start; padding-top: 0; }
+@media (max-width: 480px) { .grp-live-pc { font-size: 0; gap: 0; padding: 0 4px; } }
 .grp-live-on { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 5px; overflow: hidden; color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 .grp-live-on > span { overflow: hidden; text-overflow: ellipsis; }
 .grp-live-word { flex: none; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }

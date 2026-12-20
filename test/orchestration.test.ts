@@ -166,6 +166,9 @@ test("a turn a restart cut short, put back to carry on, is still at work: not st
   assert.equal(taskState(s2, e2, MAIN_LANE).state, "cut");
   const [s3, e3] = at([...working, [friday, { type: "instructions.requeued", seqs: [3], steer: true }], [friday, { type: "run.ended", outcome: "error", error: "usage limit reached" }]]);
   assert.equal(taskState(s3, e3, MAIN_LANE).state, "cut");
+  // Put back to carry on, then stopped by the person: stopped, not at work (Arun, 2026-12-19: "linked thread says that it is still working").
+  const [s4, e4] = at([...working, [friday, { type: "instructions.requeued", seqs: [3], turn: "t1" }], [friday, { type: "run.ended", outcome: "error", error: "Claude Code disconnected. It carries on from where it was when it reconnects.", cut: true }], [ada, { type: "run.pause" }]]);
+  assert.equal(taskState(s4, e4, MAIN_LANE).state, "cut");
 });
 
 test("a finished task gets no message from any source: keep-going, the done judge, a goal, a failed check past its one retry, a room's nudges", () => {

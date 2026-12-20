@@ -116,6 +116,8 @@ export function runawayIn(events: SessionEvent[], lane: string): Runaway | null 
           }
           continue;
         }
+        // A search whose words Friday couldn't read is no evidence it was the same search (Codex fills them in late; boat-pr80).
+        if (/web_?search/.test(c.name) && !/"(query|url)":"[^"]/.test(c.arguments || "")) continue;
         const key = `${c.name} ${norm(c.arguments || "")}`;
         const n = (same.get(key) ?? 0) + 1;
         same.set(key, n);

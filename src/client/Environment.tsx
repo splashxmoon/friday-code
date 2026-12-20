@@ -194,7 +194,7 @@ function Panel({ anchor, close, state, me, sid, invite, identity, lane, onOpen }
   const folder = info?.folder ?? engine?.cwd ?? "";
   const folderName = folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
   const where = shortPath(folder.slice(0, Math.max(0, folder.length - folderName.length)).replace(/[\\/]+$/, "") || "/");
-  const machine = placeName(engine, me, !!state.upload, computerName);
+  const machine = state.placing && !engine?.online ? state.placing.name : placeName(engine, me, !!state.upload, computerName);
 
   return createPortal(
     <div ref={pop} className={`env-pop env-compact ${more ? "more" : ""}`} style={{ ...place, maxHeight: place.maxHeight }} role="dialog" aria-label="Environment">

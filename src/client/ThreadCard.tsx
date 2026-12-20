@@ -236,9 +236,11 @@ export function ThreadCard({ state, events, me, sid, invite, send, identity, onO
           <MessagesPanel slot={sentSlot} state={state} onClose={() => setMessagesOpen(sid, false)} />
         </Suspense>
       ) : (
-        <Suspense fallback={null}>
-          <GroupDetails sid={sid} invite={invite} events={events} send={send} me={me} />
-        </Suspense>
+        <>
+          <Suspense fallback={null}>
+            <GroupDetails sid={sid} invite={invite} events={events} send={send} me={me} />
+          </Suspense>
+        </>
       )}
       <div className="tc-slot" ref={slot} />
     </aside>
@@ -276,9 +278,11 @@ function Place({ state, me, sid, invite, identity, onOpen }: { state: SessionSta
     void preferredEditor().then(setEditor);
   }, []);
   const cwd = engine?.cwd ?? "";
-  const folder = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd).replace(/-[0-9a-f]{8}$/, "") : "";
+  // Being started on another computer: that computer and its repo, never "This computer" before its agent is there (place-step.ts).
+  const placing = !engine?.online ? state.placing : undefined;
+  const folder = cwd ? (cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd).replace(/-[0-9a-f]{8}$/, "") : (placing?.repo ?? "");
   const online = !!engine?.online;
-  const computer = placeName(engine, me.id, !!state.upload, computerName);
+  const computer = placing ? placing.name : placeName(engine, me.id, !!state.upload, computerName);
   const files = targets.find((t) => t.id === "files");
   const go = (t: OpenTarget) => void openIn(t, cwd).then((e) => (e ? setNote(e) : t.editor && setEditor(t)));
   return (
@@ -570,6 +574,8 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
           <ul className="tc-list">
             {agents.map((a) => {
               const tone = toneOf(a);
+              // Being started on another computer: its badge says the step's word (Setting up, Waiting for you, Couldn't start).
+              const placing = a.lane === MAIN_LANE && !!state.placing && !state.engines[MAIN_LANE]?.online;
               const name = agentNameFor(state, a.lane);
               const look = agentLook(state, a.lane, 13);
               const line = firstLine(a.line);
@@ -593,7 +599,7 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
               const ms = spentOf(a, now);
               const time = ms == null ? "" : clock(ms);
               const ck = tone === "done" ? checkingOf.get(a.lane) : undefined;
-              const w = ck ? { text: checkingWord(ck, now), tone: "wait" as const } : tone === "done" ? doneWord(said) : { text: TONE_WORD[tone], tone };
+              const w = ck ? { text: checkingWord(ck, now), tone: "wait" as const } : tone === "done" ? doneWord(said) : { text: placing ? a.now.word : TONE_WORD[tone], tone };
               const on = focused === a.lane;
               const subs = subsOf.get(a.lane) ?? [];
               // Its controls in the card's head, by the fold: lead's crown, Answer when it asks, its ⋯ (Arun, 2026-11-17).
@@ -647,7 +653,7 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
                       </div>
                     }
                   >
-                    <AgentMonitor a={a} state={state} events={events} me={me} send={send} may={may} head={{ headEnd, ...(pillWrap ? { pillWrap } : {}), ...(tone === "done" ? { words: { done: w.text } } : {}) }} />
+                    <AgentMonitor a={a} state={state} events={events} me={me} send={send} may={may} head={{ headEnd, ...(pillWrap ? { pillWrap } : {}), ...(tone === "done" ? { words: { done: w.text } } : placing ? { words: { working: w.text, needs: w.text, failed: w.text, queued: w.text } } : {}) }} />
                   </Suspense>
                 </div>
               );

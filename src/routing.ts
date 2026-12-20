@@ -518,3 +518,12 @@ export function rankTools(tier: RouteTier, options: ToolOption[], tierWhy = "", 
   }
   return ranked.map(({ ecc: _e, good: _g, ...r }) => r);
 }
+
+/** A coding tool this full of its usage window is near its limit: Friday holds back what would spend more (a stronger model, a split). */
+export const NEAR_LIMIT = 80;
+
+/** Whether a task is big enough to split: heavy, or plainly in several parts. */
+export function bigTask(text: string): boolean {
+  const t = taskTier(text);
+  return t.tier === "heavy" || /\b\d+ parts\b/.test(t.why);
+}

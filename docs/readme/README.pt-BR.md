@@ -61,14 +61,6 @@ E quando um agente fica sem uso, outro assume a tarefa dele com um registro do q
 </tr>
 </table>
 
-### Seu engenheiro de IA pessoal
-
-Friday trabalha como o seu próprio engenheiro de IA, um por projeto (no app ele se chama Captain). Diga ao Captain de um projeto o que você quer. Ele escreve um plano, coloca um agente em cada etapa e leva o trabalho até o fim: responde às perguntas dos agentes ou pergunta a você, tenta de novo ou reescreve o plano quando uma etapa falha, junta as partes, confere tudo e depois conta o que mudou. Cada agente trabalha na própria cópia do seu projeto, então nada chega à sua pasta antes de ser conferido.
-
-- **Você escolhe até onde ele vai:** Ask first, Ask before bringing in ou Run to ready. Quando uma meta termina, ele deixa o trabalho na sua pasta, faz commit em uma branch, faz push ou abre um pull request. Ele nunca faz merge por você.
-- **Defina uma meta à noite, leia o relatório de manhã.** Primeiro ele escreve o que significa pronto, trabalha em rodadas até cumprir cada critério e roda ele mesmo a verificação de cada critério. Um critério sem prova nunca aparece como pronto.
-- **Especialistas, não "Coder 2":** engenheiros de arquitetura, frontend, backend, segurança, testes e QA, um revisor de código e mais, cada um com suas próprias instruções. Etapas arriscadas ganham duas tentativas em ferramentas diferentes, e um revisor fica com a melhor.
-
 ### Friday IDE
 
 Seu editor, seu terminal e suas extensões, com o chat de cada agente ao lado. Edite no lugar com ⌘K, coloque duas ou três ferramentas de programação para disputar o mesmo pedido e fique com a melhor, e receba uma autorrevisão antes do pull request.

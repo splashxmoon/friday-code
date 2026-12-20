@@ -67,3 +67,34 @@
 .ws-many b { font-weight: 500; color: var(--ink-2); flex: none; }
 .ws-repo { font-weight: 400; color: var(--ink-3); }
 .ws-setup + .ws-setup { margin-top: 12px; }
+
+/* The sheet as one list (Arun, 2026-12-19, sheet mock 1: "design this better too"): its facts in one bordered list, each on a line,
+   a copy button for the branch and folder; another computer's name and whether it is linked under the title; Bring back as a panel
+   of its own; no setup as one quiet line. */
+.ws-facts { gap: 0; border: 1px solid var(--line); border-radius: var(--r-lg, 10px); overflow: hidden; }
+.ws-fact { grid-template-columns: 96px minmax(0, 1fr) 24px; align-items: center; min-height: 34px; padding: 3px 6px 3px 12px; box-sizing: border-box; }
+.ws-fact + .ws-fact { border-top: 1px solid var(--line); }
+.ws-fact dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-fact dd code { white-space: nowrap; word-break: normal; }
+.ws-fact dd:has(.ws-many) { white-space: normal; padding: 4px 0; }
+.ws-copy { width: 24px; height: 24px; color: var(--ink-3); }
+.ws-copy:hover { color: var(--ink); }
+.ws-where { display: inline-flex; align-items: center; gap: 6px; }
+.ws-where-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+.ws-where-dot[data-on] { background: var(--green); box-shadow: none; }
+.ws-bring { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: var(--r-lg, 10px); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.ws-bring-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; font-size: 12.5px; }
+.ws-bring-text b { color: var(--ink); font-size: 13px; font-weight: 600; }
+.ws-bring-text span { overflow: hidden; color: var(--ink-3); text-overflow: ellipsis; white-space: nowrap; }
+.ws-bring-text code { font: 11.5px var(--mono); color: var(--ink-2); }
+.ws-bring > :last-child { flex: none; }
+.ws-setup.ws-setup-none { flex-direction: row; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-lg, 10px); color: var(--ink-3); font-size: 12.5px; }
+.ws-setup-none svg { flex: none; }
+.ws-setup-none b { color: var(--ink); font-weight: 500; }
+@media (max-width: 520px) {
+  .ws-fact { grid-template-columns: minmax(0, 1fr) 24px; }
+  .ws-fact dt { grid-column: 1 / -1; }
+  .ws-bring { flex-wrap: wrap; }
+}
+span.ws-line, span.ws-line:hover { cursor: default; background: none; color: var(--ink-3); }
+span.ws-line.is-needs > span:first-of-type { color: var(--ink-2); }

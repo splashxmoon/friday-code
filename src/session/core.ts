@@ -78,7 +78,7 @@ export type Command =
    * project's "start splits on their own while Away", a new linked thread in place of a second agent here, or an old thread's extra
    * agent moved out to a linked thread of its own.
    */
-  | { type: "group.act"; action: "budget" | "answer" | "auto" | "ship" | "link" | "move" | "adopt" | "unlink" | "commit"; usd?: number; id?: string; choice?: string; on?: boolean; tool?: string; lane?: string; task?: string; /** adopt, unlink, commit: the linked thread. */ sid?: string; /** link: in the parent's own worktree, not a copy (Arun's go, 2026-12-14). */ shared?: boolean; /** link: its model and account (ids), checked again when it starts (thread-run.ts). */ model?: string; account?: string }
+  | { type: "group.act"; action: "budget" | "answer" | "auto" | "ship" | "link" | "move" | "adopt" | "unlink" | "commit" | "note" | "retool" | "close"; /** note: what the person tells the linked thread `sid`. link: its name, when set (a second try). */ text?: string; title?: string; /** link: which of your computers it runs on ("here" or a linked computer's id; thread-split.ts SplitThread.computer). */ computer?: string; usd?: number; id?: string; choice?: string; on?: boolean; tool?: string; lane?: string; task?: string; /** adopt, unlink, commit: the linked thread. */ sid?: string; /** link: in the parent's own worktree, not a copy (Arun's go, 2026-12-14). */ shared?: boolean; /** link: its model and account (ids), checked again when it starts (thread-run.ts). */ model?: string; account?: string }
   /** Several notes to one agent as one instruction (Arun, 2026-10-25: notes gather, then go together): each is marked sent. */
   | { type: "threads.send"; ids: string[]; lane?: string }
   /** Goal mode: when this agent's work is done, in words, with a command whose success proves it when there is one. */
@@ -1420,7 +1420,9 @@ export class SessionCore {
       case "group.act": {
         if (role === "viewer") return deny("steer the linked threads");
         if (!this.group) return fail("Linked threads aren't available here.");
-        if (!["budget", "answer", "auto", "ship", "link", "move", "adopt", "unlink", "commit"].includes(String(cmd.action))) return fail("Unknown action.");
+        if (!["budget", "answer", "auto", "ship", "link", "move", "adopt", "unlink", "commit", "note", "retool", "close"].includes(String(cmd.action))) return fail("Unknown action.");
+        // note, retool and close act on another session (a linked thread): its owner's, as adopt and unlink are.
+        if (["note", "retool", "close"].includes(String(cmd.action)) && actor.id !== state.ownerId) return deny("steer another thread");
         const usd = Number(cmd.usd);
         const r = await this.group.act(sid, actor, {
           type: "group.act",
@@ -1436,6 +1438,9 @@ export class SessionCore {
           ...(cmd.shared === true ? { shared: true } : {}),
           ...(typeof cmd.model === "string" && cmd.model ? { model: cmd.model.slice(0, 60) } : {}),
           ...(typeof cmd.account === "string" && cmd.account ? { account: cmd.account.slice(0, 80) } : {}),
+          ...(typeof cmd.text === "string" ? { text: cmd.text.slice(0, 6000) } : {}),
+          ...(typeof cmd.title === "string" && cmd.title.trim() ? { title: cmd.title.slice(0, 80) } : {}),
+          ...(typeof cmd.computer === "string" && /^[\w.:@-]{1,120}$/.test(cmd.computer) ? { computer: cmd.computer } : {}),
         });
         return r.ok ? { ...ok((await this.store.state(sid)).lastSeq), ...(r.sid ? { sid: r.sid } : {}), ...(r.invite ? { invite: r.invite } : {}) } : fail(r.error);
       }

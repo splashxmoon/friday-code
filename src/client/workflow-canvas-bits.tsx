@@ -130,7 +130,7 @@ export const palOf = (e: DragEvent): PalItem | null => {
 export const isPalDrag = (e: DragEvent) => Array.from(e.dataTransfer.types).includes(PAL_MIME);
 
 const TRIGGERS: { k: TriggerKind; icon: LucideIcon; name: string }[] = [
-  { k: "manual", icon: PlayIcon, name: "Run now" },
+  { k: "manual", icon: PlayIcon, name: "By hand" },
   { k: "schedule", icon: ClockIcon, name: "Schedule" },
   { k: "webhook", icon: WebhookIcon, name: "Webhook" },
   { k: "teammate", icon: UsersIcon, name: "A mate finishes" },
@@ -172,19 +172,21 @@ function PalRow({ item, icon, children, sub, on, disabled, onPick }: { item: Pal
  * your OK, and what happens after. Dragged onto a "+" it goes there, onto a step's card it runs alongside it, anywhere else at the end;
  * clicked, at the end (a trigger replaces the one there, an outcome turns on).
  */
-export function Palette({ mates, trigger, outcomes, full, onPick, onClose }: { mates: TeammateView[]; trigger: string; outcomes: WorkflowOutcomes; /** No more steps fit. */ full: boolean; onPick: (i: PalItem) => void; onClose: () => void }) {
+export function Palette({ mates, trigger, outcomes, full, onPick, onClose, embedded }: { mates: TeammateView[]; trigger: string; outcomes: WorkflowOutcomes; /** No more steps fit. */ full: boolean; onPick: (i: PalItem) => void; onClose: () => void; /** In the builder's side panel, under its tabs (workflow-side.tsx): no head of its own. */ embedded?: boolean }) {
   const kinds = useContext(CanvasKindsCtx);
   const triggers = kinds?.triggers ?? TRIGGERS;
   const ends = kinds?.outcomes ?? OUTCOMES;
   const doers: Doer[] = kinds?.doers ?? mates.map((m) => ({ id: m.id, name: m.name, mark: <Face seed={m.look ?? m.name} size={18} />, sub: m.role.split("\n")[0]?.slice(0, 40) }));
   return (
-    <aside className="wf-pal" aria-label="Add to the workflow">
-      <div className="wf-pal-head">
-        <span>Add</span>
-        <button type="button" className="wf-pal-x" aria-label="Hide what can be added" onClick={onClose}>
-          <XIcon className="size-3.5" />
-        </button>
-      </div>
+    <div className={cn("wf-pal", embedded && "embedded")}>
+      {!embedded && (
+        <div className="wf-pal-head">
+          <span>Add</span>
+          <button type="button" className="wf-pal-x" aria-label="Hide what can be added" onClick={onClose}>
+            <XIcon className="size-3.5" />
+          </button>
+        </div>
+      )}
       <p className="wf-pal-hint">Drag onto the canvas, or click.</p>
       <div className="wf-pal-scroll">
         <h3 className="wf-pal-group" data-k="trigger">
@@ -232,7 +234,7 @@ export function Palette({ mates, trigger, outcomes, full, onPick, onClose }: { m
           ))}
         </ul>
       </div>
-    </aside>
+    </div>
   );
 }
 
@@ -263,8 +265,10 @@ export function PlusMenu({ label, mates, onAdd, full, end }: { label: string; ma
 // ── the toolbar ──────────────────────────────────────────────────────
 
 /** Along the canvas's foot (affectUI's): what can be added, fit, zoom out, the zoom, zoom in, tidy up, and Run. */
-export function CanvasToolbar({ palette, onPalette, zoom, onZoom, onFit, onTidy, onRun, running, runTitle }: { palette: boolean | null; onPalette: () => void; zoom: number; onZoom: (dir: 1 | -1) => void; onFit: () => void; onTidy?: () => void; onRun?: () => void; running?: boolean; runTitle?: string }) {
+export function CanvasToolbar({ palette, onPalette, zoom, onZoom, onFit, onTidy, onRun, running, runTitle, status, statusTone, runOnly }: { /** Stacked (a narrow canvas): only the Run bar, no zoom. */ runOnly?: boolean; palette: boolean | null; onPalette: () => void; zoom: number; onZoom: (dir: 1 | -1) => void; onFit: () => void; onTidy?: () => void; onRun?: () => void; running?: boolean; runTitle?: string; status?: ReactNode; statusTone?: string }) {
   return (
+    <>
+    {!runOnly && (
     <div className="wf-toolbar" role="toolbar" aria-label="Canvas">
       {palette !== null && (
         <Tip label={palette ? "Hide what can be added" : "Add to the workflow"} side="top">
@@ -304,16 +308,29 @@ export function CanvasToolbar({ palette, onPalette, zoom, onZoom, onFit, onTidy,
           </Tip>
         </>
       )}
-      {onRun && (
-        <>
-          <span className="wf-tb-sep" aria-hidden="true" />
+    </div>
+    )}
+    {/* At the foot's middle, as affectUI's "Test workflow": how the run shown stands, and Run beside it. */}
+    {(onRun || status) && (
+      <div className="wf-runbar" role="group" aria-label="Run">
+        {status && (
+          <span className="wf-runbar-state" data-tone={statusTone || undefined} role="status">
+            {statusTone === "pass" && <CheckIcon className="size-3.5" aria-hidden="true" />}
+            {statusTone === "fail" && <XIcon className="size-3.5" aria-hidden="true" />}
+            {statusTone === "run" && <span className="wf-pill-spin" aria-hidden="true" />}
+            {status}
+          </span>
+        )}
+        {/* While a run goes, the bar says how far it is and for how long; Run comes back when it ends. */}
+        {onRun && statusTone !== "run" && (
           <Tip label={runTitle ?? "Run it now"} side="top">
             <button type="button" className="wf-tb run" aria-label="Run it now" disabled={running} onClick={onRun}>
-              <PlayIcon className="size-3.5" />
+              <PlayIcon className="size-3.5" /> Run now
             </button>
           </Tip>
-        </>
-      )}
-    </div>
+        )}
+      </div>
+    )}
+    </>
   );
 }

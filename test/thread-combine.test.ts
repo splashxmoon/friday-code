@@ -194,6 +194,46 @@ test("brought together by Friday (auto): no checks or review of Friday's, it com
   assert.deepEqual(landed, [{ sha: done.sha!, branch: done.branch, titles: ["A"], files: 1 }], "the opener's agent is told what landed, to check it");
 });
 
+test("an agreement still broken as the threads are brought together: on the card and in what the opener's agent checks, and it still lands", async () => {
+  // Agent coordination, goal 10: Bring together warns, never blocks.
+  const agreements = [{ title: "Cart total", broken: { sid: "a", title: "A", file: "web/checkout/Cart.tsx", why: "uses float" } }, { title: "Kept one" }];
+  const { dir, thread } = await project();
+  const a = thread("broken-a");
+  await writeFile(path.join(a, "a.js"), "1\n");
+  const views: CombineView[] = [];
+  const landed: { broken?: string[] }[] = [];
+  const asked: string[] = [];
+  const c = new ThreadCombine({ show: async (_s, v) => void views.push(v), ask: async () => {}, landed: async (_s, x) => void landed.push(x), agreements: async (sid) => (asked.push(sid), agreements) });
+  const before = g(dir, "rev-parse", "HEAD");
+  assert.ok((await c.start("s9", { target: dir, title: "Auto", threads: [{ sid: "a", title: "A", cwd: a }], auto: true })).ok);
+  const done = await until(views, (v) => v.state === "done");
+  assert.equal(g(dir, "rev-list", "--count", `${before}..HEAD`), "1", "it lands all the same");
+  assert.deepEqual(asked, ["s9"], "the opener's group's agreements");
+  assert.deepEqual(done.broken, ['Agreement "Cart total" still broken in web/checkout/Cart.tsx.']);
+  assert.deepEqual(landed[0]?.broken, ['Agreement "Cart total" still broken in web/checkout/Cart.tsx.'], "in what the opener's agent is told to check");
+  // A person's Bring together: the ready card says it, and Commit is still theirs to press.
+  const p = await project();
+  const b = p.thread("broken-b");
+  await writeFile(path.join(b, "b.js"), "1\n");
+  const pv: CombineView[] = [];
+  const c2 = new ThreadCombine({ show: async (_s, v) => void pv.push(v), ask: async () => {}, agreements: async () => agreements });
+  assert.ok((await c2.start("s10", { target: p.dir, title: "Mine", threads: [{ sid: "b", title: "B", cwd: b }] })).ok);
+  const ready = await until(pv, (v) => v.state === "ready");
+  assert.deepEqual(ready.broken, ['Agreement "Cart total" still broken in web/checkout/Cart.tsx.']);
+  await c2.act("s10", "stop");
+  // None broken: nothing on the card.
+  const q = await project();
+  const d3 = q.thread("clean-c");
+  await writeFile(path.join(d3, "c.js"), "1\n");
+  const qv: CombineView[] = [];
+  const ql: { broken?: string[] }[] = [];
+  const c3 = new ThreadCombine({ show: async (_s, v) => void qv.push(v), ask: async () => {}, landed: async (_s, x) => void ql.push(x), agreements: async () => [{ title: "Kept one" }] });
+  assert.ok((await c3.start("s11", { target: q.dir, title: "Auto", threads: [{ sid: "c", title: "C", cwd: d3 }], auto: true })).ok);
+  const clean = await until(qv, (v) => v.state === "done");
+  assert.equal(clean.broken, undefined);
+  assert.equal(ql[0]?.broken, undefined);
+});
+
 test("a person's Bring together still runs the checks and waits on Commit, and isn't handed to the agent", async () => {
   const bad = await project("process.exit(1)");
   const b = bad.thread("person-b");

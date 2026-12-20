@@ -26,6 +26,13 @@ test("a pasted stack trace suggests the project its frames are in, with why", ()
   assert.equal(h.why, "from the stack trace");
 });
 
+test("a trace from a project under /tmp or on another disk (/Volumes) is read too", () => {
+  for (const root of ["/tmp/e2e/code/pay", "/Volumes/Work/pay"]) {
+    const text = `TypeError: x is undefined\n    at roundTotal (${root}/src/ledger/charge.ts:12:9)\n    at refund (${root}/src/ledger/refunds.ts:40:3)`;
+    assert.equal((hintFor({ text, projects: [{ name: "web", path: "/tmp/e2e/code/web" }, { name: "pay", path: root }] }) as Hint | null)?.path, root);
+  }
+});
+
 test("never overrides the person's pick: the suggestion is only used when pressed", () => {
   const h = hintFor({ text: TRACE, projects, current: "/Users/a/code/shop-web" });
   assert.ok(h);

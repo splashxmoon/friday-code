@@ -281,7 +281,7 @@ function GroupedFall({ title, task, col, groups, who, second, heaviestGroup = fa
   const ms = (t: { start: number; end: number | null }) => (t.end ?? now) - t.start;
 
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
-  // A group picked from outside (the Captain page's crew): it open, the others folded; nothing picked, all open again.
+  // A group picked from outside: it open, the others folded; nothing picked, all open again.
   const lanesKey = groups.map((g) => g.lane).join("|");
   useEffect(() => {
     setFolded(picked ? new Set(groups.filter((g) => g.lane !== picked).map((g) => g.lane)) : new Set());
@@ -592,46 +592,6 @@ export function CrewFall({ run, events, engines, subs, go, onClose }: { run: Roo
       label="Where this run's tokens went"
       onClose={onClose}
       go={(t) => (onClose(), requestAnimationFrame(() => go(t.seq)))}
-    />
-  );
-}
-
-/* ── A Captain's page: its threads side by side ───────────────────────────────────────────────────────────────────────────── */
-
-/** One thread's turns as /api/edits sends them, with its name and coding tool. */
-export interface CaptainFallThread {
-  sid: string;
-  title: string;
-  tool?: EngineTool;
-  turns: FallTurn[];
-}
-
-/** Where a Captain's threads' tokens went, a thread to a row (CaptainPage.tsx's Cost), on the page rather than over it. */
-export function CaptainFall({ project, threads, open, panel = false, focus }: { project: string; threads: readonly CaptainFallThread[]; open?: (sid: string) => void; /** Filling the Captain page's bottom panel: no card of its own, its rows the one scroll. */ panel?: boolean; /** The group (thread sid) picked on the page: open and marked, the rest folded. */ focus?: string }) {
-  // Each thread is a group; a turn's place in its own log is made unique across threads, as the rows are keyed by it.
-  const groups = useMemo(() => groupsOf(threads.flatMap((x, i) => x.turns.map((t) => ({ ...t, lane: x.sid, seq: i * 10_000_000 + t.seq })))), [threads]);
-  const turns = groups.reduce((n, g) => n + g.turns.length, 0);
-  const who = (sid: string): Who => {
-    const x = threads.find((t) => t.sid === sid);
-    const tool = (x?.tool ?? groups.find((g) => g.lane === sid)?.tool) as EngineTool | undefined;
-    const model = modelWords(groups.find((g) => g.lane === sid)?.model);
-    return { name: x?.title || "A thread", meta: [model, tool ? ENGINE_NAMES[tool] : ""].filter(Boolean).join(" · "), mark: tool ? <EngineMark tool={tool} size={12} /> : <span className="cwf-dot" /> };
-  };
-  return (
-    <GroupedFall
-      title="Where the crew's tokens went"
-      // In the panel the page already names the project, and beside the title it ran into the stats under it at 900px.
-      task={panel ? "" : project}
-      col="Agent"
-      groups={groups}
-      who={who}
-      second={{ k: "Agents", v: String(groups.length), s: `${turns} turn${turns === 1 ? "" : "s"}` }}
-      heaviestGroup
-      panel={panel}
-      {...(focus ? { focus } : {})}
-      label={`Where ${project}'s threads' tokens went`}
-      onClose={() => {}}
-      {...(open ? { go: (t: FallTurn) => open(t.lane) } : {})}
     />
   );
 }

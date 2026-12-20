@@ -1,18 +1,18 @@
 // Spec 31 phase 3 on the page: linked threads as a group (Arun, 2026-12-14: "make me proud and go all out"; "keep it one agent per
 // thread"). The server's side is groups.ts and group-run.ts.
 //   GroupDetails Details' Linked threads: grouped by where each stands, live like a working clock, what waits on the person, and
-//                where bringing them in stands. "Captain" is only the name on its menu: no page, no face, no settings.
+//                where bringing them in stands.
 //   LinkedCrumb  at the top of a linked thread: the thread it is filed under, one press back.
 //   LinkedRows   the Details panel's linked threads, under the thread's one agent.
 //   OldLaneMove  an old thread's extra agent, typed to: Move to its own thread.
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Badge, Button, Card, CardContent, CardFooter, CardHeader, ToolCallCard } from "@/components/affect";
+import { Badge, Button, Card, CardContent, CardFooter, CardHeader, TextField, ToolCallCard } from "@/components/affect";
 import { ThreadsCtx } from "./threads-data.js";
 import type { GroupView, StripTask } from "../group-run.js";
 import { checkingWord } from "../checking-words.js";
 import { stallActs, usdWords } from "../groups.js";
 import { runWords } from "../thread-run.js";
-import type { EngineTool, SessionEvent } from "../types.js";
+import { ENGINE_NAMES, type EngineTool, type SessionEvent } from "../types.js";
 import type { Ctx } from "./activity/fold.js";
 import { EngineMark } from "./BrandMarks.js";
 import { Icon } from "./icons.js";
@@ -22,6 +22,10 @@ import { openSession } from "./projects-api.js";
 import { StatusMark, type Mark } from "./status-mark.js";
 import { MenuButton, type MenuItem } from "./ui.js";
 import { bucketOf, type Bucket } from "./group-counts.js";
+import { placesOf } from "./between-agents.js";
+import { continueOnItems } from "./continue-on.js";
+import { placeItems, usePlaceOpts } from "./thread-places.js";
+import { useMachine } from "./local.js";
 import "./group-strip.css";
 
 /** One read of a thread's group at a time, shared by the strip, the crumb and the Details panel. */
@@ -142,13 +146,13 @@ const groupAct = (ctx: Ctx, setErr: (e: string) => void) => (cmd: Record<string,
   });
 
 /**
- * The group's ⋯ menu ("Captain" is only its name): start splits while Away, and stop what is working, each thread by its name as it
+ * The group's ⋯ menu: start splits while Away, and stop what is working, each thread by its name as it
  * works now, and all of them at once when more than one does (it read "Stop split 1…5", one per split ever started, for four threads).
  */
-export function captainMenu(ctx: Ctx, view: GroupView, act: (cmd: Record<string, unknown>) => void): MenuItem[] {
+export function groupMenu(ctx: Ctx, view: GroupView, act: (cmd: Record<string, unknown>) => void): MenuItem[] {
   const working = view.tasks.filter((t) => t.sid && t.state === "running");
   return [
-    { heading: "Captain" },
+    { heading: "Linked threads" },
     ...(ctx.me.role !== "viewer"
       ? [
           { label: "Start splits on their own while Away", checked: view.auto, multi: true, onSelect: () => act({ type: "group.act", action: "auto", on: !view.auto }) },
@@ -413,18 +417,67 @@ export function SplitLive({ id, titles, ctx }: { id: string; titles: string[]; c
   // Its newest start: a thread handed to another tool (Try another tool) is started again under a new sid, and the row follows that one.
   const startedOf = (title: string) => started.findLast((b) => b.title === title);
   const closed = (sid: string) => ctx.events.some((e) => e.body.type === "thread.unlinked" && e.body.sid === sid);
+  /** The latest sign-in card's state for a thread of this split: "waiting" while its tool waits to be signed in on that computer. */
+  const signInOf = (title: string): string | undefined => {
+    for (let i = ctx.events.length - 1; i >= 0; i--) {
+      const body = ctx.events[i]!.body as { type: string; card?: { signin?: { thread: string; state: string } } };
+      if (body.type === "ui.card" && body.card?.signin?.thread === title) return body.card.signin.state;
+    }
+    return undefined;
+  };
   // The group's view where it has the thread; the started record while it is read (a fresh card, a replay). One closed since is out of
   // the group's view for good: it read "Working" here, counted in the head, for as long as the card was up.
   const rows = titles.map((title) => {
     const b = startedOf(title);
     const task = b ? view.tasks.find((t) => t.sid === b.sid) : view.tasks.find((t) => t.title === title && !t.sid);
-    const look: { mark: Mark; word: string } = task ? taskLook(task, now) : b ? (closed(b.sid) ? { mark: "skipped", word: "Closed" } : { mark: "working", word: "Working" }) : { mark: "queued", word: "Waiting" };
+    // A thread with no agent running yet isn't working (Arun, 2026-12-19: "fix the working state... nothing is even being ran"): it
+    // waits on its coding tool's sign-in on another computer (the sign-in card), or it is starting.
+    const signin = b && !closed(b.sid) ? signInOf(title) : undefined;
+    const look: { mark: Mark; word: string } =
+      signin === "waiting" ? { mark: "needs", word: "Needs sign-in" }
+      : task ? taskLook(task, now)
+      : b ? (closed(b.sid) ? { mark: "skipped", word: "Closed" } : { mark: "queued", word: "Starting" })
+      : { mark: "queued", word: "Waiting" };
     return { title: b ? nameNow(ctx, b.sid, b.title) : title, sid: b?.sid ?? task?.sid, invite: b?.invite ?? task?.invite, tool: b?.tool ?? task?.tool, model: b?.model, account: b?.account, note: b?.note, look };
   });
   const done = rows.filter((r) => r.look.mark === "done").length;
   const working = rows.filter((r) => r.look.mark === "working").length;
   const head = done === rows.length ? "all done" : [working && `${working} working`, done && `${done} done`].filter(Boolean).join(" · ");
   const go = (r: (typeof rows)[number]) => r.sid && openSession(r.sid, r.invite ?? "");
+  // An agreement still broken as Friday brought the threads together (thread-combine.ts brokenLines): one dim line each, under the
+  // rows, from this split's newest merge (agent coordination, goal 10: said, never a stop).
+  // Its own split's merge exactly, once merges say their split; one that says none only while none do (an older log).
+  const said = ctx.events.some((e) => e.body.type === "split.combine" && !!e.body.view.split);
+  const merge = ctx.events.findLast((e) => e.body.type === "split.combine" && (said ? e.body.view.split === id : true));
+  const broken = merge?.body.type === "split.combine" ? (merge.body.view.broken ?? []) : [];
+  // The controls per thread (Arun, 2026-12-19: "more orchestration controls like starting threads or stuff on different machines"):
+  // its computer beside it once another is linked, and a ⋯ with what can be done to it while it runs.
+  const places = usePlaceOpts();
+  const at = places ? placesOf(view.between?.where, places.filter((o) => !o.here && o.connected).map((o) => ({ id: o.id, label: o.name }))) : {};
+  const { state: machine } = useMachine(ctx.identity);
+  const tools = machine.tools.filter((x) => x.path && !x.unavailable).map((x) => x.tool as EngineTool);
+  const may = ctx.me.role !== "viewer";
+  const [err, setErr] = useState("");
+  const act = groupAct(ctx, setErr);
+  const [noteFor, setNoteFor] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const taskOf = (title: string) => ((p) => (p?.body.type === "split.proposed" ? p.body.threads.find((t) => t.title === title)?.task : undefined))(ctx.events.find((e) => e.body.type === "split.proposed" && e.body.id === id));
+  const menu = (r: (typeof rows)[number], title: string): MenuItem[] => {
+    const sid = r.sid!;
+    const others = tools.filter((t) => t !== r.tool);
+    const running = r.look.mark === "working";
+    return [
+      { label: "Open", icon: "arrowUpRight", onSelect: () => go(r) },
+      { label: "Send it a note…", icon: "chat", onSelect: () => (setNote(""), setNoteFor(sid)) },
+      ...(places ? [{ label: "Move to another computer", icon: "monitor" as const, onSelect: () => {}, submenu: () => continueOnItems(sid) }] : []),
+      ...(others.length ? [{ label: "Hand to another tool", icon: "rotate" as const, onSelect: () => {}, submenu: (): MenuItem[] => [{ heading: "Carry it on with" }, ...others.map((t): MenuItem => ({ label: ENGINE_NAMES[t], mark: <EngineMark tool={t} size={14} />, onSelect: () => act({ type: "group.act", action: "retool", sid, tool: t }) }))] }] : []),
+      ...(places
+        ? [{ label: "Run a second try elsewhere", icon: "gitFork" as const, onSelect: () => {}, submenu: () => placeItems(places, undefined, (computer) => act({ type: "group.act", action: "link", tool: r.tool ?? "claude", task: taskOf(title) ?? title, title: `${title} · second try`, computer }), "Second try on") }]
+        : []),
+      ...(running ? [{ label: "Stop", icon: "stop" as const, onSelect: () => act({ type: "split.act", action: "stopall", sid }) }] : []),
+      { label: "Close thread", icon: "x", danger: true, title: "Only once its work is in your branch and it isn't working.", onSelect: () => act({ type: "group.act", action: "close", sid }) },
+    ];
+  };
   return (
     <Card as="section" className="tsp-card grp-live-card" aria-label="This split's threads">
       <CardHeader
@@ -451,18 +504,68 @@ export function SplitLive({ id, titles, ctx }: { id: string; titles: string[]; c
                 {r.tool && <EngineMark tool={r.tool as EngineTool} size={12} />}
                 {r.model || r.account ? <span>{runWords(r.tool, r.model, r.account).split(" · ").slice(1).join(" · ")}</span> : null}
               </span>
+              {r.sid && at[r.sid] && (
+                <span className={`grp-live-pc${at[r.sid]!.online ? "" : " is-off"}`} title={at[r.sid]!.linked ? `Runs on ${at[r.sid]!.name}, another of your computers` : `Runs on ${at[r.sid]!.name}, this computer`}>
+                  <i aria-hidden="true" />
+                  {at[r.sid]!.name}
+                </span>
+              )}
               <span className={`grp-live-word${r.look.mark === "needs" ? " is-needs" : r.look.mark === "failed" ? " is-failed" : ""}`}>{r.look.word}</span>
-              {r.sid && <Icon name="arrowUpRight" size={13} />}
+              {r.sid && may ? (
+                // Its own keys: Enter on the ⋯ opens the menu, not the thread under it.
+                <span className="grp-live-more" onKeyDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+                  <MenuButton label={`${r.title}: more`} items={() => menu(r, r.title)} end width={240} />
+                </span>
+              ) : r.sid ? (
+                <Icon name="arrowUpRight" size={13} />
+              ) : null}
             </li>
           ))}
         </ul>
+        {noteFor && (
+          <form
+            className="grp-live-note"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!note.trim()) return;
+              act({ type: "group.act", action: "note", sid: noteFor, text: note.trim() });
+              setNoteFor(null);
+            }}
+          >
+            <TextField size="sm" aria-label={`Note to ${rows.find((r) => r.sid === noteFor)?.title ?? "the thread"}`} placeholder={`Tell ${rows.find((r) => r.sid === noteFor)?.title ?? "it"}…`} value={note} autoFocus onChange={(e) => setNote(e.target.value)} />
+            <Button size="sm" variant="ghost" type="button" onClick={() => setNoteFor(null)}>
+              Cancel
+            </Button>
+            <Button size="sm" type="submit" disabled={!note.trim()}>
+              Send
+            </Button>
+          </form>
+        )}
+        {err && (
+          <p className="grp-link-note" role="alert">
+            {err}
+          </p>
+        )}
         {/* What couldn't be had, one line each (a tool or model not here): the only words under the rows. */}
         {rows.filter((r) => r.note).map((r) => (
           <p key={`n${r.title}`} className="grp-link-note">
             {r.note}
           </p>
         ))}
+        {broken.map((l) => (
+          <p key={l} className="grp-live-broken">
+            <i aria-hidden="true" />
+            {l.replace(/^Agreement /, "").replace(/\.$/, "")}
+          </p>
+        ))}
       </CardContent>
+      {may && (
+        <CardFooter className="grp-live-foot">
+          <Button size="sm" variant="ghost" icon={<Icon name="plus" size={13} />} onClick={() => window.dispatchEvent(new CustomEvent("friday:link-thread", { detail: { sid: ctx.sid } }))}>
+            Start another thread
+          </Button>
+        </CardFooter>
+      )}
     </Card>
   );
 }
@@ -604,6 +707,8 @@ export function GroupDetails({ sid, invite, events, send, me }: { sid: string; i
   );
 }
 
+
+
 /** Details' groups, in the order they want the eye: what needs the person, then what works, what went quiet, what is done. */
 const GROUPS: { b: Bucket; word: string; mark: Mark }[] = [
   { b: "needs", word: "Needs you", mark: "needs" },
@@ -657,7 +762,7 @@ function GroupByState({ ctx, view }: { ctx: Ctx; view: GroupView }) {
         <span className="grs-n">{view.tasks.length}</span>
         <span className="grs-sp" />
         <BringStatus ctx={ctx} view={view} />
-        <MenuButton label="Captain: this group's rules" items={() => captainMenu(ctx, view, act)} width={300} compact />
+        <MenuButton label="This group's rules" items={() => groupMenu(ctx, view, act)} width={300} compact />
       </div>
       {view.open.length > 0 && (
         <div className="grp grs-asks">

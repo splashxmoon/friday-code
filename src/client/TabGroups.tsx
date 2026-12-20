@@ -1,7 +1,8 @@
 import { Activity as Paused, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { useKeyAction } from "./keybindings/runtime.js";
 import { createPortal } from "react-dom";
-import type { SessionState } from "../session/projection.js";
+import { runOf, type SessionState } from "../session/projection.js";
+import { leadOf } from "../orchestration.js";
 import { ENGINE_NAMES, MAIN_LANE, type EngineTool, type Member, type SessionEvent } from "../types.js";
 import type { Send } from "./useSession.js";
 import type { Identity } from "./storage.js";
@@ -773,7 +774,10 @@ export function TabGroups(p: TabGroupsProps) {
         on={front}
         mark={
           <>
-            <TabRing state={RUN_RING[p.state.run.status]} />
+            {/* The sidebar row's own ring (Sidebar.tsx ThreadRing): its tab and its row never disagree. Read from the main run alone it
+                kept spinning after a stop, once another agent drove the thread (Arun, 2026-12-19: "says it is still working even though
+                it is paused"). */}
+            {threads ? threads.ring(sid, front) : <TabRing state={RUN_RING[runOf(p.state, leadOf(p.state, MAIN_LANE)).status]} />}
             <ThreadMark sid={sid} here tool={p.tool} />
           </>
         }
@@ -1129,7 +1133,7 @@ export function ViewsMenu({ sid, files, working, onView }: { sid: string; files:
 
 /** The side views' tabs that go to their icon and count in a narrow group, the name on hover, rather than cut to "Chan…". */
 // Not the Thread tab: its name always shows, so it is easy to find (2026-12-05 review).
-const SHORT = new Set<L.TabKind>(["changes", "tasks", "terminal", "tree", "pr", "check"]);
+const SHORT = new Set<L.TabKind>(["card", "changes", "tasks", "terminal", "tree", "pr", "check"]);
 
 /**
  * Whether a bar's side views go short: when its tabs at their whole names don't fit beside its buttons. Each tab's whole width is
@@ -1139,6 +1143,8 @@ function shortBar(row: HTMLElement) {
   const bar = row.parentElement;
   if (!bar) return;
   if (!row.querySelector(".tg-tab[data-view]")) return void bar.removeAttribute("data-short");
+  // The side panel (its Details tab, no thread): always a strip of marks with the open view named, as Orca's is (Arun, 2026-12-19).
+  if (row.querySelector('.tg-tab[data-tab="card:card"]') && !row.querySelector('.tg-tab[data-tab^="thread:"]')) return void bar.setAttribute("data-short", "");
   const cs = getComputedStyle(bar);
   let room = bar.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   for (const k of bar.children as HTMLCollectionOf<HTMLElement>) if (k !== row && !k.classList.contains("tg-fill")) room -= k.offsetWidth;
@@ -1302,8 +1308,10 @@ function TabTip({ tab, name, url, cwd }: { tab: L.Tab; name: string; url?: strin
 
 /** A thread's card line, for a thread with no project strip (one tab of its own): its agent, what it's doing, its branch. */
 export function ThreadTipLine({ state, tool }: { state: SessionState; tool?: EngineTool | undefined }) {
-  const st = state.run.status;
-  const since = state.run.sinceAt;
+  // The agent that drives it now, as its ring: the main run alone said "working" after a stop on another driver.
+  const run = runOf(state, leadOf(state, MAIN_LANE));
+  const st = run.status;
+  const since = run.sinceAt;
   const branch = state.engines[MAIN_LANE]?.branch;
   return (
     <span className="tg-tip-line row">

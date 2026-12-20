@@ -427,6 +427,9 @@ type StepState = "waiting" | "doing" | "done" | "failed" | "note";
 interface Step {
   key: string;
   state: StepState;
+  /** When it began being worked on, and when it ended: a live clock while it goes, how long it took once done. */
+  since?: number;
+  took?: number;
   duration?: string;
   title: string;
   detail?: string;
@@ -435,6 +438,12 @@ const WHEN: Record<StepState, string> = { waiting: "Next", doing: "Now", done: "
 const TONE: Record<StepState, TimelineEvent["tone"]> = { waiting: "neutral", doing: "neutral", done: "good", failed: "bad", note: "neutral" };
 
 /** One card a turn, its steps kept here and the card drawn again as they change. */
+/** How long a step took: 4s, 1m 12s, 3m. */
+export const took = (ms: number): string => {
+  const t = Math.round(ms / 1000);
+  return t < 60 ? `${t}s` : t < 600 && t % 60 ? `${Math.floor(t / 60)}m ${t % 60}s` : `${Math.round(t / 60)}m`;
+};
+
 class Card {
   steps: Step[] = [];
   title = "Machines";
@@ -445,28 +454,37 @@ class Card {
     private readonly draw: (card: UiCard) => Promise<void>,
   ) {}
 
+  /** A step's clock: started when it goes to doing, stopped when it ends. */
+  private timed(s: Step, state: StepState): void {
+    if (state === "doing" && s.state !== "doing") s.since = Date.now();
+    if (state !== "doing" && s.state === "doing" && s.since) s.took = Date.now() - s.since;
+  }
+
   set(key: string, state: StepState, title?: string, detail?: string, duration?: string): void {
     const s = this.steps.find((x) => x.key === key);
     if (s) {
+      this.timed(s, state);
       s.state = state;
       s.duration = duration;
       if (title) s.title = title;
       if (detail !== undefined) s.detail = detail || undefined;
-    } else this.steps.push({ key, state, title: title ?? key, ...(detail ? { detail } : {}) });
+    } else this.steps.push({ key, state, title: title ?? key, ...(detail ? { detail } : {}), ...(state === "doing" ? { since: Date.now() } : {}) });
     this.flush();
   }
 
   /** Steps of a job (ComputerAdds, Hosts), mirrored under a prefix of their own. */
-  mirror(prefix: string, steps: { id: string; state: string; text: string }[]): void {
+  mirror(prefix: string, steps: { id: string; state: string; text: string; detail?: string }[]): void {
     let changed = false;
     for (const st of steps) {
       const key = `${prefix}:${st.id}`;
       const state = (["waiting", "doing", "done", "failed"].includes(st.state) ? st.state : "waiting") as StepState;
       const s = this.steps.find((x) => x.key === key);
-      if (s && s.state === state && s.title === st.text) continue;
+      if (s && s.state === state && s.title === st.text && s.detail === st.detail) continue;
       changed = true;
-      if (s) Object.assign(s, { state, title: st.text });
-      else this.steps.push({ key, state, title: st.text });
+      if (s) {
+        this.timed(s, state);
+        Object.assign(s, { state, title: st.text, detail: st.detail });
+      } else this.steps.push({ key, state, title: st.text, ...(st.detail ? { detail: st.detail } : {}), ...(state === "doing" ? { since: Date.now() } : {}) });
     }
     if (changed) this.flush();
   }
@@ -484,8 +502,11 @@ class Card {
       const i = shown.findIndex((s) => s.state === "done" || s.state === "note");
       shown = shown.filter((_, k) => k !== (i < 0 ? 0 : i));
     }
-    const events: TimelineEvent[] = shown.map((s) => ({ when: WHEN[s.state], title: s.title.slice(0, 120), ...(s.detail ? { detail: s.detail.slice(0, 240) } : {}), tone: TONE[s.state], ...(s.state === "doing" ? { tag: "live" } : s.duration ? { tag: s.duration } : {}) }));
-    return { kind: "timeline", title: this.title.slice(0, 120), ...(this.note ? { note: this.note.slice(0, 300) } : {}), events: events.length ? events : [{ when: "Now", title: "Starting", tone: "neutral" }] };
+    const events: TimelineEvent[] = shown.map((s) => ({ when: WHEN[s.state], title: s.title.slice(0, 120), ...(s.detail ? { detail: s.detail.slice(0, 240) } : {}), tone: TONE[s.state], ...(s.state === "doing" ? { tag: "live", ...(s.since ? { since: s.since } : {}) } : s.duration ? { tag: s.duration } : s.took != null && s.took >= 1000 ? { tag: took(s.took) } : {}) }));
+    // Something failed and nothing is going: Try again, a press back to the agent with this card (Arun, 2026-12-19: "make the machine
+    // card thing dynamic").
+    const stuck = shown.some((s) => s.state === "failed") && !shown.some((s) => s.state === "doing");
+    return { kind: "timeline", title: this.title.slice(0, 120), ...(this.note ? { note: this.note.slice(0, 300) } : {}), events: events.length ? events : [{ when: "Now", title: "Starting", tone: "neutral" }], ...(stuck ? { actions: [{ name: "retry", label: "Try again", primary: true }] } : {}) };
   }
 
   flush(): void {
@@ -531,6 +552,56 @@ export interface MachinesDeps {
 }
 
 type Made = { made?: { tool: VmTool; name: string; at: number }[] };
+
+/**
+ * A place a thread can run that isn't one of your computers yet (Arun, 2026-12-19: "make it advanced where if the agent knows if you have
+ * an VM already setup before it can add it to the runs on for friday or something where it can help the user set it up in the chat as
+ * well"): a local VM, a host in ~/.ssh/config, one of your own machines on Tailscale, or a new VM. Picked in "Runs on", it is set up
+ * and linked on a card in the chat (MachinesApi.setUp), and the thread starts there once it is.
+ */
+export interface FoundPlace {
+  /** "vm:<tool>:<name>", "ssh:<host>", "tailnet:<host>", or "new-vm". */
+  id: string;
+  kind: "vm" | "ssh" | "tailnet" | "new-vm";
+  name: string;
+  /** Where it was found, said on its row: "OrbStack VM · stopped", "~/.ssh/config", "Tailscale · online". */
+  line: string;
+}
+
+const TOOL_WORD: Record<VmTool, string> = { orbstack: "OrbStack", colima: "Colima", lima: "Lima", multipass: "Multipass" };
+const bareHost = (h: string) => h.replace(/^[^@]*@/, "").replace(/\.local$/i, "").replace(/\..*$/, "").toLowerCase();
+/** Hosts a VM tool writes into ssh config for its VMs, listed with the VM instead. */
+const VM_HOST = /^(orb|colima(-.+)?|lima-.+)$|@orb$/i;
+
+/** What "Runs on" offers beyond your computers: each found machine once, none already linked, at most eight, then a new VM. */
+export function foundPlaces(i: {
+  vms: Vm[];
+  sshHosts: string[];
+  peers: { name: string; dns: string; online: boolean; action: string | null }[];
+  linked: { name: string; host?: string }[];
+  vmTools: VmTool[];
+}): FoundPlace[] {
+  const taken = new Set(i.linked.flatMap((c) => [bareHost(c.name), ...(c.host ? [bareHost(c.host)] : [])]));
+  const out: FoundPlace[] = [];
+  const add = (p: FoundPlace, key: string) => {
+    if (taken.has(key)) return;
+    taken.add(key);
+    out.push(p);
+  };
+  for (const v of i.vms) add({ id: `vm:${v.tool}:${v.name}`, kind: "vm", name: v.name, line: `${TOOL_WORD[v.tool]} VM · ${v.state || "stopped"}` }, bareHost(v.name));
+  for (const p of i.peers) if (p.online && (p.action === "ssh")) add({ id: `tailnet:${p.dns || p.name}`, kind: "tailnet", name: p.name, line: "Tailscale · online" }, bareHost(p.name));
+  for (const h of i.sshHosts) if (!VM_HOST.test(h) && !/[*?!]/.test(h)) add({ id: `ssh:${h}`, kind: "ssh", name: h, line: "~/.ssh/config" }, bareHost(h));
+  const shown = out.slice(0, 8);
+  if (i.vmTools.length) shown.push({ id: "new-vm", kind: "new-vm", name: "New Linux VM", line: `${TOOL_WORD[i.vmTools[0]!]} is installed` });
+  return shown;
+}
+
+/** A stopped VM started by its own tool. */
+export async function startVm(exec: Exec, t: { tool: VmTool; bin: string }, name: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const args = t.tool === "colima" ? ["start", "--profile", name] : ["start", name];
+  const r = await exec(t.bin, args, 5 * 60_000);
+  return r.code === 0 ? { ok: true } : { ok: false, error: `${TOOL_WORD[t.tool]} couldn't start ${name}: ${r.out.trim().split(/\r?\n/).pop()?.slice(0, 200) || "it gave no reason"}` };
+}
 
 export function machinesTool(d: MachinesDeps) {
   const exec = d.exec ?? runExec;
@@ -616,24 +687,26 @@ export function machinesTool(d: MachinesDeps) {
   const follow = async <J extends { done: boolean; steps: { id: string; state: string; text: string }[] }>(card: Card, prefix: string, get: () => J | null, signal?: AbortSignal): Promise<J | null> => {
     const until = Date.now() + waitMs;
     let j = get();
-    while (j && !j.done && Date.now() < until && !signal?.aborted) {
+    while (j && (!j.done || (j as { watching?: boolean }).watching) && Date.now() < until && !signal?.aborted) {
       card.mirror(prefix, j.steps);
       await new Promise((r) => setTimeout(r, poll));
       j = get();
     }
     if (j) card.mirror(prefix, j.steps);
     // Still going: the card goes on following it by itself.
-    if (j && !j.done)
+    if (j && (!j.done || (j as { watching?: boolean }).watching))
       void (async () => {
         let k = get();
-        while (k && !k.done) {
+        while (k && (!k.done || (k as { watching?: boolean }).watching)) {
           card.mirror(prefix, k.steps);
           await new Promise((r) => setTimeout(r, poll));
           k = get();
         }
         if (k) {
           card.mirror(prefix, k.steps);
-          card.head(card.title, (k as { error?: string }).error ? `Stopped: ${(k as { error?: string }).error}` : "Done");
+          const late = k as { error?: string; ok?: boolean; linked?: string };
+          if (late.ok && late.linked && /^Linking /.test(card.title)) card.head(card.title.replace(/^Linking /, "Linked "), `Linked as ${late.linked}`);
+          else card.head(card.title, late.error ? `Stopped: ${late.error}` : "Done");
         }
       })();
     return j;
@@ -756,7 +829,7 @@ export function machinesTool(d: MachinesDeps) {
         }
         const end = await follow(card, `link:${a.host}`, () => d.adds!.job(job.id), signal);
         if (!end) return { output: "The link job went missing.", isError: true };
-        if (!end.done) {
+        if (!end.done || (end as { watching?: boolean }).watching) {
           card.head(`Linking ${a.host}`, "Still going");
           const now = end.steps.find((s) => s.state === "doing")?.text ?? "working";
           return { output: `Still linking ${a.host}: ${now}. The card in the chat keeps updating; call manage_machines list later to see it linked.` };
@@ -887,6 +960,80 @@ export function machinesTool(d: MachinesDeps) {
         card.head(card.title, `Stopped: ${(e as Error).message}`);
         await card.settled();
         return { output: `manage_machines ${a.action} stopped: ${(e as Error).message}`, isError: true };
+      }
+    },
+
+    /** What "Runs on" offers beyond your computers (foundPlaces), read fresh. */
+    async found(peers: () => Promise<{ name: string; dns: string; online: boolean; action: string | null }[]>, linked: { name: string; host?: string }[]): Promise<FoundPlace[]> {
+      const [{ tools, vms }, sshHosts, ps] = await Promise.all([allVms(), (d.sshHosts ?? (() => sshHostsFrom()))().catch(() => [] as string[]), peers().catch(() => [])]);
+      return foundPlaces({ vms, sshHosts, peers: ps, linked, vmTools: tools.map((t) => t.tool) });
+    },
+
+    /**
+     * A found place set up and linked as one of the person's computers, live on a card in `sid`'s chat on `lane`: a VM started (or made,
+     * for "new-vm"), then linked over SSH as manage_machines link does. The person picked it in "Runs on", which is the go-ahead. The
+     * linked computer's id, or why not.
+     */
+    async setUp(sid: string, lane: string, placeId: string, signal?: AbortSignal): Promise<{ ok: true; id: string; name: string } | { ok: false; error: string }> {
+      const card = await cardFor(sid, lane);
+      const base: MachineArgs = { action: "link", cpus: 4, memoryGb: 8, diskGb: 40, timeoutMs: 60_000 };
+      const before = new Set((await d.computers().catch(() => [] as MachineComputer[])).map((c) => c.id));
+      let host = "";
+      try {
+        if (placeId === "new-vm") {
+          const { vms } = await allVms();
+          let name = "friday-vm";
+          for (let n = 2; vms.some((v) => v.name === name); n++) name = `friday-vm-${n}`;
+          const r = await act(sid, lane, { ...base, action: "create_vm", name }, card, signal);
+          if (r.isError) return { ok: false, error: r.output };
+          const vm = (await allVms()).vms.find((v) => v.name === name);
+          host = vm?.ssh ?? "";
+        } else if (placeId.startsWith("vm:")) {
+          const [, tool, ...rest] = placeId.split(":");
+          const name = rest.join(":");
+          const { tools, vms } = await allVms();
+          const t = tools.find((x) => x.tool === tool);
+          let vm = vms.find((v) => v.tool === tool && v.name === name);
+          if (!t || !vm) return { ok: false, error: `The VM ${name} isn't there any more.` };
+          card.head(`Setting up ${name}`, "Working");
+          if (vm.state !== "running") {
+            card.set(`vm:${name}:up`, "doing", `Starting ${name}`);
+            const st = await startVm(exec, t, name);
+            if (!st.ok) {
+              card.set(`vm:${name}:up`, "failed", `${name} didn't start`, st.error);
+              card.head(`Setting up ${name}`, "Stopped");
+              return { ok: false, error: st.error };
+            }
+            for (let i = 0; i < 60 && !signal?.aborted; i++) {
+              vm = (await listVms(exec, t).catch(() => [] as Vm[])).find((v) => v.name === name);
+              if (vm?.state === "running" && vm.ssh) break;
+              await new Promise((res) => setTimeout(res, poll));
+            }
+            if (vm?.state !== "running") {
+              card.set(`vm:${name}:up`, "failed", `${name} isn't running`);
+              card.head(`Setting up ${name}`, "Stopped");
+              return { ok: false, error: `${name} didn't come up.` };
+            }
+            card.set(`vm:${name}:up`, "done", `${name} is running`);
+          }
+          host = vm?.ssh || vmSsh(t.tool, name);
+        } else if (placeId.startsWith("ssh:") || placeId.startsWith("tailnet:")) host = placeId.slice(placeId.indexOf(":") + 1);
+        const h = checkHost(host);
+        if ("error" in h) return { ok: false, error: host ? h.error : "It has no address to reach it by." };
+        const r = await act(sid, lane, { ...base, action: "link", host: h.host }, card, signal);
+        await card.settled();
+        if (r.isError) return { ok: false, error: r.output };
+        // The computer it became: the one that wasn't linked before.
+        for (let i = 0; i < 40 && !signal?.aborted; i++) {
+          const now = (await d.computers().catch(() => [] as MachineComputer[])).find((c) => c.connected && !before.has(c.id));
+          if (now) return { ok: true, id: now.id, name: now.name };
+          await new Promise((res) => setTimeout(res, poll));
+        }
+        return { ok: false, error: `${host} was set up, but it hasn't linked yet.` };
+      } catch (e) {
+        card.head(card.title, `Stopped: ${(e as Error).message}`);
+        await card.settled();
+        return { ok: false, error: (e as Error).message };
       }
     },
   };

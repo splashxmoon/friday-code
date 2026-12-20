@@ -9,11 +9,17 @@
 # The Mac app is signed and notarized, and a release without the certificate fails rather than ship one that isn't: a
 # missing secret used to be a warning nobody reads, and the unsigned app went out as the release. To build unsigned on
 # purpose (a fork, a try-out), run the workflow by hand with "unsigned" ticked, or set the repository variable
-# ALLOW_UNSIGNED to true. Windows has no certificate yet, so its installer is unsigned and says so in a warning
-# (SmartScreen asks people to confirm). The repository secrets:
+# ALLOW_UNSIGNED to true. The Windows installer is signed by Microsoft Artifact Signing (Azure) when its secrets and variables
+# are set, else by a .pfx in WIN_CSC_LINK, else it is built unsigned with a warning (browsers and SmartScreen then ask people
+# to confirm: Arun, 2026-12-20, a friend's download showed "Unconfirmed"). The repository secrets:
 #   MAC_CSC_LINK, MAC_CSC_KEY_PASSWORD           a Developer ID Application certificate (.p12, base64) and its password
 #   APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER   an App Store Connect API key (.p8, whole or base64) for notarizing
-#   WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD           a Windows code-signing certificate (.pfx, base64) and its password
+#   AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET   an Entra app with the "Artifact Signing Certificate Profile
+#                                                Signer" role on the certificate profile, for Artifact Signing; with the
+#                                                repository variables AZURE_SIGNING_ENDPOINT (e.g. https://eus.codesigning.azure.net/),
+#                                                AZURE_SIGNING_ACCOUNT, AZURE_CERT_PROFILE and WIN_PUBLISHER_NAME (the
+#                                                certificate's subject name, exactly, which updates check)
+#   WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD           or a Windows code-signing certificate (.pfx, base64) and its password
 #   UPDATES_TOKEN                                a token that can write to splashxmoon/friday-updates (contents: write)
 #
 # The update feed lives in a repository of its own, splashxmoon/friday-updates (Arun, 2026-11-30: "how can we get rid of this
@@ -110,6 +116,13 @@ jobs:
           APPLE_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           WIN_CERT: ${{ secrets.WIN_CSC_LINK }}
           WIN_CERT_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZ_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          AZ_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+          AZ_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZ_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZ_PROFILE: ${{ vars.AZURE_CERT_PROFILE }}
+          WIN_PUBLISHER: ${{ vars.WIN_PUBLISHER_NAME }}
           UNSIGNED_OK: ${{ inputs.unsigned == true || vars.ALLOW_UNSIGNED == 'true' }}
           HAS_UPDATES_TOKEN: ${{ secrets.UPDATES_TOKEN != '' }}
         run: |
@@ -144,7 +157,23 @@ jobs:
               exit 1
             fi
           elif [ "$RUNNER_OS" = "Windows" ]; then
-            if [ -n "$WIN_CERT" ]; then
+            if [ -n "$AZ_CLIENT" ]; then
+              # Artifact Signing: electron-builder installs the TrustedSigning module and signs every .exe with it, logged in
+              # to Entra by these three (Azure.Identity's EnvironmentCredential). Half set up fails here, never ships unsigned.
+              for v in AZ_TENANT AZ_SECRET AZ_ENDPOINT AZ_ACCOUNT AZ_PROFILE WIN_PUBLISHER; do
+                if [ -z "${!v}" ]; then
+                  echo "::error::AZURE_CLIENT_ID is set but $v isn't: set the secrets AZURE_TENANT_ID and AZURE_CLIENT_SECRET and the variables AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT, AZURE_CERT_PROFILE and WIN_PUBLISHER_NAME."
+                  exit 1
+                fi
+              done
+              export AZURE_TENANT_ID="$AZ_TENANT" AZURE_CLIENT_ID="$AZ_CLIENT" AZURE_CLIENT_SECRET="$AZ_SECRET"
+              args+=(
+                "-c.win.azureSignOptions.endpoint=$AZ_ENDPOINT"
+                "-c.win.azureSignOptions.codeSigningAccountName=$AZ_ACCOUNT"
+                "-c.win.azureSignOptions.certificateProfileName=$AZ_PROFILE"
+                "-c.win.azureSignOptions.publisherName=$WIN_PUBLISHER"
+              )
+            elif [ -n "$WIN_CERT" ]; then
               export WIN_CSC_LINK="$WIN_CERT" WIN_CSC_KEY_PASSWORD="$WIN_CERT_PASSWORD"
             else
               echo "::warning::No Windows certificate (WIN_CSC_LINK): building an unsigned Windows installer."

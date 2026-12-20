@@ -5,8 +5,6 @@ import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { NO_WRITE, objectShape, readJson, updateJson } from "../safe-file.js";
 import { GO_AHEAD_WORDS, guardTool, ownKeysRefusal, type GoAhead, type GuardPlace, type Verdict } from "../guardrails.js";
 import { askTarget } from "../overnight.js";
-import { commandRule, keptOut, type CrewRules } from "../captain-prefs.js";
-import { CLASS_LABEL } from "../command-class.js";
 import { errorHead } from "../error-head.js";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir, hostname, tmpdir } from "node:os";
@@ -49,7 +47,7 @@ export { refusedFlag } from "./adapters.js";
 import { AUTO_MODE, autoModeRefused } from "./adapters.js";
 import { acpEntry, boxedMcp, ensureCursorEntry, ensureGuardShim, ensureHookShim, openFridayMcp, type FridayMcp, type MeshAnswer } from "./friday-mcp.js";
 import { BLOCK, stackFor } from "./stack.js";
-import { claudeHookSettings, guardAnswer, guardedPath, guardSettings, hookArgs, hookNode, liveFrom, type HookTarget } from "./tool-hooks.js";
+import { claudeHookSettings, guardAnswer, guardedPath, guardSettings, guardWanted, hookArgs, hookNode, liveFrom, type HookTarget } from "./tool-hooks.js";
 import { laneHash, prepareSandbox, sandboxLaunch } from "./sandbox.js";
 import { depsWriteGuard, onWorkspace, runSetup, workspaceAt } from "./workspaces.js";
 import { workspaceVars, type WorkspaceInfo } from "../workspace-model.js";
@@ -103,13 +101,6 @@ export interface RunnerOptions {
   handMode?: EngineMode;
   /** Full access (EngineInfo.fullAccess). Kept for older callers: a person's full mode is Full access whether or not it says so. */
   fullAccess?: boolean;
-  /** Held to the go-ahead list like a crew mate though it has no keepAs: a Captain's own agent, acting on its own (autoGuarded). */
-  guard?: boolean;
-  /**
-   * A Captain's crew mate's rules (its settings › Permissions): each kind of command allowed, asked of the person or never run, and
-   * paths it never changes. Its full mode's asks come to the runner, which answers by them (ruleVerdict).
-   */
-  rules?: CrewRules;
   /** Its tool run in a Docker sandbox, its folders mounted and nothing else (sandbox.ts); `network` off cuts it off the internet. */
   sandbox?: { network: boolean };
   /** Attach to an existing lane. Defaults to the main lane. */
@@ -230,27 +221,7 @@ export const OUT_OF_USAGE = /usage limit|session limit|weekly limit|5-hour limit
  * never. There is no Auto between Manual and Full access any more: a person's full mode is Full access (Arun, 2026-11-30: "get
  * rid of auto mode and only have full access"), so a session saved in Auto comes back in Full access.
  */
-/** A file-changing tool, by any coding tool's name for it. */
-const EDIT_TOOLS = /^(Edit|MultiEdit|Write|NotebookEdit|edit|write|apply_patch|replace|write_file|create_file|str_replace_editor|patch)$/;
-/**
- * What a Captain's rules say of one ask (CaptainPrefs.perms, keepOut): a command by its kinds (the strictest wins), a file change by
- * its path. Allowed is "run".
- */
-export function ruleVerdict(tool: string, input: Record<string, unknown>, r: CrewRules): Verdict {
-  const { scope, item } = askedItem(tool, input);
-  if (scope === "commands") {
-    if (!item) return { kind: "run" };
-    const c = commandRule(item, r);
-    const label = CLASS_LABEL[c.kind]?.label ?? "This kind of command";
-    if (c.level === "never") return { kind: "never", why: c.path ? `${c.path} is kept out of the crew's reach.` : `${label}: never run by the crew.` };
-    if (c.level === "ask") return { kind: "ask", tag: "rule", why: `${label} asks you first` };
-    return { kind: "run" };
-  }
-  const p = [input.file_path, input.notebook_path, input.path].find((x): x is string => typeof x === "string" && !!x);
-  if (p && r.keepOut.length && EDIT_TOOLS.test(tool) && keptOut(p, r.keepOut)) return { kind: "never", why: `${p} is kept out of the crew's reach.` };
-  return { kind: "run" };
-}
-export const autoGuarded = (o: { keepAs?: string; fullAccess?: boolean; guard?: boolean }): boolean => !!o.keepAs || !!o.guard;
+export const autoGuarded = (o: { keepAs?: string; fullAccess?: boolean }): boolean => !!o.keepAs;
 /** Why a crew mate's lane can't run `tool` in `mode` (Aider, Crush, Amp in Auto: the go-ahead list can't hold them), or null. */
 export function crewAutoRefusal(o: { keepAs?: string }, tool: EngineTool, mode: EngineMode, label: string): string | null {
   if (mode !== "full" || !o.keepAs || !UNGUARDED_IN_AUTO.includes(tool)) return null;
@@ -952,7 +923,7 @@ export class Runner {
       ...(o.handMode && o.handMode !== (o.mode ?? "full") ? { handMode: o.handMode } : {}),
       // A person's full mode is Full access, said or not (autoGuarded).
       ...(!autoGuarded(o) && (o.mode ?? "full") === "full" ? { access: "full" } : {}),
-      // Held to the go-ahead list (a crew mate's, a Captain's own): said, so its pill says so and a restart keeps it.
+      // Held to the go-ahead list (a crew mate's): said, so its pill says so and a restart keeps it.
       ...(autoGuarded(o) && (o.mode ?? "full") === "full" ? { guard: "1" } : {}),
       // In a Docker sandbox, said so its header can say it (sandbox.ts).
       ...(o.sandbox ? { sandbox: o.sandbox.network ? "net" : "nonet" } : {}),
@@ -1631,8 +1602,7 @@ export class Runner {
       ...(ask ? { ask: true } : {}),
       ...(this.person ? { person: true } : {}),
       // A crew mate's full mode is held to the go-ahead list (guardrails.ts, Arun 2026-11-03); a person's is Full access (2026-11-30).
-      ...((this.guarded || this.opts.rules) && mode === "full" ? { guarded: true } : {}),
-      ...(this.opts.rules?.keepOut.length ? { keepOut: this.opts.rules.keepOut } : {}),
+      ...(this.guarded && mode === "full" ? { guarded: true } : {}),
       ...(this.acpMcp.length || (this.fridayMcp && acpTool) || (this.conns && acpTool) ? { acpMcp: [...this.acpMcp, ...(this.fridayMcp && acpTool ? [acpEntry(this.fridayMcp.spec)] : []), ...(this.conns && acpTool ? this.conns.acp : [])] } : {}),
       ...(this.fridayMcp ? { friday: this.fridayMcp.spec } : {}),
       ...(this.conns ? { connections: this.conns.spec } : {}),
@@ -2786,12 +2756,7 @@ ${prompt}`;
     return this.opts.sandbox;
   }
 
-  /** Its Captain's rules for what it runs, kept across a restart that doesn't say (local-api). */
-  get crewRules(): CrewRules | undefined {
-    return this.opts.rules;
-  }
-
-  /** Whether its full mode is held to the go-ahead list: a crew mate's, or a Captain's own agent (`guard`); never a person's. */
+  /** Whether its full mode is held to the go-ahead list: a crew mate's; never a person's. */
   get guarded(): boolean {
     return autoGuarded(this.opts);
   }
@@ -2898,13 +2863,10 @@ ${prompt}`;
           // A teammate is held to the go-ahead list (guardrails.ts): most of what it does runs, a few things are asked of the
           // person, and the floor is refused outright with the reason, so it does it another way.
           const above = this.appRefusal(out.tool) ?? ownKeysRefusal(out.tool, out.input, this.guardPlace());
-          let v: Verdict = above ? { kind: "never", why: above } : this.guarded && out.tool !== "AskUserQuestion" ? guardTool(out.tool, out.input, this.guardPlace()) : { kind: "run" };
-          // Then its Captain's rules, which only ever make it stricter.
-          const ruled = v.kind !== "never" && this.opts.rules && out.tool !== "AskUserQuestion" ? ruleVerdict(out.tool, out.input, this.opts.rules) : null;
-          if (ruled && (ruled.kind === "never" || (ruled.kind === "ask" && v.kind === "run"))) v = ruled;
+          const v: Verdict = above ? { kind: "never", why: above } : this.guarded && out.tool !== "AskUserQuestion" ? guardTool(out.tool, out.input, this.guardPlace()) : { kind: "run" };
           if (v.kind === "never") {
             if (out.reply) out.reply(false);
-            else this.warm?.answer(out.requestId, false, out.input, ruled === v ? `${v.why} That's the person's rule for this project. Do it another way, or tell the person what you needed and why.` : `${v.why} A teammate never does this, whoever asks. Do it another way, or tell the person what you needed and why.`);
+            else this.warm?.answer(out.requestId, false, out.input, `${v.why} A teammate never does this, whoever asks. Do it another way, or tell the person what you needed and why.`);
             this.log(`${this.label}: refused (never): ${v.why}`);
             // Kept in the thread's record, and counted: three in a row pause the run (runaway.ts).
             this.send({ kind: "event", body: { type: "guard.refused", item: askedItem(out.tool, out.input).item || out.tool, why: v.why } });
@@ -3238,13 +3200,13 @@ ${prompt}`;
   /**
    * The write guard (spec 32, leftover b), for Claude Code: in a worktree shared with other linked threads (their files are refused
    * before a write, not caught after), or one whose dependencies are a link to the person's own folder (an install takes the link out
-   * first, so it never writes there).
+   * first, so it never writes there). Held and owned files are never refused: those stay warnings (agent coordination, non-goals).
    */
   private async prepareGuard(): Promise<void> {
     const o = this.opts;
-    if (o.tool !== "claude" || o.sandbox || !this.friday) return;
+    if (!this.friday) return;
     const ws = o.workspace ? (workspaceAt(o.workspace.path) ?? o.workspace) : null;
-    if (!o.share && ws?.deps !== "link") return;
+    if (!guardWanted(o, ws?.deps)) return;
     const node = hookNode(await nodeForScripts(), process.execPath, !!process.versions.electron);
     const script = node ? await ensureGuardShim().catch(() => null) : null;
     if (!node || !script) return;

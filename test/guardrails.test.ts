@@ -118,7 +118,6 @@ test("a guarded full mode routes Claude Code's shell through Friday's go-ahead l
   assert.equal(autoGuarded({}), false, "a coding session's full mode is Full access");
   assert.equal(autoGuarded({ fullAccess: true }), false, "Full access");
   assert.equal(autoGuarded({ keepAs: "rex", fullAccess: true }), true, "a teammate always");
-  assert.equal(autoGuarded({ guard: true }), true, "a Captain's own agent, acting on its own");
   const { claude } = await import("../src/runner/adapters.js");
   const base = { prompt: "x", resumeId: null, mode: "full" as const, system: "", ask: true };
   const allowed = (args: string[]) => args.flatMap((a, i) => (args[i - 1] === "--allowedTools" ? [a] : []));
@@ -220,7 +219,7 @@ test("a crew mate doesn't run Aider, Crush or Amp in its full mode, which the go
   assert.equal(crewAutoRefusal({ keepAs: "rex" }, "claude", "full", "Claude Code"), null, "a tool the list holds");
 });
 
-test("a Captain's agent runs its own work without asking (Arun, 2026-12-10: \"this should be able run on its own\")", () => {
+test("an agent in its own copy runs its own work without asking (Arun, 2026-12-10: \"this should be able run on its own\")", () => {
   const wt = `${home}/.friday/worktrees/edge-b0351edb`;
   const cap: GuardPlace = { own: [wt], given: [`${home}/Friday/edge`], home, cwd: wt };
   const k = (c: string) => guardCommand(c, cap).kind;

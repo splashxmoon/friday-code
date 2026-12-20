@@ -1,0 +1,279 @@
+/* The premium pass (Arun, 2026-12-19: "everything in the app needs to be consistent and feel in a way premium"; the approved
+   mockups kept every screen's layout and applied one set of rules). Loaded after style.css and the components' own sheets, so a
+   rule here at the same weight wins. The rules:
+   - one 44px band across the panes, one line under it;
+   - a flat sidebar: a project's label (letter mark, name, count), then rows of one height, linked threads under a left line;
+   - colour only for state: cobalt for working, selection and the one primary button; green, amber, red for done, needs you,
+     failed; diff colours only where changes are read;
+   - type: 12 for meta, 13 for the interface, 14.5 for chat; medium weight for names only;
+   - surfaces: sidebar, page, raised, hover, selected; rows 30px, buttons 28px;
+   - one card shape (44px, 10px corners, raised, a hairline) for what a thread holds; events as one grey line. */
+
+:root {
+  --pm-band: 44px;
+  --pm-raised: var(--card);
+  --pm-sel: color-mix(in srgb, var(--ink) 9%, var(--bg));
+  --pm-hover: color-mix(in srgb, var(--ink) 6%, var(--bg));
+  --pm-line: var(--border);
+  --pm-label: var(--text-muted);
+  --pm-radius: 10px;
+}
+html.dark:not(.themed) { --hover: #232323; --pm-sel: #262626; --pm-hover: #232323; }
+
+/* ── the band: 44px, the tabs as pills inside it, one line under it ── */
+/* In the browser only. The desktop window's own top row is 38px (its buttons, the sidebar's frame line at 38px, style.css), and the
+   tab bar keeps that row's height there so the lines meet at the sidebar's corner (Arun, 2026-12-19: "these lines … need to be
+   fixed … the line under the thread tab"). */
+html:not(.desktop) .tg-root { --tg-bar-h: var(--pm-band) !important; }
+.tg-bar { --tg-bar-bg: var(--bg); background: var(--bg); border-bottom: 1px solid var(--pm-line); }
+.tg-tabs { align-items: center; gap: 2px; padding-left: 6px; }
+.tg-tab, .tg-bar .thr-tab {
+  height: 30px; align-self: center; border-right: 0; border-radius: 8px; padding: 0 8px 0 10px; color: var(--text-muted);
+}
+.tg-tab:hover, .tg-bar .thr-tab:hover { background: var(--pm-hover); color: var(--ink); }
+.tg-tab.on, .tg-bar .thr-tab.on { background: var(--pm-sel); color: var(--ink); }
+.tg-tab.on::after, .tg-bar .thr-tab.on::after, .tg-bar.focus .tg-tab.on::before, .tg-bar.focus .thr-tab.on::before { content: none; }
+.tg-tab:not(.on) .tg-x { background: var(--pm-hover); box-shadow: -10px 0 8px -2px var(--pm-hover); }
+.tg-tab:is([data-tab^="file:"], [data-tab^="diff:"], [data-tab^="browser:"]) .tg-ic { color: var(--text-muted); }
+.tg-bar .thr-strip { align-items: center; gap: 2px; padding-left: 6px; }
+.tg-tabs[data-pin] > .tg-tab[data-tab="card:card"]:first-child:not(.on) { background: var(--bg); }
+.tg-badge, .tb-views-n { background: transparent !important; color: var(--faint) !important; font-weight: 400; min-width: 0; padding: 0 2px; }
+
+/* ── the rail: quiet, one tone ── */
+.oss-rail-btn { color: var(--text-muted); }
+.oss-rail-btn[data-active="true"], .oss-rail-btn.on, .oss-rail-btn[aria-current="page"] { background: var(--pm-sel); color: var(--ink); }
+/* The Crew face and the coding tools' marks keep their own colours (Arun, 2026-12-19: "bring back color for these"). */
+.oss-rail-ring { width: 36px !important; height: 36px !important; margin: 0 2px; }
+/* The inbox's count becomes a small amber dot. */
+.oss-rail-n { min-width: 0 !important; width: 7px !important; height: 7px !important; padding: 0 !important; font-size: 0 !important; top: 6px !important; right: 6px !important; box-shadow: 0 0 0 2px var(--sidebar); }
+
+/* ── the sidebar: flat, labels and rows ── */
+.sb-new { height: 32px; border-radius: 8px; background: var(--pm-raised); border: 1px solid var(--pm-line); font-weight: 500; }
+.sb-new:hover { background: var(--pm-hover); }
+.sb-folder-drop, .sb-recent-drop { background: transparent !important; border: 0 !important; box-shadow: none !important; border-radius: 0 !important; padding: 0 !important; }
+.sb-tile { border-radius: 5px; width: 18px; height: 18px; font-size: 11px; font-weight: 600; }
+.sb-card-facts, .sb-card-fact { color: var(--faint); font-size: 12px; }
+.dass-row.sb-row { border-radius: 8px; }
+.dass-row.sb-row:hover { background: var(--pm-hover); }
+.dass-row.sb-row[aria-current="page"], .dass-row.sb-row.on, .dass-row.sb-row[data-active="true"] { background: var(--pm-sel); }
+.dass-row-title { font-size: 13px; font-weight: 500; color: var(--ink); }
+.sb-branch, .sb-row-branch { font-size: 12px; color: var(--faint); }
+/* A thread's lines added and removed, and its pull request in its state's colour (open green, merged violet, closed red), are back
+   in the sidebar (Arun, 2026-12-19: "add back the diffs and also color the PRs and merges too"). */
+.sb-kids { border-left: 1px solid var(--pm-line); margin-left: 14px; padding-left: 4px; }
+.sb-group-count, .sb-age { color: var(--faint); font-weight: 400; }
+
+/* ── a thread: cards, events, the composer ── */
+.turn-card, .rsp-turn-card { min-height: 44px; border-radius: var(--pm-radius) !important; background: var(--pm-raised) !important; border: 1px solid var(--pm-line); box-shadow: none !important; }
+.rsp-verdict.none { background: transparent; padding-left: 0; color: var(--text-muted); font-weight: 400; }
+.rsp-verdict { font-size: 12px; }
+.rsp-who { font-weight: 500; }
+.composer-box, .composer-inner { border-radius: 12px !important; }
+.send-pick .menu-pill, .menu-pill { border-radius: 7px; height: 28px; }
+
+/* ── Details ── */
+.tc-cap { font-size: 12px; font-weight: 400; color: var(--pm-label); letter-spacing: 0; text-transform: none; }
+.tc-repos-head { font-size: 12px; font-weight: 400; color: var(--pm-label); }
+.tc-row { min-height: 30px; height: 30px; border-radius: 7px; }
+.tc-row:hover { background: var(--pm-hover); }
+.tc-head-btn { font-size: 12px; color: var(--pm-label); }
+.tc-head-btn b, .tc-head-btn strong { font-weight: 400; color: var(--pm-label); }
+.tc-agent-card { border-radius: var(--pm-radius) !important; background: var(--pm-raised) !important; border: 1px solid var(--pm-line) !important; box-shadow: none !important; }
+.tc-foot-btn { height: 28px; border-radius: 7px; border: 1px solid var(--pm-line); background: transparent; }
+.tc-foot-btn:hover { background: var(--pm-hover); }
+.tc-sec { border-color: var(--pm-line); }
+
+/* ── Changes ── */
+.chg-views { background: transparent; border: 1px solid var(--pm-line); border-radius: 8px; padding: 2px; }
+.chg-view { border-radius: 6px; font-weight: 400; color: var(--text-muted); }
+.chg-view[aria-selected="true"], .chg-view.on, .chg-view[data-on] { background: var(--pm-sel); color: var(--ink); }
+.chg-n { background: transparent !important; color: var(--faint) !important; font-weight: 400; }
+.ui-tvc__row { height: 30px; border-radius: 7px; }
+.chx-st { color: var(--faint) !important; }
+.FileDiff_diff.rsp-diff { border-radius: var(--pm-radius); }
+.branch-pill { height: 28px; border-radius: 7px; }
+
+/* ── the sidebar's projects: no box, a label over its rows ── */
+html :is(.sb-tray.sb-card, .sb-card.sb-proj-card) { background: transparent; box-shadow: none !important; border-radius: 0; margin: 0 0 10px; overflow: visible; }
+.sb-tray.sb-card [data-sidebar="group-label"] { height: 30px; padding: 0 6px 0 8px !important; font-size: 12px; font-weight: 500; color: var(--text-muted); }
+/* No box on hover: it covered the name and cut through the facts line under it ("1 open"; Arun, 2026-12-19: "fix this
+   highlight/hover"). The name brightens and its + shows instead. */
+.sb-tray.sb-card [data-sidebar="group-label"]:hover { background: transparent !important; color: var(--ink); }
+.sb-tray.sb-card .sb-tile, .sb-proj-card .sb-proj-mark { width: 18px; height: 18px; border-radius: 5px; font-size: 11px; }
+/* Each project its own colour, kept from its name (project-folders.tsx tileHue; Arun, 2026-12-19: "color code the project things"). */
+.sb-proj-card .sb-proj-mark { background: var(--pm-sel) !important; color: var(--ink-2) !important; }
+.sb-card-facts { padding-left: 34px; margin-top: -6px; color: var(--faint); }
+.sb-card:has(> [data-slot="collapsible"] [data-sidebar="group-label"]:hover) .sb-card-facts { background: transparent; }
+html .sb-panel-inner .sb-scroll .sb-card .sb-tree .dass-row.sb-row { min-height: 42px; padding: 4px 8px !important; border-radius: 8px; }
+html .sb-scroll .sb-card .sb-tree .sb-row[data-needs]:not([data-active="true"]) { background: transparent; }
+html .sb-scroll .sb-card .sb-tree .sb-row[data-active="true"] { background: var(--pm-sel); }
+html .sb-panel-inner .sb-card .sb-gstate.live, html .sb-panel-inner .sb-card .sb-gstate.needs { background: transparent; padding: 0; }
+
+/* ── repos and the agent's state ── */
+.repo-chip { height: 26px; border-radius: 7px; background: var(--pm-raised); border: 1px solid var(--pm-line); color: var(--ink-2); }
+.repo-add { height: 26px; border-radius: 7px; border: 1px solid var(--pm-line) !important; border-style: solid !important; background: transparent !important; color: var(--text-muted) !important; }
+.repo-add:hover { background: var(--pm-hover) !important; color: var(--ink) !important; }
+.tc-agent-card .ui-bdgc, .tc-agent-card [class*="status"] { background: transparent !important; }
+html .sb-panel-inner .sb-scroll .dass-row.sb-row:not(.sb-kids *), html .sb-panel-inner .sb-scroll .sb-card .sb-tree .dass-row.sb-row:not(.sb-kids *) { min-height: 30px; padding: 5px 8px !important; margin-top: 0 !important; margin-bottom: 2px !important; }
+html .sb-panel-inner .sb-scroll .dass-row-title { font-size: 13px; font-weight: 500; }
+
+/* ── Settings: the nav as the sidebar's rows, each section one raised group of 48px rows ── */
+.set-nav-glabel { font-size: 12px; font-weight: 400; color: var(--pm-label); }
+.set-nav-item { height: 30px; border-radius: 7px; font-weight: 400; }
+.set-nav-item .set-nav-label { font-weight: 400; color: var(--ink-2); }
+.set-nav-item[aria-current="page"], .set-nav-item.on, .set-nav-item[data-active="true"] { background: var(--pm-sel) !important; box-shadow: none !important; }
+.set-nav-item[aria-current="page"] .set-nav-label, .set-nav-item.on .set-nav-label { color: var(--ink); font-weight: 500; }
+.set-search { height: 32px; border-radius: 8px; }
+.set-page-title { font-size: 20px; font-weight: 600; }
+.set-sec-title { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.set-card2 { border-radius: var(--pm-radius) !important; background: var(--pm-raised) !important; box-shadow: 0 0 0 1px var(--pm-line) !important; border: 0 !important; }
+.set-row2 { min-height: 48px; height: auto; padding-top: 8px; padding-bottom: 8px; }
+.set-row-name, .set-row-label { font-weight: 400; }
+.ui-tfc__box, .ui-selc__trigger { height: 30px; border-radius: 7px; }
+.ui-tfc__input { height: 30px; }
+.ui-buttonc { height: 28px; border-radius: 7px; }
+
+/* ── home: the composer and the cards under it in the one card shape ── */
+.composer-inner { border: 1px solid var(--pm-line); box-shadow: none !important; }
+.composer-below { border-radius: 0 0 12px 12px; }
+.pa-card, .gs-card { border-radius: var(--pm-radius) !important; background: var(--pm-raised) !important; box-shadow: 0 0 0 1px var(--pm-line) !important; border: 0 !important; }
+.hero-title { font-size: 26px; font-weight: 600; letter-spacing: -.015em; }
+.hero-kicker { color: var(--pm-label); font-size: 13px; }
+
+/* The older side panel (the bench), where a session still has one: its tab row the band's height too, so the lines meet. */
+html:not(.desktop) .session-view > .sv-body > .bench-panel > .bench-tabs { min-height: var(--pm-band) !important; height: var(--pm-band); box-sizing: border-box; border-bottom: 1px solid var(--pm-line); }
+
+/* ── The side panel, as the combined Orca / Conductor / Paradev mock (2026-12-19) ── */
+/* The panel's tabs as Orca's strip: each view its mark (and count), the open one named; a pill, no lines. */
+.tg-bar[data-short] .tg-tab[data-view]:not(.on) { padding: 0 9px; min-width: 32px; }
+.tg-bar[data-short] .tg-tab[data-tab="card:card"]:not(.on) { min-width: 0; }
+.tg-bar[data-short] .tg-tab[data-tab="card:card"]:not(.on) .tg-badge { display: none; }
+
+/* ── Every other page (2026-12-19, "ensure premium styling is throughout the app") ── */
+/* Usage meters keep their green, yellow and red (Arun, 2026-12-19: "add color back the to the usage limits page and the usage limit
+   bars too"). */
+/* Empty states take the one card shape: raised, a hairline, 10px corners, no dashed "drop here" edge. */
+.skl-empty, .rt-empty, .mm-empty, .mapps-empty, .wk-empty, .sb-card-empty, .modal.runs-add .nearby-list .nearby-empty {
+  border: 1px solid var(--pm-line) !important; border-radius: 10px !important; background: var(--pm-raised, var(--surface));
+}
+
+/* ── The side panel's views, Paradev / Conductor style (Arun, 2026-12-19: "add some of the styling … from the paradev and conductor
+   for the side panels expect for the details") ── One system in the panel (the group holding Details, TabGroups.tsx): a 12px gutter,
+   36px heads in quiet 12px words, 30px rows, one card shape (raised, hairline, 10px corners), 28px fields and buttons, flat feet. */
+.tg-group:has(.tg-tab[data-tab="card:card"]) {
+  --sp-g: 12px;
+  --sp-head: 36px;
+}
+/* Heads: a section's name and its count, as Conductor's "Checks  1 failing · 2 passed". */
+.tg-group:has(.tg-tab[data-tab="card:card"]) :is(.chx-head.files-bar, .cp-pb) {
+  min-height: var(--sp-head); height: auto; box-sizing: border-box; padding: 0 var(--sp-g) !important; display: flex; align-items: center; gap: 8px;
+}
+.tg-group:has(.tg-tab[data-tab="card:card"]) .files-sum, .tg-group:has(.tg-tab[data-tab="card:card"]) .cp-pb-t { font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .cp-pb-c { font-size: 12px; color: var(--text-muted); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tg-pane[data-kind="tasks"] .doc-scroll.tasks { padding: 0 var(--sp-g) 20px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tg-pane[data-kind="tasks"] .tasks-head { min-height: var(--sp-head); padding: 0; align-items: center; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tasks-head .muted.small { font-size: 12px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tasks-head .rsp-text-btn { font-size: 12px; color: var(--text-muted); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tasks-head .rsp-text-btn:hover { color: var(--ink); }
+
+/* Changes: the Agents' changes / Git switch a 28px segmented control on the gutter. */
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chg-views { height: 28px; margin: 10px var(--sp-g) 0; padding: 2px; border-radius: 8px; box-sizing: border-box; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chg-view { height: 24px; border-radius: 6px; font-size: 12px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .doc-scroll.files-scroll { padding: 0 var(--sp-g) 16px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx-tree { padding: 0; }
+/* Each file a row of one height; opened, it and its diff are one card (Paradev): the row its head, the diff under a hairline. */
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx .ui-tvc__row { height: 30px; min-height: 30px; border-radius: 7px; padding: 0 8px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx .ui-tvc__item:has(> .ui-tvc__below .chx-diff) {
+  margin: 0 0 8px; border: 1px solid var(--pm-line); border-radius: 10px; background: var(--pm-raised); overflow: hidden;
+}
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx .ui-tvc__item:has(> .ui-tvc__below .chx-diff) > .ui-tvc__row { height: 36px; border-radius: 0; background: transparent; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx .ui-tvc__item:has(> .ui-tvc__below .chx-diff) > .ui-tvc__row:hover { background: var(--pm-hover); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx .ui-tvc__below:has(.chx-diff) { border-top: 1px solid var(--pm-line); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx-diff { padding: 0; margin: 0; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx-diff .rsp-diff { border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; margin: 0; }
+/* The diff's own head would name the file again: it keeps only its actions, small, at the right. */
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx-diff .rsp-diff-top { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx-diff .rsp-diff-top:focus-within { position: static; width: auto; height: 28px; clip-path: none; background: transparent; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx-diff [class*="diffBody"] { padding: 4px 0 6px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx-diff [class*="diffRow"] { min-height: 20px; font-size: 12px; }
+/* The branch switcher under the list: a quiet row, not a second pill (the status bar names the branch). */
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx-branch { padding: 0 var(--sp-g); height: 36px; display: flex; align-items: center; border-top: 1px solid var(--pm-line); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx-branch .branch-pill { height: 26px; border-color: transparent; background: transparent; color: var(--text-muted); font-family: var(--mono); font-size: 11.5px; padding: 0 6px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .chx-branch .branch-pill:hover { background: var(--pm-hover); color: var(--ink); }
+/* The commit box: flat on the panel, a hairline over it, a 32px button. */
+.tg-group:has(.tg-tab[data-tab="card:card"]) .gf-foot { background: var(--bg); padding: 10px var(--sp-g) 12px; border-top: 1px solid var(--pm-line); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .gf-foot .ui-tac__box { background: var(--pm-raised); border: 1px solid var(--pm-line); border-radius: 8px; box-shadow: none; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .gf-foot .gf-actions { height: 32px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .gf-foot .gf-actions > * { height: 32px !important; min-height: 32px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .gf-foot .gf-actions button { height: 32px !important; font-size: 13px; }
+
+/* Files: a 28px search on the gutter, 26px rows. */
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tree-bar { padding: 8px var(--sp-g); gap: 6px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tree-find { height: 28px; box-sizing: border-box; border-radius: 7px; background: var(--pm-raised); border-color: var(--pm-line); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tree-toggle { height: 28px; box-sizing: border-box; border-radius: 7px; background: var(--pm-raised); border-color: var(--pm-line); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .doc-scroll.tree-scroll { padding: 2px 6px 14px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tree-row { border-radius: 6px; }
+
+/* Tasks: flat rows with a hairline between, not boxes; the one under the pointer lifts. */
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tasks-group .task { border-radius: 8px; padding: 8px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tasks-group .task + .task { margin-top: 2px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tasks-group .task:hover { background: var(--pm-hover); }
+
+/* Terminal (the web's run log): the one card shape. */
+.tg-group:has(.tg-tab[data-tab="card:card"]) .doc-scroll.cmdlog { padding: 8px var(--sp-g); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .cmdlog .cmd { border-radius: 10px; border-color: var(--pm-line); background: var(--pm-raised); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tg-pane[data-kind="terminal"] > .muted.small,
+.tg-group:has(.tg-tab[data-tab="card:card"]) .tg-pane[data-kind="terminal"] .bench-body > .muted.small { padding: 10px var(--sp-g) 0; font-size: 12px; }
+
+/* Checks: a head like the others, the body on the gutter, the list one card. */
+.tg-group:has(.tg-tab[data-tab="card:card"]) .vfp.cp { background: var(--bg); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .cp-b { padding: 0 var(--sp-g) 20px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .cp-empty { padding: 20px 0; font-size: 12px; color: var(--text-muted); }
+
+/* Pull request: its empty state starts at the top, on the gutter, left-aligned like the rest of the panel (Conductor), not floating mid-panel. */
+.tg-group:has(.tg-tab[data-tab="card:card"]) .prp.prp-empty { justify-content: flex-start; align-items: flex-start; text-align: left; padding: 16px var(--sp-g) 24px; gap: 8px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .prp-empty .prp-empty-mark { width: 32px; height: 32px; border-radius: 8px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .prp-empty :is(h2, h3, strong, .prp-empty-t) { font-size: 13px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .prp-empty p { font-size: 12.5px; margin: 0; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .prp-btn { height: 28px; border-radius: 7px; }
+
+/* Browser: the address bar a 28px field, the page area and its foot the panel's own colour. */
+.tg-group:has(.tg-tab[data-tab="card:card"]) .preview-body.bp2, .tg-group:has(.tg-tab[data-tab="card:card"]) .bp-bar.browser-bar, .tg-group:has(.tg-tab[data-tab="card:card"]) .bp-foot { background: var(--bg); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .bp-bar.browser-bar { height: 40px; padding: 0 6px; border-bottom: 1px solid var(--pm-line); }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .bp-addr { height: 28px; border-radius: 7px; background: var(--pm-raised); border: 1px solid var(--pm-line); box-sizing: border-box; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .bp-empty { padding: 24px var(--sp-g); align-items: flex-start; text-align: left; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .bp-em-tile { width: 32px; height: 32px; border-radius: 8px; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .bp-em-cmd { border: 1px solid var(--pm-line); border-radius: 10px; background: var(--pm-raised); box-shadow: none; width: 100%; box-sizing: border-box; }
+.tg-group:has(.tg-tab[data-tab="card:card"]) .bp-em-cmd .btn.primary { height: 28px; border-radius: 7px; }
+/* Changes' head sits inside the list, which already holds the gutter. */
+.tg-group:has(.tg-tab[data-tab="card:card"]) .files-scroll .chx-head.files-bar { padding: 0 2px !important; }
+
+/* The desktop window's row, beside the sidebar: one surface in the sidebar's colour, a thread's tab bar in it too, so no seam runs
+   up from the corner; its one line is the page's top edge, the same strength as the sidebar's frame (Arun, 2026-12-19: the line
+   under the thread tab, then "these lines … need to be fixed"). */
+html.desktop[data-band="session"] .tg-root[data-up] .tg-bar { --tg-bar-bg: var(--sidebar); background: var(--sidebar); border-bottom-color: transparent; }
+
+/* The side panel's view buttons, easier to see: their marks in the secondary ink, a pixel larger, the count beside them readable
+   (Arun, 2026-12-19: "make the side panel buttons more visible"). */
+.tg-bar[data-short] .tg-tab[data-view]:not(.on) { color: var(--text-secondary); }
+.tg-bar[data-short] .tg-tab[data-view] .tg-ic { width: 15px; height: 15px; color: inherit; }
+.tg-bar[data-short] .tg-tab[data-view]:not(.on) .tg-badge { color: var(--text-muted) !important; }
+/* Close on hover ("you can hover over them and there is a X close button"): a small round × on the tab's top-right corner, the tab
+   keeping its width, so a press on the mark or its count still opens the view (the 2026-12-10 sweep: a × drawn over the mark closed
+   it; a × that grew the tab sat under a pointer resting there). */
+.tg-bar[data-short] .tg-tab[data-view]:not(.on) .tg-x {
+  display: grid; position: absolute; top: -3px; right: -6px; z-index: 2; width: 14px; height: 14px; margin: 0; padding: 0;
+  border: 1px solid var(--pm-line); border-radius: 50%; background: var(--pm-raised, var(--card)); box-shadow: 0 1px 2px rgb(0 0 0 / .18);
+  color: var(--text-secondary); visibility: visible; opacity: 0; pointer-events: none; transition: opacity .12s ease;
+}
+.tg-bar[data-short] .tg-tab[data-view]:not(.on) .tg-x svg { width: 8px; height: 8px; }
+.tg-bar[data-short] .tg-tab[data-view]:not(.on) .tg-x::after { inset: -2px; }
+.tg-bar[data-short] .tg-tab[data-view]:not(.on):is(:hover, :focus-visible) .tg-x { opacity: 1; pointer-events: auto; transition-delay: .15s; }
+.tg-bar[data-short] .tg-tab[data-view]:not(.on) .tg-x:hover { background: var(--pm-sel); color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .tg-bar[data-short] .tg-tab[data-view]:not(.on) .tg-x { transition: none; } }
+/* The card's "N open" pull requests in the open colour too. */
+.sb-card-fact.sb-card-prs svg { color: var(--pr-ready); }
+/* The side panel's tabs, in the window's top row, have the same line under them as the thread's (Arun, 2026-12-19: "need the
+   horizontal line for the side panels as well"): the page's own top line runs on under them, but their bar is filled in the
+   sidebar's colour and covered it. Not the thread's own bar, whose line is the page's. */
+html.desktop[data-band="session"] .tg-root[data-up] .tg-group:not(:has(.tg-pane.tg-chat)) .tg-bar { box-shadow: inset 0 -1px var(--border); }

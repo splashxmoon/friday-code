@@ -38,7 +38,7 @@ const LINEAR = /https?:\/\/linear\.app\/[\w-]+\/issue\/([A-Z][A-Z0-9]{0,9})-\d+/
 const JIRA = /https?:\/\/[\w-]+\.atlassian\.net\/(?:browse|jira\/[^\s]*?selectedIssue=)\/?([A-Z][A-Z0-9]{0,9})-\d+/gi;
 const SENTRY_Q = /https?:\/\/(?:[\w-]+\.)?sentry\.io\/[^\s]*?[?&]project=([\w-]+)/gi;
 const SENTRY_P = /https?:\/\/(?:([\w-]+)\.)?sentry\.io\/(?:organizations\/([\w-]+)\/)?(?:projects|issues)\/([\w-]+)?/gi;
-const ABS = /(?:^|[\s("'`=:])((?:\/(?:Users|home|private|var|opt|srv|workspace|code|src|app|mnt)\/[^\s:()'"`,]+)|(?:[A-Za-z]:\\[^\s:()'"`,]+))/g;
+const ABS = /(?:^|[\s("'`=:])((?:\/(?:Users|home|private|var|tmp|Volumes|root|opt|srv|workspace|code|src|app|mnt)\/[^\s:()'"`,]+)|(?:[A-Za-z]:\\[^\s:()'"`,]+))/g;
 /** `src/cart/total.ts:12`, `./lib/a.py`, `app/models/user.rb:40:in`: a path with a folder and a file kind, outside a URL. */
 const REL = /(?:^|[\s("'`])(?:\.\/)?((?:[\w@.-]+\/)+[\w.-]+\.[A-Za-z]{1,6})(?=[:\s)'"`,]|$)/g;
 

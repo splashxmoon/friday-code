@@ -61,14 +61,6 @@ Khi một agent hết lượt dùng, agent khác sẽ nhận task của nó, kè
 </tr>
 </table>
 
-### Kỹ sư AI riêng của bạn
-
-Friday làm việc như một kỹ sư AI riêng của bạn, mỗi dự án một người (trong ứng dụng gọi là Captain). Nói với Captain của một dự án điều bạn muốn. Nó viết một kế hoạch, giao mỗi bước cho một agent và giữ cho công việc chạy đến cuối: trả lời câu hỏi của các agent hoặc hỏi bạn, thử lại hoặc viết lại kế hoạch khi một bước thất bại, ghép các phần lại, kiểm tra chúng, rồi cho bạn biết những gì đã thay đổi. Mỗi agent làm trên bản sao riêng của dự án, nên không có gì vào thư mục của bạn cho đến khi đã được kiểm tra.
-
-- **Bạn chọn nó đi xa đến đâu:** Ask first, Ask before bringing in, hoặc Run to ready. Khi xong một mục tiêu, nó để công việc trong thư mục của bạn, commit vào một branch, push, hoặc mở một pull request. Nó không bao giờ merge thay bạn.
-- **Đặt mục tiêu buổi tối, đọc báo cáo buổi sáng.** Trước tiên nó ghi ra thế nào là xong, làm theo từng vòng cho đến khi mọi tiêu chí đều đạt, và tự chạy phần kiểm tra của từng tiêu chí. Một tiêu chí không có bằng chứng sẽ không bao giờ hiện là xong.
-- **Chuyên gia, không phải "Coder 2":** kiến trúc sư, kỹ sư frontend, backend, bảo mật, test và QA, người review code và nhiều vai khác, mỗi vai có bản hướng dẫn riêng. Các bước rủi ro được thử hai lần trên hai công cụ khác nhau và một reviewer giữ lại bản tốt hơn.
-
 ### Friday IDE
 
 Trình soạn thảo, terminal và extension của bạn, với chat của mọi agent ngay bên cạnh. Sửa tại chỗ với ⌘K, cho hai hoặc ba công cụ lập trình chạy đua trên cùng một yêu cầu rồi giữ kết quả tốt nhất, và nhận một lượt tự review trước khi mở pull request.

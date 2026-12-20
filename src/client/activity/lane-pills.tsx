@@ -78,7 +78,7 @@ export const REACH: { id: EngineMode; label: string; hint: string }[] = [
   { id: "full", label: FULL_ACCESS.name, hint: FULL_ACCESS.blurb },
 ];
 
-/** A full-mode lane still held to the go-ahead list: a crew mate's, or a Captain's own agent, acting on its own (runner.ts autoGuarded). */
+/** A full-mode lane still held to the go-ahead list: a crew mate's (runner.ts autoGuarded). */
 export const HELD_FULL = { label: "Full, with go-aheads", hint: "Edits and runs commands without asking, except the go-ahead list: shipping, sending out, deleting what isn't its own, money and keys." };
 
 /**
@@ -165,7 +165,7 @@ export function ReachPill({ ctx, lane }: { ctx: Ctx; lane: string }) {
   const freeDefault = useFreehandDefault(identity);
   if (!engine) return null;
   const reach = REACH.find((r) => r.id === engine.mode) ?? REACH[2]!;
-  // Full access, unless the lane is a crew mate's or a Captain's own (held to the go-ahead list); an older runner that doesn't say
+  // Full access, unless the lane is a crew mate's (held to the go-ahead list); an older runner that doesn't say
   // fullAccess is Full access too once it comes back.
   const held = engine.mode === "full" && (engine.guarded || !!state.options.team);
   const bypass = engine.mode === "full" && !held;

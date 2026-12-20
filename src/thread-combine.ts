@@ -9,6 +9,7 @@ import { runStep, type StepRun } from "./runner/step-run.js";
 import { testCounts } from "./test-proof.js";
 import { heavySlot } from "./check-queue.js";
 import { affectedTests } from "./affected-tests.js";
+import type { Agreement } from "./agreements.js";
 import {
   commitMessage,
   conflictLines,
@@ -68,7 +69,7 @@ export interface CombineDeps {
    * and fixes what fails, or hands it to the thread whose work it is (Arun, 2026-12-16: "the stuff being brought is checked by the
    * parent thread").
    */
-  landed?(sid: string, a: { sha: string; branch: string; titles: string[]; files: number }): Promise<void>;
+  landed?(sid: string, a: { sha: string; branch: string; titles: string[]; files: number; /** brokenLines, when any agreement is still broken. */ broken?: string[] }): Promise<void>;
   /**
    * Ship when green, this project's switch (Arun, 2026-12-16): a combine Friday started by itself opens a pull request once the checks
    * pass, and the pull request is handed to Friday to see through (shepherd.ts: failing CI fixed and pushed). Merging stays the person's.
@@ -76,6 +77,13 @@ export interface CombineDeps {
   ship?(sid: string): Promise<boolean>;
   /** A pull request Ship when green opened: Friday watches it (pr.shepherd on). False when it couldn't. */
   watch?(sid: string, prUrl: string): Promise<boolean>;
+  /** The agreements of the opener's group (agreements.ts agreementsOf on its log): one still broken is said on the card and to its agent. */
+  agreements?(sid: string): Promise<readonly Pick<Agreement, "title" | "broken">[]>;
+}
+
+/** A line for each agreement still broken: "Agreement "Cart total" still broken in web/checkout/Cart.tsx." */
+export function brokenLines(agreements: readonly Pick<Agreement, "title" | "broken">[]): string[] {
+  return agreements.flatMap((a) => (a.broken ? [`Agreement "${a.title}" still broken in ${a.broken.file}.`] : []));
 }
 
 /** Files never committed on a thread's behalf without the person adding them: keys, tokens, environment files. */
@@ -442,6 +450,10 @@ export class ThreadCombine {
     const mustFix = j.view.steps.some((x) => x.kind === "review" && x.mark === "fail");
     let auto = !!j.auto && !mustFix;
     if (j.auto && mustFix) await this.deps.stuck?.(j.sid, `The review of the merged work found things to fix before it lands, so nothing is committed:\n${j.view.out ?? ""}`).catch(() => {});
+    // An agreement between the threads still broken: a line on the card and in what the opener's agent checks, never a stop.
+    const broken = brokenLines((await this.deps.agreements?.(j.sid).catch(() => [])) ?? []);
+    if (broken.length) j.view.broken = broken;
+    else delete j.view.broken;
     const commit = j.view.steps.find((x) => x.kind === "commit")!;
     commit.mark = auto ? "run" : "ask";
     if (!auto) commit.note = "Waiting on you";
@@ -491,7 +503,7 @@ export class ThreadCombine {
     commit.mark = "done";
     const files = j.view.files ?? 0;
     await this.cleanup(j);
-    if (j.auto) await this.deps.landed?.(j.sid, { sha, branch: j.view.branch, titles: j.threads.map((t) => t.title), files }).catch(() => {});
+    if (j.auto) await this.deps.landed?.(j.sid, { sha, branch: j.view.branch, titles: j.threads.map((t) => t.title), files, ...(j.view.broken?.length ? { broken: j.view.broken } : {}) }).catch(() => {});
     if (a.action === "pr" && this.deps.openPr) {
       const [title = "", ...rest] = j.view.message.split("\n");
       const url = await this.deps.openPr(j.target, title, rest.join("\n").trim()).catch((e: Error) => {
@@ -586,7 +598,12 @@ async function workCommit(cwd: string, skip: readonly string[] = []): Promise<st
  * (once per merged tree). A conflict or a failure that wasn't there before the last thread came in is pinned on that thread, so it can
  * be sent back by name. Bring together then finds the tree already checked (combinedVerdict) and skips its run.
  */
-export async function rehearse(target: string, threads: readonly { title: string; cwd: string }[], /** null: merged only, never checked (the one big check runs at Bring together). */ run: ((dir: string) => ReturnType<typeof projectChecks>) | null = projectChecks): Promise<Rehearsal> {
+export async function rehearse(
+  target: string,
+  threads: readonly { title: string; cwd: string }[],
+  /** null: merged only, never checked (the one big check runs at Bring together). */ run: ((dir: string) => ReturnType<typeof projectChecks>) | null = projectChecks,
+  /** The group's agreements (agreements.ts agreementsOf): each one still broken is a line in the note, never a stop. */ agreements: readonly Pick<Agreement, "title" | "broken">[] = [],
+): Promise<Rehearsal> {
   const top = await line(target, ["rev-parse", "--show-toplevel"]).catch(() => "");
   if (!top || !threads.length) return { ok: false, note: "Nothing to rehearse" };
   const before = rehearsing.get(top) ?? Promise.resolve();
@@ -594,8 +611,9 @@ export async function rehearse(target: string, threads: readonly { title: string
   // were a part of it.
   const mine = (latest.get(top) ?? 0) + 1;
   latest.set(top, mine);
+  let replaced = false;
   const go = before.catch(() => {}).then(async (): Promise<Rehearsal> => {
-    if (latest.get(top) !== mine) return { ok: false, note: "Replaced by a newer one" };
+    if (latest.get(top) !== mine) return ((replaced = true), { ok: false, note: "Replaced by a newer one" });
     const base = await line(top, ["rev-parse", "HEAD"]);
     const branch = togetherBranch(await line(top, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => ""));
     /** The merged threads kept on their branch: what merged cleanly, up to a conflict. */
@@ -642,9 +660,13 @@ export async function rehearse(target: string, threads: readonly { title: string
     }
   });
   rehearsing.set(top, go);
-  return go.finally(() => {
-    if (rehearsing.get(top) === go) rehearsing.delete(top);
-  });
+  const broken = brokenLines(agreements);
+  return go
+    .finally(() => {
+      if (rehearsing.get(top) === go) rehearsing.delete(top);
+    })
+    // Only on a merge that was made: a set replaced by a newer one says nothing of its own.
+    .then((r) => (broken.length && !replaced ? { ...r, note: [r.note, ...broken].join("\n") } : r));
 }
 
 /** What a test run leaves behind, never a thread's work: not counted when asking whether its work is in. */

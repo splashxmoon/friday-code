@@ -41,6 +41,8 @@ test("only this computer's offline lanes with a folder come back, main lane firs
   // A lane sharing its folder with another by choice comes back sharing it.
   assert.equal(reattachParams("s1", "inv", "l5", engine({ shared: true }), "tok").share, true);
   assert.equal(reattachParams("s1", "inv", "l5", engine({}), "tok").share, undefined);
+  // No write guard flag for a linked thread: holds are warnings, never refused writes.
+  assert.equal(reattachParams("s1", "inv", "l5", engine({}), "tok").linked, undefined);
   // A lent folder with no tool behind it is nobody's to bring back.
   assert.deepEqual(lanesToReattach({ lanes: [], engines: { [MAIN_LANE]: engine({ tool: undefined }) } } as unknown as SessionState, "ada"), []);
 });
@@ -107,4 +109,16 @@ test("a message for this computer's offline coding tool names it to bring back; 
   assert.equal(laneToWake(state, MAIN_LANE, "ada", "ada-mbp")?.cwd, "/Users/ada/app");
   for (const lane of ["l1", "l2", "l3", "l4", "l9"]) assert.equal(laneToWake(state, lane, "ada", "ada-mbp"), null, lane);
   assert.equal(laneToWake(state, MAIN_LANE, "ben", "ada-mbp"), null, "another person's");
+});
+
+test("a queued agreement note is no work waiting: a finished linked thread isn't brought back first for it after a restart", async () => {
+  const { project } = await import("../src/session/projection.js");
+  const { workWaiting } = await import("../src/reattach.js");
+  const friday = { id: "friday", name: "Friday", kind: "system" } as const;
+  const ev = (seq: number, body: object) => ({ seq, ts: seq, actor: friday, body }) as never;
+  const created = ev(1, { type: "session.created", title: "Cart", ownerId: "u", ownerName: "Ada", options: { parent: "P" } });
+  const note = ev(2, { type: "instruction", text: '[Friday] Agreed in this group: "Cart API": cents', interrupt: false, agreement: true });
+  assert.equal(workWaiting(project("B", [created, note]), MAIN_LANE), false, "only an agreement note queued");
+  const asked = ev(3, { type: "instruction", text: "Fix the total", interrupt: false });
+  assert.equal(workWaiting(project("B", [created, note, asked]), MAIN_LANE), true, "a real message beside it is work");
 });

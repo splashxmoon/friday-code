@@ -58,3 +58,26 @@ section.lh-card .lh-cost { margin-top: auto; padding-top: 10px; font-size: var(-
 section.lh-card .lh-cost-n.unknown { color: var(--text-muted); font-weight: 400; }
 /* Add price ends its row: the kit button sets its own margin, so it's named here. */
 section.lh-card .lh-cost > .ui-buttonc { margin-left: auto; }
+
+/* The week, hour by hour, at any width (Usage polish, 2026-12-18): a cell is a short rounded bar, never a 30px square on a wide
+   card, and the hours each label covers line up under it. */
+.lh-heat-grid { row-gap: 4px; column-gap: 3px; }
+.lh-heat-grid .lh-hcell { aspect-ratio: auto; height: 14px; border-radius: 3px; }
+.lh-heat-grid .lh-hcell:hover { outline: 1.5px solid var(--ink); outline-offset: 1px; }
+.lh-heat-hour { font-size: 11px; color: var(--faint, var(--text-muted)); }
+.lh-heat-day { font-size: 11px; }
+
+/* Accounts in the tool cards' style (2026-12-18, "Restyle Accounts"): each tool's accounts in a card like the ones above, a row
+   per account with its ring, who it is, and its windows as the cards' limit tiles. Scoped to the Usage page. */
+:root .usage-page .acg-page { gap: 12px; }
+:root .usage-page .acg-tool { border-radius: var(--r-xl, 14px); box-shadow: inset 0 0 0 var(--hair, 1px) var(--border), 0 1px 2px color-mix(in oklab, var(--ink) 4%, transparent); }
+:root .usage-page .acg-tool > .acg-head { min-height: 52px; padding: 12px 12px 12px 16px; }
+:root .usage-page .acg-tool > .acg-head b { font-size: 14px; font-weight: 600; }
+:root .usage-page .acg-acct.page { grid-template-columns: 38px minmax(160px, 220px) minmax(0, 1fr) 28px; gap: 16px; padding: 14px 12px 14px 16px; }
+:root .usage-page .acg-acct.page .acg-bars { margin: 0; }
+:root .usage-page .acg-acct.page .ui-um-limits { padding: 0; border-top: 0; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 10px 20px; }
+:root .usage-page .acg-acct.page:hover { background: color-mix(in oklab, var(--ink) 2.5%, transparent); }
+@media (max-width: 760px) {
+  :root .usage-page .acg-acct.page { grid-template-columns: 38px minmax(0, 1fr) 28px; }
+  :root .usage-page .acg-acct.page .acg-bars { grid-column: 1 / -1; grid-row: 2; }
+}

@@ -74,3 +74,13 @@ test("Claude Code gets its hooks as settings, Codex as notify; what each event s
   assert.deepEqual(liveFrom({ event: "codex", type: "agent-turn-complete" }), { state: "ready" });
   assert.equal(liveFrom({ event: "nonsense" }), null);
 });
+
+test("the write guard is prepared for Claude Code in a shared worktree or over linked dependencies, never for a linked thread's own", async () => {
+  const { guardWanted } = await import("../src/runner/tool-hooks.js");
+  assert.equal(guardWanted({ tool: "claude", linked: true } as never), false, "a linked thread in its own worktree: holds are warnings, not refusals");
+  assert.equal(guardWanted({ tool: "claude", share: true }), true);
+  assert.equal(guardWanted({ tool: "claude" }, "link"), true);
+  assert.equal(guardWanted({ tool: "claude" }), false, "a thread on its own has nothing to guard");
+  assert.equal(guardWanted({ tool: "codex", share: true }), false, "Claude Code only");
+  assert.equal(guardWanted({ tool: "claude", share: true, sandbox: {} }), false, "not in a sandbox");
+});

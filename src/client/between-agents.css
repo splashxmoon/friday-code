@@ -1,0 +1,60 @@
+/* Between agents in the chat (between-agents.tsx): the talk card's shape, folded to one line with each linked thread and its
+   computer; opened, a list of what passed between them. Cobalt is the one accent: green agreed, red broken, amber changing, a blue
+   ring proposed; the computer's dot is green while it is connected. */
+.ba-card { max-width: 640px; margin-top: 10px; overflow: hidden; container-type: inline-size; --ui-crdc-pad: 0; }
+.ba-head { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 40px; padding: 7px 10px 7px 12px; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 12.5px; line-height: 18px; text-align: left; cursor: pointer; transition: background-color var(--t-hover, 120ms) var(--ease-out, ease); }
+.ba-head:hover { background: var(--tray-hover, var(--hover)); }
+.ba-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ba-card[data-open] .ba-head { background: color-mix(in srgb, var(--ink) 2.5%, transparent); }
+.ba-kind { flex: none; color: var(--ink); font-weight: 550; white-space: nowrap; }
+.ba-threads { display: flex; flex: 1 1 auto; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.ba-side { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; }
+.ba-arrow { flex: none; color: var(--text-muted); }
+.ba-name { overflow: hidden; min-width: 0; color: var(--ink-2); text-overflow: ellipsis; }
+.ba-more-n { flex: none; color: var(--text-muted); font-size: 11.5px; }
+.ba-pc { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 18px; padding: 0 6px; border-radius: 6px; box-shadow: inset 0 0 0 var(--hair, 1px) var(--border); color: var(--text-muted); font-size: 11px; font-weight: 400; line-height: 18px; white-space: nowrap; }
+.ba-pc > i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); opacity: 0.6; }
+.ba-pc > i.is-on { background: var(--green); opacity: 1; }
+.ba-broken { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.ba-broken > i { width: 6px; height: 6px; border-radius: 50%; background: var(--red); }
+.ba-meta { flex: none; color: var(--text-muted); font-size: 11.5px; white-space: nowrap; }
+.ba-chev { display: grid; flex: none; place-items: center; color: var(--text-muted); transition: transform 140ms ease; }
+.ba-chev.is-open { transform: rotate(90deg); }
+/* Too narrow for one line (the chat beside Details): the threads and their computers on a line of their own under the head's, never
+   their names cut short; at its narrowest the computers' names give way to their dots. */
+@container (max-width: 620px) {
+  .ba-head { flex-wrap: wrap; row-gap: 4px; }
+  .ba-threads { order: 5; flex: 1 0 100%; flex-wrap: wrap; row-gap: 4px; }
+  .ba-broken { margin-left: auto; }
+  .ba-meta { display: none; }
+}
+@container (max-width: 340px) { .ba-pc { padding: 0; box-shadow: none; font-size: 0; gap: 0; } }
+
+.ba-body { border-top: var(--hair, 1px) solid var(--border); }
+.ba-list { margin: 0; padding: 6px 0; list-style: none; }
+.ba-ev { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 6px 12px; }
+.ba-main { min-width: 0; }
+.ba-l1 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--ink-2); font-size: 13px; line-height: 20px; }
+.ba-l1 b { color: var(--ink); font-weight: 600; }
+.ba-text { min-width: 0; overflow-wrap: anywhere; }
+.ba-word { color: var(--text-muted); }
+.ba-word.is-broken { color: var(--red); }
+.ba-word.is-changing { color: var(--amber); }
+.ba-by { color: var(--text-muted); font-size: 12px; }
+.ba-path { color: var(--ink); font: 12px var(--mono); overflow-wrap: anywhere; }
+.ba-sub { margin: 2px 0 0; color: var(--text-muted); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
+.ba-terms { margin-top: 6px; padding: 6px 9px; border-radius: var(--r-md, 8px); background: color-mix(in srgb, var(--ink) 4%, transparent); color: var(--ink-2); font: 12px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ba-time { padding-top: 1px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.ba-dot { display: block; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--text-muted); opacity: 0.6; }
+.ba-dot.is-line { width: 5px; height: 5px; margin: 7.5px 0 0 1.5px; }
+.ba-dot.is-agreed { background: var(--green); opacity: 1; }
+.ba-dot.is-broken { background: var(--red); opacity: 1; }
+.ba-dot.is-changing { background: var(--amber-mark, var(--amber)); opacity: 1; }
+.ba-dot.is-proposed { background: none; opacity: 1; box-shadow: inset 0 0 0 1.5px var(--accent); }
+
+.ba-all { display: block; margin: -2px 0 6px 34px; padding: 4px 6px; border: 0; border-radius: var(--r-md, 8px); background: none; color: var(--text-muted); font: 500 12px var(--font); cursor: pointer; }
+.ba-all:hover, .ba-all:focus-visible { background: var(--hover); color: var(--ink); outline: none; }
+.ba-foot { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 9px 12px; border-top: var(--hair, 1px) solid var(--border); }
+.ba-open { display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; border: 0; background: none; color: var(--text-muted); font: 12.5px var(--font); cursor: pointer; }
+.ba-open:hover, .ba-open:focus-visible { color: var(--ink); outline: none; text-decoration: underline; text-underline-offset: 3px; }

@@ -1,5 +1,5 @@
 // xterm styles the grid it draws; the panel styles everything around it.
-import { hereTerminalApi, laneTerminalApi, onTermDrop, terminalApi } from "./remoteTerminal.js";
+import { computerTerminalApi, hereTerminalApi, laneTerminalApi, onTermDrop, terminalApi } from "./remoteTerminal.js";
 import { StateRing } from "./presence.js";
 import { onWoke } from "./wake.js";
 
@@ -812,15 +812,19 @@ function LocalShell({ id, cwd, run, afterPrompt = false, onOutput, onOpenFile }:
  * that could open hidden or behind others (splashxmoon/friday-code#21; Arun, 2026-11-10: "Build all four", after T3 Code, whose
  * sign-ins run in its own page). This computer's shell (the desktop app's), whatever computer a session open elsewhere is on.
  */
-export function SignInShell({ id, run, onEnd }: { id: string; run: string; /** Its shell ended: the sign-in's command is over (its line ends the shell with it). */ onEnd?: () => void }) {
-  const api = useMemo(() => (typeof window !== "undefined" ? hereTerminalApi() : undefined), []);
+export function SignInShell({ id, run, onEnd, machine, onOutput }: { id: string; run: string; /** What it has printed so far (its tail), every second or so. */ onOutput?: (text: string) => void; /** Its shell ended: the sign-in's command is over (its line ends the shell with it). */ onEnd?: () => void; /** Another of your computers, by its id: the sign-in runs in a shell there. */ machine?: string }) {
+  const api = useMemo(() => (typeof window === "undefined" ? undefined : machine ? computerTerminalApi(machine) : hereTerminalApi()), [machine]);
   if (api) laneShells.set(id, api);
   const ended = useRef(onEnd);
   ended.current = onEnd;
   useEffect(() => (api ? api.onExit((which) => which === id && ended.current?.()) : undefined), [api, id]);
-  return api ? <LocalShell id={id} run={run} afterPrompt onOutput={() => {}} /> : null;
+  return api ? <LocalShell id={id} run={run} afterPrompt onOutput={onOutput ?? (() => {})} /> : null;
 }
 /** Its shell ended once the sign-in is over, finished or given up on. */
+/** A line typed into a sign-in's shell, Enter after it: the code a sign-in page gave, pasted back from the card. */
+export function typeIntoSignIn(id: string, text: string): void {
+  shellFor(id)?.write(id, `${text}\r`);
+}
 export function endSignInShell(id: string): void {
   shellFor(id)?.kill(id);
   laneShells.delete(id);

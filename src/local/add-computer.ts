@@ -326,7 +326,10 @@ export async function sshHostsFrom(file: string | null = sshConfigFile() ?? path
 
 // ── Adding a computer over SSH, as a job the page follows ──
 
-export type JoinStep = { id: "connect" | "install" | "service" | "link"; state: "waiting" | "doing" | "done" | "failed"; text: string };
+/** How long a computer set up but not linked yet is still watched for, after the job's own wait. */
+export const LATE_LINK_MS = 10 * 60_000;
+
+export type JoinStep = { id: "connect" | "install" | "service" | "link"; state: "waiting" | "doing" | "done" | "failed"; text: string; /** A line under it: why it failed, what it waits on. */ detail?: string };
 export interface JoinJob {
   id: string;
   host: string;
@@ -338,6 +341,8 @@ export interface JoinJob {
   how?: "systemd" | "launchd" | "background";
   /** What it's called here, once it linked. */
   linked?: string;
+  /** Set up but not linked yet when the job ended: it is still watched for (LATE_LINK_MS), and the job turns ok if it shows up. */
+  watching?: boolean;
   /** It's a Windows machine: the command to paste is the way there. */
   windows?: true;
 }
@@ -378,6 +383,8 @@ export class ComputerAdds {
       ssh?: SshScript;
       /** How long it is waited for to link, once its service runs (FRIDAY_LINK_WAIT_MS). */
       waitMs?: number;
+      /** How long a set-up computer that hasn't linked yet is still watched for (LATE_LINK_MS). */
+      lateMs?: number;
       onChange?: () => void;
       log?: (line: string) => void;
     },
@@ -425,7 +432,10 @@ export class ComputerAdds {
 
   private fail(job: JoinJob, error: string): void {
     const s = job.steps.find((x) => x.state === "doing");
-    if (s) s.state = "failed";
+    if (s) {
+      s.state = "failed";
+      s.detail = error;
+    }
     job.error = error;
     job.ok = false;
     job.done = true;
@@ -481,6 +491,31 @@ export class ComputerAdds {
     const said = lines.filter((l) => l.startsWith("[computers]"));
     const tail = (said.length ? said : lines).slice(-2).join(" / ").slice(0, 400);
     const where = (await this.o.where?.().catch(() => "")) ?? "";
-    this.fail(job, `${host} is set up, but it hasn't reached this computer${where ? ` ${where}` : ""}. It keeps trying, through Friday's relay too, and shows up here when it does.${tail ? ` Its log: ${tail}` : ""}`);
+    const error = `${host} is set up, but it hasn't reached this computer${where ? ` ${where}` : ""}. It keeps trying, through Friday's relay too, and shows up here when it does.${tail ? ` Its log: ${tail}` : ""}`;
+    // Still watched for (Arun, 2026-12-19: boat-pr80's card read Failed while it was still connecting through the relay, then linked):
+    // the job ends now for whoever waits on it, its link step goes on waiting, and turns Linked, or Failed after LATE_LINK_MS.
+    const step = job.steps.find((x) => x.id === "link")!;
+    step.text = `Waiting for ${host} to reach this computer`;
+    step.detail = "It keeps trying, through Friday's relay too.";
+    job.error = error;
+    job.ok = false;
+    job.watching = true;
+    job.done = true;
+    this.o.log?.(`[computers] ${host} is set up, not linked yet; still watching for it`);
+    this.o.onChange?.();
+    const late = this.o.lateMs ?? (Number(process.env.FRIDAY_LATE_LINK_MS) || LATE_LINK_MS);
+    void (async () => {
+      for (const at = Date.now(); Date.now() - at < late; await new Promise((r) => setTimeout(r, 1000))) {
+        const c = this.o.linked().find((x) => !before.has(x.id));
+        if (!c) continue;
+        Object.assign(job, { linked: c.label, ok: true, watching: false, error: undefined });
+        Object.assign(step, { state: "done", text: `Linked as ${c.label}`, detail: undefined });
+        this.o.log?.(`[computers] ${host} linked late, as ${c.label}`);
+        return this.o.onChange?.();
+      }
+      Object.assign(step, { state: "failed", text: `${host} never reached this computer`, detail: error });
+      job.watching = false;
+      this.o.onChange?.();
+    })();
   }
 }

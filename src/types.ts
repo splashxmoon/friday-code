@@ -129,11 +129,11 @@ export type Thinking = "fast" | "balanced" | "deep";
 export interface SessionOptions {
   /** Off by default: the code in front of the agent is the source of truth. */
   webSearch: boolean;
-  /** A project Manager's own session (managers.ts): never listed to the project's agents as one of its threads. */
+  /** A Captain's own session, from before Captains were removed (2026-12-19): kept hidden from lists and the project's agents. */
   manager?: string;
   /**
-   * A big task a project Captain split into parts (spec 14, Run): its hub plan is approved by the Captain, and its parts are brought
-   * together in the session's own copy and left there uncommitted for the person to review and ship (hubs.ts finish).
+   * A big task a Captain split into parts, from before Captains were removed (2026-12-19): its parts are brought together in the
+   * session's own copy and left there uncommitted for the person to review and ship (hubs.ts finish).
    */
   byCaptain?: string;
   /**
@@ -512,7 +512,7 @@ export interface RepoCall {
   only?: string[];
   /** For `publish`: open a pull request after pushing. */
   pr?: boolean;
-  /** For `publish` with `pr`: open it as a draft (a Captain's settings › Shipping). */
+  /** For `publish` with `pr`: open it as a draft. */
   draft?: boolean;
   /** For `publish` with `pr`: the session's parts (pr-body.ts PrParts, as JSON) to fill the repo's pull-request template with, when it has one. */
   prParts?: string;
@@ -552,7 +552,7 @@ export interface RepoCall {
    */
   approvedBy?: string;
   /**
-   * For `publish`: pushed by Friday on its own (Ticket → PR, the CI fixer, seeing a pull request through, a Captain's shipping), not
+   * For `publish`: pushed by Friday on its own (Ticket → PR, the CI fixer, seeing a pull request through), not
    * by a person's press. A change touching a protected path then waits for the person (spec 26, item 12; repo-ways.ts).
    */
   auto?: boolean;
@@ -849,7 +849,7 @@ export interface EngineInfo {
    * (Arun, 2026-11-30: "get rid of auto mode and only have full access"); only ever with `mode` full; never a crew mate's.
    */
   fullAccess?: true;
-  /** Held to the go-ahead list though it is nobody's crew mate: a Captain's own agent, acting on its own. Brought back so on a restart. */
+  /** Held to the go-ahead list: a crew mate's lane. Brought back so on a restart. */
   guarded?: true;
   /** Its tool runs in a Docker sandbox: only its folders mounted (runner/sandbox.ts). Brought back so on a restart. */
   sandbox?: { network: boolean };
@@ -1196,7 +1196,7 @@ export type EventBody =
    * Threads an agent asks to open (thread-split.ts; Arun, 2026-12-12, mock thread-mock): put to the person as one card, nothing
    * opened until they press Start. Each thread's task is the agent's; `does` is its line on the card.
    */
-  | { type: "split.proposed"; id: string; fromLane: string; fromName: string; threads: import("./thread-split.js").SplitThread[]; /** The person's message it splits (a big task, spec 25 item 3; hubs retired by spec 32): held until answered. */ from?: number }
+  | { type: "split.proposed"; id: string; fromLane: string; fromName: string; threads: import("./thread-split.js").SplitThread[]; /** Agreements Friday drafted with it, between its threads by title: made when the person presses Start (thread-split.ts draftedMade). */ agreements?: import("./thread-split.js").DraftAgreement[]; /** The person's message it splits (a big task, spec 25 item 3; hubs retired by spec 32): held until answered. */ from?: number }
   /** The person's answer to a split: started (as edited, when they edited it), or done here by the agent itself. */
   | { type: "split.answered"; id: string; /** "dismissed": closed with its ×, nothing started and nothing said to the agent. */ answer: "start" | "here" | "dismissed"; threads?: import("./thread-split.js").SplitThread[]; /** The group's budget in dollars, chosen on its first split (spec 31 decision 8). */ budget?: number; /** Started by the project's switch while the person was Away. */ auto?: true; /** Its threads work in the parent's own worktree, file claims keeping them apart (Arun's go, 2026-12-14). */ shared?: true }
   /**
@@ -1208,6 +1208,12 @@ export type EventBody =
   | { type: "group.paused"; spent: number; budget: number }
   | { type: "group.resumed" }
   | { type: "group.watch"; sid: string; title: string; kind: import("./groups.js").WatchKind; detail?: string; /** The child's run.ended this is about, so it is said once. */ endSeq?: number }
+  /** Agreements between linked threads (src/agreements.ts), written to the group's root log. */
+  | { type: "agreement.proposed"; id: string; title: string; terms: string; files: string[]; from: string; fromTitle: string; to: string[]; replaces?: string }
+  | { type: "agreement.answered"; id: string; by: string; byTitle: string; answer: "accept" | "decline"; note?: string; /** The parent answering for this thread. */ forThread?: string }
+  | { type: "agreement.made"; id: string; title: string; terms: string; files: string[]; between: string[] }
+  | { type: "agreement.broken"; id: string; sid: string; title: string; file: string; why: string; /** The checked patches' hash (group-run.ts keptTo): the same ones aren't checked again after a restart. */ patches?: string }
+  | { type: "agreement.kept"; id: string; sid: string; patches?: string }
   | { type: "group.escalated"; id: string; kind: "failed" | "stuck" | "budget"; sid?: string; title: string; what: string; tried?: string; /** For a stall, why (groups.ts StallWhy): which two answers fit. */ why?: "asked" | "stopped" | "silent" | "slow" }
   | { type: "group.answered"; id: string; /** "moved": nobody answered; the thread went on by itself (it spoke, changed files or ended), so the ask is moot. */ choice: "tool" | "takeover" | "raise" | "stop" | "dismiss" | "moved" | "decide" | "go" }
   | { type: "group.checked"; sid: string; endSeq: number; ok: boolean; command: string; note: string; tail?: string }
@@ -1367,7 +1373,7 @@ export type EventBody =
   | { type: "member.removed"; userId: string; name: string; workspace?: true }
   | { type: "link.updated"; role: LinkRole; enabled: boolean; version: number }
   // Human → agent. Only the driver can append these.
-  | { type: "instruction"; text: string; interrupt: boolean; /** The people it @-mentions, by id (mentions.ts). */ mentions?: string[]; fromSuggestion?: number; attachments?: Attachment[]; handoff?: Handoff; /** A message from another session's agent (peers.ts). */ peer?: PeerNote; /** A message from another agent in this session (agent-mesh.ts). */ mesh?: MeshNote; /** Answers an `engine.approval`: the driver said yes or no to it. `task`: yes to commands like these for the rest of this run too (a teammate's "Allow for this task"). */ approval?: { id: string; approve: boolean; task?: true }; /** An edit of a message still queued: this one takes its place in the queue, and that one is taken back. */ replaces?: number; /** Friday telling a coding tool whose turn ended short of its task to carry on (keep-going.ts). */ keepGoing?: true; /** A reply in a side thread on an earlier message (by its seq): its answer stays in the thread, not the room's main flow. */ thread?: { root: number }; /** Posted by an app on the person's behalf (Friday's token API or MCP, `sessions:write`), not typed by them: capped like a teammate's (Security R3). */ via?: "api"; /** Friday's own message carrying on what agents set going (a wake, a carry-on): how many agent-to-agent steps led to it, so the turn it starts counts on from there rather than from nothing (agent-mesh behindRun). */ hop?: number; /** A turn of its own: never handed to a turn under way, since its answer is read from the turn it starts. */ ownTurn?: true; /** Friday's: a check the project added (brain.ts) failed after this agent's change; the command. */ check?: string; /** Friday's: sent back after its check of a run (verdict.ts); that run's run.ended. */ verify?: number; /** A press on a card an agent drew in the chat: which card, which button, what was filled in. */ card?: CardPress; /** Asked as a task board (the phone's "Split into tasks", Arun, 2026-11-22: "No way for me to start the task board on mobile"): the agent splits it into tasks on the shared board (agent-mesh post_tasks) before starting. */ board?: true }
+  | { type: "instruction"; text: string; interrupt: boolean; /** The people it @-mentions, by id (mentions.ts). */ mentions?: string[]; fromSuggestion?: number; attachments?: Attachment[]; handoff?: Handoff; /** A message from another session's agent (peers.ts). */ peer?: PeerNote; /** A message from another agent in this session (agent-mesh.ts). */ mesh?: MeshNote; /** Answers an `engine.approval`: the driver said yes or no to it. `task`: yes to commands like these for the rest of this run too (a teammate's "Allow for this task"). */ approval?: { id: string; approve: boolean; task?: true }; /** An edit of a message still queued: this one takes its place in the queue, and that one is taken back. */ replaces?: number; /** Friday telling a coding tool whose turn ended short of its task to carry on (keep-going.ts). */ keepGoing?: true; /** A reply in a side thread on an earlier message (by its seq): its answer stays in the thread, not the room's main flow. */ thread?: { root: number }; /** Posted by an app on the person's behalf (Friday's token API or MCP, `sessions:write`), not typed by them: capped like a teammate's (Security R3). */ via?: "api"; /** Friday's own message carrying on what agents set going (a wake, a carry-on): how many agent-to-agent steps led to it, so the turn it starts counts on from there rather than from nothing (agent-mesh behindRun). */ hop?: number; /** A turn of its own: never handed to a turn under way, since its answer is read from the turn it starts. */ ownTurn?: true; /** Friday's: a check the project added (brain.ts) failed after this agent's change; the command. */ check?: string; /** Friday's: sent back after its check of a run (verdict.ts); that run's run.ended. */ verify?: number; /** A press on a card an agent drew in the chat: which card, which button, what was filled in. */ card?: CardPress; /** Friday's word between linked threads about an agreement (agent-mesh.ts, group-run.ts): read by the agent, never a chat row of its own; it folds into the turn it starts as a note. */ agreement?: true; /** Asked as a task board (the phone's "Split into tasks", Arun, 2026-11-22: "No way for me to start the task board on mobile"): the agent splits it into tasks on the shared board (agent-mesh post_tasks) before starting. */ board?: true }
   /**
    * An agent in Manual mode wants to do something it may not do unasked.
    *
@@ -1479,6 +1485,8 @@ export type EventBody =
   | { type: "folder.dirs"; dirs: string[] }
   /** The lane's workspace changed: made, setting up, waiting on the person's approval, failed, parked (spec 32). */
   | { type: "workspace.state"; workspace: WorkspaceInfo }
+  /** A linked thread being started on another computer: the step it is on (place-step.ts). */
+  | { type: "place.step"; step: import("./place-step.js").PlaceStep; machine: string; name: string; tool?: EngineTool; repo?: string; bytes?: number; why?: string }
   /** Somebody ran a command in the folder themselves, rather than asking an agent to. */
   | { type: "folder.ran"; command: string; output: string; isError?: boolean }
   /** Somebody edited a file in the folder by hand. */

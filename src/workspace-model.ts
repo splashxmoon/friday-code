@@ -279,7 +279,8 @@ function oneLine(ws: WorkspaceInfo, now: number, repo?: string): { text: string;
 /** The short mark a thread's header and sidebar row carry: nothing for a worktree here (the usual case says nothing). */
 export function workspaceMark(ws: WorkspaceInfo | undefined | null): string | null {
   if (!ws) return null;
-  if (ws.kind === "machine") return ws.machine ?? "Another computer";
+  // No chip for another computer (Arun, 2026-12-18: "get rid of this"): the thread's card and its sidebar row already say where it runs.
+  if (ws.kind === "machine") return null;
   if (ws.kind === "container" || ws.boxed) return "Container";
   return null;
 }

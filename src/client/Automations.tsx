@@ -8,9 +8,9 @@ import { Builder, Chip as DayChip, CrewWorkflowRow, Field, useCrewWorkflows, use
 import { AutoDoors, WhoMark as WeekWhoMark, type WeekItem, type WeekSched, type WeekWho } from "./AutoWeek.js";
 import { refreshTeam, useTeamNow } from "./Teammates.js";
 import { ifNotOf, LEAD, packSteps, WORKFLOW_TEMPLATES, type WorkflowLayout, type WorkflowRun, type WorkflowStep, type WorkflowView } from "../team-workflow-model.js";
-import { AUTO_FLOW_TEMPLATES, autoChecks, autoFromTemplate, ONE_STEP, type AutoStep } from "../auto-flow-model.js";
+import { AUTO_FLOW_TEMPLATES, autoChecks, autoFromTemplate, ONE_STEP, type AutoDraft, type AutoStep } from "../auto-flow-model.js";
 import type { BoardStatus } from "../session/projection.js";
-import type { Doer } from "./workflow-canvas-bits.js";
+import { took, type Doer } from "./workflow-canvas-bits.js";
 import { WorkflowAsks, type WorkflowAsk } from "./WorkflowAsks.js";
 import { WorkspaceCard } from "./Workspace.js";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -480,7 +480,7 @@ function WhenChip({ when }: { when: Draft["when"] | View["when"] }) {
           ? [ZapIcon, "--st-review", when.on === "failed" ? "When an agent fails" : "When an agent finishes"]
           : when.kind === "github"
             ? [when.event === "pr" ? GitPullRequestIcon : when.event === "ci" ? WrenchIcon : BugIcon, "--st-working", when.event === "pr" ? "New PR" : when.event === "ci" ? "Check fails" : when.label ? `Issue “${when.label}”` : "New issue"]
-            : [PlayIcon, "--text-muted", "Run now"];
+            : [PlayIcon, "--text-muted", "By hand"];
   return (
     <span className="auto-when" style={{ "--tone": `var(${tone})` } as React.CSSProperties}>
       <Icon className="size-3" />
@@ -602,7 +602,7 @@ function Row({
           title={last.note || RUN_WORD[last.status]}
         >
           <TaskMark state={runMark(last.status)} />
-          {RUN_WORD[last.status]} · {relTime(last.at)}
+          {RUN_WORD[last.status]}{last.status === "done" && last.ended ? ` in ${took(last.ended - last.at)}` : ""} · {relTime(last.at)}
         </button>
       )}
       <span className="auto-row-acts">
@@ -922,7 +922,7 @@ function CodeBuilder({
         doersTitle: "Coding tools",
         stepSub: "A coding tool does part of the work",
         triggers: [
-          { k: "manual", icon: PlayIcon, name: "Run now" },
+          { k: "manual", icon: PlayIcon, name: "By hand" },
           { k: "schedule", icon: ClockIcon, name: "Schedule" },
           { k: "github", icon: GitPullRequestIcon, name: "GitHub" },
           { k: "webhook", icon: WebhookIcon, name: "Webhook" },
@@ -1015,6 +1015,13 @@ function CodeBuilder({
         if (r.sid && invite) onOpen(r.sid, invite);
       },
       asks: () => (view ? asksOf(view, runs) : []),
+      // Describe it (the builder's side panel): drafted by a coding tool on this computer, filled with the tools that are here.
+      draft: async (text, d) => {
+        const { draft: g } = await api<{ draft: AutoDraft }>(identity, "/api/automations/draft", { method: "POST", body: JSON.stringify({ text, tools: installed.length ? installed : offered }) });
+        const steps = autoFromTemplate({ id: "draft", name: g.name, blurb: "", pr: g.pr, steps: g.steps }, installed, uid);
+        const when: Draft["when"] = g.when.kind === "schedule" ? { kind: "schedule", schedule: { every: g.when.every, at: g.when.at, days: g.when.days, tz: TZ } } : g.when.kind === "github" ? { ...github(g.when.event), repo: g.when.repo } : g.when.kind === "webhook" ? { kind: "webhook" } : { kind: "manual" };
+        return { draft: { ...(g.name ? { name: g.name } : {}), steps, ask: g.ask, outcomes: { ...d.outcomes, pr: g.pr }, layout: {}, code: { ...codeOf(d), when } }, said: g.said };
+      },
       runsPanel: (close) => (
         <RunsList
           runs={runs}

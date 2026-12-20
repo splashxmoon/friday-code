@@ -230,9 +230,6 @@ html .sb-panel-inner .sb-scroll .dass-row.sb-row:is(:hover, [data-menu="true"], 
 html .sb-panel-inner .sb-scroll .sb-kids > .dass-row.sb-row, html .sb-panel-inner .sb-scroll .sb-card .sb-tree .sb-kids > .dass-row.sb-row { min-height: 26px; height: 26px; justify-content: center; padding-top: 0 !important; padding-bottom: 0 !important; }
 .sb-kid-end { gap: 6px; }
 
-/* Captains' rules, back with the Captains page (2026-12-15): the 12-12 CSS sweep dropped them while Captains were gone. */
-.sb-tray.sb-card .sb-cap-add { right: 34px; }
-.menu .sb-where-at { margin-left: auto; padding-left: 10px; color: var(--faint); font-size: 12px; font-weight: 400; }
 /* A project's threads on your other computers, counted once on its card (ProjectFacts); each row names its own computer. */
 .sb-card-away { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sb-card-away + .sb-card-fact, .sb-card-fact + .sb-card-away { margin-left: 10px; }

@@ -32,10 +32,10 @@ html .home :is(.cw-runs-on, .composer-bar, .composer-below) :is(.on, [aria-expan
    type"), and the words stay at 14px as that design has them. */
 html .home .composer-card .composer-inner {
   gap: 14px; padding: 14px 10px 10px !important; border: 0 !important; border-radius: var(--r-xl) !important; background: var(--card) !important;
-  box-shadow: 0 0 0 1px var(--border-strong) !important; transition: box-shadow .16s ease;
+  box-shadow: 0 0 0 1px var(--border), 0 1px 2px color-mix(in srgb, #000 6%, transparent), 0 2px 8px color-mix(in srgb, #000 4%, transparent) !important; transition: box-shadow .16s ease;
 }
-html .home .composer-card .composer-inner:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 20%, transparent) !important; }
-html .home .composer-card .composer-inner:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 30%, transparent) !important; }
+html .home .composer-card .composer-inner:hover { box-shadow: 0 0 0 1px var(--border-strong), 0 1px 2px color-mix(in srgb, #000 6%, transparent), 0 2px 8px color-mix(in srgb, #000 4%, transparent) !important; }
+html .home .composer-card .composer-inner:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 24%, transparent), 0 1px 2px color-mix(in srgb, #000 6%, transparent), 0 2px 8px color-mix(in srgb, #000 4%, transparent) !important; }
 html.glass .home .composer-card .composer-inner { background: var(--glass-float) !important; -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); }
 html .home .composer-card .composer-inner textarea { min-height: 48px; padding: 0 4px !important; font-size: 15px; line-height: 20px; color: var(--ink); }
 html .home .composer-card .composer-inner textarea::placeholder { color: var(--hm-t3); }
@@ -58,18 +58,19 @@ html .home .composer-bar .send { width: 28px; height: 28px; border-radius: var(-
 html .home .composer-bar .send:disabled { background: var(--hm-fill) !important; color: var(--hm-t4) !important; }
 html .home .composer-bar .send svg { width: 16px; height: 16px; stroke-width: 2; }
 
-/* The strip under the box, where it works: the composer's grey shell, 36 tall, its button 26 tall at radius 8 in 12/400 T3. It
-   hangs from where the box's curve ends, its own foot rounded (Arun, 2026-11-08: "connect where the input box finished curving and
-   at the bottom of it where it is now flat"), so it is inset by the box's radius rather than as wide as the box. */
+/* The strip under the box, where it works, as affectUI's chat composer has it (Arun, 2026-12-18: "update my input chat to this
+   design"): a grey tray as wide as the box, tucked under it so the box's rounded foot sits on it, its own foot rounded at 16. */
+html .home .composer-card .composer-inner { position: relative; z-index: 1; }
 html .home .composer-below {
-  width: calc(min(656px, 100%) - 32px); min-height: 36px; margin: -1px auto 0; padding: 1px 10px 0 6px; gap: 8px;
-  border: 0; border-radius: 0 0 14px 14px; background: var(--hm-shell); box-shadow: var(--hm-ring);
+  position: relative; width: min(656px, 100%); box-sizing: border-box; min-height: 52px; margin: -16px auto 0; padding: 16px 8px 0 6px; gap: 8px;
+  border: 0; border-radius: 0 0 var(--r-xl) var(--r-xl); background: var(--hm-shell); box-shadow: var(--hm-ring);
 }
 /* New folder and Sandbox look the same: one colour, font and size (Arun, 2026-12-04: "make the new folder stuff the same color and
    font and size as the sandbox text"). */
-html .home .composer-below :is(.cw-drop, .where-pill) { height: 28px; padding: 0 8px 0 7px; gap: 7px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--ink); font: 500 13px/20px var(--font); white-space: nowrap; }
+html .home .composer-below :is(.cw-drop, .where-pill) { height: 28px; padding: 0 8px 0 7px; gap: 7px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--hm-t3); font: 400 13px/20px var(--font); white-space: nowrap; }
 html .home .composer-below :is(.cw-drop, .where-pill):is(:hover, [aria-expanded="true"]) { background: var(--hm-fill); color: var(--ink); }
 html .home .composer-below .cw-drop > svg:first-child, html .home .composer-below .where-pill .menu-pill-mark svg { width: 16px; height: 16px; color: var(--hm-t3); }
+html .home .composer-below .cw-drop > svg:first-child { color: var(--acc); }
 html .home .composer-below .composer-below-note { font-size: 12px; line-height: 16px; color: var(--hm-t3); }
 /* A narrow window: Work in keeps its icon (its label says which), so the folder and branch keep their names rather than "paym…". */
 @media (max-width: 480px) { html .home .composer-below .sandbox-pill > span { display: none; } }

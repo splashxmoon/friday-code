@@ -205,6 +205,12 @@ export class LocalLinks {
     return this.versions.get(this.current(id));
   }
 
+  /** Its coding tools as it just said them (a sign-in there), so placing work on it doesn't go by what it said when it linked. */
+  setTools(id: string, tools: MachineTool[]): void {
+    const c = this.conns.get(this.current(id));
+    if (c) c.tools = tools;
+  }
+
   /** What a computer is called here, when it is linked now (null when it isn't). */
   label(id: string): string | null {
     return this.conns.get(this.current(id))?.name ?? null;

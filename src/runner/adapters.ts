@@ -196,8 +196,6 @@ export interface TurnSpec {
    * folder's MCP servers, the browser) is asked of the runner instead, which lets it run, asks the person, or refuses it.
    */
   guarded?: boolean;
-  /** Paths it never changes (a Captain's settings › Permissions, "Keep out"): globs from the project's root. */
-  keepOut?: string[];
   /** Claude Code's MCP servers for this folder (see claudeMcpServers), which Auto lets it use. */
   mcp?: string[];
   /**
@@ -842,7 +840,6 @@ export const claude: Adapter = {
     ...(t.mode === "full" && !(t.person && t.ask) ? ["--disallowedTools", "AskUserQuestion"] : []),
     // Kept-out paths: its file edits never reach the runner (acceptEdits lets them through), so Claude Code's own deny rules hold
     // them; a bare name matches at any depth, as the setting reads it.
-    ...(t.keepOut?.length ? ["--disallowedTools", ...t.keepOut.flatMap((g) => (g.includes("/") ? [`Edit(${g})`] : [`Edit(${g})`, `Edit(**/${g})`]))] : []),
     // Friday's MCP server beside the person's own, its tools allowed in every mode: they only talk to the other agents here.
     ...(t.friday ? ["--mcp-config", claudeConfig(t.friday), "--allowedTools", "mcp__friday"] : []),
     // The servers set up in Friday's Connections, from a file only this person can read (it holds their keys).
@@ -1373,10 +1370,27 @@ function codexCall(it: Record<string, any>): ToolCall | null {
     }
     case "mcp_tool_call":
       return call(id, `mcp__${str(it.server)}__${str(it.tool)}`, it.arguments && typeof it.arguments === "object" ? it.arguments : {});
-    case "web_search":
-      return call(id, "web_search", { query: str(it.query) });
+    case "web_search": {
+      const page = webPage(it);
+      return call(id, "web_search", { query: webQuery(it), ...(page ? { url: page } : {}) });
+    }
   }
   return null;
+}
+
+/**
+ * What a Codex web search looked for: its query, or the queries or page in its action. Codex starts the item with these empty and fills
+ * them in as it completes (boat-pr80, 2026-12-19: every search drawn as an empty "web_search", so four in a row read as a loop and
+ * the research turn was paused).
+ */
+function webQuery(it: Record<string, any>): string {
+  const a: Record<string, any> = it.action && typeof it.action === "object" ? it.action : {};
+  const many = Array.isArray(a.queries) ? a.queries.map(str).filter(Boolean).join(" | ") : "";
+  return str(it.query) || str(a.query) || many || (str(a.pattern) ? `"${str(a.pattern)}"` : "");
+}
+function webPage(it: Record<string, any>): string {
+  const a: Record<string, any> = it.action && typeof it.action === "object" ? it.action : {};
+  return str(a.url);
 }
 
 function codexResult(it: Record<string, any>, name: string): AdapterOut {
@@ -1868,6 +1882,8 @@ export const codex: Adapter = {
           const it = legacyItem(p?.item ?? {});
           if (it.type === "collab_tool_call") return agents(it);
           if (it.type === "contextCompaction") return [{ kind: "delta", channel: "tool", text: COMPACTING_WORDS }];
+          // A search with nothing in it yet is drawn once it completes, with what it looked for.
+          if (it.type === "web_search" && !webQuery(it) && !webPage(it)) return [];
           const c = codexCall(it);
           if (!c || drawn.has(c.id)) return [];
           drawn.add(c.id);

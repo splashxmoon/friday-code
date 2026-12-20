@@ -94,8 +94,7 @@
 .wnb-next { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 .wnb-next b { color: var(--ink-2); font-weight: 500; }
 
-/* A Captain per project: its goal and where the work stands */
-.wnb-capt .wnb-hd { height: 34px; }
+/* A line in a tile: a face or mark, what happened, and a note at its end */
 .wnb-line { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
 .wnb-line + .wnb-line { border-top: 1px solid var(--border); }
 .wnb-line > span { overflow: hidden; text-overflow: ellipsis; }
@@ -138,6 +137,7 @@
 .wnb-steps { flex: 0 0 112px !important; }
 .wnb-steps .wnb-line { gap: 7px; height: 27px; padding: 0 9px; font-size: 11.5px; }
 .wnb-steps .wnb-line em { overflow: hidden; font-size: 11px; text-overflow: ellipsis; }
+.wnb-steps .wnb-line > span { flex: none; }
 .wnb-pr { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .wnb-pr .wnb-who { max-width: 100%; gap: 6px; font-size: 12px; }
 .wnb-pr .wnb-who, .wnb-issue .wnb-who { overflow: hidden; }
@@ -262,3 +262,29 @@
 .wnb-sealed .wnb-line > code:first-child { width: 16px; flex: none; color: var(--text-muted); font: 11px var(--mono, ui-monospace, monospace); text-align: right; }
 .wnb-line.wnb-cur { background: color-mix(in srgb, var(--accent, #2f5fd6) 10%, transparent); color: var(--ink); font-weight: 500; }
 .wnb-line.wnb-cur > code:first-child { color: var(--accent, #2f5fd6); }
+
+/* 0.4.20: Runs on, place steps, an agreement, usage per account. */
+.wnb-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--green); }
+.wnb-dot.off { background: var(--border-strong); }
+.wnb-runson .wnb-row.cur { background: color-mix(in srgb, var(--accent, #2f5fd6) 9%, transparent); }
+.wnb-runson .wnb-row.cur b { color: var(--accent, #2f5fd6); }
+.wnb-runson .wnb-row > span:not(.wnb-chip):not(.wnb-go) { overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; }
+.wnb-go, .wnb-runson .wnb-row > span.wnb-go:last-child { flex: none; margin-left: auto; color: var(--accent, #2f5fd6); font-size: 11px; font-weight: 600; }
+.wnb-steps .wnb-later { color: var(--text-muted); }
+.wnb-agree { padding: 10px 11px; }
+.wnb-agree .wnb-who { display: flex; align-items: center; gap: 5px; color: var(--text-muted); font-size: 11px; font-weight: 500; white-space: nowrap; }
+.wnb-agree p { margin: 6px 0 4px; color: var(--ink); font-size: 12px; font-weight: 500; line-height: 1.4; }
+.wnb-agree .wnb-line { height: 26px; padding: 0; border: 0; font-size: 11.5px; }
+.wnb-usage { padding: 10px 11px; }
+.wnb-acct + .wnb-acct { margin-top: 10px; }
+.wnb-usage .wnb-who { display: flex; align-items: center; gap: 6px; font-size: 11.5px; white-space: nowrap; }
+.wnb-usage .wnb-who b { color: var(--ink); font-weight: 500; }
+.wnb-usage .wnb-who em { margin-left: auto; overflow: hidden; color: var(--text-muted); font-size: 11px; font-style: normal; text-overflow: ellipsis; }
+.wnb-track { display: block; height: 5px; margin-top: 6px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.wnb-track > i { display: block; height: 100%; border-radius: 3px; background: var(--accent, #2f5fd6); }
+.wnb-calm .wnb-row { justify-content: space-between; }
+.wnb-calm .wnb-row.cur { background: color-mix(in srgb, var(--ink) 5%, transparent); border-radius: var(--r-sm); }
+.wnb-calm .wnb-row b { overflow: hidden; text-overflow: ellipsis; }
+.wnb-calm .wnb-df { flex: none; margin-left: auto; font: 500 11px/1 var(--mono, ui-monospace, Menlo, monospace); }
+.wnb-calm .wnb-df .a { color: var(--green); } .wnb-calm .wnb-df .d { color: var(--red, #c0392b); margin-left: 5px; }
+.wnb-chip.merged { background: color-mix(in srgb, #7c4dce 13%, transparent); color: #8b5cf6; }

@@ -333,7 +333,7 @@ test("the write guard: Claude Code's PreToolUse hook asks this runner, which ref
     });
   const denied = JSON.parse(await ask({ tool_name: "Write", tool_input: { file_path: "/w/cart.js" } }));
   assert.equal(denied.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(denied.hookSpecificOutput.permissionDecisionReason, /"Tax" has changed cart\.js/);
+  assert.match(denied.hookSpecificOutput.permissionDecisionReason, /"Tax" is working on cart\.js, so this write was stopped\. Ask that thread \(ask_session\) or leave the file to it\./);
   assert.equal(await ask({ tool_name: "Write", tool_input: { file_path: "/w/other.js" } }), "", "anything else goes ahead");
   f.close();
 });

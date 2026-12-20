@@ -24,7 +24,7 @@ export interface CrewAgent {
   /** The last thing it was handed: by whom, what, and when (a new `at` runs the light to it). */
   handed?: { from: string; text: string; at: number };
   color: VizColor;
-  /** Its own face (a Captain's mascot, a coding tool's logo); else its pixel mark. */
+  /** Its own face (a crew mate's, a coding tool's logo); else its pixel mark. */
   avatar?: ReactNode;
   children?: CrewAgent[];
   /** What its details offer: open its thread, go to where it was sent. */

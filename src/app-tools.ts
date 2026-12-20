@@ -231,7 +231,7 @@ export const APP_TOOLS: MeshToolDef[] = [
   {
     name: "start_session",
     description:
-      "Ask the person to open threads: new Friday sessions on this computer, each with a task and its own copy of the repo, run by a coding tool. Use it for separate pieces of work that can go on alongside each other (not for a step of your own task): split a task into 2-4 threads that touch different files with `threads`, or one thread with title and task. Nothing opens at once: the person sees one card listing them and presses Start (or asks you to do it here). You're told which started, with their ids to read_session or message_session. When they're done, the person brings them together into one commit from the card.",
+      "Ask the person to open threads: new Friday sessions, on this computer or another machine or VM (runs_on), each with a task and its own copy of the repo, run by a coding tool. Use it for separate pieces of work that can go on alongside each other (not for a step of your own task): split a task into 2-4 threads that touch different files with `threads`, or one thread with title and task. Nothing opens at once: the person sees one card listing them and presses Start (or asks you to do it here). You're told which started, with their ids to read_session or message_session. When they're done, the person brings them together into one commit from the card. Work for another machine or VM always goes here, as a thread with runs_on: never start a coding tool there over ssh yourself.",
     inputSchema: obj(
       {
         threads: {
@@ -246,10 +246,29 @@ export const APP_TOOLS: MeshToolDef[] = [
               tool: { type: "string", description: "Its coding tool, when the person named one: claude, codex, cursor…" },
               model: { type: "string", description: "Its model, as the person named it: \"Opus 5.5\", \"GPT-6.3 Astra\", \"sonnet\"." },
               account: { type: "string", description: "Which of the tool's accounts on this computer, as the person named it: \"work\", \"personal\"." },
+              runs_on: {
+                type: "string",
+                description:
+                  "Which machine it runs on, when the person named one or the work needs one: one of their linked computers by name, a VM by name, an SSH host (user@host, or a name from ~/.ssh/config), or \"new VM\". One not linked yet is set up and linked when it starts, live on a card. This is how work runs on another machine or VM: never ssh in and start a coding tool there yourself, since the person can't see or steer that. Left out, Friday places it.",
+              },
               after: { type: "array", items: { type: "string" }, description: "Titles of threads in this same call it must wait for: it starts once they finish. Only when it truly builds on their work." },
               owns: { type: "array", items: { type: "string" }, description: "The files or folders it changes (src/server/, src/api.ts): Friday tells the threads when another one edits them." },
             },
             ["title", "task"],
+          ),
+        },
+        agreements: {
+          type: "array",
+          description:
+            "The shapes these threads share, agreed before they start (up to 6): a type, an endpoint, a prop two of them both build to. Each its title, its terms in a few exact lines, the files it covers (repo-relative, a folder ends in /), and between: the titles of the threads it binds, two at least. Shown on the card; agreed when the person presses Start.",
+          items: obj(
+            {
+              title: { type: "string" },
+              terms: { type: "string" },
+              files: { type: "array", items: { type: "string" } },
+              between: { type: "array", items: { type: "string" } },
+            },
+            ["title", "terms", "between"],
           ),
         },
         kind: { type: "string", enum: ["code", "work"], description: "Code (default) or Work." },

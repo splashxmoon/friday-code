@@ -538,9 +538,12 @@ export function SessionView({
       const d = (e as CustomEvent<{ lane?: string; tool?: EngineTool }>).detail;
       if (d?.lane && d.tool) setConnect({ lane: d.lane, tool: d.tool });
     };
+    // Start another thread, from the split's live card (thread-places.tsx): the linked-thread dialog, as Details' own button opens it.
+    const link = (e: Event) => (e as CustomEvent<{ sid?: string }>).detail?.sid === sid && setConnect({ lane: "" });
     window.addEventListener("friday:connect-lane", on);
-    return () => window.removeEventListener("friday:connect-lane", on);
-  }, []);
+    window.addEventListener("friday:link-thread", link);
+    return () => (window.removeEventListener("friday:connect-lane", on), window.removeEventListener("friday:link-thread", link));
+  }, [sid]);
   const [racing, setRacing] = useState(false);
   // Once a pull request exists, ask GitHub about it now and then; when it merges, the session gets its last card.
   // The newest one: a pull request an agent opened itself (`gh pr create`) after an earlier one merged is the one asked about, and

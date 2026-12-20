@@ -1,77 +1,13 @@
-// The agent pictures' adapters (src/client/components/agent-viz/adapters.ts): what a Captain, a session and a crew workflow's runs
-// become in Agent Crew, Agent Fleet, Agent Monitor and Agent Handoff.
+// The agent pictures' adapters (src/client/components/agent-viz/adapters.ts): what a session and a crew workflow's runs
+// become in Agent Crew, Agent Monitor and Agent Handoff.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { captainCrew, captainFleet, hubMonitor, sessionCrews, stepKind, threadMonitor, workflowRelay, type CaptainLike, type Marks } from "../src/client/components/agent-viz/adapters.js";
+import { hubMonitor, sessionCrews, stepKind, workflowRelay, type Marks } from "../src/client/components/agent-viz/adapters.js";
 import type { RoomRun } from "../src/team-workflow-model.js";
 
 const marks: Marks = { engine: (t) => `engine:${t}`, step: (k) => `step:${k}`, face: (s) => `face:${s}` };
 const names = { claude: "Claude Code", codex: "Codex" };
 const NOW = Date.parse("2026-11-27T12:00:00");
-
-const captain = (over: Partial<CaptainLike> = {}): CaptainLike => ({
-  id: "c",
-  look: "edge",
-  on: true,
-  project: { name: "Friday web" },
-  tool: "claude",
-  model: "sonnet",
-  goals: [
-    { id: "g", title: "Faster checkout", ask: "x", at: NOW - 3_600_000, status: "working", threads: [{ sid: "a", task: "profile it", state: "ready" }, { sid: "b", task: "lazy-load the form", state: "running", stage: 1 }] },
-  ],
-  queue: [{ id: "q", text: "measure again", goal: "g", stage: 2 }],
-  log: [
-    { at: NOW - 900_000, kind: "started", text: "Started “lazy-load the form”", sid: "b" },
-    { at: NOW - 300_000, kind: "said", text: "The form loads after the page draws", sid: "b" },
-  ],
-  threads: [
-    { sid: "a", title: "Profile it", state: "idle", since: NOW - 2_000_000, tool: "claude" },
-    { sid: "b", title: "Lazy-load the form", state: "working", since: NOW - 900_000, tool: "codex" },
-  ],
-  ready: [{ sid: "a", facts: "Checked · 3 tests pass", summary: ["The price table is read twice."] }],
-  spend: { day: new Date(NOW).toLocaleDateString("en-CA"), usd: 0.4, context: 18_000, window: 200_000 },
-  ...over,
-});
-
-test("a Captain's crew: the Captain over its goal's threads, then what's queued, each handed its task", () => {
-  const { lead, title, projects } = captainCrew(captain(), { now: NOW, marks, names });
-  assert.equal(title, "Faster checkout");
-  assert.deepEqual(projects, [{ id: "g", name: "Faster checkout", working: 1 }]);
-  assert.equal(lead.status, "working");
-  assert.deepEqual(lead.context, { used: 18_000, max: 200_000 });
-  assert.deepEqual(lead.children!.map((k) => [k.name, k.status]), [["Profile it", "done"], ["Lazy-load the form", "working"], ["Measure again", "queued"]]);
-  const b = lead.children![1]!;
-  assert.equal(b.doing, "The form loads after the page draws");
-  assert.deepEqual(b.handed, { from: "Captain", text: "lazy-load the form", at: NOW - 900_000 });
-  assert.equal(lead.children![0]!.doing, "The price table is read twice.");
-});
-
-test("a Captain waiting on you says so, and yesterday's spend isn't today's", () => {
-  const c = captain({ threads: [{ sid: "a", title: "Profile it", state: "needs", since: NOW, tool: "claude" }], spend: { day: "2026-11-26", usd: 9 } });
-  const { lead } = captainCrew(c, { now: NOW, marks, names });
-  assert.equal(lead.status, "needs");
-  assert.equal(lead.context, undefined);
-  const [f] = captainFleet([c], { now: NOW, marks, names });
-  assert.equal(f!.cost, undefined);
-});
-
-test("Captains as a fleet: each sums up its threads, with today's spend and how long its oldest thread has run", () => {
-  const [f] = captainFleet([captain()], { now: NOW, marks, names });
-  assert.equal(f!.cost, 0.4);
-  assert.equal(f!.ms, 900_000);
-  assert.deepEqual(f!.subs.map((s) => [s.name, s.status, s.task]), [["Profile it", "idle", "Profile it"], ["Lazy-load the form", "working", "Lazy-load the form"]]);
-});
-
-test("a thread's monitor: the Captain's steps on it, newest first, each timed to the next", () => {
-  const c = captain();
-  const mon = threadMonitor(c, { ...c.threads![1]!, ask: undefined }, { now: NOW, marks, names, progress: { done: 1, of: 3 } });
-  assert.equal(mon.status, "working");
-  assert.deepEqual(mon.steps.map((s) => [s.text, s.ms, s.tool.id]), [["The form loads after the page draws", 300_000, "say"], ["Started “lazy-load the form”", 600_000, "start"]]);
-  assert.deepEqual(mon.progress, { done: 1, total: 3 });
-  const asking = threadMonitor(c, { sid: "x", title: "tidy", state: "needs", since: NOW - 1000, tool: "claude", ask: "npm publish" }, { now: NOW, marks, names });
-  assert.equal(asking.ask?.command, "npm publish");
-  assert.equal(asking.ask?.onAllow, undefined, "answered in the thread, not from here");
-});
 
 test("a session agent's monitor: its finished steps by kind, its command waiting on you", () => {
   const a = { lane: "main", name: "Claude Code", tool: "claude" as const, status: "working" as const, line: "Running npm test", plan: { done: 2, total: 5 }, startedAt: NOW - 90_000, endedAt: null, model: "opus", branch: "ada/x", ask: null, needsYou: false };

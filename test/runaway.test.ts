@@ -122,3 +122,13 @@ test("each loop after the first is told more firmly: rethink, then set that part
   assert.match(runawaySteer(r, 2), /Set this part aside now/);
   for (const n of [0, 1, 2, 5]) assert.match(runawaySteer(r, n), /without waiting for anyone|Don't wait for anyone/);
 });
+
+test("web searches whose words couldn't be read are not one search over and over; the same query is", () => {
+  const search = (id: string, args: Record<string, unknown>) => ev({ type: "agent.message", text: "", toolCalls: [{ id, name: "web_search", arguments: JSON.stringify(args) }] });
+  const blank = [started()];
+  for (let i = 0; i < SAME_CALL + 2; i++) blank.push(search(`s${i}`, { query: "" }));
+  assert.equal(runawayIn(blank, "main"), null, "Codex fills a search's words in late (boat-pr80, 2026-12-19)");
+  const same = [started()];
+  for (let i = 0; i < SAME_CALL; i++) same.push(search(`q${i}`, { query: "hue swupdate2 install" }));
+  assert.equal(runawayIn(same, "main")?.kind, "repeat");
+});

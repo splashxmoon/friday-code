@@ -1694,7 +1694,6 @@ export function Code({
         </Suspense>
       )}
       {isLocal() && <TodayCard hide={plateUrls} identity={identity} tool={engine || ""} mode={mode} fullAccess={mode === "full"} model={model} box={{ account, accounts: tool?.accounts, effort, levels: effortLevels }} />}
-      {/* Each project's Captain: how its project stands, what's for you and what's ready (Managers.tsx, spec 14 P3). */}
       <Suspense fallback={null}>
         <GettingStarted recents={recents} onPickFolder={() => setTimeout(() => document.querySelector<HTMLButtonElement>(".cw-where .cw-drop")?.click(), 0)} />
       </Suspense>

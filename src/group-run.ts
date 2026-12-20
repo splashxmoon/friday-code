@@ -1,11 +1,12 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { cpus, totalmem } from "node:os";
 import { capBack } from "./orchestration.js";
-import { failureOf, lastLine, overlaps, runningCount, stallWords, type StallWhy } from "./groups.js";
+import { failureOf, lastLine, overlaps, owned, runningCount, stallWords, type StallWhy } from "./groups.js";
+import { agreementsOf, agreementsText, checkRequest, covers, diffPath, normPath, parseCheck, repoPath, type Agreement } from "./agreements.js";
 
 /** How many times a stalled linked thread is told to carry on before its parent's agent finishes the task. */
 const CARRY_ON_MAX = 3;
-import { budgetState, CLAIM_WAIT_MS, claimText, clashes, settleText, type Clash, editedPaths, relTo, childBrief, endCheckOf, finishedState, groupOf, isGroup, ladder, lastSaid, mergeOrder, wakeNeeded, parentAskText, retryText, runningRoom, startable, waitingWord, wakeText, watchChild, WAKE_BATCH_MS, type ChildFacts, type EndRow, type Group, type GroupTask } from "./groups.js";
+import { budgetState, cantAnswer, CLAIM_WAIT_MS, claimText, clashes, settleText, type Clash, editedPaths, relTo, childBrief, endCheckOf, finishedState, groupOf, isGroup, ladder, lastSaid, mergeOrder, wakeNeeded, parentAskText, retryText, runningRoom, startable, waitingWord, wakeText, watchChild, WAKE_BATCH_MS, type ChildFacts, type EndRow, type Group, type GroupTask } from "./groups.js";
 import { codeThread, driverLane, leadOf, taskState, type TaskState } from "./orchestration.js";
 import { laneName } from "./session/core.js";
 import type { SessionState } from "./session/projection.js";
@@ -14,7 +15,7 @@ import { toolNamed, toolOfModel } from "./thread-run.js";
 import { checkingNow, type CheckingNow } from "./checking-now.js";
 import { leavesMore } from "./keep-going.js";
 import type { Rehearsal } from "./thread-combine.js";
-import type { CombineState } from "./thread-split.js";
+import { draftedMade, draftsWaiting, type CombineState } from "./thread-split.js";
 import { MAIN_LANE, type EngineTool, type EventBody, type SessionEvent } from "./types.js";
 
 /** Linked threads one group runs at once on this computer (groups.ts runningRoom): from its memory and cores, read once. */
@@ -48,7 +49,7 @@ export interface GroupDeps {
   /** Kept in `sid`'s log as Friday. */
   append(sid: string, body: EventBody, lane?: string): Promise<{ ok: boolean }>;
   /** A Friday instruction to `lane` of `sid`, and its agent woken. */
-  instruct(sid: string, lane: string, text: string): Promise<boolean>;
+  instruct(sid: string, lane: string, text: string, o?: { agreement?: true }): Promise<boolean>;
   /**
    * Opens a task's thread under `parent`: a new session filed under it (options.parent), its own copy of the code, its one agent on
    * `tool` (the split's, else the parent driver's), its brief as given, and thread.started kept in the parent. Returns the new sid.
@@ -69,12 +70,18 @@ export interface GroupDeps {
    * The finished threads merged in a hidden copy off the parent's folder and checked there in the background (thread-combine.ts
    * rehearse): Bring together then finds them checked. Absent in tests.
    */
-  rehearse?(parent: string, threads: { title: string; cwd: string }[]): Promise<Rehearsal>;
+  rehearse?(parent: string, threads: { title: string; cwd: string }[], agreements?: readonly Agreement[]): Promise<Rehearsal>;
   /**
    * Brings these finished threads together onto the parent's branch, as Bring together does, committed by itself once merged (the parent's agent checks it)
    * (app.ts split.act bring, auto). Absent in tests.
    */
   bring?(parent: string, sids: string[], split?: string): Promise<unknown>;
+  /**
+   * Whether a change keeps an agreement (agreements.ts checkRequest's words): the reply, KEPT or "BROKEN: why", from one call on the
+   * cheapest model of `sid`'s own coding tool, gated by the day's cap. Null when the cap is spent or the call failed, and then nothing
+   * turns broken. Absent in tests that don't check.
+   */
+  checkAgreement?(sid: string, request: string): Promise<string | null>;
   /** The project's check commands in the parent's folder (thread-combine.ts checkCommands), named in each thread's brief. */
   checkCommands?(parent: string): Promise<string[]>;
   /** A coding tool that is here and isn't `not`, for Try another tool; null when there is none. */
@@ -98,9 +105,18 @@ export interface GroupDeps {
 /** The files a thread changed itself, by its own edits (projection.ts wrote), among what its folder has changed now, relative to it. */
 export function ownFiles(s: SessionState, lane: string): string[] {
   const e = s.engines[lane];
-  const root = [e?.cwd ?? "", ...(e?.root && e.root !== e.cwd ? [e.root] : [])];
-  const wrote = new Set((s.wrote?.[lane] ?? []).map((p) => relTo(root, p)));
-  return (s.diffs[lane]?.files ?? []).map((f) => relTo(root, f.path)).filter((p) => wrote.has(p));
+  const root = [e?.cwd ?? "", ...(e?.root && e.root !== e.cwd ? [e.root] : [])].filter(Boolean);
+  // Another repo's file (multi-repo) under that repo's folder name, as the group names it (agreements.ts repoPath, diffPath).
+  const wrote = new Set((s.wrote?.[lane] ?? []).map((p) => repoPath(relTo(root, p), [], e?.dirs ?? [])));
+  return (s.diffs[lane]?.files ?? []).map((f) => (f.repo ? diffPath(f, root) : relTo(root, f.path))).filter((p) => wrote.has(p));
+}
+
+/**
+ * A member whose holds and owned files are let go: its task finished, was cut short, or the person stopped it (groups.ts cantAnswer,
+ * without its tool: a thread on Aider or Pi still keeps what it works on).
+ */
+export function letGo(state: SessionState, facts: { state: TaskState; lane: string }): boolean {
+  return cantAnswer(facts.state, undefined, !!state.stopped?.[facts.lane]);
 }
 
 /** A child's facts for the watcher, from its own record. */
@@ -136,7 +152,8 @@ export function factsOf(sid: string, title: string, state: SessionState, events:
     lastAt: events.at(-1)?.ts ?? 0,
     ...(t.state === "running" && run ? { runAt: run.ts } : {}),
     ...(change ? { changeAt: change.ts } : {}),
-    changed: files.map((f) => f.path),
+    // Another repo's file (multi-repo) under that repo's folder name, as holds and agreements name it.
+    changed: files.map((f) => (f.repo ? diffPath(f, [state.engines[lane]?.cwd ?? "", state.engines[lane]?.root ?? ""].filter(Boolean)) : f.path)),
     size: files.reduce((n, f) => n + (f.additions || 0) + (f.deletions || 0), 0),
   };
 }
@@ -201,6 +218,124 @@ export interface GroupView {
    * in; null when none is going. Absent where the server doesn't say, and the page reads the chat's last merge card instead.
    */
   bringing?: { state: CombineState; merged: number; of: number } | null;
+  /** Details' Between agents (betweenOf): absent when nothing has passed between the group's threads. */
+  between?: BetweenView;
+}
+
+/**
+ * What passed between a group's threads, for Details' Between agents section (agent coordination, task 7): the agreements, the files
+ * each holds, and the latest of what they said and did to each other, newest first. Read only.
+ */
+export interface BetweenView {
+  agreements: Agreement[];
+  holds: { path: string; title: string; why?: string; sid?: string }[];
+  /**
+   * One line each, newest first (the newest LATEST_KEPT of them): proposals, answers, breaks, fixes, claims, and asks and messages
+   * between members, with the thread that did it (`sid`) when one did: the chat card puts that thread's computer beside it.
+   */
+  latest: { at: number; text: string; sid?: string }[];
+  /** How many lines there are in all. */
+  total: number;
+  /** Each member's title by sid, for the agreements' threads. */
+  names: Record<string, string>;
+  /**
+   * The computer each member's coding tool runs on, by sid (Arun, 2026-12-19: the computers in the card's folded line): `machine`
+   * its name there (EngineInfo.machine), `computer` the id of another of your computers it runs on (absent: this one).
+   */
+  where?: Record<string, { machine?: string; computer?: string }>;
+}
+
+/** The most lines of Between agents' Latest sent to the page. */
+const LATEST_KEPT = 60;
+
+/** An agreement's title inside a line: lowercase first, unless it starts with an acronym ("API shape"). */
+const inLine = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0]!.toLowerCase() + s.slice(1) : s);
+/** A message's first line, cut short. */
+const said = (s: string) => {
+  const one = s.trim().split("\n")[0]!.trim();
+  return one.length > 72 ? `${one.slice(0, 71).trimEnd()}…` : one;
+};
+const both = (names: string[]) => (names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/**
+ * Between agents for a group (GroupView.between), from the root's log (agreements, claims) and each member's own (asks and messages
+ * to another member, answered or not). `members` is every member with its log, the root among them; `held` is its driver's hold,
+ * `owns` its task's files while that task is started and unfinished. Null when the group has nothing between its threads.
+ */
+export function betweenOf(root: string, members: readonly { sid: string; title: string; events: readonly SessionEvent[]; held?: { paths: string[]; why?: string }; owns?: string[]; where?: { machine?: string; computer?: string } }[]): BetweenView | null {
+  const names: Record<string, string> = Object.fromEntries(members.map((m) => [m.sid, m.title]));
+  const nameOf = (sid: string) => names[sid] ?? sid;
+  const rootEvents = members.find((m) => m.sid === root)?.events ?? [];
+  const agreements = agreementsOf(rootEvents);
+  const holds: BetweenView["holds"] = [];
+  const seen = new Set<string>();
+  const hold = (sid: string, path: string, title: string, why?: string) => {
+    const p = normPath(path);
+    if (!p || seen.has(`${p}|${title}`)) return;
+    seen.add(`${p}|${title}`);
+    holds.push({ path: p, title, ...(why ? { why } : {}), sid });
+  };
+  for (const m of members) {
+    for (const p of m.held?.paths ?? []) hold(m.sid, p, m.title, m.held?.why);
+    for (const p of m.owns ?? []) hold(m.sid, p, m.title, "its task");
+  }
+  const lines: { at: number; seq: number; text: string; sid?: string }[] = [];
+  const line = (e: SessionEvent, text: string, sid?: string) => lines.push({ at: e.ts, seq: e.seq, text, ...(sid ? { sid } : {}) });
+  // The root's log, in order: titles by id as they were, a made one said once, a keep said only when it clears a break.
+  const titles = new Map<string, string>();
+  const brokenBy = new Map<string, string>();
+  for (const e of rootEvents) {
+    const b = e.body;
+    switch (b.type) {
+      case "agreement.made":
+        if (!titles.has(b.id)) line(e, `Friday agreed ${inLine(b.title)} between ${both(b.between.map(nameOf))}`);
+        titles.set(b.id, b.title);
+        break;
+      case "agreement.proposed":
+        titles.set(b.id, b.title);
+        line(e, `${b.fromTitle} proposed ${inLine(b.title)}`, b.from);
+        break;
+      case "agreement.answered": {
+        const t = titles.get(b.id);
+        if (t) line(e, `${b.byTitle} ${b.answer === "accept" ? "accepted" : "declined"} ${inLine(t)}${b.forThread ? ` for ${nameOf(b.forThread)}` : ""}`, b.by);
+        break;
+      }
+      case "agreement.broken": {
+        const t = titles.get(b.id);
+        if (!t) break;
+        // As agreementsOf reads it: the latest break is the one a keep has to clear.
+        brokenBy.set(b.id, b.sid);
+        line(e, `${b.title} broke ${inLine(t)} in ${b.file}`, b.sid);
+        break;
+      }
+      case "agreement.kept": {
+        const t = titles.get(b.id);
+        if (!t || brokenBy.get(b.id) !== b.sid) break;
+        brokenBy.delete(b.id);
+        line(e, `${nameOf(b.sid)} fixed ${inLine(t)}`, b.sid);
+        break;
+      }
+      case "group.watch":
+        if (b.kind === "claim" && b.detail) {
+          const [file, other] = b.detail.split(" · ");
+          line(e, `${b.title} went to change ${file}, held by ${other}`, b.sid);
+        }
+        break;
+    }
+  }
+  // Each member's asks and messages to another member: one line each, an ask marked once its answer came.
+  for (const m of members) {
+    const answered = new Set(m.events.flatMap((e) => (e.body.type === "peer.answer" ? [e.body.re] : [])));
+    for (const e of m.events) {
+      const b = e.body;
+      if (b.type !== "peer.sent" || !(b.to.sid in names) || b.to.sid === m.sid) continue;
+      line(e, b.ask ? `${m.title} asked ${b.to.title}: ${said(b.text)}${answered.has(b.ask) ? " · answered" : ""}` : `${m.title} told ${b.to.title}: ${said(b.text)}`, m.sid);
+    }
+  }
+  if (!agreements.length && !holds.length && !lines.length) return null;
+  lines.sort((x, y) => y.at - x.at || y.seq - x.seq);
+  const where = Object.fromEntries(members.flatMap((m) => (m.where && (m.where.machine || m.where.computer) ? [[m.sid, m.where]] : [])));
+  return { agreements, holds, latest: lines.slice(0, LATEST_KEPT).map(({ at, text, sid }) => ({ at, text, ...(sid ? { sid } : {}) })), total: lines.length, names, ...(Object.keys(where).length ? { where } : {}) };
 }
 
 /**
@@ -210,6 +345,12 @@ export interface GroupView {
 export function toBring(tasks: readonly { sid?: string; shared?: boolean }[], rows: readonly { sid: string; files: number }[], order: readonly string[]): string[] {
   const own = new Set(tasks.filter((t) => t.sid && !t.shared).map((t) => t.sid));
   return order.filter((sid) => own.has(sid) && (rows.find((r) => r.sid === sid)?.files ?? 0) > 0);
+}
+
+/** The agreements block for a brief in this group (agreements.ts agreementsText), threads named by their titles. */
+function groupAgreements(root: string, rootTitle: string, g: Group, rootEvents: readonly SessionEvent[]): string {
+  // A started split's drafted ones not made yet (their threads start side by side): named by title, kept to from the first turn.
+  return agreementsText([...agreementsOf(rootEvents), ...draftsWaiting(rootEvents)], (s) => (s === root ? rootTitle : (g.tasks.find((t) => t.sid === s)?.title ?? s)));
 }
 
 export class GroupWatch {
@@ -264,6 +405,11 @@ export class GroupWatch {
       this.track(sid);
       return this.schedule(sid);
     }
+    // A turn ending anywhere in a group: a proposal left waiting on a thread that can't answer goes to the parent's driver.
+    // A person's Stop writes run.pause and no run.ended: heard too.
+    if (t === "run.ended" || t === "run.pause") void this.unanswered(sid).catch((e) => console.error("[groups] agreements", e));
+    // A turn that changed files an agreement covers: checked against it (once per agreement per run).
+    if (t === "run.ended") void this.keptTo(sid, ev as Partial<SessionEvent>).catch((e) => console.error("[groups] agreement check", e));
     if (t === "agent.message") return void this.claim(sid, ev as { body: Extract<EventBody, { type: "agent.message" }>; lane?: string }).catch((e) => console.error("[groups] claim", e));
     if (t !== "run.ended" && t !== "run.started" && t !== "proof.verdict" && t !== "repo.checked" && t !== "agent.diff" && t !== "engine.approval" && t !== "session.created") return;
     void this.parent(sid).then((p) => p && (this.track(p), this.schedule(p, t === "agent.diff" ? 3000 : 1200)));
@@ -273,76 +419,312 @@ export class GroupWatch {
   private claimed = new Map<string, number>();
 
   /**
-   * File claims in a shared worktree: an edit step by a thread on a file another live thread of its group, in the same worktree, has
-   * changed and not committed. After a moment (it may have only read it), if the other's change is still there, its agent is told to
-   * wait or work elsewhere; a second time on the same file, the person is asked. Nothing is overwritten unseen.
+   * The other members of `sid`'s group (its parent and every linked thread) with what each keeps for itself: what its driver holds
+   * (claim_files), what its started, unfinished task owns (only its own split's tasks, and not a file `sid`'s own task owns, as the
+   * crossover rule reads them), and, sharing `sid`'s worktree, what it changed and hasn't committed. Null when `sid` is in no group.
    */
-  /**
-   * Before a write (Claude Code's PreToolUse hook, runner/tool-hooks.ts guardSettings): the thread of this group, sharing this worktree,
-   * that has `path` changed and not committed, or null. The write is then refused before it happens, with that thread named.
-   */
-  async claimHolder(sid: string, path: string): Promise<string | null> {
+  private async keepers(sid: string): Promise<{ root: string; me: SessionState; roots: string[]; dirs: string[]; of: (file: string) => { sid: string; title: string; why?: string; changed?: true } | null; changedBy: (file: string) => { sid: string; title: string } | null } | null> {
     const root = (await this.parent(sid)) ?? sid;
     const g = groupOf(await this.d.events(root).catch(() => [] as SessionEvent[]));
-    const shared = g.tasks.filter((t) => t.shared && t.sid).map((t) => ({ sid: t.sid!, title: t.title }));
-    if (!shared.length) return null;
-    const members = [{ sid: root, title: (await this.d.state(root)).title }, ...shared];
-    if (!members.some((m) => m.sid === sid)) return null;
-    const me = await this.d.state(sid);
+    if (!g.tasks.some((t) => t.sid)) return null;
+    const rootState = await this.d.state(root);
+    const members = [{ sid: root, title: rootState.title, task: undefined as GroupTask | undefined }, ...g.tasks.filter((t) => t.sid).map((t) => ({ sid: t.sid!, title: t.title, task: t as GroupTask | undefined }))];
+    const mine = members.find((m) => m.sid === sid);
+    if (!mine) return null;
+    const me = sid === root ? rootState : await this.d.state(sid);
     const e = me.engines[driverLane(me)];
-    const file = relTo([e?.cwd ?? "", ...(e?.root && e.root !== e.cwd ? [e.root] : [])], path);
-    for (const m of members) {
-      if (m.sid === sid) continue;
-      const st = await this.d.state(m.sid).catch(() => null);
-      if (st && ownFiles(st, driverLane(st)).includes(file)) {
-        // Refused with the reason already: the edit step's note after it would say it twice.
-        this.denied.set(`${sid}|${file}`, Date.now());
-        return m.title;
+    const roots = [e?.cwd ?? "", ...(e?.root && e.root !== e.cwd ? [e.root] : [])];
+    const sharing = (m: (typeof members)[number]) => (m.sid === root ? !!mine.task?.shared : !!m.task?.shared && (sid === root || !!mine.task?.shared));
+    const rows = (
+      await Promise.all(
+        members
+          .filter((m) => m.sid !== sid)
+          .map(async (m) => {
+            const st = m.sid === root ? rootState : await this.d.state(m.sid).catch(() => null);
+            if (!st) return null;
+            const lane = driverLane(st);
+            const t = m.task;
+            const changed = sharing(m) ? ownFiles(st, lane) : [];
+            const hold = st.holds?.[lane];
+            const owns = t?.owns.length && (!mine.task || t.split === mine.task.split) ? t.owns : [];
+            // Finished, cut short or stopped: what it held and owned is let go (agent coordination, goal 8); its uncommitted change stays.
+            // Its record is read only when it keeps something.
+            if ((hold?.paths.length || owns.length) && letGo(st, factsOf(m.sid, m.title, st, await this.d.events(m.sid).catch(() => [] as SessionEvent[])))) return { sid: m.sid, title: m.title, held: [] as string[], owns: [] as string[], changed };
+            return { sid: m.sid, title: m.title, held: hold?.paths ?? [], ...(hold?.why ? { why: hold.why } : {}), owns, changed };
+          }),
+      )
+    ).filter((r): r is NonNullable<typeof r> => !!r);
+    const of = (file: string) => {
+      for (const r of rows) {
+        if (r.held.length && covers({ files: r.held }, file)) return { sid: r.sid, title: r.title, ...(r.why ? { why: r.why } : {}) };
+        if (r.owns.length && owned(file, r.owns) && !(mine.task && owned(file, mine.task.owns))) return { sid: r.sid, title: r.title, why: "its task" };
+        if (r.changed.includes(file)) return { sid: r.sid, title: r.title, changed: true as const };
       }
+      return null;
+    };
+    // Only what another thread sharing this worktree changed and hasn't committed: the one thing the write guard refuses.
+    const changedBy = (file: string) => {
+      const r = rows.find((x) => x.changed.includes(file));
+      return r ? { sid: r.sid, title: r.title } : null;
+    };
+    return { root, me, roots, dirs: e?.dirs ?? [], of, changedBy };
+  }
+
+  /**
+   * For each path, the other member of `sid`'s group keeping it: held by its driver, owned by its started, unfinished task, or (in
+   * `sid`'s own worktree) changed and not committed. Paths come back repo-relative with forward slashes. [] outside a group.
+   */
+  async heldInGroup(sid: string, paths: readonly string[]): Promise<{ path: string; title: string; why?: string }[]> {
+    const k = await this.keepers(sid);
+    if (!k) return [];
+    const out: { path: string; title: string; why?: string }[] = [];
+    for (const p of new Set(paths.map((x) => repoPath(relTo(k.roots, x), [], k.dirs)).filter(Boolean))) {
+      const h = k.of(p);
+      if (h) out.push({ path: p, title: h.title, ...(h.why ? { why: h.why } : {}) });
     }
-    return null;
+    return out;
+  }
+
+  /**
+   * Before a write (Claude Code's PreToolUse hook, runner/tool-hooks.ts guardSettings): the member of this group sharing `sid`'s
+   * worktree that has `path` changed and not committed, or null. The write is then refused before it happens, with that thread named.
+   * A file another thread holds or owns is never refused (holds are warnings: the edit step's note says so after it).
+   */
+  async claimHolder(sid: string, path: string): Promise<string | null> {
+    const k = await this.keepers(sid);
+    if (!k) return null;
+    const file = repoPath(relTo(k.roots, path), [], k.dirs);
+    const h = k.changedBy(file);
+    if (!h) return null;
+    // Refused with the reason already: the edit step's note after it would say it twice.
+    this.denied.set(`${sid}|${file}`, Date.now());
+    return h.title;
   }
   /** Writes the guard refused, by "sid|file", when: the edit step's claim note skips them for two minutes. */
   private denied = new Map<string, number>();
 
+  /**
+   * File claims across the group: an edit step by a thread on a file another member keeps (heldInGroup). After a moment (it may have
+   * only read it), if it is still kept, its agent is told to leave it or work elsewhere; a second time, plainly to leave it. One watch
+   * line per file: none when the pass already noted the same file as a crossover.
+   */
   private async claim(sid: string, ev: { body: Extract<EventBody, { type: "agent.message" }>; lane?: string }): Promise<void> {
-    if (!ev.body.toolCalls?.length) return;
-    const root = (await this.parent(sid)) ?? sid;
-    const rootEvents = await this.d.events(root).catch(() => [] as SessionEvent[]);
-    const g = groupOf(rootEvents);
-    const shared = g.tasks.filter((t) => t.shared && t.sid).map((t) => ({ sid: t.sid!, title: t.title }));
-    if (!shared.length) return;
-    const rootState = await this.d.state(root);
-    const members = [{ sid: root, title: rootState.title }, ...shared];
-    if (!members.some((m) => m.sid === sid)) return;
-    const me = await this.d.state(sid);
-    const lane = driverLane(me);
+    if (!ev.body.toolCalls?.length || !editedPaths(ev.body.toolCalls, []).length) return;
+    // Only its driver's edits: another lane's step reads nothing of the group.
+    const lane = driverLane(await this.d.state(sid));
     if ((ev.lane ?? MAIN_LANE) !== lane) return;
-    const e = me.engines[lane];
-    const files = editedPaths(ev.body.toolCalls, [e?.cwd ?? "", ...(e?.root && e.root !== e.cwd ? [e.root] : [])]);
+    const first = await this.keepers(sid);
+    if (!first) return;
+    const files = editedPaths(ev.body.toolCalls, first.roots).map((f) => repoPath(f, [], first.dirs));
     if (!files.length) return;
-    const holder = async (file: string) => {
-      for (const m of members) {
-        if (m.sid === sid) continue;
-        const st = await this.d.state(m.sid).catch(() => null);
-        if (st && ownFiles(st, driverLane(st)).includes(file)) return m;
-      }
-      return null;
-    };
     for (const file of files) {
       if (Date.now() - (this.denied.get(`${sid}|${file}`) ?? 0) < 120_000) continue;
-      const other = await holder(file);
+      const other = first.of(file);
       if (!other) continue;
       await new Promise((r) => setTimeout(r, this.d.waits?.claim ?? CLAIM_WAIT_MS));
-      if (!(await holder(file))) continue;
+      if ((await this.keepers(sid))?.of(file)?.sid !== other.sid) continue;
       const key = `${sid}|${file}|${other.sid}`;
       const n = (this.claimed.get(key) ?? 0) + 1;
       this.claimed.set(key, n);
-      await this.d.append(root, { type: "group.watch", sid, title: members.find((m) => m.sid === sid)!.title, kind: "claim", detail: `${file} · ${other.title}` });
-      if (n === 1) await this.d.instruct(sid, lane, claimText(file, other.title));
+      const g = groupOf(await this.d.events(first.root).catch(() => [] as SessionEvent[]));
+      const crossed = g.watched.some((w) => w.sid === sid && w.kind === "crossover" && !!w.detail && normPath(w.detail) === file);
+      if (n === 1 && !crossed) await this.d.append(first.root, { type: "group.watch", sid, title: first.me.title, kind: "claim", detail: `${file} · ${other.title}` });
+      const told = other.changed ? claimText(file, other.title) : heldText(file, other.title, other.why);
+      if (n === 1) await this.d.instruct(sid, lane, told);
       // Again: told plainly to leave it to the thread that has it, never put to the person (Arun, 2026-12-14: fully autonomous).
-      else if (n === 2) await this.d.instruct(sid, lane, `${claimText(file, other.title)} Leave ${file} to "${other.title}" and finish the rest of your task; say in your last message what you needed changed there.`);
+      else if (n === 2) await this.d.instruct(sid, lane, `${told} Leave ${file} to "${other.title}" and finish the rest of your task; say in your last message what you needed changed there.`);
     }
+  }
+
+  /**
+   * The root (parent) of `sid`'s group, where its agreements are written: its parent while it is one of the parent's started
+   * threads, itself when it is a parent with started threads, else null (no group).
+   */
+  async rootOf(sid: string): Promise<string | null> {
+    const root = (await this.parent(sid)) ?? sid;
+    const g = groupOf(await this.d.events(root).catch(() => [] as SessionEvent[]));
+    if (!g.tasks.some((t) => t.sid)) return null;
+    return root === sid || g.tasks.some((t) => t.sid === sid) ? root : null;
+  }
+
+  /** Proposals the parent's driver was asked to answer for a thread, by "id|sid": once each. */
+  private askedFor = new Set<string>();
+
+  /**
+   * Nobody left waiting on an agreement: on a turn's end in a group, each proposal still waiting on a thread that can't answer it
+   * (finished, stopped, unlinked, or on a tool without Friday's tools) goes to the parent's driver, once per proposal and thread, to
+   * accept or decline for it (answer_agreement with thread, kept as forThread).
+   */
+  async unanswered(sid: string): Promise<void> {
+    if (!(await this.parent(sid)) && !this.known.has(sid)) return;
+    const root = await this.rootOf(sid);
+    if (!root) return;
+    const [rState, rEvents] = await Promise.all([this.d.state(root), this.d.events(root)]);
+    const waiting = agreementsOf(rEvents).filter((a) => a.status === "proposed" && a.waitingOn.length);
+    if (!waiting.length) return;
+    const g = groupOf(rEvents);
+    const titleOf = (s: string) => (s === root ? rState.title : (g.tasks.find((t) => t.sid === s)?.title ?? s));
+    for (const a of waiting.reverse()) {
+      for (const t of a.waitingOn) {
+        const key = `${a.id}|${t}`;
+        // Taken before any wait, so two turn ends heard together ask once; given back when it isn't asked after all, so a later end
+        // (or a failed send) tries again.
+        if (this.askedFor.has(key)) continue;
+        this.askedFor.add(key);
+        // The parent's own thread waiting on it: answered by the parent itself, not "for" itself.
+        const text =
+          t === root
+            ? `[Friday] "${a.title}" was proposed to this thread and still waits on its answer. Answer it yourself with answer_agreement (id ${a.id}): accept, or decline with a note.`
+            : `[Friday] "${a.title}" was proposed to "${titleOf(t)}", which can't answer now. Accept or decline it for that thread with answer_agreement (id ${a.id}).`;
+        // Already asked before Friday restarted: the instruction is in the parent's log.
+        if (rEvents.some((e) => e.body.type === "instruction" && e.body.text === text)) continue;
+        const sent = (await this.cantAnswerNow(root, g, t, a).catch(() => false)) && (await this.d.instruct(root, await this.lead(root, driverLane(rState)), text, { agreement: true }).catch(() => false));
+        if (!sent) this.askedFor.delete(key);
+      }
+    }
+  }
+
+  /**
+   * The covered patches last checked, by "id|sid" and their hash: the same ones aren't checked again (a covered file stays in a thread's
+   * change set run after run). Taken before the call, given back when no verdict came, so a run heard twice checks once.
+   */
+  private checkedPatches = new Map<string, string>();
+  /** Breaks the parent's driver was told to settle, by "id|seq of the agreement.broken": once each. */
+  private settledUp = new Set<string>();
+
+  /**
+   * Friday checks the code keeps to the agreements: a member's run that ended with files an agreement binding it covers (its last
+   * change set) is checked on the cheap model, seeing only the terms and those files' patches, and only when those patches changed
+   * since the thread's last verdict on it. Broken: kept in the root and both sides told once, to settle it between them (a second
+   * thread breaking one already broken tells both sides, and the first stays the one that broke it). Kept by the thread that broke it:
+   * cleared. Broken again by that thread after it changed the files again: the parent's driver is told once to settle it (the
+   * ladder's "parent" step), never the person. No verdict (cap spent, call failed, an answer that isn't one) changes nothing.
+   */
+  private async keptTo(sid: string, ev: Partial<SessionEvent>): Promise<void> {
+    if (!this.d.checkAgreement) return;
+    // Not in any group: nothing to read (as unanswered checks).
+    if (!(await this.parent(sid)) && !this.known.has(sid)) return;
+    const root = await this.rootOf(sid);
+    if (!root) return;
+    const [rEvents, events, me] = await Promise.all([this.d.events(root), this.d.events(sid), this.d.state(sid)]);
+    const lane = ev.lane ?? MAIN_LANE;
+    if (lane !== driverLane(me)) return;
+    const on = (e: SessionEvent) => (e.lane ?? MAIN_LANE) === lane;
+    const end = ev.seq ?? events.findLast((e) => on(e) && e.body.type === "run.ended")?.seq;
+    if (!end) return;
+    const start = events.findLast((e) => e.seq < end && on(e) && e.body.type === "run.started")?.seq ?? 0;
+    const diff = events.findLast((e) => e.seq > start && e.seq < end && on(e) && e.body.type === "agent.diff");
+    const eng = me.engines[lane];
+    const roots = [eng?.cwd ?? "", ...(eng?.root && eng.root !== eng.cwd ? [eng.root] : [])].filter(Boolean);
+    const changed = diff?.body.type === "agent.diff" ? diff.body.files.map((f) => ({ path: diffPath(f, roots), patch: f.patch })) : [];
+    const bound = agreementsOf(rEvents).filter((a) => (a.status === "agreed" || a.status === "changing" || a.status === "broken") && a.between.includes(sid));
+    for (const a of bound) {
+      const patches = changed.filter((f) => covers(a, f.path));
+      // Changed again since the last verdict: checked. The same patches, or none: only the settle step below.
+      const verdict = patches.length ? await this.checkOnce(a, sid, patches, rEvents) : null;
+      // Read again after the wait: another run's check may have written since.
+      const now = await this.d.events(root);
+      const cur = agreementsOf(now).find((x) => x.id === a.id);
+      if (!cur || cur.status === "proposed") continue;
+      const g = groupOf(now);
+      const rTitle = (await this.d.state(root)).title;
+      const titleOf = (s: string) => (s === root ? rTitle : (g.tasks.find((t) => t.sid === s)?.title ?? s));
+      if (verdict?.v.kept) {
+        if (cur.broken?.sid === sid) await this.d.append(root, { type: "agreement.kept", id: a.id, sid, patches: verdict.hash });
+        continue;
+      }
+      if (cur.broken?.sid === sid) {
+        // Still broken by the thread that broke it, at the end of its next run after it was told (whatever that run did): up the
+        // ladder to the parent's driver, once per break.
+        const brokeEv = now.findLast((e) => e.body.type === "agreement.broken" && e.body.id === a.id);
+        const brokeAt = brokeEv?.seq ?? 0;
+        const toldAt = events.findLast((e) => on(e) && e.body.type === "instruction" && !!e.body.agreement && e.body.text.startsWith(`[Friday] "${a.title}" is broken in `) && e.ts >= (brokeEv?.ts ?? 0));
+        if (!toldAt || end < toldAt.seq) continue;
+        const k = `${a.id}|${brokeAt}`;
+        if (this.settledUp.has(k)) continue;
+        this.settledUp.add(k);
+        // Told before Friday restarted: the instruction is in the parent's log after the break.
+        if (now.some((e) => e.seq > brokeAt && e.body.type === "instruction" && e.body.text.includes(`"${a.title}" is still broken`) && e.body.text.includes(`(id ${a.id})`))) continue;
+        const file = verdict && !verdict.v.kept ? verdict.file : cur.broken.file;
+        const why = (verdict && !verdict.v.kept ? verdict.v.why : cur.broken.why) || "it doesn't match the terms";
+        const others = a.between.filter((s) => s !== sid).map(titleOf);
+        const text = `[Friday] "${a.title}" is still broken in ${file} after "${titleOf(sid)}" was told: ${why}. Agreed: ${a.terms}. Settle it between "${titleOf(sid)}"${others.length ? ` and "${others.join('", "')}"` : ""}: tell them which way to go, or propose a change (id ${a.id}).`;
+        const sent = await this.d.instruct(root, await this.lead(root, driverLane(await this.d.state(root))), text, { agreement: true }).catch(() => false);
+        if (!sent) this.settledUp.delete(k);
+        continue;
+      }
+      if (!verdict) continue;
+      const { file } = verdict;
+      const why = verdict.v.why || "it doesn't match the terms";
+      // A fresh break is written; one already broken by another thread keeps that thread as the one that broke it.
+      if (!cur.broken) await this.d.append(root, { type: "agreement.broken", id: a.id, sid, title: titleOf(sid), file, why, patches: verdict.hash });
+      const told = (other?: string) => `[Friday] "${a.title}" is broken in ${file}: ${why}. Agreed: ${a.terms}. ${other ? `Settle it with "${other}" (ask_session), then keep to it or propose a change.` : "Keep to it or propose a change."}`;
+      // Only threads that can still answer hear it (a finished or stopped one would be started again for it).
+      const hear = async (s: string): Promise<string | null> => ((await this.canHear(root, g, s).catch(() => false)) ? s : null);
+      const rest = a.between.filter((s) => s !== sid);
+      const live = (await Promise.all(rest.map(hear))).filter((s): s is string => !!s);
+      const gone = rest.filter((s) => !live.includes(s));
+      const to = async (s: string, text: string) => {
+        const st = await this.d.state(s);
+        const l = s === root ? await this.lead(root, driverLane(st)) : driverLane(st);
+        await this.d.instruct(s, l, text, { agreement: true }).catch(() => false);
+      };
+      const breakerHears = !!(await hear(sid));
+      if (breakerHears) await to(sid, told(live.length ? live.map(titleOf).join('", "') : undefined));
+      for (const s of live) await to(s, told(titleOf(sid)));
+      // The other side (or the breaker) can't answer: the parent's driver settles it with whoever can, unless it is already told above.
+      const unheard = [...gone, ...(breakerHears ? [] : [sid])];
+      if (unheard.length && root !== sid && !live.includes(root)) {
+        const cant = unheard.map(titleOf).join('", "');
+        await to(root, `[Friday] "${a.title}" is broken in ${file} by "${titleOf(sid)}": ${why}. Agreed: ${a.terms}. "${cant}" can't answer now, so settle it: tell ${breakerHears ? `"${titleOf(sid)}"` : "the thread that carries on"} which way to go, or propose a change (id ${a.id}).`);
+      }
+    }
+  }
+
+  /**
+   * One check of thread `sid`'s covered patches against agreement `a`, unless the same patches were already checked (by this Friday,
+   * or before a restart: the hash its last break or keep was written with). Null when skipped or no verdict came.
+   */
+  private async checkOnce(a: Agreement, sid: string, patches: { path: string; patch: string }[], rEvents: readonly SessionEvent[]): Promise<{ v: { kept: boolean; why: string }; hash: string; file: string } | null> {
+    const hash = createHash("sha1").update(JSON.stringify([...patches].sort((x, y) => x.path.localeCompare(y.path)))).digest("hex").slice(0, 16);
+    const pair = `${a.id}|${sid}`;
+    const last = rEvents.findLast((e) => (e.body.type === "agreement.broken" || e.body.type === "agreement.kept") && e.body.id === a.id && e.body.sid === sid)?.body;
+    const was = this.checkedPatches.get(pair) ?? (last?.type === "agreement.broken" || last?.type === "agreement.kept" ? last.patches : undefined);
+    if (was === hash) return null;
+    this.checkedPatches.set(pair, hash);
+    // Too much of the covered change cut from the prompt: no check (no verdict), rather than a guess from a part of it.
+    const request = checkRequest(a, patches);
+    const reply = request ? await this.d.checkAgreement!(sid, request).catch(() => null) : null;
+    const v = reply ? parseCheck(reply) : null;
+    if (!v) {
+      if (this.checkedPatches.get(pair) === hash) was === undefined ? this.checkedPatches.delete(pair) : this.checkedPatches.set(pair, was);
+      return null;
+    }
+    return { v, hash, file: patches[0]!.path };
+  }
+
+  /** Whether thread `s` of the group rooted at `root` can be told something now: still in the group, there, and able to answer. */
+  private async canHear(root: string, g: Group, s: string): Promise<boolean> {
+    if (s !== root && !g.tasks.some((t) => t.sid === s)) return false;
+    if (this.d.gone && (await this.d.gone(s).catch(() => false))) return false;
+    const [st, ev] = await Promise.all([this.d.state(s), this.d.events(s)]);
+    const f = factsOf(s, "", st, ev);
+    return !cantAnswer(f.state, st.engines[f.lane]?.tool, !!st.stopped?.[f.lane]);
+  }
+
+  /**
+   * Whether thread `t` can't answer proposal `a` now. Unlinked or deleted, or on Aider or Pi: never. Finished or stopped short: once
+   * the turn after it was told has ended too, since a line told mid-turn starts a turn of its own when that turn ends.
+   */
+  private async cantAnswerNow(root: string, g: Group, t: string, a: Agreement): Promise<boolean> {
+    if (t !== root && !g.tasks.some((x) => x.sid === t)) return true;
+    if (this.d.gone && (await this.d.gone(t).catch(() => false))) return true;
+    const [st, ev] = await Promise.all([this.d.state(t), this.d.events(t)]);
+    const facts = factsOf(t, "", st, ev);
+    if (!cantAnswer(facts.state, st.engines[facts.lane]?.tool, !!st.stopped?.[facts.lane])) return false;
+    const on = (e: SessionEvent) => (e.lane ?? MAIN_LANE) === facts.lane;
+    const ask = ev.findLast((e) => on(e) && e.body.type === "instruction" && e.body.text.includes(`answer_agreement, id ${a.id}`));
+    return !ask || ev.some((e) => e.seq > ask.seq && on(e) && e.body.type === "run.started");
   }
 
   /** The parent of a linked thread, kept once read. */
@@ -404,6 +786,10 @@ export class GroupWatch {
         }
       }
     }
+    // Between agents, in every thread of a group: read from its root's log and each member's own.
+    const root = await this.rootOf(sid).catch(() => null);
+    const between = root ? await this.betweenFor(root).catch(() => null) : null;
+    if (between) out.between = between;
     if (!isGroup(g)) return out;
     this.track(sid);
     const kids = await this.children(g);
@@ -441,6 +827,33 @@ export class GroupWatch {
     out.spent = [...kids.values()].reduce((n, k) => n + k.spent, 0);
     out.order = mergeOrder(g.tasks.flatMap((t) => (t.sid && kids.get(t.sid) ? [{ sid: t.sid, title: t.title, after: t.after, size: kids.get(t.sid)!.facts.size }] : [])));
     return out;
+  }
+
+  /** Between agents for the group rooted at `root` (betweenOf): every member's log, its driver's hold, its unfinished task's files. */
+  private async betweenFor(root: string): Promise<BetweenView | null> {
+    const [rState, rEvents] = await Promise.all([this.d.state(root), this.d.events(root)]);
+    const g = groupOf(rEvents);
+    if (!g.tasks.some((t) => t.sid)) return null;
+    // Where each one's coding tool runs (its driver lane's engine): the card's computer beside each thread.
+    const whereOf = (st: { engines?: Record<string, { machine?: string; computer?: string } | undefined> }, lane: string) => ((e) => (e ? { ...(e.machine ? { machine: e.machine } : {}), ...(e.computer ? { computer: e.computer } : {}) } : undefined))(st.engines?.[lane]);
+    const rWhere = whereOf(rState, driverLane(rState));
+    const members: Parameters<typeof betweenOf>[1][number][] = [{ sid: root, title: rState.title, events: rEvents, ...(rWhere ? { where: rWhere } : {}), ...((h) => (h && !letGo(rState, factsOf(root, rState.title, rState, rEvents)) ? { held: h } : {}))(rState.holds?.[driverLane(rState)]) }];
+    const kids = await Promise.all(
+      g.tasks.map(async (t) => {
+        if (!t.sid) return null;
+        const [st, ev] = await Promise.all([this.d.state(t.sid).catch(() => null), this.d.events(t.sid).catch(() => [] as SessionEvent[])]);
+        if (!st) return null;
+        const lane = driverLane(st);
+        const h = st.holds?.[lane];
+        const where = whereOf(st, lane);
+        const at = where ? { where } : {};
+        // Finished, cut short or stopped: nothing held or owned any more (keepers reads it the same way).
+        if (letGo(st, factsOf(t.sid, t.title, st, ev))) return { sid: t.sid, title: t.title, events: ev, owns: [], ...at };
+        return { sid: t.sid, title: t.title, events: ev, ...(h ? { held: h } : {}), owns: t.owns, ...at };
+      }),
+    );
+    for (const k of kids) if (k) members.push(k);
+    return betweenOf(root, members);
   }
 
   /**
@@ -483,6 +896,29 @@ export class GroupWatch {
     }
   }
 
+  /** Each parent's drafted-agreement writes, one at a time: a split's threads start side by side and each start looks. */
+  private drafting = new Map<string, Promise<void>>();
+
+  /**
+   * A started split's drafted agreements made agreed (agreement.made in the parent's log) as their threads start (thread-split.ts
+   * draftedMade): called after each start, and on every pass, so a write that failed is made on a later one.
+   */
+  makeDrafted(parent: string): Promise<void> {
+    const next = (this.drafting.get(parent) ?? Promise.resolve()).then(async () => {
+      try {
+        for (const made of draftedMade(await this.d.events(parent))) {
+          const r = await this.d.append(parent, made).catch((e: unknown) => ({ ok: false, error: e }));
+          if (!r.ok) console.error(`[groups] drafted agreement "${made.title}" (${made.id}) in ${parent} wasn't written:`, (r as { error?: unknown }).error ?? r);
+        }
+      } catch (e) {
+        console.error(`[groups] drafted agreements in ${parent}:`, e);
+      }
+    });
+    this.drafting.set(parent, next);
+    void next.then(() => this.drafting.get(parent) === next && this.drafting.delete(parent));
+    return next;
+  }
+
   private async look(parent: string): Promise<void> {
     const [pState, pEvents] = await Promise.all([this.d.state(parent), this.d.events(parent)]);
     if (!codeThread(pState)) return;
@@ -495,6 +931,8 @@ export class GroupWatch {
       return void this.d.keep?.drop(parent).catch(() => {});
     }
     this.track(parent);
+    // Drafted agreements a failed write left unmade, caught up here.
+    await this.makeDrafted(parent);
     const kids = await this.children(g);
     const now = Date.now();
     const note = (sid: string, title: string, kind: Parameters<typeof watchNote>[2], extra: { detail?: string; endSeq?: number } = {}) => this.d.append(parent, watchNote(sid, title, kind, extra));
@@ -523,9 +961,12 @@ export class GroupWatch {
     // An overloaded computer starts no more while one of the group's threads runs (Arun, 2026-12-15: "Hold off heavy work when the
     // machine is overloaded"; the load reached 116 on 2026-12-14): the tick looks again each minute. With none running, one starts anyway.
     const busy = this.d.busy?.() === true && runningCount(g, stateOf, ended) > 0;
+    const starting = busy ? [] : startable(g, stateOf, ROOM, ended);
+    // The group's agreements so far, so a thread started after one was made keeps to it from its first turn.
+    const agreed = starting.length ? groupAgreements(parent, pState.title, g, await this.d.events(parent)) : "";
     await Promise.all(
-      (busy ? [] : startable(g, stateOf, ROOM, ended)).map((t) => {
-        const brief = childBrief(t, tasksOfSplit(t.split), { title: pState.title, asker: laneName(pState, pLane), sid: parent }, commands);
+      starting.map((t) => {
+        const brief = childBrief(t, tasksOfSplit(t.split), { title: pState.title, asker: laneName(pState, pLane), sid: parent }, commands, agreed);
         return this.d.open(parent, t, { brief }).catch(async (e: Error) => {
           await note("", t.title, "cut", { detail: `didn't start: ${e.message.slice(0, 160)}` });
         });
@@ -569,6 +1010,9 @@ export class GroupWatch {
           await this.carryOn(parent, pLane, g, t, k, why, what);
         } else if (act.kind === "crossover") {
           // Said as a quiet line in the parent's chat (group.watch), never a wake: the parent's agent is woken only when it must act.
+          // Not when the edit step's claim line already said it: one line per file.
+          const f = normPath(act.file);
+          if (g.watched.some((w) => w.sid === k.facts.sid && w.kind === "claim" && !!w.detail && w.detail.startsWith(`${f} · `))) continue;
           await note(k.facts.sid, t.title, "crossover", { detail: act.file });
         }
       }
@@ -638,7 +1082,8 @@ export class GroupWatch {
    */
   private async roll(parent: string): Promise<void> {
     if (!this.d.rehearse) return;
-    const g = groupOf(await this.d.events(parent));
+    const pEvents = await this.d.events(parent);
+    const g = groupOf(pEvents);
     const kids = await this.children(g);
     const done = g.tasks.flatMap((t) => {
       const k = t.sid ? kids.get(t.sid) : undefined;
@@ -648,7 +1093,8 @@ export class GroupWatch {
     if (!done.length) return;
     const order = mergeOrder(done.map((x) => ({ sid: x.sid, title: x.title, after: x.after, size: x.size })));
     const threads = order.map((sid) => done.find((x) => x.sid === sid)!).filter(Boolean);
-    await this.d.rehearse(parent, threads.map((x) => ({ title: x.title, cwd: x.cwd })));
+    // The group's agreements: one still broken is a line in the rehearsal's note, never a stop.
+    await this.d.rehearse(parent, threads.map((x) => ({ title: x.title, cwd: x.cwd })), agreementsOf(pEvents));
   }
 
   /** A failed check, up the ladder: the child once, then the parent's driver, then the person. */
@@ -782,7 +1228,7 @@ export class GroupWatch {
         const tool = await this.d.otherTool(parent, t.tool as EngineTool | undefined);
         if (!tool) return { ok: false, error: "No other coding tool is set up on this computer." };
         const pState = await this.d.state(parent);
-        const brief = `${childBrief(t, g.tasks.filter((x) => x.split === t.split), { title: pState.title, asker: laneName(pState, driverLane(pState)), sid: parent })}\n\nAn earlier try at this, on another tool, didn't get there: ${e.what}`;
+        const brief = `${childBrief(t, g.tasks.filter((x) => x.split === t.split), { title: pState.title, asker: laneName(pState, driverLane(pState)), sid: parent }, [], groupAgreements(parent, pState.title, g, await this.d.events(parent)))}\n\nAn earlier try at this, on another tool, didn't get there: ${e.what}`;
         opened = await this.d.open(parent, { ...t, tool }, { brief, tool });
         await this.d.append(parent, watchNote(t.sid, t.title, "replaced", { detail: `${t.tool ?? "its tool"} → ${tool}` }));
       } else opened = t.sid;
@@ -790,6 +1236,24 @@ export class GroupWatch {
     await this.d.append(parent, { type: "group.answered", id, choice });
     this.schedule(parent, 300);
     return { ok: true, ...(opened ? { sid: opened } : {}) };
+  }
+
+  /**
+   * The person handed a linked thread to another tool from its ⋯ on the split's card (Arun, 2026-12-19: more orchestration controls):
+   * stopped, and its task opened again on `tool` with its brief, as Try another tool does; the new thread's sid.
+   */
+  async retool(parent: string, sid: string, tool: EngineTool): Promise<{ ok: true; sid: string } | { ok: false; error: string }> {
+    const g = groupOf(await this.d.events(parent));
+    const t = g.tasks.find((x) => x.sid === sid);
+    if (!t?.sid) return { ok: false, error: "That thread isn't in the group any more." };
+    if (t.tool === tool) return { ok: false, error: "It runs on that tool already." };
+    await this.d.stop(t.sid);
+    const pState = await this.d.state(parent);
+    const brief = `${childBrief(t, g.tasks.filter((x) => x.split === t.split), { title: pState.title, asker: laneName(pState, driverLane(pState)), sid: parent }, [], groupAgreements(parent, pState.title, g, await this.d.events(parent)))}\n\nAn earlier try at this, on another tool, was handed to you by the person: carry it on from what its copy holds.`;
+    const opened = await this.d.open(parent, { ...t, tool }, { brief, tool });
+    await this.d.append(parent, watchNote(t.sid, t.title, "replaced", { detail: `${t.tool ?? "its tool"} → ${tool}` }));
+    this.schedule(parent, 300);
+    return { ok: true, sid: opened };
   }
 
   /** The project's "start splits on their own while Away". */
@@ -830,4 +1294,9 @@ const usd = (n: number) => `$${n % 1 ? n.toFixed(2) : n}`;
 
 function watchNote(sid: string, title: string, kind: Extract<EventBody, { type: "group.watch" }>["kind"], extra: { detail?: string; endSeq?: number } = {}): EventBody {
   return { type: "group.watch", sid, title, kind, ...(extra.detail ? { detail: extra.detail.slice(0, 300) } : {}), ...(extra.endSeq !== undefined ? { endSeq: extra.endSeq } : {}) };
+}
+
+/** What a thread is told when it went to change a file another thread of its group holds or its task owns. */
+function heldText(file: string, other: string, why?: string): string {
+  return `[Friday] ${file} is held by the thread "${other}"${why ? ` (for ${why})` : ""}. Leave it to that thread, or work elsewhere: don't change it. If you need it changed, say so in one line.`;
 }

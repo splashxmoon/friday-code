@@ -26,8 +26,24 @@ export function heightOf(key: string, w: number): number | null {
   return was && Math.abs(was.w - w) <= 2 ? was.h : null;
 }
 
-/** The width the rows are drawn at: their scroll box's (a turn's own width varies a little with what is in it). */
-export const widthOf = (el: Element): number => el.closest("[data-scroll-root]")?.clientWidth ?? 0;
+/**
+ * The width the rows are drawn at: their scroll box's (a turn's own width varies a little with what is in it). Read once per scroll
+ * box until the task ends: a long chat shown again runs every row's layout effect in one go, each setting its height, and reading
+ * the width after each of those laid the page out again per row (3,000 rows, ~850 ms a switch to the long session in
+ * local-perf-session, 2026-12-20). A row's height never changes its scroll box's width.
+ */
+const widths = new Map<Element, number>();
+export const widthOf = (el: Element): number => {
+  const root = el.closest("[data-scroll-root]");
+  if (!root) return 0;
+  let w = widths.get(root);
+  if (w === undefined) {
+    if (!widths.size) queueMicrotask(() => widths.clear());
+    w = root.clientWidth;
+    widths.set(root, w);
+  }
+  return w;
+};
 
 const watchers = new Map<Element, string>();
 let watcher: ResizeObserver | null = null;

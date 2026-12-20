@@ -6,8 +6,8 @@ import { FridayMark } from "./icons.js";
 import { hostApi, useMachine } from "./local.js";
 import { refreshToolLimits, useToolLimits } from "./toolLimits.js";
 import type { Identity } from "./storage.js";
-import { ENGINE_NAMES, toolList } from "../types.js";
-import { Skeleton, SkeletonCards, SkeletonRows, barHeight } from "./ui.js";
+import { ENGINE_NAMES } from "../types.js";
+import { Skeleton, SkeletonRows } from "./ui.js";
 import { ChartColumnIcon, CircleAlertIcon, RefreshCwIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader, SectionHeader, surface } from "@/components/dass";
@@ -16,6 +16,7 @@ import { Button, Choice } from "./settings-kit.js";
 import { LimitsHub } from "./LimitsHub.js";
 import "./settings-polish.css";
 import { AnimatedNumber } from "@/components/motion/animated-number";
+import { LiveBadge, MeteringChart } from "@/components/affect-pro/metering-chart";
 
 /**
  * Every agent a workspace runs, in tokens: Friday's own and the coding tools people bring (Claude Code, Codex, Cursor), side by
@@ -57,6 +58,8 @@ function keepRange(r: Range): void {
  * cache) and says nothing about the work. It is shown on its own, with the share it makes of what was read.
  */
 const sum = (t: Tokens) => t.input + t.output;
+/** Each agent's own colour (style.css --tool-*), and one grey for the tools without one. */
+const TOOL_COLOR = (t: UsageTool) => `var(--tool-${t}, var(--tool-other))`;
 
 function Mark({ tool }: { tool: UsageTool }) {
   return tool === "friday" ? <FridayMark size={16} /> : <EngineMark tool={tool} size={16} />;
@@ -108,7 +111,6 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
     const t = setTimeout(() => setRereading(false), 6000);
     return () => clearTimeout(t);
   }, [rereading]);
-  const [hover, setHover] = useState<number | null>(null);
   // The coding tools on this computer: the table lists those and any that did work in the range, not all sixteen Friday knows,
   // most of them dashes (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
   const { state: machine } = useMachine(identity);
@@ -134,16 +136,21 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
     let live = true;
     const quiet = beat > 0 && shownRange.current === range;
     if (!quiet) setFailed("");
-    fetch(`/api/workspace/tool-usage?days=${range}`, { credentials: "same-origin" })
+    // Twice the range, as far as the hundred days kept go: the days before it are what "vs the 30 days before" is measured on.
+    fetch(`/api/workspace/tool-usage?days=${Math.min(100, Number(range) * 2)}`, { credentials: "same-origin" })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Friday didn't answer."))))
       .then((b) => live && ((shownRange.current = range), setData(b), setFailed("")))
-      .catch((e) => live && !quiet && setFailed(e instanceof TypeError ? "Friday can't be reached. Check your connection." : (e as Error).message));
+      // Never a raw exception: an answer that isn't the figures (a half-written reply) is said as that.
+      .catch((e) => live && !quiet && setFailed(e instanceof TypeError ? "Friday can't be reached. Check your connection." : e instanceof SyntaxError ? "Friday's answer couldn't be read." : (e as Error).message));
     return () => {
       live = false;
     };
   }, [range, tries, beat]);
 
-  const days = data?.days ?? [];
+  const all = data?.days ?? [];
+  const days = useMemo(() => all.slice(-Number(range)), [all, range]);
+  // The same span just before it, only when all of it was asked for (90 days has none: a hundred are kept).
+  const before = all.length >= Number(range) * 2 ? all.slice(-Number(range) * 2, -Number(range)) : null;
   const totals = useMemo(() => {
     const by: Record<UsageTool, Tokens & { turns: number }> = Object.fromEntries(USAGE_TOOLS.map((t) => [t, { input: 0, cached: 0, output: 0, turns: 0 }])) as never;
     const carried = { spent: 0, sent: 0, count: 0 };
@@ -168,8 +175,12 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
   const cached = used.reduce((n, t) => n + totals.by[t].cached, 0);
   const fresh = used.reduce((n, t) => n + totals.by[t].input, 0);
   const saved = Math.max(0, totals.carried.spent - totals.carried.sent);
+  const prior = before ? before.reduce((n, d) => n + USAGE_TOOLS.reduce((m, t) => m + (d.tools[t] ? sum(d.tools[t]!) : 0), 0), 0) : 0;
+  // "+12%" against the span before; said only when that span had something to measure against.
+  const change = before && prior > 0 ? Math.round(((total - prior) / prior) * 100) : null;
+  // A day's average over the days that had any work, so a quiet weekend doesn't halve it.
+  const worked = days.filter((d) => USAGE_TOOLS.some((t) => d.tools[t])).length;
   const dayTotal = (d: UsageDay) => USAGE_TOOLS.reduce((n, t) => n + (d.tools[t] ? sum(d.tools[t]!) : 0), 0);
-  const peak = Math.max(1, ...days.map(dayTotal));
   // A label a week on a month, "Oct 13" rather than a bare 13 (audit REST-29, Arun 2026-11-04).
   const every = days.length > 45 ? 14 : days.length > 20 ? 7 : days.length > 10 ? 2 : 1;
   const tick = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -195,7 +206,6 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
           <SectionHeader
             className="mb-0"
             title="Activity"
-            description={solo ? "What your coding tools used, in tokens." : "Every agent in this workspace, in tokens: Friday's own and the coding tools people bring."}
             action={<Choice<Range> label="Range" value={range} options={RANGES} onChange={(r) => (setRange(r), keepRange(r))} />}
           />
 
@@ -211,10 +221,9 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
               }
             />
           ) : !data ? (
-            // The tiles, the chart and the table, in their places, until the figures arrive.
+            // The chart's card and the table's rows, in their places and at their sizes, until the figures arrive.
             <div className="flex flex-col gap-4" role="status" aria-label="Reading the usage">
-              <SkeletonCards count={3} h={92} min={220} />
-              <Skeleton h={200} r={12} />
+              <Skeleton h={330} r={14} />
               <SkeletonRows rows={3} />
             </div>
           ) : (
@@ -224,97 +233,59 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
                   icon={<ChartColumnIcon />}
                   title="Nothing counted in this range"
                   text={
-                    <>
-                      {solo ? "" : "Friday's own agent is counted from its next step; "}
-                      {toolList("and")} {solo ? "are counted " : ""}from their next turn on a computer running Friday 0.1.32 or later.
-                    </>
+                    // Said as what to expect, not which version counts: every Friday that runs this page counts them.
+                    solo ? "Each coding tool's tokens show here from its next turn." : "Friday's own agent and each coding tool show here from their next turn."
                   }
                 />
               ) : (
-                <div className={cn(surface, "us-act")}>
-                  <div className="us-act-side">
-                    <div className="us-act-total">
-                      <span className="us-k">Used</span>
-                      {/* Counted up to as they land and as agents spend, not swapped in place. */}
-                      <AnimatedNumber className="us-big num" value={total} format={shortTokens} startOnView={false} duration={0.9} />
-                      <span className="us-s num">
-                        <AnimatedNumber value={turns} startOnView={false} duration={0.9} /> turn{turns === 1 ? "" : "s"}, read fresh and written
-                      </span>
-                    </div>
-                    <ul className="us-split" aria-label="Tokens by agent">
-                      {[...used].sort((a, b) => sum(totals.by[b]) - sum(totals.by[a])).map((t) => (
-                        <li key={t}>
-                          <span className="us-split-row">
-                            <span className="us-split-name">
-                              <i className={`key tool-${t}`} />
-                              {NAMES[t]}
-                            </span>
-                            <b className="num">
-                              <AnimatedNumber value={sum(totals.by[t])} format={shortTokens} startOnView={false} duration={0.9} />
-                            </b>
-                          </span>
-                          <span className="us-split-track">
-                            <i className={`usage-part tool-${t}`} style={{ width: `${Math.max(1.5, (sum(totals.by[t]) / total) * 100)}%` }} />
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                    <dl className="us-facts">
-                      {/* Only once there was a hand-off: "Saved by 0 hand-offs —" said nothing. */}
-                      {totals.carried.count > 0 && (
-                        <div title="An estimate: what an agent taking over would have spent reading the work so far, less the short hand-off it got instead">
-                          <dt>Saved by {totals.carried.count} hand-off{totals.carried.count === 1 ? "" : "s"}</dt>
-                          <dd className="num">{saved ? `≈${shortTokens(saved)}` : "—"}</dd>
-                        </div>
-                      )}
-                      <div title={cached ? `${shortTokens(cached)} read back, cheaper and faster than reading it fresh` : "Cheaper and faster than reading it fresh"}>
-                        <dt>Read from a cache</dt>
-                        <dd className="num">{cached + fresh ? `${Math.round((cached / (cached + fresh)) * 100)}%` : "—"}</dd>
-                      </div>
-                    </dl>
-                  </div>
-                  <div className="us-act-chart">
-                    <div className="usage-chart tools" role="img" aria-label={`Tokens used each day over ${days.length} days, by agent`} onMouseLeave={() => setHover(null)}>
-                      {days.map((d, i) => {
-                        const all = dayTotal(d);
-                        return (
-                          <div key={d.day} className={`usage-day${hover === i ? " on" : ""}`} onMouseEnter={() => setHover(i)}>
-                            <div className="usage-stack tools" style={{ height: barHeight(all / peak) }}>
-                              {/* Top to bottom in the column; the first tool sits on the baseline. */}
-                              {[...USAGE_TOOLS].reverse().map((t) => (d.tools[t] ? <span key={t} className={`usage-part tool-${t}`} style={{ flexGrow: sum(d.tools[t]!) }} /> : null))}
-                            </div>
-                            <span className="usage-tick">{(days.length - 1 - i) % every === 0 ? (i === days.length - 1 ? "Today" : tick(d.day)) : " "}</span>
-                          </div>
-                        );
-                      })}
-                      {hover !== null && days[hover] && (
-                        // Slid by as much as it is along, so the first day's card starts at its bar, the last day's ends at it, and none hangs off the chart.
-                        <div className="usage-tip" style={{ left: `${((hover + 0.5) / days.length) * 100}%`, transform: `translateX(-${((hover + 0.5) / days.length) * 100}%)` }}>
-                          <strong>{dayName(days[hover]!.day)}</strong>
-                          {USAGE_TOOLS.filter((t) => days[hover]!.tools[t]).map((t) => (
-                            <span key={t}>
-                              <i className={`key tool-${t}`} /> {NAMES[t]} <b>{shortTokens(sum(days[hover]!.tools[t]!))}</b>
-                            </span>
-                          ))}
-                          {!dayTotal(days[hover]!) && <span className="muted">Nothing that day</span>}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
+                // affectUI's Metering Chart (Arun, 2026-12-18, layout A): the totals over it, a bar a day stacked by agent, today still
+                // counting, and what a day was made of beside the bar pointed at.
+                <MeteringChart
+                  label="Tokens used each day"
+                  live={!!days.length && dayTotal(days[days.length - 1]!) > 0}
+                  badge={<LiveBadge title="Today is still counting as agents work">Live</LiveBadge>}
+                  period={days.length ? `${dayName(days[0]!.day)} – Today` : undefined}
+                  totals={[
+                    // Counted up to as they land and as agents spend, not swapped in place.
+                    {
+                      label: "Used",
+                      value: (
+                        <>
+                          <AnimatedNumber value={total} format={shortTokens} startOnView={false} duration={0.9} />
+                          {change !== null && <span className="ui-mc-change">{change === 0 ? "same as" : `${change > 0 ? "+" : "−"}${Math.abs(change)}% vs`} the {range} days before</span>}
+                        </>
+                      ),
+                      title: `Read fresh and written: what is read back from a cache isn't counted${before ? `. The ${range} days before: ${shortTokens(prior)}` : ""}`,
+                    },
+                    ...(worked ? [{ label: "A working day", value: shortTokens(total / worked), title: `On average, over the ${worked} day${worked === 1 ? "" : "s"} agents worked in this range` }] : []),
+                    { label: "Turns", value: <AnimatedNumber value={turns} startOnView={false} duration={0.9} /> },
+                    { label: "From cache", value: cached + fresh ? `${Math.round((cached / (cached + fresh)) * 100)}%` : "—", title: cached ? `${shortTokens(cached)} read back, cheaper and faster than reading it fresh` : "Cheaper and faster than reading it fresh" },
+                    // Only once there was a hand-off: "Saved by 0 hand-offs" said nothing.
+                    ...(totals.carried.count > 0 ? [{ label: `Saved by ${totals.carried.count} hand-off${totals.carried.count === 1 ? "" : "s"}`, value: saved ? `≈${shortTokens(saved)}` : "—", title: "An estimate: what an agent taking over would have spent reading the work so far, less the short hand-off it got instead" }] : []),
+                  ]}
+                  days={days.map((d) => ({ key: d.day, label: tick(d.day), parts: USAGE_TOOLS.filter((t) => d.tools[t]).map((t) => ({ id: t, label: NAMES[t], value: sum(d.tools[t]!), color: TOOL_COLOR(t), mark: <Mark tool={t} /> })) }))}
+                  legend={[...used].sort((a, b) => sum(totals.by[b]) - sum(totals.by[a])).map((t) => ({ id: t, label: NAMES[t], color: TOOL_COLOR(t) }))}
+                  format={shortTokens}
+                  every={every}
+                  aria={`Tokens used each day over ${days.length} days, by agent. Use the arrow keys to read each day.`}
+                />
               )}
 
+              {/* Nothing counted, the empty state above says so: a table of dashes under it said it again. */}
+              {total > 0 && (
               <div>
                 <h3 className="mt-0 mb-2 text-[13px] font-semibold text-[var(--ink)]">By agent</h3>
                 {/* scroll-x-cue: a narrow window scrolls the table sideways, and a shade at the cut edge says so (style.css). */}
                 <div className={cn(surface, "scroll-x-cue overflow-x-auto")}>
-                  <div className="min-w-[560px]" role="table" aria-label="Tokens by agent">
+                  <div className="min-w-[760px]" role="table" aria-label="Tokens by agent">
                     <div className={cn(ROW, "border-b border-[var(--border)] py-2 text-[12px] font-medium text-[var(--text-muted)]")} role="row">
                       <span role="columnheader">Agent</span>
-                      <span role="columnheader" className="text-right">Turns</span>
-                      <span role="columnheader" className="text-right">Read fresh</span>
-                      <span role="columnheader" className="text-right">From cache</span>
-                      <span role="columnheader" className="text-right">Written</span>
+                      <span role="columnheader">Share</span>
+                      <span role="columnheader" className="text-right" title="Each time an agent answered: one message in, one reply out">Turns</span>
+                      <span role="columnheader" className="text-right" title="Used, over its turns: how much a turn takes on average">Per turn</span>
+                      <span role="columnheader" className="text-right" title="What it read for the first time: your message, files, command output">Read fresh</span>
+                      <span role="columnheader" className="text-right" title="What it read again from its cache, the conversation so far: cheaper and faster, and not counted in Used">From cache</span>
+                      <span role="columnheader" className="text-right" title="What it wrote: replies, code and commands">Written</span>
                       <span role="columnheader" className="text-right" title="Read fresh and written: what is read from the cache isn't counted">Used</span>
                     </div>
                     {USAGE_TOOLS.filter((t) => totals.by[t].turns > 0 || (t === "friday" ? !solo : installed.has(t) || !installed.size)).map((t) => {
@@ -324,7 +295,15 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
                           <span role="cell" className={cn("flex min-w-0 items-center gap-2 font-medium text-[var(--ink)]", !x.turns && "font-normal text-[var(--text-muted)]")}>
                             <Mark tool={t} /> <span className="truncate">{NAMES[t]}</span>
                           </span>
-                          <span role="cell" className="text-right">{x.turns || "—"}</span>
+                          {/* Its share of what all of them used, as Model Usage draws it: a bar in its colour and the percent. */}
+                          <span role="cell" className="flex min-w-0 items-center gap-2.5" title={x.turns && total ? `${Math.round((sum(x) / total) * 100)}% of all the tokens used` : undefined}>
+                            <span className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[color-mix(in_oklab,var(--ink)_8%,transparent)]">
+                              {x.turns > 0 && total > 0 && <i className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-700" style={{ width: `${Math.max(2, (sum(x) / total) * 100)}%`, background: TOOL_COLOR(t) }} />}
+                            </span>
+                            <span className="w-9 flex-none text-right text-[12px] text-[var(--text-muted)]">{x.turns && total ? `${Math.round((sum(x) / total) * 100)}%` : "—"}</span>
+                          </span>
+                          <span role="cell" className="text-right">{x.turns ? x.turns.toLocaleString() : "—"}</span>
+                          <span role="cell" className="text-right">{x.turns ? shortTokens(sum(x) / x.turns) : "—"}</span>
                           <span role="cell" className="text-right">{x.turns ? shortTokens(x.input) : "—"}</span>
                           <span role="cell" className="text-right">{x.turns ? shortTokens(x.cached) : "—"}</span>
                           <span role="cell" className="text-right">{x.turns ? shortTokens(x.output) : "—"}</span>
@@ -335,12 +314,11 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
                   </div>
                 </div>
               </div>
+              )}
 
               <p className="m-0 max-w-[80ch] text-[12px] leading-relaxed text-[var(--text-muted)]">
-                Counted from what each tool reports at the end of every turn: its tokens, not what they cost.{" "}
-                {solo
-                  ? `${toolList("and")} run on your own plans, so Friday never meters them.`
-                  : `${toolList("and")} run on their own plans, so they never count against Friday's; Friday's own allowance is under Settings › Usage.`}
+                Tokens as each tool reports them at the end of every turn, not what they cost.{" "}
+                {solo ? "Your coding tools run on your own plans, so Friday never meters them." : "Coding tools run on their own plans and never count against Friday's; Friday's own allowance is under Settings › Usage."}
               </p>
             </>
           )}
@@ -350,5 +328,5 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
   );
 }
 
-/** The by-agent table's columns: the agent and five figures. Its limit is on its card at the top of the page, said once. */
-const ROW = "grid grid-cols-[minmax(150px,1.6fr)_repeat(5,minmax(64px,1fr))] items-center gap-3 px-4";
+/** The by-agent table's columns: the agent, its share and six figures. Its limit is on its card at the top of the page, said once. */
+const ROW = "grid grid-cols-[minmax(140px,1.3fr)_minmax(110px,1.2fr)_repeat(6,minmax(56px,.75fr))] items-center gap-3 px-4";

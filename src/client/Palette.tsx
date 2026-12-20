@@ -156,10 +156,9 @@ export function baseActions(p: {
     ...(p.newAgent ? [{ id: "new-agent", label: "New agent", icon: "agent" as const, group: "Create", run: p.newAgent }] : []),
     // Home, by name (the 2026-12-09 audit's fix 4): "New thread" read as making something, not going back.
     ...(p.home ? [{ id: "home", label: "Home", ...(isLocal() ? { hint: shortcut("⌘⇧H") } : {}), icon: "chat" as const, group: "Go to", run: p.home }] : []),
-    // The sessions board, under Sessions now rather than Captains (fix 5).
     ...(isLocal() ? [{ id: "sessions-board", label: "Sessions board", hint: "Needs you, working, ready", icon: "board" as const, group: "Go to", run: () => p.goto("sessions-board") }] : []),
     ...(p.local ? [{ id: "tickets", label: "Tickets", hint: "Issue → PR", icon: "flag" as const, group: "Go to", run: () => p.goto("tickets") }] : []),
-    { id: "board", label: isLocal() ? "Captains" : "Agent Board", icon: isLocal() ? "rocket" : "board", group: "Go to", run: () => p.goto("board") },
+    ...(isLocal() ? [] : [{ id: "board", label: "Agent Board", icon: "board" as const, group: "Go to", run: () => p.goto("board") }]),
     { id: "review", label: "Code Review", icon: "gitPullRequest", group: "Go to", run: () => p.goto("review") },
     // Release (ReleasePage.tsx), for the project last worked in. Land it's page went 2026-12-12: threads come together in their chat.
     { id: "release", label: "Release", icon: "flag", group: "Go to", run: () => p.goto("release") },

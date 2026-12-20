@@ -78,11 +78,31 @@ test("a Windows machine is said at once, with the command to paste instead; one 
   assert.equal(w.steps[1]!.state, "waiting");
 
   const ssh: SshScript = async (_h, script) => (script.startsWith("uname") ? { code: 0, out: "Darwin arm64\n" } : /FRIDAY_STEP install/.test(script) ? { code: 0, out: "FRIDAY_INSTALLED\n" } : /FRIDAY_STEP service/.test(script) ? { code: 0, out: "FRIDAY_DONE launchd\n" } : { code: 0, out: "[computers] can't link to Mac: Can't reach Mac\n" });
-  const lost = new ComputerAdds({ code: async () => ({ link: LINK }), linked: () => [], ssh, waitMs: 300, where: async () => "at 192.168.1.20 (port 4390)" });
+  const lost = new ComputerAdds({ code: async () => ({ link: LINK }), linked: () => [], ssh, waitMs: 300, lateMs: 1500, where: async () => "at 192.168.1.20 (port 4390)" });
   const l = await lost.finished(lost.add("mini") as JoinJob);
   assert.equal(l.ok, false);
+  // Still watched for a while, its link step waiting, then failed with why.
+  assert.equal(l.watching, true);
+  assert.equal(l.steps[3]!.state, "doing");
+  assert.match(l.steps[3]!.text, /Waiting for mini to reach this computer/);
+  while (l.watching) await new Promise((r) => setTimeout(r, 100));
   assert.equal(l.steps[3]!.state, "failed");
+  assert.match(l.steps[3]!.detail ?? "", /hasn't reached this computer/);
   assert.match(l.error ?? "", /mini is set up, but it hasn't reached this computer at 192\.168\.1\.20 \(port 4390\)\..*relay.*Its log: \[computers\] can't link/);
+});
+
+test("a computer that links after the wait turns its job ok and its link step Linked", async () => {
+  const linked: { id: string; label: string }[] = [];
+  const ssh: SshScript = async (_h, script) => (script.startsWith("uname") ? { code: 0, out: "Linux x86_64\n" } : /FRIDAY_STEP install/.test(script) ? { code: 0, out: "FRIDAY_INSTALLED\n" } : /FRIDAY_STEP service/.test(script) ? { code: 0, out: "FRIDAY_DONE systemd\n" } : { code: 0, out: "" });
+  const adds = new ComputerAdds({ code: async () => ({ link: LINK }), linked: () => linked, ssh, waitMs: 300, lateMs: 5000 });
+  const j = await adds.finished(adds.add("boat-pr80") as JoinJob);
+  assert.equal(j.watching, true);
+  linked.push({ id: "c".repeat(16), label: "box-node-a08c" });
+  while (j.watching) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(j.ok, true);
+  assert.equal(j.linked, "box-node-a08c");
+  assert.equal(j.steps[3]!.state, "done");
+  assert.equal(j.steps[3]!.text, "Linked as box-node-a08c");
 });
 
 test("the Windows command runs through npx.cmd, which PowerShell's script policy can't block", () => {

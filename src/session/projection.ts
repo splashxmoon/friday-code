@@ -212,6 +212,8 @@ export interface SessionState {
   laneDrivers: Record<string, { id: string; name: string } | null>;
   /** Instructions queued for an extra lane. The main lane's stay in pendingInstructions. */
   lanePending: Record<string, number[]>;
+  /** Friday's agreement notes between linked threads (instruction.agreement), the newest few: queued, they are no work of their own (reattach.ts workWaiting). */
+  agreementNotes?: number[];
   /** What each lane has asked permission for and not yet been answered: an instruction in that lane, with or without an answer, ends the wait. */
   /** What each lane's agent is asking permission for. `live`: asked mid-turn, the tool waiting on the answer there and then. */
   /** `guard`: a teammate's go-ahead (guardrails.ts), asked whatever the allow list says, so Always allow isn't offered on it. */
@@ -253,6 +255,8 @@ export interface SessionState {
   groupPlanned?: string[];
   /** Its workspace, removed while its agent had gone (spec 32): the thread says so, and its branch, which was kept. */
   workspaceGone?: import("../workspace-model.js").WorkspaceInfo;
+  /** Being started on another computer, the step it is on, until its agent attaches (place-step.ts). */
+  placing?: import("../place-step.js").Placing;
   /** A split's thread titles as proposed, by its id: what its start plans when it starts as proposed. */
   splitThreads?: Record<string, { title: string }[]>;
   suggestions: Suggestion[];
@@ -1053,6 +1057,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       if (q && q.answer === undefined && ev.seq > q.seq && !b.approval && (ev.actor.kind === "human" || /\bnobody will answer that\b/i.test(b.text))) q.answer = ev.seq;
       if (b.handoff?.fromLane) ((s.handedOn ??= {})[b.handoff.fromLane] = ev.seq), ((s.handedTo ??= {})[b.handoff.fromLane] = lane);
       // An edit takes the place of the message it replaces, which is taken back; anything else joins the end of the queue.
+      if (b.agreement) (s.agreementNotes ??= []).push(ev.seq), keepLast(s.agreementNotes);
       const queue = lane === MAIN_LANE ? s.pendingInstructions : (s.lanePending[lane] ??= []);
       const at = b.replaces !== undefined ? queue.indexOf(b.replaces) : -1;
       if (at >= 0) {
@@ -1453,6 +1458,8 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       if (s.engines[lane]?.tool && s.engines[lane]!.tool !== b.engine.tool && s.planDone?.[lane]) delete s.planDone[lane];
       const repo = s.engines[lane]?.repo;
       s.engines[lane] = { ...(repo ? { repo } : {}), ...b.engine, online: true, sinceSeq: ev.seq };
+      // Its agent is here (on the computer it was sent to, or this one after all): no step of getting it there to say any more.
+      delete s.placing;
       // Its removed worktree made again from its branch and a tool working in it (spec 32 section 9): no longer gone (a Mac spells the
       // same folder /var and /private/var).
       if (s.workspaceGone && b.engine.workspace?.state !== "gone" && b.engine.cwd?.replace(/^\/private(?=\/var\/)/, "") === s.workspaceGone.path.replace(/^\/private(?=\/var\/)/, "")) delete s.workspaceGone;
@@ -1477,6 +1484,11 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       // The lane's tool carries on as another of its host's accounts: the header names the one it is on.
       if (s.engines[lane]) s.engines[lane] = { ...s.engines[lane]!, account: b.to };
       break;
+    case "place.step": {
+      const { type: _t, ...step } = b;
+      s.placing = { ...step, at: ev.ts };
+      break;
+    }
     case "workspace.state":
       // The lane's workspace as its runner last said it (spec 32): every lane working in that folder carries it.
       if (s.engines[lane]) s.engines[lane] = { ...s.engines[lane]!, workspace: b.workspace };

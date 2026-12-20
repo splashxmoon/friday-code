@@ -50,13 +50,15 @@ const MAX_SCAN = 2500;
 const ROOTS = ["", "code", "Code", "dev", "Developer", "projects", "Projects", "src", "repos", "GitHub", "git", "work", "Desktop", "Documents", "Friday"];
 const SKIP = new Set(["node_modules", "Library", "Applications", "Pictures", "Music", "Movies", "Public", "vendor", "dist", "build"]);
 
-function run(cmd: string, args: string[], opts: { cwd?: string; timeout?: number; env?: Record<string, string> } = {}): Promise<string> {
+function run(cmd: string, args: string[], opts: { cwd?: string; timeout?: number; env?: Record<string, string>; drop?: string[] } = {}): Promise<string> {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...opts.env, PATH: childPath(), GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
+  for (const k of opts.drop ?? []) delete env[k];
   return new Promise((resolve, reject) => {
     execFile(
       cmd,
       args,
       // No terminal prompts: a clone that needs a password fails with a message instead of hanging.
-      { cwd: opts.cwd, timeout: opts.timeout ?? 15_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...process.env, ...opts.env, PATH: childPath(), GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } },
+      { cwd: opts.cwd, timeout: opts.timeout ?? 15_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env },
       (err, out, errOut) => (err ? reject(new Error(String(errOut).trim() || err.message)) : resolve(out)),
     );
   });
@@ -675,16 +677,20 @@ export async function cloneRepo(input: string, parent = defaultCloneRoot()): Pro
   // token or its install is the thing that is off, is often one git's own
   // stored login can.
   const gh = repo.slug ? await findGh() : null;
-  const tries: [string, string[]][] = [];
+  const tries: [string, string[], string[]?][] = [];
   if (gh) tries.push([gh, ["repo", "clone", repo.slug!, dest]]);
   tries.push(["git", ["clone", "--", repo.url, dest]]);
+  // A token in the environment wins over the account signed in to gh, and when it can't read the repo the clone fails however the
+  // person signs in (box-node, 2026-12-19): last, gh once more without it, as the account they signed in to.
+  const tokens = ["GITHUB_TOKEN", "GH_TOKEN"].filter((k) => process.env[k]);
+  if (gh && tokens.length) tries.push([gh, ["repo", "clone", repo.slug!, dest], tokens]);
   let why = "";
   let cloned = false;
   // The login Friday keeps, for a machine where neither gh nor git holds one of their own.
   const auth = await authEnv();
-  for (const [cmd, args] of tries) {
+  for (const [cmd, args, drop] of tries) {
     try {
-      await run(cmd, args, { timeout: 600_000, env: auth });
+      await run(cmd, args, { timeout: 600_000, env: auth, ...(drop ? { drop } : {}) });
       cloned = true;
       break;
     } catch (e) {

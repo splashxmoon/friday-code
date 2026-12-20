@@ -23,22 +23,22 @@ export interface WhatsNewNotes {
 }
 
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
-export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed" | "linked" | "fastchecks" | "prpanel" | "workin" | "composer" | "repos" | "messages" | "away" | "commitpr" | "setup";
+export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed" | "linked" | "fastchecks" | "prpanel" | "workin" | "composer" | "repos" | "messages" | "away" | "commitpr" | "setup" | "runson" | "placesteps" | "agree" | "usage" | "calm";
 
-// 0.4.19 (2026-12-18), as its cover ("Every repo. Nothing lost.", HQ release-covers/0.4.19).
+// 0.4.20 (2026-12-20): threads on any of your computers, every step said as it happens.
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.19",
-  title: "Every repo. Nothing lost.",
-  summary: "A thread works across all the repos it needs, keeps its work when a computer goes away, and lists every message you sent.",
+  version: "0.4.20",
+  title: "Any computer. Every step.",
+  summary: "Put a thread on a VM, an SSH host or another Mac, watch each step as it starts there, and let the agents agree on how their work fits.",
   bento: {
-    headline: "Every repo. Nothing lost.",
-    also: ["Undo and Redo across every repo", "A quiet coding tool says so", "Thoughts as short headlines", "Menus hold still while agents work"],
+    headline: "Any computer. Every step.",
+    also: ["Captains gone, linked threads stay", "Local models pickable as they start", "Usage and Automations redrawn", "Sidebar diffs and PR colours back"],
     tiles: [
-      { art: "repos", title: "One thread, every repo", line: "Each repo its own copy, committed and shipped together." },
-      { art: "messages", title: "Jump to any message", line: "Every prompt you sent, numbered." },
-      { art: "away", title: "Safe when a Mac sleeps", line: "Saved each turn, then moved on." },
-      { art: "commitpr", title: "One press to a pull request", line: "Commit and open PR, under a reply." },
-      { art: "setup", title: "The setup you already have", line: "From .paradev or .cursor, one Allow." },
+      { art: "runson", title: "Run it on any computer", line: "A VM, an SSH host or a Tailscale Mac, set up live." },
+      { art: "placesteps", title: "Every step in sight", line: "Sending, cloning, sign-in, starting." },
+      { art: "agree", title: "Agents that agree", line: "Agreed, then checked in the code." },
+      { art: "calm", title: "One calmer look", line: "Sidebar, panel and pages alike." },
+      { art: "usage", title: "Usage, redrawn", line: "Each account's windows and pace." },
     ],
   },
 };

@@ -5,11 +5,11 @@
 //     with the lines for each thread opened, folded once they're all done. Their work is brought in by the parent thread's agent
 //     (group-run.ts, manage_threads bring_together), with no card or button of its own (Arun, 2026-12-16).
 //   ManagedLine: a thread.managed event: a thread renamed or handed a note, with Open and, for a rename, Undo.
-import { useEngineModelLists } from "./EngineModelPill.js";
+import { AgentModelPicker } from "./AgentModelPicker.js";
 import { leadOf } from "../orchestration.js";
-import { lazy, Suspense, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { lazy, Suspense, useContext, useMemo, useState, type ReactNode } from "react";
 const SplitLiveCard = lazy(() => import("./group-strip.js").then((m) => ({ default: m.SplitLive })));
+const BetweenAgents = lazy(() => import("./between-agents.js"));
 import {
   Badge,
   Button,
@@ -21,15 +21,14 @@ import {
   IconButton,
   TextField,
 } from "@/components/affect";
-import { ENGINE_MODEL_INFO, ENGINE_NAMES, MAIN_LANE, type EngineInfo, type EngineTool, type SessionEvent } from "../types.js";
+import { MAIN_LANE, type EngineInfo, type EngineTool, type SessionEvent } from "../types.js";
 import { modelNamed, toolNamed, toolOfModel } from "../thread-run.js";
-import { placeCard, useDismiss } from "./ui.js";
-import { EngineMark } from "./BrandMarks.js";
 import { useMachine } from "./local.js";
 import type { Identity } from "./storage.js";
 import type { SplitThread } from "../thread-split.js";
 import { Icon } from "./icons.js";
 import { ThreadsCtx, type ThreadsData } from "./threads-data.js";
+import { PlacePill, spread, usePlaceOpts } from "./thread-places.js";
 import type { Ctx } from "./activity/fold.js";
 import "./thread-split.css";
 
@@ -100,7 +99,7 @@ export function SplitCard({ ev, ctx }: { ev: SessionEvent; ctx: Ctx }) {
   ); // eslint-disable-line react-hooks/exhaustive-deps
   if (!b) return null;
   const said = answer?.body.type === "split.answered" ? answer.body : null;
-  if (!said) return <Proposed id={b.id} threads={b.threads} ctx={ctx} lane={b.fromLane} />;
+  if (!said) return <Proposed id={b.id} threads={b.threads} agreements={b.agreements} ctx={ctx} lane={b.fromLane} />;
   if (said.answer === "dismissed") return null;
   if (said.answer === "here")
     return (
@@ -120,9 +119,13 @@ export function SplitCard({ ev, ctx }: { ev: SessionEvent; ctx: Ctx }) {
   // while the person was away too, which drew the old Started and Update card per thread under its line.
   void started;
   void Live;
+  // What passed between the group's threads, under the newest started split's card only (between-agents.tsx): one card a group.
+  const newest = ctx.events.findLast((e) => e.body.type === "thread.started" && !!e.body.split);
+  const between = newest?.body.type === "thread.started" && newest.body.split === b.id;
   const live = (
     <Suspense fallback={null}>
       <SplitLiveCard id={b.id} titles={(said.threads ?? b.threads).map((t) => t.title)} ctx={ctx} />
+      {between && <BetweenAgents sid={ctx.sid} invite={ctx.invite} events={ctx.events} only={ctx.events.flatMap((e) => (e.body.type === "thread.started" && e.body.split === b.id ? [e.body.sid] : []))} />}
     </Suspense>
   );
   if (said.auto)
@@ -140,11 +143,14 @@ export function SplitCard({ ev, ctx }: { ev: SessionEvent; ctx: Ctx }) {
 function Proposed({
   id,
   threads,
+  agreements,
   ctx,
   lane,
 }: {
   id: string;
   threads: SplitThread[];
+  /** The shapes its threads share, drafted with it: agreed when Start is pressed. */
+  agreements?: { title: string }[] | undefined;
   ctx: Ctx;
   /** The agent that asked: each thread runs on its tool, model and account unless one was named. */
   lane: string;
@@ -153,7 +159,10 @@ function Proposed({
   const [edit, setEdit] = useState<SplitThread[] | null>(null);
   // What each runs on, as picked on the card (RunChip): over the agent's, sent with Start.
   const [runs, setRuns] = useState<Record<number, Run>>({});
-  const rows = (edit ?? threads).map((t, i) => (runs[i] ? { ...withoutRun(t), ...runs[i] } : t));
+  // Which computer each runs on, picked here (thread-places.tsx): "here", a linked computer's id, or none for Friday to place it.
+  const places = usePlaceOpts();
+  const [where, setWhere] = useState<Record<number, string | undefined>>({});
+  const rows = (edit ?? threads).map((t, i) => ((r) => (i in where ? { ...r, ...(where[i] ? { computer: where[i] } : { computer: undefined }) } : r))(runs[i] ? { ...withoutRun(t), ...runs[i] } : t));
   // "Same as this thread" is the tool driving it now: the one that proposed the split, unless the person switched tools since.
   const parent = ctx.state.engines[leadOf(ctx.state, lane)] ?? ctx.state.engines[MAIN_LANE];
   // In this thread's own worktree rather than a copy each (Arun's go, 2026-12-14): Friday keeps them apart file by file.
@@ -216,7 +225,18 @@ function Proposed({
                   <span className="tsp-does">{t.does}</span>
                 </>
               )}
-              <RunChip t={t} parent={parent} identity={ctx.identity} onSet={(r) => setRuns({ ...runs, [i]: r })} />
+              <span className="tsp-pills">
+                <RunChip t={t} parent={parent} identity={ctx.identity} onSet={(r) => setRuns({ ...runs, [i]: r })} />
+                {places && (
+                  <PlacePill
+                    opts={places}
+                    picked={t.computer}
+                    title={t.title || `Thread ${i + 1}`}
+                    onPick={(id) => setWhere({ ...where, [i]: id })}
+                    {...(rows.length > 1 ? { onSpread: () => setWhere(Object.fromEntries(spread(places, rows.length).map((id, k) => [k, id]))) } : {})}
+                  />
+                )}
+              </span>
               {/* What it waits on and the files it owns (the group's task list), one quiet line under its name. */}
               {!edit && (t.after?.length || t.owns?.length) ? (
                 <span className="tsp-plan-meta">
@@ -234,6 +254,17 @@ function Proposed({
             </li>
           ))}
         </ol>
+        {agreements?.length ? (
+          <p className="tsp-drafted">
+            {agreements.length === 1 ? "1 agreement" : `${agreements.length} agreements`} drafted:{" "}
+            {agreements.map((a, k) => (
+              <span key={k}>
+                {k ? ", " : ""}
+                <span className="tsp-drafted-name">{a.title}</span>
+              </span>
+            ))}
+          </p>
+        ) : null}
         <label className="tsp-shared">
           <Checkbox checked={shared} onChange={(e) => setShared(e.target.checked)} label="Same worktree as this thread" />
         </label>
@@ -248,6 +279,12 @@ function Proposed({
         >
           Do it here instead
         </Button>
+        {/* One more thread, written here (Arun's orchestration controls, 2026-12-19): up to four, as a split holds. */}
+        {rows.length < 4 && (
+          <Button variant="ghost" size="sm" icon={<Icon name="plus" size={13} />} disabled={!!busy} onClick={() => setEdit([...rows, { title: "", task: "", does: "" }])}>
+            Add a thread
+          </Button>
+        )}
         {edit ? (
           <Button variant="secondary" size="sm" onClick={() => setEdit(null)}>
             Cancel
@@ -268,7 +305,7 @@ function Proposed({
             act({
               action: "start",
               id,
-              ...(edit || Object.keys(runs).length ? { threads: rows.filter((t) => t.title.trim()) } : {}),
+              ...(edit || Object.keys(runs).length || Object.keys(where).length ? { threads: rows.filter((t) => t.title.trim()).map((t) => (t.task.trim() ? t : { ...t, task: t.does || t.title })) } : {}),
               ...(shared ? { shared: true } : {}),
             })
           }
@@ -506,150 +543,44 @@ const withoutRun = ({ tool: _t, model: _m, account: _a, ...rest }: SplitThread):
 
 /**
  * A thread's tool, model and account on the plan card (Arun, 2026-12-14: "open up threads with certain models and accounts based on
- * the prompt"): what the agent set from the person's words, or the agent's own, quiet; pressed, the tools on this computer with their
- * models, and the tool's accounts when it has more than one. "Same as this thread" puts it back. Checked again when it starts.
- *
- * Two panes since Arun's pick (2026-12-16, mock A of "can we also design this better??? easier to use and navigate"): it was one
- * long menu with a flyout per tool and the accounts scrolled out of sight. Now the tools sit on the left (pressing one only shows
- * its models), the shown tool's models on the right (pressing one sets it), and the account under both, all in view at once.
+ * the prompt"): what the agent set from the person's words, or the agent's own. The new thread page's own picker (AgentModelPicker),
+ * coding tools only (Arun, 2026-12-19: "completely redesign this... use the normal model picker for this.... like the new thread model
+ * picker"): its own two-pane panel was a second design of the same choice. Checked again when it starts.
  */
 function RunChip({ t, parent, identity, onSet }: { t: SplitThread; parent: EngineInfo | undefined; identity: Identity; onSet: (r: Run) => void }) {
-  const [open, setOpen] = useState(false);
-  const btn = useRef<HTMLButtonElement>(null);
   const { state: machine } = useMachine(identity);
   const own = parent?.tool;
   const tool = toolNamed(t.tool) ?? (t.tool ? null : toolOfModel(t.model)) ?? own ?? "claude";
-  const set = !!(t.tool || t.model || t.account);
-  const modelId = t.model ? (modelNamed(tool, t.model)?.id ?? t.model) : tool === own ? parent?.model : undefined;
-  // Each tool's models as the message box loads them: Antigravity, Cursor and the ACP tools have no short list here, so read from it
-  // alone they offered no model at all (as the linked-thread dialog did, 2b173f411).
-  const modelsOf = useEngineModelLists(machine.tools.filter((x) => x.path && !x.unavailable).map((x) => x.tool), identity);
-  const modelLabel = modelId ? (modelsOf(tool).find((m) => m.id === modelId)?.label ?? ENGINE_MODEL_INFO[tool].find((m) => m.id === modelId)?.label ?? modelId) : "";
-  const text = [modelLabel || ENGINE_NAMES[tool], t.account ?? ""].filter(Boolean).join(" · ");
-  const here = machine.tools.filter((x) => x.path && !x.unavailable);
-  const label = `What it runs on: ${ENGINE_NAMES[tool]}${text ? `, ${text}` : ""}`;
-  return (
-    <>
-      <button
-        ref={btn}
-        type="button"
-        className={`menu-pill tsp-run${set ? " is-set" : ""}${open ? " on" : ""}`}
-        aria-label={label}
-        title={label}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen((v) => !v);
-        }}
-      >
-        <span className="menu-pill-mark">
-          <EngineMark tool={tool} size={12} />
-        </span>
-        <span>{text}</span>
-        <Icon name="chevronDown" size={13} className="menu-pill-caret" />
-      </button>
-      {open && <RunPanel trigger={btn.current} here={here} tool={tool} own={own} parent={parent} t={t} set={set} modelId={modelId} modelLabel={modelLabel} modelsOf={modelsOf} onSet={onSet} onClose={() => setOpen(false)} />}
-    </>
-  );
-}
-
-function RunPanel({ trigger, here, tool, own, parent, t, set, modelId, modelLabel, modelsOf, onSet, onClose }: {
-  trigger: HTMLButtonElement | null;
-  here: ReturnType<typeof useMachine>["state"]["tools"];
-  tool: EngineTool;
-  own: EngineTool | undefined;
-  parent: EngineInfo | undefined;
-  t: SplitThread;
-  set: boolean;
-  modelId: string | undefined;
-  modelLabel: string;
-  modelsOf: ReturnType<typeof useEngineModelLists>;
-  onSet: (r: Run) => void;
-  onClose: () => void;
-}) {
-  const pop = useRef<HTMLDivElement>(null);
-  // The tool whose models show on the right: the one it runs on, until another is pressed on the left.
-  const [view, setView] = useState(here.some((x) => x.tool === tool) ? tool : (here[0]?.tool ?? tool));
-  useDismiss(pop, onClose, trigger);
-  const r = trigger?.getBoundingClientRect();
-  if (!r) return null;
-  const place = placeCard(r, 480, { want: 380, min: 220 });
-  const models = modelsOf(view).filter((m) => !m.gate && m.group !== "More models");
-  const accounts = here.find((x) => x.tool === view)?.accounts ?? [];
-  const accountOn = (a: { id: string; label: string }) => (view === tool && t.account ? t.account === a.label : a.id === (view === own ? (parent?.account?.id ?? "default") : "default"));
-  const pick = (r: Run) => {
-    onSet(r);
-    onClose();
+  const model = t.model ? (modelNamed(tool, t.model)?.id ?? t.model) : tool === own ? (parent?.model ?? "") : "";
+  const toolState = (x: EngineTool) => {
+    const f = machine.tools.find((m) => m.tool === x);
+    return {
+      disabled: !!f && (!f.path || !!f.unavailable),
+      absent: !!f && !f.path,
+      ready: !!f?.path && !f.unavailable && f.loggedIn !== false,
+      hint: f ? (f.path ? (f.unavailable ? "not here yet" : f.loggedIn === false ? "sign in" : "ready") : "not installed") : machine.mode === "checking" ? "…" : "connect",
+    };
   };
-  const now = [ENGINE_NAMES[tool], modelLabel].filter(Boolean).join(" · ");
-  return createPortal(
-    <div ref={pop} className="tsp-rp" style={place} role="dialog" aria-label="What it runs on" onMouseDown={(e) => e.stopPropagation()}>
-      <div className="tsp-rp-top">
-        <span className="tsp-rp-now">
-          Runs on <b>{now}</b>
-          {set ? "" : ", same as this thread"}
-        </span>
-        {set && (
-          <button type="button" className="tsp-rp-reset" onClick={() => pick({})}>
-            Same as this thread
-          </button>
-        )}
-      </div>
-      <div className="tsp-rp-panes">
-        <div className="tsp-rp-tools" role="tablist" aria-label="Tool">
-          {here.map((x) => (
-            <button key={x.tool} type="button" role="tab" aria-selected={x.tool === view} className={`tsp-rp-tool${x.tool === view ? " on" : ""}`} onClick={() => setView(x.tool)}>
-              <EngineMark tool={x.tool} size={14} />
-              <span className="tsp-rp-name">{x.name}</span>
-              {x.tool === tool && <span className="tsp-rp-dot" aria-label="In use" />}
-            </button>
-          ))}
-        </div>
-        <div className="tsp-rp-models" role="tabpanel" aria-label={`${ENGINE_NAMES[view]} models`}>
-          {models.length ? (
-            models.map((m) => (
-              <button key={m.id} type="button" className={`tsp-rp-model${view === tool && modelId === m.id ? " on" : ""}`} onClick={() => pick({ tool: view, model: m.id })}>
-                <span className="tsp-rp-text">
-                  <span className="tsp-rp-name">{m.label}</span>
-                  {m.blurb && m.blurb !== m.id && <span className="tsp-rp-sub">{m.blurb}</span>}
-                </span>
-                {view === tool && modelId === m.id && <Icon name="check" size={13} className="tsp-rp-check" />}
-              </button>
-            ))
-          ) : (
-            <button type="button" className={`tsp-rp-model${view === tool && !modelId ? " on" : ""}`} onClick={() => pick({ tool: view })}>
-              <span className="tsp-rp-text">
-                <span className="tsp-rp-name">Its default model</span>
-                <span className="tsp-rp-sub">{ENGINE_NAMES[view]} picks the model</span>
-              </span>
-              {view === tool && !modelId && <Icon name="check" size={13} className="tsp-rp-check" />}
-            </button>
-          )}
-        </div>
-      </div>
-      {accounts.length > 1 && (
-        <div className="tsp-rp-foot">
-          <span className="tsp-rp-k">Account</span>
-          <div className="tsp-rp-seg" role="radiogroup" aria-label="Account">
-            {accounts.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                role="radio"
-                aria-checked={accountOn(a)}
-                className={accountOn(a) ? "on" : ""}
-                title={a.email ?? a.label}
-                onClick={() => onSet(view === tool ? { ...(t.tool || t.model ? { tool, ...(t.model ? { model: t.model } : {}) } : {}), account: a.label } : { tool: view, account: a.label })}
-              >
-                {a.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>,
-    document.body,
+  const rows = machine.tools.find((x) => x.tool === tool)?.accounts ?? [];
+  const nowAccount = t.account ? (rows.find((a) => a.label === t.account)?.id ?? "") : tool === own ? (parent?.account?.id ?? "default") : "default";
+  const keep = { ...(t.tool || t.model ? { tool } : {}), ...(t.model ? { model: t.model } : {}) };
+  return (
+    <span className="tsp-model" onMouseDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+      <AgentModelPicker
+        engine={tool}
+        onEngine={(x) => x && x !== tool && onSet({ tool: x })}
+        model={model}
+        onModel={(id) => onSet({ tool, model: id, ...(t.account ? { account: t.account } : {}) })}
+        fridayModelId=""
+        onFridayModel={() => {}}
+        fridayName="Friday Code"
+        plan="free"
+        identity={identity}
+        toolState={toolState}
+        toolsOnly
+        {...(machine.machine?.name ? { machineName: machine.machine.name } : {})}
+        accounts={rows.length > 1 ? { rows: rows.map((a) => ({ id: a.id, label: a.label })), now: nowAccount, set: (id) => onSet({ ...keep, account: rows.find((a) => a.id === id)?.label ?? id }) } : null}
+      />
+    </span>
   );
 }

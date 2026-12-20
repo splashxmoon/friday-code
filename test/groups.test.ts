@@ -7,7 +7,7 @@ import { ENDED_QUIET_MS, isReport, overlaps, REPORT_MAX, stallActs, stallWords, 
 import { nudgeLabel } from "../src/nudge-label.js";
 import type { TaskState } from "../src/orchestration.js";
 import { possessive } from "../src/session/projection.js";
-import { cleanSplit } from "../src/thread-split.js";
+import { cleanSplit, resolveRunsOn } from "../src/thread-split.js";
 import type { SessionEvent } from "../src/types.js";
 
 const friday = { id: "friday", name: "Friday", kind: "system" as const };
@@ -582,4 +582,22 @@ test("carry-ons are counted since the thread last finished: a monitor that finis
   w.stopAll();
   assert.deepEqual(told, ["mon"], "the monitor itself is told to carry on; its parent isn't told to finish it");
   assert.ok(!kept.some((b) => b.type === "group.watch" && b.kind === "woke"));
+});
+
+test("runs_on as an agent said it: a linked computer, a found machine, this one, a new VM, or any SSH host to set up", () => {
+  const k = {
+    here: "ArunsMacStudio.local",
+    computers: [{ id: "abc123", name: "MacM4", host: "Mac.local" }],
+    found: [{ id: "vm:colima:default", name: "default" }, { id: "ssh:gpu-box", name: "gpu-box" }, { id: "new-vm", name: "New Linux VM" }],
+  };
+  assert.equal(resolveRunsOn("MacM4", k), "abc123");
+  assert.equal(resolveRunsOn("mac.local", k), "abc123");
+  assert.equal(resolveRunsOn("the default VM", k), "vm:colima:default");
+  assert.equal(resolveRunsOn("gpu-box", k), "ssh:gpu-box");
+  assert.equal(resolveRunsOn("this computer", k), "here");
+  assert.equal(resolveRunsOn("ArunsMacStudio", k), "here");
+  assert.equal(resolveRunsOn("a new VM", k), "new-vm");
+  assert.equal(resolveRunsOn("ubuntu@pt-attacker", k), "ssh:ubuntu@pt-attacker");
+  assert.equal(resolveRunsOn("-oProxyCommand=x", k), "", "never an ssh option");
+  assert.equal(resolveRunsOn("my boat VM somewhere", k), "", "words, not a host");
 });

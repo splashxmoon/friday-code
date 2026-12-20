@@ -49,6 +49,7 @@ import {
   ZapIcon,
   type LucideIcon,
   LightbulbIcon,
+  PanelLeftIcon,
 } from "lucide-react";
 import type { AgentSchedule } from "../agents.js";
 import type { BoardStatus } from "../session/projection.js";
@@ -112,6 +113,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Dot, PageTabs, Tip, type DotState } from "@/components/dass/page-bits";
+import { DescribeChat, Elapsed, RunDock, runWords, SidePanel, type SideTab } from "./workflow-side.js";
 import { SegmentedControl } from "@/components/affect";
 import { StepSkill } from "./CrewSkills.js";
 import { WorkflowAsks, type WorkflowAsk } from "./WorkflowAsks.js";
@@ -122,6 +124,7 @@ import { CanvasKindsCtx, CanvasToolbar, isPalDrag, NodeTag, Palette, palOf, Pill
 import "./work-artifacts.css";
 import "./workflows.css";
 import "./workflow-canvas.css";
+import "./workflow-studio.css";
 import { useRootFlag } from "./root-flags.js";
 
 export type Draft = Omit<Workflow, "id" | "created" | "updated"> & {
@@ -163,6 +166,8 @@ export interface FlowKit {
   asks(view: WorkflowView | null): WorkflowAsk[];
   /** Its own list of runs, in place of the crew's, under Runs (a coding-tool automation's: what its preflight skipped, and why). */
   runsPanel?(close: () => void): ReactNode;
+  /** Drafted from what was said (the panel's Describe): what it takes the canvas's place with, and what it made, in words. */
+  draft?(text: string, d: Draft): Promise<{ draft: Partial<Draft>; said: string }>;
 }
 const FlowKitCtx = createContext<FlowKit | null>(null);
 
@@ -224,8 +229,13 @@ const liveWords = (r: WorkflowRun, steps: readonly WorkflowStep[]) => {
   const n = (id?: string) => packSteps(steps).findIndex((x) => x.id === id) + 1;
   if (r.status === "asking") return `Waiting for your OK at step ${n(r.asking?.step) || ""}`.trim();
   if (r.status === "waiting") return r.note ?? "Waiting for the room's board";
-  return `Running in the ${r.roomName.replace(/^the /, "")} · ${r.steps.filter((x) => x.status === "done").length} of ${steps.length || r.steps.length} done`;
+  const at = r.steps.findIndex((x) => x.status === "claimed" || x.status === "review");
+  const all = steps.length || r.steps.length;
+  return at >= 0 ? `Running step ${n(r.steps[at]!.step) || at + 1} of ${all}` : `Running · ${r.steps.filter((x) => x.status === "done").length} of ${all} done`;
 };
+/** A step's setup in a few words, for the run log: a coding tool's mode and model ("Full access · sonnet"); a crew mate's, nothing. */
+const SETUP_MODE: Record<string, string> = { full: "Full access", edits: "Asks first", plan: "Plan only" };
+const stepSetup = (s: WorkflowStep) => ((x) => [x.mode ? (SETUP_MODE[x.mode] ?? "") : "", x.model ?? ""].filter(Boolean).join(" · "))(s as WorkflowStep & { mode?: string; model?: string });
 const STEP_WORD: Record<BoardStatus, string> = { open: "Waiting its turn", claimed: "Working", review: "Being checked", done: "Done", blocked: "Stuck", cancelled: "Dropped" };
 const stepMark = (s: BoardStatus): TaskMarkState => (s === "claimed" ? "working" : s === "review" ? "review" : s === "done" ? "done" : s === "blocked" ? "blocked" : "open");
 
@@ -699,10 +709,45 @@ export function Builder({
   const [error, setError] = useState("");
   // The templates closed on load, a new workflow's too: opened from the button in the head (Arun, 2026-11-03: "have the template
   // side panel thing in the workflow page be closed by default on load").
-  const [side, setSide] = useState(false);
-  // Describe it, and Friday drafts it, here on the canvas it fills (Arun, 2026-11-02: "add this into the workflow page… instead of
-  // in the automations page"): open on a new one, a button away on one with steps.
-  const [describing, setDescribing] = useState(!kit && fresh && !initial.steps.length);
+  // The panel down the left (workflow-side.tsx, Arun 2026-12-18: "Build A but also offer manual control too"): Describe, Add or
+  // Templates, or put away. Describe on a new one with no steps yet; otherwise as it was left, Add the first time.
+  const [panel, setPanelState] = useState<SideTab | null>(() => {
+    if (fresh && !initial.steps.some((s) => s.does.trim())) return "describe";
+    try {
+      const was = localStorage.getItem("friday.wf-panel") ?? (localStorage.getItem("friday.wf-palette") === "0" ? "0" : "add");
+      return was === "describe" || was === "add" ? was : null;
+    } catch {
+      return "add";
+    }
+  });
+  const lastTab = useRef<SideTab>(panel ?? "add");
+  const setPanel = (t: SideTab | null) => {
+    if (t) lastTab.current = t;
+    setPanelState(t);
+    try {
+      if (t !== "templates") localStorage.setItem("friday.wf-panel", t ?? "0");
+    } catch {
+      // A preference; the builder works without it.
+    }
+  };
+  const side = panel === "templates";
+  const describing = panel === "describe";
+  /** The run log under the canvas: open until put away, remembered. */
+  const [dock, setDockState] = useState(() => {
+    try {
+      return localStorage.getItem("friday.wf-dock") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const setDock = (on: boolean) => {
+    setDockState(on);
+    try {
+      localStorage.setItem("friday.wf-dock", on ? "1" : "0");
+    } catch {
+      // A preference; the builder works without it.
+    }
+  };
   // A new workflow says what is left in neutral words until it is first saved or run: red before anything was typed read as
   // mistakes (audit CREW-36, 2026-11-04).
   const [tried, setTried] = useState(!fresh);
@@ -767,22 +812,8 @@ export function Builder({
   const beat = building && building.at > 0 ? building.beats[Math.min(building.at, building.beats.length) - 1] : null;
   const cursor = building && beat ? { lane: names.mate(building.by)?.lane ?? "", on: beat.id, words: beat.words } : null;
 
-  /** What can be added, down the canvas's left: open on a wide canvas until it is put away, remembered. */
-  const [pal, setPalState] = useState(() => {
-    try {
-      return localStorage.getItem("friday.wf-palette") !== "0";
-    } catch {
-      return true;
-    }
-  });
-  const setPal = (on: boolean) => {
-    setPalState(on);
-    try {
-      localStorage.setItem("friday.wf-palette", on ? "1" : "0");
-    } catch {
-      // A preference; the canvas works without it.
-    }
-  };
+  const pal = panel === "add";
+  const setPal = (on: boolean) => setPanel(on ? "add" : null);
 
   const set = (change: Partial<Draft>) => setD((x) => ({ ...x, ...change }));
   const setStep = (sid: string, change: Partial<WorkflowStep>) => setD((x) => ({ ...x, steps: x.steps.map((s) => (s.id === sid ? { ...s, ...change } : s)) }));
@@ -959,9 +990,29 @@ export function Builder({
 
   /** A draft from what you said: in place of the steps there, asked first, as a template is. */
   const useDraft = (got: Partial<Draft>) => {
-    const apply = () => (setD((x) => ({ ...x, ...got, name: x.name.trim() && id ? x.name : got.name || x.name })), setSel(null), setDescribing(false));
+    const apply = () => (setD((x) => ({ ...x, ...got, name: x.name.trim() && id ? x.name : got.name || x.name })), setSel(null));
     if (d.steps.length) ask({ title: "Replace the steps with this draft?", body: "Its steps, trigger and outcomes take the place of these. Nothing is saved until you save.", action: "Replace", danger: false, onConfirm: apply });
     else apply();
+  };
+
+  /** Describe's: a draft from what was said, taking the canvas's place as useDraft does, and what it made, in words. */
+  const describe = async (text: string): Promise<string> => {
+    if (kit) {
+      if (!kit.draft) throw new Error("Drafting isn't here. Add the steps by hand instead.");
+      const got = await kit.draft(text, d);
+      useDraft(got.draft);
+      return `${got.said || `Drafted ${got.draft.steps?.length ?? 0} steps.`} Change any card by hand, then save.`;
+    }
+    const got = await api<{ draft: Partial<Draft> }>(identity, "/api/workflows/draft", { method: "POST", body: JSON.stringify({ text, tz: TZ }), headers: JSON_BODY });
+    useDraft(got.draft);
+    const st = got.draft.steps ?? [];
+    return `${got.draft.name ? `“${got.draft.name}”: ` : ""}${st.length ? stepsLine(st, names) : "no steps yet"}. Change any card by hand, then save.`;
+  };
+  /** A run's session opened: its own (a coding-tool automation's), or the crew room it ran in. */
+  const openRunOf = (r: WorkflowRun) => {
+    if (kit) return kit.openRun(r);
+    const invite = r.sid === team?.sid ? team?.invite : team?.rooms.find((x) => x.sid === r.sid)?.invite;
+    if (r.sid && invite) dispatchEvent(new CustomEvent("friday:open-session", { detail: { sid: r.sid, invite } }));
   };
 
   const useTemplate = (t: WorkflowTemplate | FlowKit["templates"][number]) => {
@@ -975,33 +1026,70 @@ export function Builder({
   return (
     <FlowKitCtx.Provider value={kit}>
     <CanvasKindsCtx.Provider value={kit?.canvas ?? null}>
-    <div className={cn("ag-studio wf-studio", side && "with-side")} data-kind={kit ? "code" : "crew"}>
+    <div className={cn("ag-studio wf-studio", panel && "with-side")} data-kind={kit ? "code" : "crew"}>
       {asking && <RunAsk name={d.name || "it"} ask={d.ask ?? ""} onClose={() => setAsking(false)} onRun={(input) => (setAsking(false), void runNow(input))} />}
+      {panel && (
+        <SidePanel tab={panel} onTab={setPanel} onClose={() => setPanel(null)}>
+          {panel === "describe" ? (
+            owner ? (
+              <p className="wf-chat-hint px-4 py-3">Only {owner.name} changes this {kit?.noun ?? "workflow"}.</p>
+            ) : (
+              <DescribeChat
+                draft={describe}
+                label={kit ? "Describe an automation" : "Describe a workflow"}
+                examples={
+                  kit
+                    ? [
+                        ["Fix failing CI", "When CI fails on main, Claude Code finds the cause and fixes it, Codex checks the tests pass and sends it back until they do, then open one pull request."],
+                        ["Nightly dependency bumps", "Every night at 2, bump the dependencies that are safe to bump, run the tests, and open a pull request if they pass."],
+                        ["Review new pull requests", "When a pull request is opened, Codex reviews it and writes what it would change. It changes no code."],
+                      ]
+                    : [
+                        ["Weekly changelog", "Every Friday at 4, a researcher reads the week's merges, a writer drafts the changelog, and I OK it before it's posted."],
+                        ["Bug sweep", "Every weekday at 9, QA finds what's broken, an engineer fixes it, and QA sends it back until it passes."],
+                        ["Morning standup", "Every weekday at 8:30, each crew mate says what it did yesterday and what's next."],
+                      ]
+                }
+                busyWord={kit ? "Drafting it with your coding tool…" : "Drafting it…"}
+              />
+            )
+          ) : panel === "add" ? (
+            owner ? (
+              <p className="wf-chat-hint px-4 py-3">Only {owner.name} changes this {kit?.noun ?? "workflow"}.</p>
+            ) : (
+              <Palette embedded mates={names.pickable} trigger={kit ? kit.trigger(d).kind : d.trigger.kind} outcomes={d.outcomes} full={steps.length >= MAX_STEPS} onPick={(it) => fromPalette(it, "")} onClose={() => setPanel(null)} />
+            )
+          ) : (
+            <TemplatePanel embedded names={names} onUse={useTemplate} onClose={() => setPanel(null)} />
+          )}
+        </SidePanel>
+      )}
+      <div className="wf-main">
       <header className="wf-head">
-        <Tip label="Back to Automations">
-          <Button variant="ghost" size="icon-sm" aria-label="Back to Automations" onClick={back}>
-            <ArrowLeftIcon />
-          </Button>
-        </Tip>
-        <h1 className="sr-only">{id ? d.name : `New ${kit?.noun ?? "workflow"}`}</h1>
-        <Input value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder={kit ? "Name it, like “Fix failing CI”" : "Name it, like “Weekly changelog”"} aria-label="Name" maxLength={80} className="wf-name" />
-        <label className="wf-on">
-          <Switch checked={d.on} disabled={!!owner} onCheckedChange={(on) => set({ on })} aria-label={d.on ? "On: its trigger starts it" : "Off: only Run now starts it"} />
-          <span>{d.on ? "On" : "Off"}</span>
-        </label>
+        <div className="wf-crumb">
+          <Tip label="Back to Automations">
+            <button type="button" className="wf-crumb-back" aria-label="Back to Automations" onClick={back}>
+              <ArrowLeftIcon className="size-3.5" aria-hidden="true" />
+              <span>Automations</span>
+            </button>
+          </Tip>
+          <span className="wf-crumb-sep" aria-hidden="true">/</span>
+          <h1 className="sr-only">{id ? d.name : `New ${kit?.noun ?? "workflow"}`}</h1>
+          <Input value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder={kit ? "Name it, like “Fix failing CI”" : "Name it, like “Weekly changelog”"} aria-label="Name" maxLength={80} className="wf-name" />
+          <label className="wf-on">
+            <Switch checked={d.on} disabled={!!owner} onCheckedChange={(on) => set({ on })} aria-label={d.on ? "On: its trigger starts it" : "Off: only Run now starts it"} />
+            <span>{d.on ? "On" : "Off"}</span>
+          </label>
+        </div>
         <div className="wf-head-tools">
-          {!owner && !kit && (
-            <Tip label={describing ? "Hide the description box" : "Describe it, and Friday drafts it"}>
-              <Button variant="ghost" size="icon-sm" aria-label={describing ? "Hide the description box" : "Describe it, and Friday drafts it"} aria-pressed={describing} onClick={() => setDescribing((x) => !x)}>
-                <MessageSquareTextIcon />
+          {!owner && !panel && (
+            // The panel put away: one way back to it, on the tab it was on (Describe, Add or Templates).
+            <Tip label="Describe it, add steps or start from a template">
+              <Button variant="ghost" size="sm" className="wf-head-panel h-8 gap-1.5 px-2.5 text-[13px]" aria-label="Show the build panel" onClick={() => setPanel(lastTab.current)}>
+                <PanelLeftIcon /> Build
               </Button>
             </Tip>
           )}
-          <Tip label={side ? "Hide the templates" : "Start from a template"}>
-            <Button variant="ghost" size="icon-sm" aria-label={side ? "Hide the templates" : "Start from a template"} aria-pressed={side} onClick={() => setSide((x) => !x)}>
-              <LayoutTemplateIcon />
-            </Button>
-          </Tip>
           <ReadyChip checks={checks} quiet={!tried} onPick={(c) => goTo(c.on)} />
           {id && <RunsButton identity={identity} id={id} runs={view?.runs ?? []} team={team} onRan={onRan} kit={kit} />}
           {owner ? (
@@ -1019,9 +1107,6 @@ export function Builder({
           )}
           {!owner && (
             <>
-              <Button variant="outline" size="sm" className="h-8 border-[var(--border)] bg-[var(--bg)] px-3 text-[13px] shadow-none" disabled={running || saving} onClick={() => void runNow()} title={fixes.length ? fixes[0]!.text : dirty ? "Saves it, then runs it" : "Run it now"}>
-                <PlayIcon /> {running ? "Starting…" : "Run now"}
-              </Button>
               {/* Saved: a quiet, readable state with its tick, not a pale primary button (2026-12-07 audit). */}
               {id && !dirty && !saving ? (
                 <Button size="sm" variant="ghost" className="h-8 px-3 text-[13px] text-[var(--text-muted)] disabled:opacity-100" disabled>
@@ -1036,7 +1121,6 @@ export function Builder({
           )}
         </div>
       </header>
-      {side && <TemplatePanel names={names} onUse={useTemplate} onClose={() => setSide(false)} />}
       <section className={cn("wf-canvas-wrap", !tried && "quiet")} aria-label="How this workflow runs">
         {error && (
           <p role="alert" className="wf-error">
@@ -1046,7 +1130,6 @@ export function Builder({
             </button>
           </p>
         )}
-        {live && <LiveLine run={live} steps={steps} />}
         {theirsWaiting && view && (
           <p role="status" className="wf-theirs">
             {names.mate(theirsWaiting)?.name ?? "A crew mate"} changed this workflow.
@@ -1054,11 +1137,6 @@ export function Builder({
               Load its version
             </button>
           </p>
-        )}
-        {describing && !owner && !live && (
-          <div className="wf-draft-float">
-            <DraftBox identity={identity} over={d.steps.length > 0} onDraft={useDraft} onClose={() => setDescribing(false)} />
-          </div>
         )}
         {live?.status === "asking" && id && (
           <div className="wf-asks-float">{kit ? <WorkflowAsks identity={identity} asks={kit.asks(view)} onAnswered={onRan} /> : <WorkflowAsksFor identity={identity} id={id} onAnswered={onRan} />}</div>
@@ -1082,6 +1160,16 @@ export function Builder({
           onRun={owner ? undefined : () => void runNow()}
           running={running || saving}
           runTitle={fixes.length ? fixes[0]!.text : dirty ? "Saves it, then runs it" : "Run it now"}
+          status={
+            live ? (
+              <>
+                {liveWords(live, steps)} · <Elapsed from={live.at} />
+              </>
+            ) : last && !dirty ? (
+              runWords(last)
+            ) : null
+          }
+          statusTone={live ? "run" : last?.status === "failed" ? "fail" : last?.status === "done" ? "pass" : ""}
           onPick={setSel}
           onAdd={addStep}
           onMove={owner ? undefined : moveTo}
@@ -1111,6 +1199,8 @@ export function Builder({
           />
         )}
       </section>
+      {(live ?? last) && <RunDock run={(live ?? last)!} steps={steps} open={dock} onToggle={() => setDock(!dock)} onOpen={() => openRunOf(live ?? last!)} toolOf={stepSetup} />}
+      </div>
     </div>
     </CanvasKindsCtx.Provider>
     </FlowKitCtx.Provider>
@@ -1137,16 +1227,18 @@ function LiveLine({ run, steps }: { run: WorkflowRun; steps: WorkflowStep[] }) {
   );
 }
 
-function TemplatePanel({ names, onUse, onClose }: { names: Names; onUse: (t: WorkflowTemplate | FlowKit["templates"][number]) => void; onClose: () => void }) {
+function TemplatePanel({ names, onUse, onClose, embedded }: { names: Names; onUse: (t: WorkflowTemplate | FlowKit["templates"][number]) => void; onClose: () => void; /** In the builder's side panel, under its tabs: no head of its own. */ embedded?: boolean }) {
   const kit = useContext(FlowKitCtx);
   return (
-    <aside className="wf-side" aria-label="Templates">
-      <div className="wf-side-head">
-        <span>Start from a template</span>
-        <Button variant="ghost" size="icon-xs" aria-label="Hide the templates" onClick={onClose}>
-          <XIcon />
-        </Button>
-      </div>
+    <div className={cn("wf-side", embedded && "embedded")} aria-label={embedded ? undefined : "Templates"}>
+      {!embedded && (
+        <div className="wf-side-head">
+          <span>Start from a template</span>
+          <Button variant="ghost" size="icon-xs" aria-label="Hide the templates" onClick={onClose}>
+            <XIcon />
+          </Button>
+        </div>
+      )}
       <p className="wf-side-note">{kit ? "Each fills its steps with the coding tools on this computer that suit them. Pick the rest yourself." : "Each fills its steps with the teammates that suit them. Pick the rest yourself."}</p>
       <ul className="wf-side-list">
         {kit?.templates.map((t) => (
@@ -1168,7 +1260,7 @@ function TemplatePanel({ names, onUse, onClose }: { names: Names; onUse: (t: Wor
           </li>
         ))}
       </ul>
-    </aside>
+    </div>
   );
 }
 
@@ -1183,7 +1275,7 @@ function ReadyChip({ checks, onPick, quiet }: { checks: WorkflowCheck[]; onPick:
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="h-8 gap-2 border-[var(--border)] bg-[var(--bg)] text-[13px] shadow-none">
+        <Button variant="outline" size="sm" className="wf-ready-chip h-8 gap-2 border-[var(--border)] bg-[var(--bg)] text-[13px] shadow-none">
           <Dot state={tone} />
           {fixes ? (quiet ? `${toFinish} step${toFinish === 1 ? "" : "s"} to finish` : `${fixes} to fix`) : checks.length ? `${checks.length} to check` : "Ready to run"}
         </Button>
@@ -1333,7 +1425,7 @@ type Pt = { x: number; y: number };
 type Box = Pt & { id: string; w: number; h: number };
 const avg = (xs: number[]) => xs.reduce((t, x) => t + x, 0) / Math.max(1, xs.length);
 
-function Canvas({ d, steps, names, others, sel, live, shown, tried, checks, hookUrl, hidden, cursor, palette, onPalette, onDropItem, onRun, running, runTitle, onPick, onAdd, onMove, onLayout, onConnect }: { d: Draft; steps: WorkflowStep[]; names: Names; others: { id: string; name: string }[]; sel: Sel; live: WorkflowRun | null; /** The run its cards light up for: the one going, or the one just through. */ shown: WorkflowRun | null; /** Saved or run once: what is missing is said as a fault. */ tried: boolean; checks: WorkflowCheck[]; hookUrl?: string; /** Steps a crew mate just added, not landed yet (Builder `building`). */ hidden: Set<string>; /** That crew mate's pointer: on which card, saying what. */ cursor: { lane: string; on: string; words: string } | null; /** What can be added, open or not; null where nothing can be (someone else's). */ palette: boolean | null; onPalette: () => void; onDropItem?: (it: PalItem, on: string) => void; onRun?: () => void; running?: boolean; runTitle?: string; onPick: (s: Sel) => void; onAdd: AddStep; /** A step's card dropped: onto column `col` (alongside), or into the space before it. */ onMove?: (id: string, col: number, alongside: boolean) => void; /** Cards moved by hand: each one's offset from where its column puts it; {} puts them all back. */ onLayout?: (l: WorkflowLayout) => void; onConnect?: (source: string, port: WorkflowPort, target: string) => void }) {
+function Canvas({ d, steps, names, others, sel, live, shown, tried, checks, hookUrl, hidden, cursor, palette, onPalette, onDropItem, onRun, running, runTitle, status, statusTone, onPick, onAdd, onMove, onLayout, onConnect }: { d: Draft; steps: WorkflowStep[]; names: Names; others: { id: string; name: string }[]; sel: Sel; live: WorkflowRun | null; /** The run its cards light up for: the one going, or the one just through. */ shown: WorkflowRun | null; /** Saved or run once: what is missing is said as a fault. */ tried: boolean; checks: WorkflowCheck[]; hookUrl?: string; /** Steps a crew mate just added, not landed yet (Builder `building`). */ hidden: Set<string>; /** That crew mate's pointer: on which card, saying what. */ cursor: { lane: string; on: string; words: string } | null; /** What can be added, open or not; null where nothing can be (someone else's). */ palette: boolean | null; onPalette: () => void; onDropItem?: (it: PalItem, on: string) => void; onRun?: () => void; running?: boolean; runTitle?: string; /** How the run shown stands, at the canvas's foot beside Run (affectUI's "Test workflow"). */ status?: ReactNode; statusTone?: string; onPick: (s: Sel) => void; onAdd: AddStep; /** A step's card dropped: onto column `col` (alongside), or into the space before it. */ onMove?: (id: string, col: number, alongside: boolean) => void; /** Cards moved by hand: each one's offset from where its column puts it; {} puts them all back. */ onLayout?: (l: WorkflowLayout) => void; onConnect?: (source: string, port: WorkflowPort, target: string) => void }) {
   const kit = useContext(FlowKitCtx);
   const scroll = useRef<HTMLDivElement>(null);
   const flow = useRef<HTMLDivElement>(null);
@@ -1539,8 +1631,8 @@ function Canvas({ d, steps, names, others, sel, live, shown, tried, checks, hook
 
   // Never below 60% by itself, where a card's words can still be read: a wider one is panned across, or zoomed out. Fitted to
   // the columns as laid out, not to where cards were dragged, so moving one doesn't zoom the rest.
-  // What can be added sits over the canvas's left: the drawing is centred in what is left of it.
-  const padL = palette && !stacked && view.w > 760 ? 252 : 0;
+  // What can be added has its own column beside the canvas now (workflow-side.tsx), so the whole canvas is the drawing's.
+  const padL = 0;
   const fit = stacked ? 1 : Math.max(0.6, Math.min(1, (view.w - padL - 48) / (autoW + PAD * 2)));
   const zoom = +(userZoom * fit).toFixed(3);
   const fitAll = () => (setZoom(fitAllZoom(view.w - padL, autoW + PAD * 2, fit)), setShift({ x: 0, y: 0 }));
@@ -1995,8 +2087,7 @@ function Canvas({ d, steps, names, others, sel, live, shown, tried, checks, hook
           )}
         </div>
       </div>
-      {palette && !stacked && <Palette mates={names.pickable} trigger={kit ? kit.trigger(d).kind : d.trigger.kind} outcomes={d.outcomes} full={full} onPick={(it) => onDropItem?.(it, "")} onClose={onPalette} />}
-      {!stacked && <CanvasToolbar palette={palette} onPalette={onPalette} zoom={zoom} onZoom={(dir) => setZoom((z) => stepZoom(z, dir))} onFit={fitAll} onTidy={moved && onLayout && !live ? tidy : undefined} onRun={onRun} running={running || !!live} runTitle={live ? "It's running" : runTitle} />}
+      {<CanvasToolbar runOnly={stacked} palette={palette} onPalette={onPalette} zoom={zoom} onZoom={(dir) => setZoom((z) => stepZoom(z, dir))} onFit={fitAll} onTidy={moved && onLayout && !live ? tidy : undefined} onRun={onRun} running={running || !!live} runTitle={live ? "It's running" : runTitle} status={status} statusTone={statusTone} />}
     </div>
   );
 }

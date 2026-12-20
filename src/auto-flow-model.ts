@@ -200,3 +200,90 @@ export function autoFromTemplate(t: AutoFlowTemplate, installed: readonly string
   });
   return packSteps(steps) as AutoStep[];
 }
+
+// ── drafted from a sentence ─────────────────────────────────────────
+
+/**
+ * A coding-tool automation drafted from what the person wrote (Arun, 2026-12-18, the Automations redesign after affectUI's AI Chat /
+ * Workflow Builder: "Build A but also offer manual control too"): their words and the coding tools on this computer handed to a
+ * small model, which answers in the shape below; autoDraftFromAnswer makes it a template the builder fills (autoFromTemplate), never
+ * saved until they save it. Steps by number, tools by their short name, so the model never has to copy an id.
+ */
+export interface AutoDraft {
+  name: string;
+  ask: string;
+  pr: boolean;
+  when: { kind: "manual" } | { kind: "webhook" } | { kind: "schedule"; every: "hourly" | "daily" | "weekly"; at: string; days: number[] } | { kind: "github"; event: "issue" | "pr" | "ci"; repo: string };
+  steps: AutoFlowTemplate["steps"];
+  /** What it made, in a sentence or two, for the person to read beside the canvas. */
+  said: string;
+}
+
+export function autoDraftPrompt(text: string, tools: readonly string[]): { system: string; prompt: string } {
+  const system = [
+    "You turn a person's description of a coding automation into one workflow, as JSON. Reply with the JSON object only.",
+    "An automation is a trigger, then numbered steps in columns (steps sharing a col run side by side; each col waits for the one before), each done by a coding tool.",
+    "Shape:",
+    `{"name": "a short name",
+ "when": {"kind": "manual"} | {"kind": "schedule", "every": "hourly" | "daily" | "weekly", "at": "HH:MM", "days": [0-6, Sunday is 0]} | {"kind": "github", "event": "issue" | "pr" | "ci", "repo": "owner/name or \\"\\""} | {"kind": "webhook"},
+ "ask": "the question Run now asks, when the work needs one from the person (\\"What should it build?\\"), else \\"\\"",
+ "steps": [{"n": 1, "col": 0, "kind": "do" | "check" | "approve", "tool": "<tool>" | "", "mode": "full" | "edits" | "plan", "does": "...", "back": <an earlier do step's n>, "tries": 1-5}],
+ "pr": true | false,
+ "said": "one or two plain sentences saying what it does, step by step, for the person to read"}`,
+    "Rules:",
+    `- The tools: ${tools.join(", ")}. Use a different tool to check than the one that built, when there are two.`,
+    "- \"do\": a tool does the work, mode \"full\"; \"plan\" when it only reads or reviews.",
+    "- \"check\": a tool says PASS or FAIL on the work so far, mode \"plan\"; \"does\" is what has to hold (\"the tests pass\"). For \"until it passes\", back to the step that fixes, tries 3.",
+    "- \"approve\": the person's OK (\"let me review\", \"ask me first\"); tool \"\"; \"does\" is the question; back to the step to redo when they want changes.",
+    "- github: \"ci\" when CI fails, \"issue\" for a new issue, \"pr\" for a new pull request.",
+    "- A check or approve is alone in its col. At most 8 steps. Each \"does\" is one to three plain, concrete sentences.",
+    "- pr true only when the work changes code and should land as a pull request.",
+    "- Schedule times in 24-hour HH:MM; weekdays are [1,2,3,4,5].",
+  ].join("\n");
+  return { system, prompt: `What the person wants:\n${text.trim().slice(0, 2000)}` };
+}
+
+/** The model's answer as a draft the builder can fill, or null when it isn't one. A tool that isn't one of `tools` is the first of them. */
+export function autoDraftFromAnswer(answer: string, tools: readonly string[]): AutoDraft | null {
+  const at = answer.indexOf("{");
+  const end = answer.lastIndexOf("}");
+  if (at < 0 || end <= at) return null;
+  let j: Record<string, unknown>;
+  try {
+    j = JSON.parse(answer.slice(at, end + 1)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const str = (v: unknown, n = 2000) => (typeof v === "string" ? v.trim().slice(0, n) : "");
+  const w = (j.when ?? {}) as Record<string, unknown>;
+  const every = w.every === "hourly" || w.every === "daily" ? w.every : "weekly";
+  const days = Array.isArray(w.days) ? [...new Set(w.days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort() : [];
+  const when: AutoDraft["when"] =
+    w.kind === "schedule"
+      ? { kind: "schedule", every, at: typeof w.at === "string" && /^\d{1,2}:\d{2}$/.test(w.at) ? w.at.padStart(5, "0") : "09:00", days: every === "weekly" ? (days.length ? days : [1, 2, 3, 4, 5]) : [] }
+      : w.kind === "github"
+        ? { kind: "github", event: w.event === "pr" || w.event === "ci" ? w.event : "issue", repo: /^[\w.-]+\/[\w.-]+$/.test(str(w.repo)) ? str(w.repo) : "" }
+        : w.kind === "webhook"
+          ? { kind: "webhook" }
+          : { kind: "manual" };
+  const raw = (Array.isArray(j.steps) ? j.steps : []).filter((x): x is Record<string, unknown> => !!x && typeof x === "object").slice(0, 8);
+  const index = new Map(raw.map((s, i) => [Number(s.n) || i + 1, i]));
+  const first = tools[0] ?? "claude";
+  const steps = raw.map((s, i): AutoFlowTemplate["steps"][number] => {
+    const kind = s.kind === "check" || s.kind === "approve" ? s.kind : undefined;
+    const tool = typeof s.tool === "string" ? s.tool.trim().toLowerCase() : "";
+    const mode: EngineMode = s.mode === "plan" || s.mode === "edits" ? s.mode : kind === "check" ? "plan" : "full";
+    const back = index.get(Number(s.back));
+    return {
+      tools: kind === "approve" ? [] : [(tools.includes(tool) ? tool : first) as EngineTool],
+      mode,
+      does: str(s.does) || (kind === "approve" ? "Is this ready to go on?" : ""),
+      col: Number.isFinite(Number(s.col)) ? Number(s.col) : i,
+      ...(kind ? { kind } : {}),
+      ...(kind && back !== undefined && back < i ? { back } : {}),
+      ...(kind ? { tries: Math.max(1, Math.min(5, Number(s.tries) || 3)) } : {}),
+    };
+  });
+  if (!steps.some((s) => !s.kind)) return null;
+  return { name: str(j.name, 80), ask: str(j.ask, 200), pr: j.pr === true, when, steps, said: str(j.said, 600) };
+}

@@ -60,14 +60,6 @@ And when one agent runs out of usage, another picks up its task with a record of
 </tr>
 </table>
 
-### Your personal AI engineer
-
-Friday works like your own AI engineer, one for each project (in the app it's the project's Captain). Tell it what you want. It writes a plan, puts an agent on each step and keeps the work going to the end: it answers its agents' questions or asks you, tries again or rewrites the plan when a step fails, brings the pieces together, checks them, then tells you what changed. Each agent works in its own copy of your project, so nothing lands in your folder until it's checked.
-
-- **You choose how far it goes:** Ask first, Ask before bringing in, or Run to ready. When a goal is done it leaves the work in your folder, commits to a branch, pushes, or opens a pull request. It never merges for you.
-- **Set a goal at night, read the report in the morning.** It writes down what done means first, works in rounds until every criterion is met, and runs each criterion's check itself. A criterion with no proof never shows as done.
-- **Specialists, not "Coder 2":** Architect, Frontend, Backend, Security, Test and QA engineers, a Code Reviewer and more, each with its own brief. Risky steps get two tries on different tools and a reviewer keeps the better one.
-
 ### Friday IDE
 
 Your editor, terminal and extensions, with every agent's chat beside them. Edit in place with ⌘K, race two or three coding tools on one ask and keep the best, and get a self-review before the pull request.

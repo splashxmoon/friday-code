@@ -43,6 +43,13 @@ import { swapLine } from "../swap-line.js";
 // A helper's card draws its answer as Markdown, which the first load doesn't carry (test/client-bundle.test.ts).
 const HelperCard = lazy(() => import("../helper-card.js").then((m) => ({ default: m.HelperCard })));
 const LinkStartedCard = lazy(() => import("../group-strip.js").then((m) => ({ default: m.LinkStartedCard })));
+const BetweenAgents = lazy(() => import("../between-agents.js"));
+/**
+ * Where Between agents goes for linked threads opened one by one, with no split's card to sit under: under the newest of their
+ * Started cards, so a group has one (between-agents.tsx). A group with a split has it under the split's card (ThreadSplit.tsx).
+ */
+const lastLinkNoSplit = (ctx: Ctx, seq: number) =>
+  !ctx.events.some((e) => e.body.type === "thread.started" && !!e.body.split) && ctx.events.findLast((e) => e.body.type === "thread.started")?.seq === seq;
 const PrOpenedCard = lazy(() => import("../PrOpenedCard.js").then((m) => ({ default: m.PrOpenedCard })));
 /** A split started from its card, by the person or by Friday while they were away: its threads are the split's live card's rows. */
 const fromSplit = (ctx: { events: readonly SessionEvent[] }, split: string | undefined): boolean =>
@@ -89,6 +96,8 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
       // Friday telling the parent its linked threads started or ended: the split's live card says it, so no line of its own.
       // Nor its ask to settle a clash while they're brought together: the agent settles it (Arun, 2026-12-16).
       if (b.type === "instruction" && ev.actor.kind === "system" && ev.actor.id === "friday" && /^\[Friday\] (The person started the linked threads|Linked threads? ended:|Bringing the threads together, )/.test(b.text)) return null;
+      // Friday's word between linked threads about an agreement: the agent's, never a row of its own; the next turn takes it in as a note.
+      if (b.type === "instruction" && b.agreement) return null;
       // An older log's "[Friday] …" sent in the person's name too, in a coding session: Friday's line, folded with its turn (Arun, 2026-12-16).
       if (b.type === "instruction" && (ev.actor.kind === "system" ? ev.actor.id === "friday" || ev.actor.id === "reviewer" : !state.options.team && fridayNote(ev))) return <SystemAsk ev={ev as Ev<"instruction">} />;
       // A goal's nudge: its goal.checked line already says the agent was told to carry on, so the nudge isn't a chat message too.
@@ -172,7 +181,7 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
       // keeps its own line.
       // Filed with the project at once (OpenedThread, quiet), its card here.
       // A split's thread is a row of its split's live card (SplitLive): no card of its own here.
-      if (!state.options.team && !state.options.work) return <Suspense fallback={null}><OpenedThread ev={ev} state={state} quiet left={left} />{!fromSplit(ctx, b.split) && <LinkStartedCard ev={ev} ctx={ctx} />}</Suspense>;
+      if (!state.options.team && !state.options.work) return <Suspense fallback={null}><OpenedThread ev={ev} state={state} quiet left={left} />{!fromSplit(ctx, b.split) && <LinkStartedCard ev={ev} ctx={ctx} />}{lastLinkNoSplit(ctx, ev.seq) && <BetweenAgents sid={ctx.sid} invite={ctx.invite} events={ctx.events} />}</Suspense>;
       return <Suspense fallback={null}>{b.split ? <OpenedThread ev={ev} state={state} quiet left={left} /> : <OpenedThread ev={ev} state={state} left={left} />}</Suspense>;
     }
     case "group.update":
@@ -992,6 +1001,8 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
         </Notice>
       );
     case "engine.expected":
+      // A linked thread being started on another computer: its live line says each step, so no "Instructions wait until it connects".
+      if (ctx.state.placing || ctx.state.engines[ev.lane ?? MAIN_LANE]?.computer) return null;
       return (
         <Notice ev={ev} icon={LaptopIcon} tone="control">
           {who} set this lane to run on {b.hostId === me.id ? "your" : b.hostId === ev.actor.id ? "their" : `${b.hostName}'s`} {ENGINE_NAMES[b.tool]}. Instructions wait until it connects.

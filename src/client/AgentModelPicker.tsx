@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 import { StarIcon } from "lucide-react";
 import { dragEnds } from "./drag-end.js";
 import { isOwnModel } from "../own-model-id.js";
-import { ownName, useOwnModels } from "./ownModelStore.js";
+import { ownName, useOwnModels, useOwnModelsLive } from "./ownModelStore.js";
 import { ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, ungated, type EngineEffort, type EngineTool, type Thinking } from "../types.js";
 import { gateOpen } from "./model-gates.js";
 import { localWord, startForUse, useLocalRunning } from "./localModelStore.js";
@@ -144,6 +144,7 @@ export function AgentModelPicker({
   route,
   effort,
   ownOnly,
+  toolsOnly = false,
   own: ownGiven,
   modelOnly = false,
   accounts = null,
@@ -185,6 +186,8 @@ export function AgentModelPicker({
    * haven't: a teammate's picker (Teammates.tsx), where Friday's own models never run.
    */
   ownOnly?: boolean;
+  /** Coding tools alone, with no row for your own keys and local models: a linked thread's tool on a plan card (ThreadSplit RunChip). */
+  toolsOnly?: boolean;
   /** The own models to offer, read from the computer the agent runs on, when that isn't this browser's (a teammate's). */
   own?: OwnRow[];
 }) {
@@ -314,6 +317,8 @@ export function AgentModelPicker({
     const [browse, setBrowse] = useState<"fav" | "own" | "more" | EngineTool | "">(engine);
     // Local models Friday starts itself: which are running, while the picker is open ("Start and use" on the rest).
     const localNow = useLocalRunning(identity, own.some((m) => !!m.launch));
+    // Your own models asked again while it's open: one started a moment ago is offered here (not on a timer while closed).
+    useOwnModelsLive(ownGiven ? undefined : identity);
     const [favs, setFavs] = useState<Set<string>>(loadFavs);
     // A model of another tool picked (a favourite, a search hit): set once that tool is the agent.
     const pending = useRef<{ t: EngineTool; id: string } | null>(null);
@@ -709,7 +714,7 @@ export function AgentModelPicker({
                   models and subscriptions selector thing above the coding tools that are not connected"). */}
               {here.filter(connected).map((t) => railItem(t, ENGINE_NAMES[t], <EngineMark tool={t} size={16} />, shownKey === t, () => pickTool(t), toolState(t)))}
               {/* Your own keys and local models, a click from a subscription: Friday Code runs on them. */}
-              {railItem("own", "Your keys and local models", <Icon name="key" size={15} />, shownKey === "own", () => (setBrowse("own"), (own.length > 0 || ownOnly || !solo) && engine && pickFriday()))}
+              {!toolsOnly && railItem("own", "Your keys and local models", <Icon name="key" size={15} />, shownKey === "own", () => (setBrowse("own"), (own.length > 0 || ownOnly || !solo) && engine && pickFriday()))}
               {here.some((t) => !connected(t)) && <span className="mpc-rail-sep" aria-hidden />}
               {here.filter((t) => !connected(t)).map((t) => railItem(t, ENGINE_NAMES[t], <EngineMark tool={t} size={16} />, shownKey === t, () => pickTool(t), toolState(t)))}
               {/* The tools not on this computer, by name in the list rather than a rail too long to read. */}

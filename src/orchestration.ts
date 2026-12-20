@@ -234,6 +234,10 @@ export function taskState(state: SessionState, events: readonly SessionEvent[], 
   // Cut by Friday or its runner restarting, its turn put back to carry on when the tool reconnects (engine/hub.ts reap): still at work,
   // not stopped short. Read as stopped, the parent was told its linked threads "stopped short" a second before they resumed (2026-12-16,
   // "Alert reporting gaps (run 2)" across the 00:50 restart).
+  // Stopped by a person after that (run.pause or run.cancel): not carrying on any more, whatever its cut turn waited for. It read
+  // "Working" in Details' linked threads for good, the run idle and the sidebar right (Arun, 2026-12-19: "linked thread says that it
+  // is still working....").
+  if (end.body.outcome !== "done" && events.some((e) => e.seq > end.seq && onLane(e) && (e.body.type === "run.pause" || e.body.type === "run.cancel"))) return { state: "cut", endSeq: end.seq };
   if (end.body.outcome !== "done" && resumes(events, end.seq, onLane)) return { state: "running" };
   if (end.body.outcome !== "done") return { state: "cut", endSeq: end.seq };
   const after = events.filter((e) => e.seq >= end.seq && onLane(e));
