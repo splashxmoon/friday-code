@@ -36,6 +36,13 @@ html:not(.desktop) .tg-root { --tg-bar-h: var(--pm-band) !important; }
 .tg-tab:not(.on) .tg-x { background: var(--pm-hover); box-shadow: -10px 0 8px -2px var(--pm-hover); }
 .tg-tab:is([data-tab^="file:"], [data-tab^="diff:"], [data-tab^="browser:"]) .tg-ic { color: var(--text-muted); }
 .tg-bar .thr-strip { align-items: center; gap: 2px; padding-left: 6px; }
+/* Another thread's pane in the split: its header's tab is the same pill as the first thread's, not the old full-height box with a blue
+   top line (Arun, 2026-12-20: "fix the multi thread view tab header thing please on the right"). */
+.tg-bar.sl-head .sl-grip {
+  height: 30px; align-self: center; margin: 0 2px 0 6px; padding: 0 8px 0 10px; border-right: 0; border-radius: 8px;
+  background: var(--pm-sel); color: var(--ink); font-weight: 400;
+}
+.tg-bar.sl-head .sl-grip::before { content: none; }
 .tg-tabs[data-pin] > .tg-tab[data-tab="card:card"]:first-child:not(.on) { background: var(--bg); }
 .tg-badge, .tb-views-n { background: transparent !important; color: var(--faint) !important; font-weight: 400; min-width: 0; padding: 0 2px; }
 
@@ -277,3 +284,7 @@ html.desktop[data-band="session"] .tg-root[data-up] .tg-bar { --tg-bar-bg: var(-
    horizontal line for the side panels as well"): the page's own top line runs on under them, but their bar is filled in the
    sidebar's colour and covered it. Not the thread's own bar, whose line is the page's. */
 html.desktop[data-band="session"] .tg-root[data-up] .tg-group:not(:has(.tg-pane.tg-chat)) .tg-bar { box-shadow: inset 0 -1px var(--border); }
+/* On a Mac the thread's bar leaves its foot row open, so the window's top line shows through it there; the side panel's bar painted that
+   row over and drew its own, a pixel higher and fainter (Arun, 2026-12-20: "fix this horizontal lineup"). It leaves the row open too,
+   so one line runs on at one height and strength under both. */
+html.desktop-mac[data-band="session"] .tg-root[data-up] .tg-group:not(:has(.tg-pane.tg-chat)) .tg-bar { box-shadow: none; background: linear-gradient(var(--tg-bar-bg), var(--tg-bar-bg)) no-repeat 0 0 / 100% 100%; }

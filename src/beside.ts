@@ -8,8 +8,6 @@
  * them and starts the work, and both read them through here so the rules are one and tested (test/beside.test.ts).
  */
 
-import type { SessionEvent } from "./types.js";
-
 /** What kind of app is in front: it decides what can be read from it and who is likely to help. */
 export type AppKind = "terminal" | "editor" | "browser" | "mail" | "chat" | "design" | "friday" | "other";
 
@@ -249,51 +247,6 @@ export function projectFor<T extends { path: string }>(folder: string | undefine
   const f = norm(folder);
   return [...projects].sort((a, b) => b.path.length - a.path.length).find((p) => f === norm(p.path) || f.startsWith(`${norm(p.path)}/`) || f.startsWith(`${norm(p.path)}\\`));
 }
-
-/** Beside you's side card (BesideCard.tsx): how far a crew mate is with the task it was sent. */
-export type CardState = "working" | "done" | "stopped";
-
-/** From the lane's newest events after the task was sent: working or done, the step it is on, and what it said last. */
-export function readCard(events: SessionEvent[], after: number): { state: CardState; step: string; answer: string; error?: string } {
-  let state: CardState = "working";
-  let step = "";
-  let answer = "";
-  let error: string | undefined;
-  for (const e of events) {
-    if (e.seq <= after) continue;
-    const b = e.body;
-    if (b.type === "instruction") state = "working";
-    else if (b.type === "agent.message") {
-      if (b.text.trim()) answer = b.text.trim();
-      const c = b.toolCalls.at(-1);
-      if (c) step = stepLine(c.name, c.arguments);
-    } else if (b.type === "run.ended") {
-      state = b.outcome === "error" ? "stopped" : "done";
-      if (b.outcome === "error") error = b.error;
-      step = "";
-    }
-  }
-  return { state, step, answer, ...(error ? { error } : {}) };
-}
-
-/** A tool step as a few words: "Reading invoice.pdf", "Running npm test", else its name. */
-function stepLine(name: string, args: string): string {
-  let a: Record<string, unknown> = {};
-  try {
-    a = JSON.parse(args || "{}") as Record<string, unknown>;
-  } catch {}
-  const file = String(a.file_path ?? a.path ?? a.filePath ?? "").split(/[\\/]/).pop();
-  const cmd = String(a.command ?? a.cmd ?? "").split("\n")[0]!.slice(0, 40);
-  const url = String(a.url ?? "").replace(/^https?:\/\//, "").slice(0, 40);
-  const n = name.replace(/^mcp__[^_]+__/, "").replace(/_/g, " ");
-  if (/^(read|view|open)/i.test(n) && file) return `Reading ${file}`;
-  if (/^(write|edit|create|multiedit)/i.test(n) && file) return `Writing ${file}`;
-  if (/^(bash|shell|run|exec)/i.test(n) && cmd) return `Running ${cmd}`;
-  if (/fetch|browse|navigate|search/i.test(n) && url) return `Looking at ${url}`;
-  if (/search/i.test(n)) return "Searching";
-  return n.charAt(0).toUpperCase() + n.slice(1);
-}
-
 
 /**
  * Beside you adapting (spec 23, phase 3): each kind of failed command it notices is offered, done by itself, or never offered.

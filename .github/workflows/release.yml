@@ -10,8 +10,9 @@
 # missing secret used to be a warning nobody reads, and the unsigned app went out as the release. To build unsigned on
 # purpose (a fork, a try-out), run the workflow by hand with "unsigned" ticked, or set the repository variable
 # ALLOW_UNSIGNED to true. The Windows installer is signed by Microsoft Artifact Signing (Azure) when its secrets and variables
-# are set, else by a .pfx in WIN_CSC_LINK, else it is built unsigned with a warning (browsers and SmartScreen then ask people
-# to confirm: Arun, 2026-12-20, a friend's download showed "Unconfirmed"). The repository secrets:
+# are set, else by a .pfx in WIN_CSC_LINK; with neither the release fails, as the Mac one does, and the installer's signature
+# is checked before it's attached (browsers and SmartScreen ask people to confirm an unsigned one: Arun, 2026-12-20, a
+# friend's download showed "Unconfirmed", and v0.4.20 went out unsigned). The repository secrets:
 #   MAC_CSC_LINK, MAC_CSC_KEY_PASSWORD           a Developer ID Application certificate (.p12, base64) and its password
 #   APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER   an App Store Connect API key (.p8, whole or base64) for notarizing
 #   AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET   an Entra app with the "Artifact Signing Certificate Profile
@@ -175,8 +176,11 @@ jobs:
               )
             elif [ -n "$WIN_CERT" ]; then
               export WIN_CSC_LINK="$WIN_CERT" WIN_CSC_KEY_PASSWORD="$WIN_CERT_PASSWORD"
+            elif [ "$UNSIGNED_OK" = "true" ]; then
+              echo "::warning::No Windows signing set up: building an unsigned Windows installer, as asked."
             else
-              echo "::warning::No Windows certificate (WIN_CSC_LINK): building an unsigned Windows installer."
+              echo "::error::No Windows signing (the AZURE_* secrets and variables, or WIN_CSC_LINK): the installer would ship unsigned and browsers would call it \"Unconfirmed\". Set them, or run by hand with \"unsigned\" ticked (or set ALLOW_UNSIGNED=true) to build it unsigned on purpose."
+              exit 1
             fi
           fi
           # Stapling the notarization ticket asks Apple's servers, which drop the connection now and then ("The network
@@ -187,6 +191,26 @@ jobs:
             echo "::warning::The build failed (try $try of 3); trying again in 30 s."
             sleep 30
           done
+
+      # The Windows installer is checked for a valid signature before it's attached: v0.4.20 went out unsigned while the
+      # Azure secrets were still missing, with only a warning in the log (Arun, 2026-12-20: "make sure when we release the
+      # windows build has the signing now"). Built unsigned on purpose, it is only reported.
+      - name: Check the Windows signature
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        env:
+          UNSIGNED_OK: ${{ inputs.unsigned == true || vars.ALLOW_UNSIGNED == 'true' }}
+        run: |
+          $bad = @()
+          foreach ($f in @(Get-ChildItem release -Filter *.exe) + @(Get-Item release/win-unpacked/Friday.exe)) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            Write-Host "$($f.Name): $($sig.Status) $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { $bad += $f.Name }
+          }
+          if ($bad.Count -gt 0) {
+            if ($env:UNSIGNED_OK -eq 'true') { Write-Host "::warning::Not signed, as asked: $($bad -join ', ')" }
+            else { Write-Host "::error::Not signed: $($bad -join ', '). The release stops here rather than ship an installer browsers call Unconfirmed."; exit 1 }
+          }
 
       # The Linux app as it ships, tried before it's attached: its terminal binary loads in its own Electron and runs a command,
       # and the AppImage starts and answers. 0.2.6's stopped before its window opened, with no binary (build/pty-arch.cjs).

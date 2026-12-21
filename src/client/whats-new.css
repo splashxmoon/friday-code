@@ -68,11 +68,11 @@ html.desktop .wn.ob { max-height: min(536px, calc(100dvh - 76px)); }
 .ob-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   /* Shadows at an edge only while there's more past it (they ride with the content, and the panel's colour covers them at the ends). */
   background:
-    linear-gradient(var(--panel) 30%, transparent) center top / 100% 28px no-repeat local,
-    linear-gradient(transparent, var(--panel) 70%) center bottom / 100% 28px no-repeat local,
+    linear-gradient(var(--ch-pop, var(--card)) 30%, transparent) center top / 100% 28px no-repeat local,
+    linear-gradient(transparent, var(--ch-pop, var(--card)) 70%) center bottom / 100% 28px no-repeat local,
     radial-gradient(farthest-side at 50% 0, color-mix(in srgb, #000 22%, transparent), transparent) center top / 100% 9px no-repeat scroll,
     radial-gradient(farthest-side at 50% 100%, color-mix(in srgb, #000 22%, transparent), transparent) center bottom / 100% 9px no-repeat scroll; }
-:root:not(.dark) .ob-scroll { background-image: linear-gradient(var(--panel) 30%, transparent), linear-gradient(transparent, var(--panel) 70%), radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / .1), transparent), radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / .1), transparent); }
+:root:not(.dark) .ob-scroll { background-image: linear-gradient(var(--ch-pop, var(--card)) 30%, transparent), linear-gradient(transparent, var(--ch-pop, var(--card)) 70%), radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / .1), transparent), radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / .1), transparent); }
 .ob-scroll::-webkit-scrollbar { width: 6px; }
 .ob-scroll::-webkit-scrollbar-thumb { border-radius: 99px; background: color-mix(in srgb, var(--ink) 18%, transparent); }
 .ob-tools.ob-scroll { padding-bottom: 6px; }
@@ -149,3 +149,21 @@ html.desktop .wn.ob { max-height: min(536px, calc(100dvh - 76px)); }
 @keyframes ob-in-on { from { opacity: 0; transform: translateX(16px); } }
 @keyframes ob-in-back { from { opacity: 0; transform: translateX(-16px); } }
 @media (prefers-reduced-motion: reduce) { .wn.ob > .wn-body, .ob-step-n { animation: none !important; } .ob-step, .ob-step-bar, .ob-step-name { transition: none; } }
+
+/* Get ready and Your project (Setup.tsx, 2026-12-20): git, the coding tool and GitHub as one list that ticks itself; what they want
+   to make as the first task. */
+.ob-ready-list { border-top: 0; padding-top: 0; }
+.ob-ready-list .ob-row[data-state="ok"] .ob-tile { color: color-mix(in srgb, var(--green) 85%, var(--ink)); }
+.ob-opt { margin-left: 6px; color: var(--text-muted); font-size: 11px; font-weight: 400; }
+.ob-want { display: block; width: 100%; min-height: 84px; margin: 4px 0 0; padding: 10px 12px; resize: none; border: 1px solid var(--border); border-radius: 10px; background: var(--card-2, var(--card)); color: var(--ink); font: inherit; font-size: 13px; line-height: 19px; }
+.ob-want::placeholder { color: var(--text-muted); }
+.ob-want:focus { outline: none; border-color: color-mix(in srgb, var(--accent, var(--blue)) 60%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, var(--blue)) 18%, transparent); }
+.ob-want-note { margin: 8px 0 10px; color: var(--text-muted); font-size: 12px; line-height: 16px; }
+.ob-list:empty { display: none; }
+/* Get ready's setups opened in place (2026-12-20): a back arrow before the setup's name, its own room below. */
+.ob-sub-head { display: flex; align-items: center; gap: 6px; }
+.ob-sub-back { display: grid; place-items: center; width: 26px; height: 26px; margin-left: -4px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--ink-2); cursor: pointer; }
+.ob-sub-back:hover { background: var(--hover, color-mix(in srgb, var(--ink) 6%, transparent)); color: var(--ink); }
+.ob-open { display: inline-flex; align-items: center; gap: 4px; }
+.ob-gh { padding: 4px 0 10px; }
+.ob-cmd { flex: 1 1 100%; margin: 2px 0 2px 43px; padding: 7px 9px; overflow-x: auto; border-radius: 8px; background: var(--card-2, var(--card)); color: var(--ink); font: 11.5px/16px var(--mono, ui-monospace, monospace); white-space: pre; }

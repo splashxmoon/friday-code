@@ -338,3 +338,9 @@ html.desktop .tc :is(button, [role="button"]):not(:disabled), html.desktop :is(.
 
 /* The foot's Messages button carries its count (issue #59). */
 .tc-foot-btn .ui-bdgc { flex: none; }
+/* The branch renamed in place (Arun, 2026-12-20): a pencil at the row's end, then a field the row's height in the pill's own type. */
+.tc-branch .branch-edit-btn { flex: none; width: 26px; height: 26px; color: var(--text-muted); opacity: 0; transition: opacity var(--dur-fast, 120ms) ease; }
+.tc-branch:hover .branch-edit-btn, .tc-branch .branch-edit-btn:focus-visible, .tc-branch .branch-edit-btn:disabled { opacity: 1; }
+.tc-branch .branch-edit-btn:hover { color: var(--ink); }
+.tc-branch .inline-edit.branch-edit { flex: 1; height: 32px; padding: 0 8px; font: 500 12px var(--mono); }
+@media (hover: none) { .tc-branch .branch-edit-btn { opacity: 1; } }

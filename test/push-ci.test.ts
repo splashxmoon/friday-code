@@ -196,7 +196,7 @@ test("a job that never got a runner: re-run once, that job alone; said, not woke
   assert.deepEqual(Object.values(await x.w.tick(T0 + 20 * 60_000)), ["done"]);
   assert.equal(x.woke.length, 0, "capacity isn't the agent's to fix");
   assert.equal(x.said.length, 1);
-  assert.match(x.said[0]!.text, /couldn't get a runner for test \(macos-latest\) \(macOS\).*not a test failure/);
+  assert.match(x.said[0]!.text, /1 job on macOS couldn't get a runner.*not a failing test\.\n\ntest \(macos-latest\)$/);
   assert.equal(x.calls.filter((c) => c[1] === "rerun").length, 1, "one automatic re-run, never a second");
 });
 
@@ -276,4 +276,13 @@ test("gh not answering: looks spaced out, then the watch ends with nothing said"
   }
   assert.deepEqual(seen, [...Array(PUSH_CI_MAX_MISSES - 1).fill("wait"), "unread"]);
   assert.deepEqual([x.woke, x.said], [[], []]);
+});
+
+test("a commit's stuck CI is said once, shortly, with the jobs folded after it", async () => {
+  const { stuckNote } = await import("../src/push-ci.js");
+  const jobs = ["test", "guards", "tests / guards", "server", "tests / server"].map((name) => ({ name, labels: ["ubuntu-latest"] }));
+  const note = stuckNote(jobs, "splashxmoon/edge", "f730871abcdef");
+  const [head, list] = note.split("\n\n");
+  assert.equal(head, "CI is waiting for GitHub on edge f730871: 3 jobs on Linux couldn't get a runner, even after a re-run. That's GitHub's capacity or the account's Actions minutes, not a failing test.");
+  assert.equal(list, "test, guards, server");
 });

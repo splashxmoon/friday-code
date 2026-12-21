@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appKind, failCount, helperFor, lastRun, neverRead, projectFor, readCard, seenFrom, splitSeen, withSeen } from "../src/beside.js";
-import type { SessionEvent } from "../src/types.js";
+import { appKind, failCount, helperFor, lastRun, neverRead, projectFor, seenFrom, splitSeen, withSeen } from "../src/beside.js";
 
 /** Friday beside you (spec 23): what the box reads of the app in front, and who takes the task. */
 
@@ -99,27 +98,6 @@ test("the project a folder is in: the deepest that holds it", () => {
   assert.equal(projectFor("C:\\Work\\api\\src", ps)?.path, "C:\\work\\api");
   assert.equal(projectFor("/tmp", ps), undefined);
   assert.equal(projectFor(undefined, ps), undefined);
-});
-
-const actor = { id: "m", name: "Ivy", kind: "agent" as const };
-const ev = (seq: number, body: SessionEvent["body"]): SessionEvent => ({ seq, ts: seq, actor, body }) as SessionEvent;
-
-test("the card: working with its step, then done with its answer; older turns ignored", () => {
-  const events = [
-    ev(3, { type: "agent.message", text: "An old answer", toolCalls: [] }),
-    ev(4, { type: "run.ended", outcome: "done" }),
-    ev(6, { type: "agent.message", text: "", toolCalls: [{ id: "c1", name: "Read", arguments: JSON.stringify({ file_path: "/tmp/invoice-2231.pdf" }) }] }),
-  ];
-  const working = readCard(events, 5);
-  assert.equal(working.state, "working");
-  assert.equal(working.step, "Reading invoice-2231.pdf");
-  assert.equal(working.answer, "");
-  const done = readCard([...events, ev(8, { type: "agent.message", text: "Added $1,240.00 to Expenses and replied.", toolCalls: [] }), ev(9, { type: "run.ended", outcome: "done" })], 5);
-  assert.equal(done.state, "done");
-  assert.equal(done.answer, "Added $1,240.00 to Expenses and replied.");
-  const stopped = readCard([...events, ev(9, { type: "run.ended", outcome: "error", error: "Signed out" })], 5);
-  assert.equal(stopped.state, "stopped");
-  assert.equal(stopped.error, "Signed out");
 });
 
 test("a failed run noticed in a terminal: its title and its one line (beside-notice.ts)", async () => {

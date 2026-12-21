@@ -408,6 +408,40 @@ export class SessionCore {
   }
 
   /**
+   * Friday's own name for a thread, from what its first turn did (app.ts nameFromWork): said as a new thread's name is, with no line in
+   * the thread (the nameFromFirst mark), told to the thread it is linked to, and its branch follows while it still can (branchFollows).
+   */
+  async nameFromWork(sid: string, title: string, by: string): Promise<void> {
+    const was = (await this.store.state(sid)).title;
+    if (!title || title === was) return;
+    await this.store.append(sid, SYSTEM, { type: "session.updated", options: { nameFromFirst: false }, title });
+    await this.tellParentName(sid, title);
+    await this.branchFollows(sid, was, title, by);
+  }
+
+  /**
+   * A renamed thread's branch, moved to the new name (Arun, 2026-12-20: "be able to rename branches and stuff and making it fully
+   * agentic and dynamic"): each of its worktrees whose branch is still the one named for the old title (`friday/<old>-<4 hex>`) and
+   * isn't pushed. A branch the person or an agent named, or one already on the remote (a pull request, a teammate's checkout), stays.
+   */
+  async branchFollows(sid: string, was: string, title: string, by: string): Promise<void> {
+    if (!this.folder || !title || title === was) return;
+    const state = await this.store.state(sid);
+    const seen = new Set<string>();
+    for (const [lane, e] of Object.entries(state.engines)) {
+      if (!e.branch || !e.cwd || seen.has(e.cwd)) continue;
+      seen.add(e.cwd);
+      const next = branchAfterRename(e.branch, was, title);
+      if (!next) continue;
+      const at = (req: RepoCall) => this.folder!(sid, req, lane, by);
+      const st = parseJson<{ upstream?: string; error?: string }>((await at({ op: "status" })).output);
+      if (!st || st.error || st.upstream) continue;
+      const r = parseJson<{ from?: string; branch?: string }>((await at({ op: "renamebranch", ref: next })).output);
+      if (r?.branch && r.from && r.from !== r.branch) await this.store.append(sid, SYSTEM, { type: "folder.switched", branch: r.branch, from: r.from }, { lane });
+    }
+  }
+
+  /**
    * A linked thread's new name, told to the thread it is linked to (thread.renamed), so its group, its cards and the end check call it
    * what the sidebar does (Arun, 2026-12-14: forks' linked threads stayed "Claude Code beside <fork>" there after their first message
    * named them).
@@ -1567,9 +1601,14 @@ export class SessionCore {
         if (typeof cmd.model === "string") options.model = await this.allowModel(state.workspaceId, cmd.model, m.id);
         const title = clean(cmd.title).slice(0, 120) || undefined;
         if (Object.keys(options).length === 0 && !title) return fail("Nothing to change.");
+        // The title before this change: the state read above is the store's own, brought up to date by the append.
+        const wasTitle = state.title;
         const r = await append({ type: "session.updated", options, ...(title ? { title } : {}) });
         if (!r.ok) return fail("Could not update settings.");
-        if (title && title !== state.title) await this.tellParentName(sid, title);
+        if (title && title !== wasTitle) {
+          await this.tellParentName(sid, title);
+          void this.branchFollows(sid, wasTitle, title, m.id).catch((e) => console.error("[core] branch follows", e));
+        }
         // A policy that takes the wheel away from a role takes it from whoever of that role holds one, as a role change does.
         if (options.policy) {
           const after: SessionState = { ...state, options: mergeOptions(state.options, options) };

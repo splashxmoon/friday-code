@@ -50,6 +50,9 @@ await cp(path.join(root, "extension"), path.join(dist, "chrome-extension"), { re
 // VS Code itself, packed per platform into build/code-server for electron-builder's extraResources (scripts/vscode-bundle.mts).
 execFileSync(process.execPath, [path.join(root, "node_modules", "tsx", "dist", "cli.mjs"), path.join(root, "scripts", "vscode-bundle.mts")], { cwd: root, stdio: "inherit" });
 // Friday's own Tailscale (tailnet/main.go), built with Go for this platform into build/tailnet; skipped, saying so, without Go.
+// Talk to Friday's ears (scripts/hear-bundle.mts): friday-hear compiled with swiftc on a Mac, hear.ps1 on Windows, into build/hear;
+// skipped, saying so, without swiftc (that app hears with Whisper).
+if (existsSync(path.join(root, "scripts", "hear-bundle.mts"))) execFileSync(process.execPath, [path.join(root, "node_modules", "tsx", "dist", "cli.mjs"), path.join(root, "scripts", "hear-bundle.mts")], { cwd: root, stdio: "inherit" });
 if (existsSync(path.join(root, "scripts", "tailnet-bundle.mts"))) execFileSync(process.execPath, [path.join(root, "node_modules", "tsx", "dist", "cli.mjs"), path.join(root, "scripts", "tailnet-bundle.mts")], { cwd: root, stdio: "inherit" });
 await build({
   entryPoints: [path.join(root, "src/local/desktop.ts")],

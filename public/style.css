@@ -11477,7 +11477,6 @@ li.open > .cc-row .cc-car { transform: rotate(90deg); }
 html.dark .sb-idle { color: color-mix(in srgb, var(--ink) 30%, transparent); }
 /* New since you looked, or marked unread (audit CODE-8): an accent dot in the row's left margin and the name in semibold. */
 .sb-row > .flex { position: relative; }
-.sb-unread-dot { position: absolute; left: -8px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--live); pointer-events: none; }
 .sb-row[data-unread] .dass-row-title { font-weight: 600; }
 
 /* The box's one control, "agent | model (reasoning)" (Arun, 2026-11-03): who it goes to, a rule, what it thinks with. */
@@ -12760,7 +12759,6 @@ html.desktop:not(.rail-only) .sb-panel-inner.sb-rail-on::before { border-color: 
 /* Room for the unread dot (Arun, 2026-11-16: "add some space between the blue dot and text please looks so squished"): a row's
    name starts 4px further in, and the dot sits 5px clear of it and 4px in from the row's edge, rather than 2px from both. */
 .sb-row { padding-left: 14px !important; }
-.sb-unread-dot { left: -10px; width: 5px; height: 5px; margin-top: -2.5px; }
 /* The groups' chevrons follow the rows' names in by the same 4px, so each name still starts under its group's chevron. */
 .sb-tray [data-sidebar="group-label"] { padding-left: 12px !important; }
 
@@ -13680,3 +13678,39 @@ html.dark :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-tr
 /* The chat's "Go to the latest message": fades and rises in, never blinks (conversation.tsx ConversationScrollButton). */
 .conv-latest { transition: opacity var(--t-hover) var(--ease-out), translate var(--t-hover) var(--ease-out), background-color var(--t-hover) var(--ease-out); }
 .conv-latest:not([data-shown]) { opacity: 0; translate: 0 4px; pointer-events: none; }
+
+/* Friday's own note in the chat (activity/messages.tsx FridayNote, 2026-12-20): Friday's mark in a round tile, a quiet card with
+   its first paragraph, and the rest folded under Details. Not a person's bubble: no dashed edge, no "to the people here". */
+.friday-note { display: flex; gap: 10px; align-items: flex-start; max-width: min(560px, 100%); margin: 6px 0; }
+.friday-note-mark { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; background: var(--ink); color: var(--bg); }
+.friday-note-mark .friday-mark { width: 13px; height: 13px; }
+.friday-note-body { min-width: 0; flex: 1; padding: 9px 12px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.friday-note-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; font-size: 12px; line-height: 16px; color: var(--text-muted); }
+.friday-note-head b { color: var(--ink); font-weight: 500; }
+.friday-note-text { margin: 0; color: var(--ink); font-size: 13px; line-height: 19px; }
+.friday-note-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer; }
+.friday-note-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.friday-note-more:hover { color: var(--ink); }
+.friday-note-detail { margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 12px; line-height: 17px; }
+
+/* The accounts card over a rail ring, one row each (Arun, 2026-12-20: "BUILD B but proirtize the 5 hour"). */
+.agl .acg-head { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.agl-col { margin-left: auto; color: var(--text-muted); font-size: 11.5px; }
+.agl-list { margin: 0; padding: 0; list-style: none; }
+.agl-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--border); }
+.agl-row:first-child { border-top: 0; }
+.agl-row .rr { width: 30px; height: 30px; }
+.agl-row .rr-rings { width: 30px; height: 30px; }
+.agl-row .acg-ring-none { width: 30px; height: 30px; }
+.agl-who { display: flex; flex-direction: column; min-width: 0; }
+.agl-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; color: var(--ink); }
+.agl-name b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.agl-mail { overflow: hidden; color: var(--text-muted); font-size: 12px; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
+.agl-nums { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.agl-five { display: flex; align-items: baseline; gap: 6px; font-size: 13px; color: var(--ink); }
+.agl-five b { font-weight: 600; }
+.agl-five.orange b { color: var(--lvl-warn); }
+.agl-five.red b { color: var(--lvl-hot); }
+.agl-when { color: var(--text-muted); font-size: 12px; }
+.agl-week { color: var(--text-muted); font-size: 12px; }
+.agl-row .rr-mark { width: 10px; height: 10px; }

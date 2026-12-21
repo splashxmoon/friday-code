@@ -375,7 +375,7 @@ function Git({ state, events, me, sid, invite, send, onOpen }: { state: SessionS
   return (
     <div className="tc-sec">
       <div className="tc-row-wrap tc-branch">
-        <BranchButton sid={sid} invite={invite} send={send} lane={lane} idle={!running} {...(engine.branch ? { branch: engine.branch } : {})} />
+        <BranchButton sid={sid} invite={invite} send={send} lane={lane} idle={!running} editable {...(engine.branch ? { branch: engine.branch } : {})} />
         <AheadBehind state={state} events={events} me={me} sid={sid} invite={invite} send={send} />
       </div>
       {/* The same next step as the Changes tab's button (Arun, 2026-12-05, item 2: "the thread card's 'Commit, push & PR' row

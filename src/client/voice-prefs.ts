@@ -14,8 +14,11 @@ export interface VoicePrefs {
   language: string;
   /** Send what was said when you stop (three words or more). Off: it waits in the box. */
   send: boolean;
+  /** Talk to Friday (Talk.tsx): the system voice it speaks with by name ("" the best for the language), how fast, and whether it speaks. */
+  /** Words it should know, added by hand: given to the hearing as hints and to the reply's prompt. */
+  talkWords: string;
 }
-export const VOICE_DEFAULTS: VoicePrefs = { engine: "here", own: "", ownModel: "", start: "hold", language: "en", send: false };
+export const VOICE_DEFAULTS: VoicePrefs = { engine: "here", own: "", ownModel: "", start: "hold", language: "en", send: false, talkWords: "" };
 // mpa.*: kept beside the data too (page-keep.ts), so a change of port keeps them.
 const KEY = "mpa.voice";
 const CHANGED = "friday:voice";
@@ -42,6 +45,7 @@ export function voicePrefs(): VoicePrefs {
     start: got.start === "tap" ? "tap" : "hold",
     language: typeof got.language === "string" && /^[a-z]{2,3}$/.test(got.language) ? got.language : "en",
     send: got.send === true,
+    talkWords: typeof got.talkWords === "string" ? got.talkWords.slice(0, 2000) : "",
   };
   cached = { raw, prefs };
   return prefs;

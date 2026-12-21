@@ -1,9 +1,10 @@
+import { branchName } from "./branch-names.js";
 import { useEffect, useRef, useState } from "react";
 import { spareBranch } from "./branch-names.js";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons.js";
 import type { Send } from "./useSession.js";
-import { placeCard, useDismiss } from "./ui.js";
+import { InlineEdit, placeCard, useDismiss } from "./ui.js";
 import "./branch-race.css";
 
 interface Branch {
@@ -33,8 +34,19 @@ const branchesUrl = (sid: string, invite: string, lane: string) =>
  * the room sees it: a branch that changes under a teammate without a word is
  * how two people end up reading different code in the same session.
  */
-export function BranchButton({ sid, invite, send, lane, branch, idle = true }: { sid: string; invite: string; send: Send; lane: string; branch?: string; /** No run going: an agent may just have switched. */ idle?: boolean }) {
+export function BranchButton({ sid, invite, send, lane, branch, idle = true, editable = false }: { sid: string; invite: string; send: Send; lane: string; branch?: string; /** No run going: an agent may just have switched. */ idle?: boolean; /** A pencil beside it that renames the branch in place (the Details panel; Arun, 2026-12-20). */ editable?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState("");
+  const rename = async (typed: string) => {
+    const to = branchName(typed);
+    setEditing(false);
+    if (!to || to === branch) return;
+    setSaving(to);
+    const r = await send({ type: "folder.git", action: "rename", name: to, lane, quiet: true });
+    setSaving("");
+    if (!r.ok) window.dispatchEvent(new CustomEvent("friday:notice", { detail: r.error ?? "Couldn't rename the branch." }));
+  };
   const btn = useRef<HTMLButtonElement>(null);
   const [none, setNone] = useState(() => notRepo.has(`${sid}:${lane}`));
 
@@ -73,6 +85,8 @@ export function BranchButton({ sid, invite, send, lane, branch, idle = true }: {
   }, [sid, invite, lane, idle]);
 
   if (none) return null;
+  if (editing) return <InlineEdit className="branch-edit" value={branch ?? ""} label="Branch name" maxLength={100} onSave={(v) => void rename(v)} onCancel={() => setEditing(false)} caretAtEnd />;
+  const shown = saving || branch;
   return (
     <>
       <button
@@ -82,15 +96,20 @@ export function BranchButton({ sid, invite, send, lane, branch, idle = true }: {
         aria-haspopup="dialog"
         aria-expanded={open}
         // The name is cut short with an ellipsis in a narrow header, so the whole of it is in the tooltip.
-        title={branch || "Which branch this folder is on"}
+        title={shown || "Which branch this folder is on"}
         // Named even when a narrow bar shows only its icon.
-        aria-label={`Branch: ${branch || "no branch"}`}
+        aria-label={`Branch: ${shown || "no branch"}`}
         onClick={() => setOpen((v) => !v)}
       >
         <Icon name="gitBranch" size={12} />
-        <span className="branch-name">{branch || "no branch"}</span>
+        <span className="branch-name">{shown || "no branch"}</span>
         <Icon name="chevronsUpDown" size={12} />
       </button>
+      {editable && branch && (
+        <button type="button" className="icon-btn tiny branch-edit-btn" aria-label={`Rename branch ${branch}`} title="Rename branch" disabled={!!saving} onClick={() => setEditing(true)}>
+          {saving ? <span className="spinner" /> : <Icon name="pencil" size={12} />}
+        </button>
+      )}
       {open && <BranchCard sid={sid} invite={invite} send={send} lane={lane} current={branch} trigger={btn.current} onClose={() => setOpen(false)} />}
     </>
   );
@@ -271,23 +290,6 @@ export interface FolderBranch {
 /** How a picked branch is named to git: origin's own for one only origin has. */
 export const branchRef = (b: FolderBranch | undefined, name: string): string => (b?.remote ? `origin/${name}` : name);
 
-/**
- * A typed name as a branch git will take, the way GitHub makes one: "fix login bug" is fix-login-bug (2026-11-02: a name with
- * spaces started the session and stopped it straight away on git's "is not a valid branch name", with git's hints under it).
- * Spaces and what git refuses (~ ^ : ? * [ \, "..", "@{", a dot or slash at an end, ".lock") become hyphens or go.
- */
-export function branchName(typed: string): string {
-  return typed
-    .trim()
-    .replace(/[\s~^:?*[\\\x00-\x1f\x7f]+/g, "-")
-    .replace(/\.{2,}|@\{/g, "-")
-    .replace(/\/{2,}/g, "/")
-    .split("/")
-    .map((part) => part.replace(/^[.-]+/, "").replace(/\.lock$/i, "").replace(/[.-]+$/, ""))
-    .filter(Boolean)
-    .join("/")
-    .replace(/-{2,}/g, "-");
-}
 
 /**
  * Which branch a new session works on, picked before it starts (Arun, 2026-10-25: "make sure they can change the branch they
@@ -381,3 +383,5 @@ function FolderBranchCard({ branches, current, value, asBase, trigger, onPick, o
     document.body,
   );
 }
+
+export { branchName };

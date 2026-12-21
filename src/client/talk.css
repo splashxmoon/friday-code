@@ -1,0 +1,113 @@
+/* Talk to Friday (Talk.tsx), design A "voice well" (Arun, 2026-12-20: "nicer and simpler"): a quiet well of voice bars with the
+   time, your words large, a one-line count, the jobs as a calm list with who takes each, and one button. Theme tokens throughout,
+   so both themes, the solid window off the Mac and a thread's box read the same. One accent (Cobalt); the red dot is the only
+   other colour, and it only breathes. */
+.tk { display: flex; flex: 1 1 auto; flex-direction: column; box-sizing: border-box; width: 100%; min-width: 0; padding: 14px 14px 0; }
+
+/* 1. The voice well: a surface a step off the box, a hairline, the dot, the state in words, thin bars, the time. Its states:
+   starting (a grey dot), listening (red, breathing, the bars moving), paused (a dim dot, the bars as dots), splitting into jobs (the
+   accent, a slow pulse), and a problem (amber, with its one action). */
+.tk-well { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 6px 0 12px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 3.5%, transparent); box-shadow: inset 0 0 0 var(--hair, 1px) var(--border); }
+.tk-rec { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); opacity: .5; transition: background-color .2s, opacity .2s; }
+.tk-well.is-listening .tk-rec { background: var(--red); opacity: 1; animation: tk-breathe 1.8s ease-in-out infinite; }
+.tk-well.is-paused .tk-rec { background: var(--red); opacity: .35; }
+.tk-well.is-splitting .tk-rec { background: var(--acc); opacity: 1; animation: tk-pulse 1.4s ease-in-out infinite; }
+.tk-well.is-problem { background: color-mix(in srgb, var(--amber) 8%, transparent); box-shadow: inset 0 0 0 var(--hair, 1px) color-mix(in srgb, var(--amber) 45%, var(--border)); }
+.tk-well.is-problem .tk-rec { background: var(--amber); opacity: 1; }
+@keyframes tk-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes tk-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.8); } }
+.tk-state { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--ink); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.tk-state b { font-weight: 500; }
+.tk-state-tail { color: var(--text-muted); }
+.tk-well.is-problem { min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
+.tk-well.is-problem .tk-state { flex: 1 1 auto; color: var(--ink); white-space: normal; line-height: 1.35; }
+.tk-bars { display: flex; flex: 1 1 0; align-items: center; justify-content: flex-end; gap: 3px; min-width: 0; height: 24px; overflow: hidden; }
+.tk-bars i { flex: none; width: 3px; height: 3px; border-radius: 3px; background: var(--ink-2); opacity: .5; }
+.tk-well.is-listening .tk-bars i { opacity: .8; }
+.tk-time { flex: none; min-width: 34px; padding-right: 6px; color: var(--text-muted); font: 500 12px/1 var(--font); font-variant-numeric: tabular-nums; text-align: right; }
+.tk-well-act { flex: none; height: 26px; padding: 0 10px; border: 0; border-radius: 7px; background: var(--card); box-shadow: inset 0 0 0 var(--hair, 1px) var(--border-strong, var(--border)); color: var(--ink); font: 500 12px var(--font); cursor: default; -webkit-app-region: no-drag; }
+.tk-well-act:hover { background: color-mix(in srgb, var(--ink) 6%, var(--card)); }
+.tk-problem-sub { margin: 6px 2px 0; color: var(--text-muted); font-size: 12px; }
+
+/* 2. Your words: settled in ink, those still being heard muted. */
+.tk-said { display: flex; flex-direction: column; gap: 6px; max-height: 200px; padding: 14px 2px 4px; overflow-y: auto; scrollbar-width: thin; }
+.tk-words { margin: 0; color: var(--ink); font: 400 15px/1.55 var(--font); letter-spacing: -.003em; overflow-wrap: anywhere; }
+.tk-words.empty, .tk-live { color: var(--text-muted); }
+.tk-msg { margin: 0; color: var(--text-muted); font-size: 12.5px; }
+.tk-msg.bad { color: var(--red); }
+.tk-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--ink-2); font-size: 12.5px; }
+
+/* 3. The count. */
+.tk-count { display: flex; align-items: center; gap: 6px; margin: 8px 2px 2px; color: var(--ink-2); font-size: 12.5px; font-weight: 500; }
+.tk-count svg { color: var(--acc-text, var(--acc)); }
+.tk-count-q { color: var(--amber); font-weight: 500; }
+
+/* 4. The jobs: hairline rows, the title, who takes it, and × on hover or focus. A new row glides in, a changed one flashes once,
+   one taken off folds away. A question turns the chip amber and opens a small card under the row. */
+.tk-jobs { margin: 4px 0 0; padding: 0; list-style: none; }
+.tk-job { border-top: var(--hair, 1px) solid var(--border); }
+.tk-job-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 38px; padding: 0 2px; border-radius: 6px; }
+.tk-job.fresh { animation: tk-in .32s cubic-bezier(.2, .7, .2, 1) both; }
+.tk-job.changed .tk-job-row { animation: tk-flash 1.1s ease-out both; }
+.tk-job.gone { overflow: hidden; animation: tk-out .26s ease-in both; pointer-events: none; }
+@keyframes tk-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes tk-flash { from { background: color-mix(in srgb, var(--acc) 12%, transparent); } to { background: transparent; } }
+@keyframes tk-out { from { opacity: 1; max-height: 40px; } to { opacity: 0; max-height: 0; } }
+.tk-job-t { flex: 1; min-width: 0; overflow: hidden; color: var(--ink); font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
+.tk-who { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; max-width: 50%; height: 26px; padding: 0 10px 0 6px; border: 0; border-radius: 13px; background: color-mix(in srgb, var(--ink) 4%, transparent); box-shadow: inset 0 0 0 var(--hair, 1px) var(--border); color: var(--ink); font: 500 12.5px var(--font); cursor: default; overflow: hidden; -webkit-app-region: no-drag; }
+.tk-who:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.tk-who > :not(:last-child) { flex: none; }
+.tk-who > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* In a thread, where a job goes: "Here" or "New thread", muted, before who takes it; pressed, it changes. */
+.tk-where { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border: 0; border-radius: 7px; background: none; color: var(--text-muted); font: 500 12px var(--font); white-space: nowrap; cursor: default; -webkit-app-region: no-drag; }
+.tk-where:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink-2); }
+.tk-where:focus-visible { outline: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc) 35%, transparent); }
+.tk-where svg { flex: none; }
+.tk-who-q, .tk-who-q:hover { padding: 0 10px; background: color-mix(in srgb, var(--amber) 12%, transparent); box-shadow: inset 0 0 0 var(--hair, 1px) color-mix(in srgb, var(--amber) 50%, var(--border)); color: var(--amber); white-space: nowrap; }
+.tk-drop { display: grid; flex: none; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: default; opacity: 0; -webkit-app-region: no-drag; }
+.tk-job:hover .tk-drop, .tk-drop:focus-visible { opacity: 1; }
+.tk-drop:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
+@media (hover: none) { .tk-drop { opacity: 1; } }
+.tk-q { margin: 0 0 10px; padding: 10px 12px; border-radius: 9px; background: color-mix(in srgb, var(--amber) 5%, transparent); box-shadow: inset 0 0 0 var(--hair, 1px) color-mix(in srgb, var(--amber) 35%, var(--border)); }
+.tk-q p { margin: 0 0 8px; color: var(--ink); font-size: 13px; }
+.tk-q-o { display: flex; flex-wrap: wrap; gap: 6px; }
+.tk-q-o button { min-height: 28px; padding: 4px 12px; text-align: left; line-height: 1.3; border: 0; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 var(--hair, 1px) var(--border-strong, var(--border)); color: var(--ink); font: 500 12.5px var(--font); cursor: default; -webkit-app-region: no-drag; }
+.tk-q-o button:hover { background: color-mix(in srgb, var(--ink) 6%, var(--card)); }
+.tk-q-o button:focus-visible, .tk-well-act:focus-visible { outline: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc) 35%, transparent); }
+
+/* After the button: one centred line, then the talk closes. */
+.tk.tk-sent { padding: 0; }
+.tk-sent-line { text-wrap: balance; display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; box-sizing: border-box; min-height: 52px; margin: 0; padding: 0 16px; color: var(--ink); font-size: 13px; font-weight: 500; text-align: center; animation: tk-in .25s ease-out both; }
+.tk-sent-line svg { flex: none; color: var(--acc-text, var(--acc)); }
+
+/* 5. The footer: Esc to cancel, faint, and the one button. */
+.tk-end { display: flex; align-items: center; gap: 10px; min-height: 52px; margin-top: 6px; border-top: var(--hair, 1px) solid var(--border); }
+.tk-cancel { display: inline-flex; flex: none; white-space: nowrap; align-items: center; gap: 5px; height: 26px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: var(--text-muted); font: 12px var(--font); cursor: default; -webkit-app-region: no-drag; }
+.tk-cancel:hover { color: var(--ink-2); }
+.tk-cancel kbd { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 5px; background: var(--card); box-shadow: 0 0 0 var(--hair, 1px) var(--border-strong, var(--border)); color: var(--ink-2); font: 11px var(--font); }
+.tk-start { display: inline-flex; flex: none; align-items: center; height: 30px; margin-left: auto; padding: 0 14px; border: 0; border-radius: 8px; background: var(--acc); color: var(--on-accent, #fff); font: 500 13px var(--font); cursor: default; -webkit-app-region: no-drag; }
+.tk-start:not(:disabled):hover { filter: brightness(1.06); }
+.tk-start:disabled { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--text-muted); }
+.tk-cancel:focus-visible, .tk-who:focus-visible, .tk-start:focus-visible, .tk-drop:focus-visible { outline: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc) 35%, transparent); }
+
+@media (prefers-reduced-motion: reduce) { .tk-well .tk-rec, .tk-job.fresh, .tk-job.changed .tk-job-row, .tk-job.gone, .tk-sent-line { animation: none !important; } .tk-job.gone { display: none; } }
+
+/* The box's own two buttons for voice, at the end of its line: the mic (words into the box) and Talk to Friday. */
+.qs-voice { display: flex; flex: none; align-items: center; gap: 2px; margin: -2px -6px 0 0; }
+.qs-voice .voice-right { display: contents; }
+.qs-voice .voice-esc { display: none; }
+.qs-talk { display: grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--r-md, 8px); background: none; color: var(--ink-3, var(--text-muted)); cursor: default; -webkit-app-region: no-drag; }
+.qs-talk:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+.qs-talk:focus-visible { outline: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc) 35%, transparent); }
+.qs-talk:disabled { opacity: .5; }
+
+/* Narrow: the × always shows (there may be no pointer to hover with). */
+@media (max-width: 460px) { .tk-drop { opacity: 1; } .tk-who { max-width: 55%; } .tk-where span { display: none; } .tk-where { padding: 0 5px; } }
+
+/* In a coding thread's message box (SessionTalk.tsx): the talk takes the box's place, at the box's own width. A box narrowed by a
+   split pane or an open panel reads as a narrow window. */
+.tk-session { margin: 0; container: tk-session / inline-size; }
+/* A very narrow thread box (beside an open panel): who takes a job shows as its mark alone (its name in the tooltip), so the job's
+   title keeps the room. */
+@container tk-session (max-width: 340px) { .tk-session .tk-who.has-mark { gap: 0; padding: 0 6px; } .tk-session .tk-who.has-mark > span:last-child { display: none; } }
+@container tk-session (max-width: 460px) { .tk-session .tk-cancel-w { display: none; } .tk-session .tk-drop { opacity: 1; } .tk-session .tk-who { max-width: 55%; } .tk-session .tk-where span { display: none; } .tk-session .tk-where { padding: 0 5px; } }

@@ -1,7 +1,9 @@
+import { nameAsk, nameFrom } from "./name-from-work.js";
 import { workspaceParam } from "./workspace-model.js";
 import { laterRoutes, type LaterDeps } from "./routes/later.js";
 import { idleCompactRoutes } from "./routes/idle-compact.js";
 import { sideChatRoutes } from "./routes/side-chat.js";
+import { talkRoutes } from "./routes/talk.js";
 import { brainRoutes, type BrainDeps } from "./routes/brain.js";
 import { codeTasksNow, vscodeRoutes, type VscodeDeps } from "./routes/vscode.js";
 import { crossSite, json, JSON_MAX, readBody, readJson, str } from "./http-util.js";
@@ -317,6 +319,8 @@ import { CrewHomeKeeper } from "./crew-home.js";
 import { sleepNote, sleepPush, SLEEP_NOTE_MIN_MS, type CrewNow } from "./crew-always-on.js";
 
 
+/** Friday's own GitHub OAuth app, the one its sign-in uses: a client id is public by design (GitHub's device flow needs no secret). */
+const FRIDAY_GITHUB_CLIENT_ID = "Ov23li9kK4ttAxWHwAbo";
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Resolved once: the traversal guard in serveStatic compares against this with
 // path.sep, so a relative or forward-slashed PUBLIC_DIR would never match.
@@ -687,6 +691,8 @@ export async function createApp(o: AppOptions) {
       const [events, state] = await Promise.all([store.events(sid), store.state(sid)]);
       for (const id of threadsToSettle(events, state.threads, lane)) await store.append(sid, { id: "system", name: "System", kind: "system" }, { type: "thread.resolved", id, auto: { lane } });
     })().catch((e) => closingOr("[threads]", e));
+    // Its name, from what its first finished turn did (name-from-work.ts).
+    void nameFromWork(sid, lane).catch((e) => closingOr("[name]", e));
     // A coding tool that couldn't answer is a line, not a stack trace each run (2026-11-04 end-to-end check: 33 of them).
     // A provider out of credits or allowance is let be for an hour, not asked again after every turn (user report 2026-12-11:
     // "repeated background learning failures reporting insufficient provider credits").
@@ -1589,6 +1595,35 @@ export async function createApp(o: AppOptions) {
     const params = { tool, system: q.system, prompt: q.prompt, lean: true, ...(model ? { model } : {}) };
     return (await callHost("ask", params, { serverUrl: selfUrl, user: { id: owner, name: "" }, runners: localRunners })) as { text: string };
   };
+  /**
+   * A coding thread named for what its work turned out to be, once, after its first turn that ended well (name-from-work.ts): only while
+   * it is still called by its first message (never renamed by the person, an agent or Friday), on the thread's own tool's fast model.
+   * Named quietly, as a new thread is, and its branch follows as a rename's does (core.nameFromWork).
+   */
+  async function nameFromWork(sid: string, lane: string): Promise<void> {
+    // Off for the test suite, where a stand-in tool's answers would rename every spec's threads (e2e/local.ts); on everywhere else.
+    if (process.env.FRIDAY_NAME_THREADS === "0") return;
+    const [state, events] = await Promise.all([store.state(sid), store.events(sid)]);
+    if (!state.engines[lane]?.tool) return;
+    const end = events.findLast((x) => x.body.type === "run.ended" && (x.lane ?? MAIN_LANE) === lane);
+    if (end?.body.type !== "run.ended" || end.body.outcome !== "done") return;
+    const first = events.find((x) => x.body.type === "instruction" && x.actor.kind === "human");
+    if (first?.body.type !== "instruction" || !first.body.text.trim()) return;
+    // Named by someone already (the person, an agent, or Friday from a linked thread's first message): that name stands.
+    if (events.some((x) => x.body.type === "session.updated" && x.body.title)) return;
+    if (!(await redis.set(`${o.prefix}named:${sid}`, "1", "EX", 30 * 86_400, "NX"))) return;
+    const reader = await learnerFor(state, lane).catch(() => null);
+    if (!reader) return;
+    const said = events.findLast((x) => x.body.type === "agent.message" && (x.lane ?? MAIN_LANE) === lane);
+    const q = nameAsk({ ask: first.body.text, said: said?.body.type === "agent.message" ? said.body.text : "", files: (state.diffs[lane]?.files ?? []).map((f) => f.path) });
+    const text = (await reader.llm.complete({ system: q.system, messages: [{ role: "user", content: q.prompt }], tools: [], signal: AbortSignal.timeout(60_000), reasoningEffort: "low", ...(reader.model ? { model: reader.model } : {}) })).text;
+    const title = nameFrom(text);
+    const now = await store.state(sid);
+    // Renamed while it was being named: the person's name stands.
+    if (!title || title === now.title || now.title !== state.title) return;
+    await core.nameFromWork(sid, title, now.ownerId);
+  }
+
   async function learnerFor(state: SessionState, lane: string): Promise<{ llm: LLM; model?: string } | null> {
     if (isOwnModel(state.options.model)) return { llm, model: state.options.model };
     const tool = state.engines[lane]?.tool;
@@ -8879,6 +8914,23 @@ export async function createApp(o: AppOptions) {
             combineLane.set(sid, lane);
             return { output: `Bringing ${sids.length} thread${sids.length === 1 ? "" : "s"} together. It commits by itself once merged, with no checks: you're told when it lands, then check it yourself. You're asked if a conflict needs settling.` };
           }
+          // A branch named for what the work is (Arun, 2026-12-20: branches "fully agentic and dynamic"): this thread's own, with no
+          // thread named, or another of the project's. Renamed as the person's branch button does, so every view names the new one.
+          if (action === "rename_branch") {
+            const to = arg("branch").trim().slice(0, 100);
+            if (!to) return { output: "Give the branch's new name.", isError: true };
+            const named = arg("thread").trim();
+            const other = named && named !== sid ? find(named) : undefined;
+            if (named && named !== sid && !other) return { output: `There's no thread "${named}" in this project. list them first.`, isError: true };
+            if (other && other.s.ownerId !== here.ownerId) return { output: `"${other.s.title}" is a teammate's thread: ask them instead.`, isError: true };
+            const target = other?.s ?? here;
+            const at = other ? leadOf(other.s, MAIN_LANE) : lane;
+            const was = target.engines[at]?.branch ?? "";
+            const r = await core.handle(target.id, ownerOf(target), { type: "folder.git", action: "rename", name: to, lane: at });
+            if (!r.ok) return { output: r.error ?? "Couldn't rename the branch.", isError: true };
+            const now = (await store.state(target.id)).engines[at]?.branch ?? to;
+            return { output: was && was !== now ? `Renamed the branch ${was} to ${now}${other ? ` in "${other.s.title}"` : ""}.` : `The branch is ${now}.` };
+          }
           const t = find(arg("thread"));
           if (!t) return { output: `There's no thread "${arg("thread")}" in this project. list them first.`, isError: true };
           if (t.s.ownerId !== here.ownerId) return { output: `"${t.s.title}" is a teammate's thread: ask them instead.`, isError: true };
@@ -8891,9 +8943,13 @@ export async function createApp(o: AppOptions) {
           if (action === "rename") {
             const title = arg("title").replace(/\s+/g, " ").slice(0, 120);
             if (!title) return { output: "Give its new title.", isError: true };
+            // Read before the write: the state may be the store's own, which the write brings up to date.
+            const was = t.s.title;
             await store.append(t.s.id, { id: me.id, name: me.name, kind: "human" }, { type: "session.updated", options: {}, title });
-            await store.append(sid, { id: "agent", name: asker, kind: "agent" }, { type: "thread.managed", sid: t.s.id, title, fromName: asker, action: "renamed", was: t.s.title }, { lane });
-            return { output: `Renamed "${t.s.title}" to "${title}".` };
+            await store.append(sid, { id: "agent", name: asker, kind: "agent" }, { type: "thread.managed", sid: t.s.id, title, fromName: asker, action: "renamed", was }, { lane });
+            // Its branch follows while it still has Friday's name for the old title and isn't pushed (core.branchFollows).
+            await core.branchFollows(t.s.id, was, title, t.s.ownerId).catch((e) => console.error("[threads] branch follows", e));
+            return { output: `Renamed "${was}" to "${title}".` };
           }
           if (action === "stop") {
             const at = leadOf(t.s, MAIN_LANE);
@@ -10128,6 +10184,8 @@ export async function createApp(o: AppOptions) {
     if (/^\/api\/sessions\/[\w-]+\/helpers$/.test(url.pathname) && (await helperRoutes({ memberOnly, state: (sid) => store.state(sid), helpers }, req, res, url))) return;
     if (/^\/api\/sessions\/[\w-]+\/workspace$/.test(url.pathname) && (await workspaceRoutes.handle(req, res, url))) return;
     if (/^\/api\/sessions\/[\w-]+\/group$/.test(url.pathname) && (await groupRoutes({ memberOnly, groups, secret: o.secret, ownerOf: async (x) => (await store.state(x).catch(() => null))?.ownerId ?? null, ...(core.split?.live ? { bringing: (x: string) => core.split!.live!(x) } : {}), act: (sid, me, body) => core.handle(sid, me, { ...body, type: "group.act" } as never) as never }, req, res, url))) return;
+    // Talk to Friday (talk.ts): a spoken reply from the person's own coding tool, on this computer.
+    if (url.pathname.startsWith("/api/talk/") && (await talkRoutes({ identity, host: (me, method, params, progress) => callHost(method, params, { ...hostCtx(me), ...(progress ? { progress } : {}) }) }, req, res, url))) return;
     if (/^\/api\/sessions\/[\w-]+\/side-chat$/.test(url.pathname) && (await sideChatRoutes({ memberOnly, state: (sid) => store.state(sid), ask: (me, p) => callHost("ask", p, hostCtx(me)) as Promise<{ text: string }> }, req, res, url))) return;
 
     // Friday as co-author on commits made through it (coauthor.ts; Arun, 2026-12-07): on unless turned off, kept in ~/.friday/git.json
@@ -10633,7 +10691,9 @@ export async function createApp(o: AppOptions) {
         if (params.worktree && typeof params.title !== "string") params.title = (await store.state(sid).catch(() => null))?.title ?? ""; // spec 32: copies named for the thread
       }
       // Connecting GitHub is GitHub's device flow under Friday's own OAuth app: its client id is public, and is this server's to say.
-      if (method === "github.connect") params.clientId = (process.env.GITHUB_DEVICE_CLIENT_ID || process.env.GITHUB_CLIENT_ID || process.env.GITHUB_MCP_CLIENT_ID || "").trim();
+      // The app people download has none of the server's settings, so Friday's own is the fallback: without it Connect could only
+      // say it wasn't set up (Arun, 2026-12-20, a friend's first run).
+      if (method === "github.connect") params.clientId = (process.env.GITHUB_DEVICE_CLIENT_ID || process.env.GITHUB_CLIENT_ID || process.env.GITHUB_MCP_CLIENT_ID || FRIDAY_GITHUB_CLIENT_ID).trim();
       const ok = method === "start" ? 201 : 200;
       try {
         if (!useLink) {
@@ -11322,6 +11382,21 @@ export async function createApp(o: AppOptions) {
       const r = await core.handle(sid, me, { type: "settings.update", title });
       if (!r.ok) return json(res, 403, { error: r.error ?? "Couldn't rename it." });
       return json(res, 200, { title: (await store.state(sid)).title });
+    }
+    // Its branch renamed from the sidebar, without opening it (Arun, 2026-12-20: "be able to rename branches"): the lead lane's, as the
+    // Details panel's branch button renames it, so every view names the new one.
+    const branchRoute = url.pathname.match(/^\/api\/sessions\/([\w-]+)\/branch$/);
+    if (req.method === "POST" && branchRoute) {
+      const sid = branchRoute[1]!;
+      const me = await memberOnly(req, res, sid);
+      if (!me) return;
+      const name = str((await readJson(req)).name, 100).trim();
+      if (!name) return json(res, 400, { error: "Give the branch a name." });
+      const state = await store.state(sid);
+      const lane = leadOf(state, MAIN_LANE);
+      const r = await core.handle(sid, me, { type: "folder.git", action: "rename", name, lane });
+      if (!r.ok) return json(res, 403, { error: r.error ?? "Couldn't rename the branch." });
+      return json(res, 200, { branch: (await store.state(sid)).engines[lane]?.branch ?? name });
     }
     const planRoute = url.pathname.match(/^\/api\/sessions\/([\w-]+)\/plan$/);
     if (req.method === "GET" && planRoute) {

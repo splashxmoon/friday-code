@@ -11,14 +11,12 @@ import { failLine, noticedTitle, startNoticing } from "./beside-notice.js";
 /**
  * Friday beside you's corner window (spec 23, phase 2; Arun, 2026-12-08: "build phase 2", and of the menu bar's panel, "we should
  * get rid of this then"). One small window at the screen's corner holds what is worth seeing while you work elsewhere, newest on
- * top: a crew mate's work and answer (a task from the ⌘⇧Space box), a thread that started, finished or needs you, and a command
- * that failed in Terminal or iTerm, with Fix it and Why?. Hidden while it holds nothing. Its page (?view=beside, BesidePill.tsx)
- * is loaded once and kept: it reads how threads stand, adds them here, and keeps the menu bar's mark right.
+ * top: a command that failed in Terminal or iTerm, with Fix it and Why?, and a habit's question. Threads and crew mates' tasks are
+ * tabs in the quick start panel now (desktop-quick.ts); this page still watches how threads stand and hands that news on. Hidden
+ * while it holds nothing. Its page (?view=beside, BesidePill.tsx) is loaded once and kept, and keeps the menu bar's mark right.
  */
 
 export type PillItem =
-  | { id: string; kind: "mate"; sid: string; invite: string; lane: string; mate: string; task: string; after: number; at: number }
-  | { id: string; kind: "thread"; sid: string; invite: string; title: string; line: string; state: "working" | "done" | "needs"; lane?: string; at: number }
   | { id: string; kind: "noticed"; app: string; title: string; line: string; raw: SeenRaw; fail: FailKind; at: number }
   /** Asked once after five Fix its of one kind in a row (beside.ts answered): just do that kind from now on? */
   | { id: string; kind: "habit"; fail: FailKind; title: string; at: number };
@@ -49,7 +47,8 @@ export function registerBeside(deps: {
   trusted: (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => boolean;
   /** The main window, to know when it is in front (it says things there itself). */
   main: () => BrowserWindow | null;
-  openSession: (sid: string, invite?: string, lane?: string) => boolean;
+  /** The quick start panel (desktop-quick.ts), reached late: threads' news becomes its tabs. */
+  side: () => { news: (n: { sid: string; invite: string; title: string; state: "working" | "needs" | "done" | "failed"; ask?: string; lane?: string }) => void; has: (sid: string) => boolean } | null;
   /** The ⌘⇧Space box, opened on what was noticed, with words to start. */
   openBox: (o: { raw: SeenRaw; text: string; go: boolean; mode?: "plan"; quiet?: boolean }) => void;
   /** The menu bar's mark: how many work, how many need you. */
@@ -225,9 +224,9 @@ export function registerBeside(deps: {
   /** Shown with what it holds, hidden when it holds nothing; never takes the focus from where you are. */
   const sync = () => {
     if (!win || win.isDestroyed()) return;
-    // Paused or in quiet hours: only what you asked for (a crew mate's task) shows; the rest waits.
+    // Paused or in quiet hours: what comes in waits.
     wasHushed = hush();
-    const shown = wasHushed ? items.filter((x) => x.kind === "mate") : items;
+    const shown = wasHushed ? [] : items;
     win.webContents.send("friday:beside-items", shown);
     // The corner shows only with something in it. At the notch Friday is always there while on; above the Dock or taskbar, while
     // something works or waits.
@@ -296,15 +295,11 @@ export function registerBeside(deps: {
   };
 
   const add = (item: PillItem) => {
-    // A thread the window has already said something about takes the new news in its place, at the top.
-    const sid = "sid" in item ? item.sid : "";
-    const prev = items.find((x) => x.id === item.id || (sid && "sid" in x && x.sid === sid));
-    // A crew mate's row follows its own thread: a finish or a question there is shown in that row, not as a second one.
-    if (prev?.kind === "mate" && item.kind === "thread") return;
+    // The same row again takes the new news in its place, at the top.
+    const prev = items.find((x) => x.id === item.id);
     items = [item, ...items.filter((x) => x !== prev)].slice(0, MAX_ITEMS);
     sync();
-    // A crew mate's step changing isn't news; something new or a state that changed is.
-    if (!prev || ("state" in prev && "state" in item && prev.state !== item.state)) news();
+    if (!prev) news();
   };
 
   const fromPill = (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => !!win && !win.isDestroyed() && e.sender === win.webContents && deps.trusted(e);
@@ -329,20 +324,10 @@ export function registerBeside(deps: {
     const b = win.getBounds();
     if (b.height !== height) win.setBounds({ ...b, height });
   });
-  // The reply line in a crew mate's row: the window takes the keyboard while you type there.
-  ipcMain.on("friday:beside-focus", (e) => {
-    if (fromPill(e) && win && !win.isFocused()) win.focus();
-  });
   ipcMain.on("friday:beside-dismiss", (e, id: unknown) => {
     if (!fromPill(e)) return;
     items = items.filter((x) => x.id !== id);
     sync();
-  });
-  ipcMain.on("friday:beside-open", (e, sid: unknown, invite: unknown, lane: unknown) => {
-    if (!fromPill(e) || typeof sid !== "string") return;
-    items = items.filter((x) => !("sid" in x) || x.sid !== sid);
-    sync();
-    deps.openSession(sid.slice(0, 80), typeof invite === "string" ? invite.slice(0, 2000) : undefined, typeof lane === "string" ? lane.slice(0, 40) : undefined);
   });
   // Fix it or Why? on a failed command: the box opens on it, with the words, and starts (Why? looks only, in Plan).
   ipcMain.on("friday:beside-act", (e, id: unknown, how: unknown) => {
@@ -362,20 +347,25 @@ export function registerBeside(deps: {
     const k = FAIL_KINDS.find((x) => x.kind === fail);
     if (k) add({ id: `habit:${k.kind}`, kind: "habit", fail: k.kind, title: k.ask, at: Date.now() });
   });
-  // The page's own news about threads (it watches them): the main window says it itself while it is in front.
-  ipcMain.on("friday:beside-thread", (e, t: unknown) => {
-    if (!fromPill(e) || !config.on) return;
+  // News about threads, as tabs in the quick start panel, never cards here. It comes from the corner page (which runs only while
+  // Friday has no window of its own) and from the main window's own page (friday:panel-news). The Beside you setting gates this
+  // window's own cards only, never the panel's tabs. The main window says it itself while it is in front, so a thread with no tab
+  // yet is not added then; one that has a tab always follows.
+  const threadNews = (t: unknown) => {
     const v = (t ?? {}) as Record<string, unknown>;
     const s = (k: string, n: number) => (typeof v[k] === "string" ? (v[k] as string).slice(0, n) : "");
-    const state = v.state === "needs" ? "needs" : v.state === "working" ? "working" : "done";
+    const state = v.state === "needs" ? "needs" : v.state === "working" ? "working" : v.state === "failed" ? "failed" : "done";
     const sid = s("sid", 80);
-    if (!sid) return;
-    // An update to a row already shown always lands; a new one only while you are away from Friday's window.
-    const shown = items.some((x) => "sid" in x && x.sid === sid);
-    if (!shown && mainInFront()) return;
-    if (!shown && state === "working") return;
-    if (!shown && hush()) return;
-    add({ id: `thread:${sid}`, kind: "thread", sid, invite: s("invite", 2000), title: s("title", 120) || "A thread", line: s("line", 200), state, ...(s("lane", 40) ? { lane: s("lane", 40) } : {}), at: Date.now() });
+    const side = deps.side();
+    if (!sid || !side) return;
+    if (!side.has(sid) && (mainInFront() || hush())) return;
+    side.news({ sid, invite: s("invite", 2000), title: s("title", 120), state, ...(s("ask", 300) ? { ask: s("ask", 300) } : {}), ...(s("lane", 40) ? { lane: s("lane", 40) } : {}) });
+  };
+  ipcMain.on("friday:beside-thread", (e, t: unknown) => {
+    if (fromPill(e)) threadNews(t);
+  });
+  ipcMain.on("friday:panel-news", (e, t: unknown) => {
+    if (deps.trusted(e)) threadNews(t);
   });
   ipcMain.on("friday:beside-state", (e, working: unknown, needs: unknown) => {
     if (!fromPill(e)) return;

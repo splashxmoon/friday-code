@@ -2003,6 +2003,7 @@ export function ErrorLine({ error, name }: { error: string; /** Whose error: the
     const away = (e: MouseEvent) => !wrap.current?.contains(e.target as Node) && setOpen(false);
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      e.preventDefault();
       setOpen(false);
       wrap.current?.querySelector<HTMLElement>(".rsp-err-line")?.focus();
     };

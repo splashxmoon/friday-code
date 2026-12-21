@@ -2,8 +2,9 @@ import { ChevronRightIcon, MoonIcon, ShieldCheckIcon, ShieldIcon, ShieldXIcon } 
 import { ENGINE_NAMES, MAIN_LANE, type SessionEvent } from "../../types.js";
 import { GO_AHEAD_WORDS } from "../../guardrails.js";
 import { Icon } from "../icons.js";
+import { AskEscOff } from "./ask-esc.js";
 import { PinnedLine, useDocked } from "../decision-dock-store.js";
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useContext, useEffect, useRef, useState } from "react";
 import { agentNameFor } from "../agent-name.js";
 import { api } from "../api.js";
 import { approvers } from "../../agent-state.js";
@@ -211,11 +212,12 @@ export function WaitedFor({ since }: { since: number }) {
 export function useAskKeys(on: boolean): { card: React.RefObject<HTMLDivElement | null>; keys: React.MutableRefObject<{ yes: () => void; no: () => void } | null> } {
   const card = useRef<HTMLDivElement>(null);
   const keys = useRef<{ yes: () => void; no: () => void } | null>(null);
+  const escOff = useContext(AskEscOff);
   useEffect(() => {
     if (!on) return;
     const onKey = (e: KeyboardEvent) => {
       const yes = e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
-      if ((e.key !== "Escape" && !yes) || e.defaultPrevented || e.isComposing) return;
+      if ((e.key !== "Escape" && !yes) || (escOff && !yes) || e.defaultPrevented || e.isComposing) return;
       // The kit's card too (.apv-kit, the one in use since 2026-11-28): left out, Esc and ⌘↵ from the feed never reached it.
       const cards = document.querySelectorAll(".apv[data-needs], .mp[data-needs], .apv-kit[data-needs]");
       if (cards[cards.length - 1] !== card.current || document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
@@ -228,7 +230,7 @@ export function useAskKeys(on: boolean): { card: React.RefObject<HTMLDivElement 
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [on]);
+  }, [on, escOff]);
   return { card, keys };
 }
 
@@ -252,6 +254,8 @@ export function PermissionCard({ ev, ctx, docked = false }: { ev: Ev<"engine.app
   const rules = useAllowRules(offerAlways);
   // Esc and ⌘↵ from the feed or an empty box too (useAskKeys); a crew mate's card has its own (MatePermission).
   const { card: cardEl, keys } = useAskKeys(waiting && may && !state.options.team);
+  // In the quick start panel Esc is the panel's (it collapses): the focused card never answers on it there.
+  const escOff = useContext(AskEscOff);
   // Said yes to by Friday, its crew mate trusted with its kind (Teammate.trust): a receipt that says so, where the card was.
   const trusted = ctx.events.find((e) => e.body.type === "goahead.trusted" && e.body.id === b.id);
   // One quiet line in plain words, "Sage clicked “Submit” on mcpservers.org · you allowed it", with no code styling: the old
@@ -361,7 +365,7 @@ export function PermissionCard({ ev, ctx, docked = false }: { ev: Ev<"engine.app
       // buttons show; a and d still answer while the card itself has focus.
       onKeyDown={(e) => {
         if (!waiting || !may || busy) return;
-        if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), void answer(false));
+        if (e.key === "Escape") return void (escOff || (e.preventDefault(), e.stopPropagation(), void answer(false)));
         else if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !hostWait) (e.preventDefault(), e.stopPropagation(), void run());
         else if (e.target !== e.currentTarget) return;
         else if (e.key === "a" || e.key === "A") (e.preventDefault(), void run());

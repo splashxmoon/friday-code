@@ -37,3 +37,8 @@
    selects beside it, its chevron at its end whether or not a folder is picked. */
 .wf-inspector .auto-where-btn { height: 36px; }
 .auto-where-btn > svg:last-child { margin-left: auto; }
+
+/* Runs a day: as tall as the fields above and below it (36px), not the kit's small 28px. */
+.wf-inspector .af-perday.ui-nmic { --h: 36px; width: 112px; }
+/* In a panel row, the folder reads like the other values beside it: regular weight, the room it needs. */
+.wf-row-ctl .auto-where-name { flex: 0 1 auto; max-width: none; font-weight: 400; }

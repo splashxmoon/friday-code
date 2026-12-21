@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Switch, Choice } from "./settings-kit.js";
+import { Switch, Choice, Input } from "./settings-kit.js";
 import { Select } from "@/components/affect";
 import { hostApi } from "./local.js";
 import { groupOwn } from "./own-groups.js";
@@ -142,3 +142,25 @@ export function SendWhenStopControl() {
 }
 
 type VoicePick = "here" | "key";
+
+// ── Talk to Friday (Talk.tsx) ────────────────────────────────────────
+
+/** Which engine hears a talk on this computer, and why: the system's own, or Whisper when it is missing or was refused. */
+export function TalkEngineRow() {
+  const [s, setS] = useState<{ engine: string; why: string } | null>(null);
+  useEffect(() => void import("./talk-hear.js").then((m) => m.hearStatus()).then(setS, () => {}), []);
+  const name = !s ? "Looking…" : s.engine === "mac" ? "The Mac's own" : s.engine === "windows" ? "Windows' own" : s.engine === "stand-in" ? "A stand-in" : "Whisper in Friday";
+  return (
+    <SetRow label="Hearing" setting="talk-engine" meta={name} sub={s?.why}>
+      {null}
+    </SetRow>
+  );
+}
+
+/** Words it should know, besides the projects, branches, crew mates and coding tools it already knows. */
+export function TalkWordsControl() {
+  const prefs = useVoicePrefs();
+  const [text, setText] = useState(prefs.talkWords);
+  useEffect(() => setText(prefs.talkWords), [prefs.talkWords]);
+  return <Input aria-label="Words it should know" value={text} placeholder="Supabase, webhooks, Tailwind" onChange={(e) => setText(e.target.value)} onBlur={() => setVoicePrefs({ talkWords: text })} onKeyDown={(e) => e.key === "Enter" && setVoicePrefs({ talkWords: text })} />;
+}

@@ -112,7 +112,7 @@ import { Select, SelectContent, SelectItem,
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { Dot, PageTabs, Tip, type DotState } from "@/components/dass/page-bits";
+import { Dot, Tip, type DotState } from "@/components/dass/page-bits";
 import { DescribeChat, Elapsed, RunDock, runWords, SidePanel, type SideTab } from "./workflow-side.js";
 import { SegmentedControl } from "@/components/affect";
 import { StepSkill } from "./CrewSkills.js";
@@ -1702,7 +1702,16 @@ function Canvas({ d, steps, names, others, sel, live, shown, tried, checks, hook
       const box = el.getBoundingClientRect();
       const r = card.getBoundingClientRect();
       const right = box.right - (box.width > 700 ? 372 : 16);
-      const dx = r.right > right ? right - r.right : r.left < box.left + 16 ? box.left + 16 - r.left : 0;
+      let dx = r.right > right ? right - r.right : r.left < box.left + 16 ? box.left + 16 - r.left : 0;
+      // A card or "+" cut by the panel's edge, half in sight: moved clear of it too, while the card opened stays in sight.
+      const edge = (el.closest(".wf-main") ?? document).querySelector(".wf-inspector")?.getBoundingClientRect().left ?? right;
+      const cut = [...(flow.current?.querySelectorAll<HTMLElement>("[data-wf-node], .wf-gap:not(.hide) .wf-plus") ?? [])]
+        .map((x) => x.getBoundingClientRect())
+        .filter((b) => b.left + dx < edge && b.right + dx > edge);
+      if (cut.length) {
+        const more = Math.min(right, edge - 24) - Math.max(...cut.map((b) => b.right + dx));
+        if (r.left + dx + more >= box.left + 16) dx += more;
+      }
       if (dx) setShift((s) => ({ ...s, x: s.x + dx }));
     }, 30);
     return () => clearTimeout(t);
@@ -2413,6 +2422,8 @@ function Inspector({
   }, []);
   const s = steps.find((x) => x.id === sel);
   const title = sel === "trigger" ? "Trigger" : sel === "outcomes" ? "Then" : s ? `Step ${steps.indexOf(s) + 1}${s.kind === "check" ? " · Check" : s.kind === "approve" ? " · Your OK" : ""}` : "";
+  // Who does it, beside the step's number in the head: the tool or teammate the panel is about.
+  const who = !s || s.kind === "approve" || !s.mate ? null : kit ? kit.doer(s) : s.mate === LEAD ? { name: "The lead", mark: () => null } : ((m) => (m ? { name: m.name, mark: (size: number) => <Face seed={m.look ?? m.name} size={size} /> } : null))(names.mate(s.mate));
   // Open: the corner's pill and toasts step left of it (workflows.css).
   useRootFlag("wf-inspector", !!title);
   if (!title) return null;
@@ -2429,7 +2440,15 @@ function Inspector({
       }}
     >
       <div className="wf-insp-head">
-        <span>{title}</span>
+        <span className="wf-insp-title">
+          <span>{title}</span>
+          {who && (
+            <span className="wf-insp-who">
+              {who.mark(14)}
+              <span className="truncate">{who.name}</span>
+            </span>
+          )}
+        </span>
         <Button variant="ghost" size="icon-xs" aria-label="Close" onClick={onClose}>
           <XIcon />
         </Button>
@@ -2443,13 +2462,36 @@ function Inspector({
   );
 }
 
-export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+/**
+ * A setting in a panel. `row`: a short one, its name on the left and its choice on the right, quiet until hovered (the Budget and
+ * hours page's rows; Arun, 2026-12-20, the reworked right panel). Without: a long one, its box the panel's width under a small name,
+ * or under its section's name alone when `label` is empty.
+ */
+export function Field({ label, hint, children, row }: { label: string; hint?: ReactNode; children: ReactNode; row?: boolean }) {
+  if (row)
+    return (
+      <div className="wf-field wf-row">
+        <span className="wf-field-label">{label}</span>
+        <div className="wf-row-ctl">{children}</div>
+        {hint && <span className="wf-field-hint">{hint}</span>}
+      </div>
+    );
   return (
     <div className="wf-field">
-      <span className="wf-field-label">{label}</span>
+      {label && <span className="wf-field-label">{label}</span>}
       {children}
       {hint && <span className="wf-field-hint">{hint}</span>}
     </div>
+  );
+}
+
+/** A panel's settings in groups: a quiet name over each, a hairline between them. */
+export function Section({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <section className="wf-sec" aria-label={name}>
+      <h3 className="wf-sec-name">{name}</h3>
+      {children}
+    </section>
   );
 }
 
@@ -2580,7 +2622,7 @@ function FixPick({ identity, s, d, steps, names, lead, setStep }: { identity: Id
   if (!to) return null;
   const own = to.mate === LEAD ? (lead ? `The lead (${lead.name} now)` : "The lead") : (names.mate(to.mate)?.name ?? "Its teammate");
   return (
-    <Field label="Fixed by" hint="Someone else can take the fixes: another teammate, tool or account. Then it's checked again.">
+    <Field row label="Fixed by" hint="Another teammate, tool or account can take the fixes. Then it's checked again.">
       <Select value={s.fixBy || "+own"} onValueChange={(v) => (isToolPick(v) ? void tools.make(v).then((id) => id && setStep(s.id, { fixBy: id })) : setStep(s.id, { fixBy: v === "+own" ? undefined : v }))}>
         <SelectTrigger size="sm" aria-label="Fixed by" className="h-9 w-full text-[13px]">
           <SelectValue />
@@ -2632,12 +2674,13 @@ function StepForm({ identity, s, n, steps, d, names, set, setStep, moveStep, rem
     setStep(s.id, k === "do" ? { kind: undefined, ifNot: undefined, back: undefined, tries: undefined, otherwise: undefined } : { kind: k, mate: k === "approve" ? "" : s.mate || (kit ? kit.checker : LEAD), owns: [], ifNot: s.ifNot ?? (last ? "back" : "stop"), back: s.back ?? last?.id, tries: s.tries ?? DEFAULT_TRIES, ...(k === "approve" && !s.does.trim() ? { does: "Is this ready to go on?" } : {}) });
   };
   const kindTabs = (
-    <Field label="Kind">
-      {/* The trigger's Preflight picker's control, so the step and trigger panels pick alike. */}
+    <div className="wf-field">
+      {/* The trigger's Preflight picker's control, so the step and trigger panels pick alike. On top with no name: it is what the panel is. */}
       <SegmentedControl<StepKind>
         aria-label="Kind"
         variant="tray"
         size="sm"
+        fullWidth
         value={kind}
         onChange={setKind}
         options={[
@@ -2646,26 +2689,45 @@ function StepForm({ identity, s, n, steps, d, names, set, setStep, moveStep, rem
           { value: "approve", label: "Your OK" },
         ]}
       />
+    </div>
+  );
+  /** Earlier or later on the line: a row of its own in Flow. */
+  const order = (hint?: string, earlierOff = s.col === 0, laterOff = s.col === cols.length - 1) => (
+    <Field row label="Order" hint={hint}>
+      <div className="flex gap-1.5">
+        <Button variant="outline" size="sm" className="h-9 border-[var(--border)] px-3 text-[13px] shadow-none" disabled={earlierOff} onClick={() => moveStep(s.id, -1)}>
+          <ChevronLeftIcon /> Earlier
+        </Button>
+        <Button variant="outline" size="sm" className="h-9 border-[var(--border)] px-3 text-[13px] shadow-none" disabled={laterOff} onClick={() => moveStep(s.id, 1)}>
+          Later <ChevronRightIcon />
+        </Button>
+      </div>
     </Field>
   );
   if (kind !== "do")
     return (
       <>
         {kindTabs}
-        {kind === "check" &&
-          (kit ? (
-            kit.stepWho(s, setStep, true, d, set)
-          ) : (
-            <Field label="Who checks" hint="Often QA, or the lead. It doesn't change anything, only says PASS or FAIL.">
-              <MatePick identity={identity} s={s} d={d} names={names} lead={lead} setStep={setStep} />
-            </Field>
-          ))}
-        <Field label={kind === "check" ? "What has to hold" : "What you're asked"} hint={kind === "check" ? "It's handed what the steps before came to." : "You see what the steps before came to, beside the question."}>
-          <Textarea value={s.does} onChange={(e) => setStep(s.id, { does: e.target.value })} placeholder={kind === "check" ? "The tests pass and every bug QA listed is fixed." : "Is the post ready to go out?"} className="min-h-[96px] text-[13px] leading-relaxed md:text-[13px]" maxLength={4000} />
+        {kind === "check" && (
+          <Section name="Who">
+            {kit ? (
+              kit.stepWho(s, setStep, true, d, set)
+            ) : (
+              <Field row label="Checker" hint="Often QA, or the lead. It only says PASS or FAIL.">
+                <MatePick identity={identity} s={s} d={d} names={names} lead={lead} setStep={setStep} />
+              </Field>
+            )}
+          </Section>
+        )}
+        <Section name={kind === "check" ? "What has to hold" : "What you're asked"}>
+        <Field label="" hint={kind === "check" ? "It's handed what the steps before came to." : "You see what the steps before came to, beside the question."}>
+          <Textarea value={s.does} onChange={(e) => setStep(s.id, { does: e.target.value })} aria-label={kind === "check" ? "What has to hold" : "What you're asked"} placeholder={kind === "check" ? "The tests pass and every bug QA listed is fixed." : "Is the post ready to go out?"} className="min-h-[96px] text-[13px] leading-relaxed md:text-[13px]" maxLength={4000} />
         </Field>
+        </Section>
+        <Section name="Flow">
         {/* Where the work goes on each answer, said as a sentence, every choice in its menu (design A, Arun 2026-11-04: "make
             this easier to understand… keep full functionality"). */}
-        <Field label="Where it goes" hint={sendsOn(s) ? (failTarget && fixIds.has(failTarget) ? "The fix step runs only when it doesn't pass, then the work is checked again. Past the most times, the run stops." : "Past the most times, the run stops. Or drag Passes or Fails on its card onto a step.") : "Or drag Passes or Fails on its card onto a step."}>
+        <Field label="" hint={sendsOn(s) ? (failTarget && fixIds.has(failTarget) ? "The fix step runs only when it doesn't pass, then the work is checked again. Past the most times, the run stops." : "Past the most times, the run stops. Or drag Passes or Fails on its card onto a step.") : "Or drag Passes or Fails on its card onto a step."}>
           <div className="wf-route">
             <div className="wf-route-row">
               <CheckIcon className="wf-route-ic pass" aria-hidden="true" />
@@ -2683,7 +2745,7 @@ function StepForm({ identity, s, n, steps, d, names, set, setStep, moveStep, rem
             </div>
             <div className="wf-route-row">
               <XIcon className="wf-route-ic fail" aria-hidden="true" />
-              <span>{kind === "approve" ? "If you say no," : "If it fails,"}</span>
+              <span>{kind === "approve" ? "If you say no" : "If it fails"}</span>
               <Select value={sendsOn(s) ? failTarget : "$stop"} onValueChange={(v) => (v === "$new" ? addFix(s.id) : setStep(s.id, ifNotTo(steps, s, v === "$stop" ? undefined : v)))}>
                 <SelectTrigger size="sm" aria-label={kind === "approve" ? "If you say no" : "If it fails"} className="wf-route-pick">
                   <SelectValue placeholder="pick a step" />
@@ -2711,23 +2773,15 @@ function StepForm({ identity, s, n, steps, d, names, set, setStep, moveStep, rem
             {sendsOn(s) && (
               <div className="wf-route-sub">
                 At most
-                <Input type="number" min={1} max={MAX_TRIES} value={s.tries ?? DEFAULT_TRIES} onChange={(e) => setStep(s.id, { tries: Math.min(MAX_TRIES, Math.max(1, Math.round(Number(e.target.value) || 1))) })} aria-label="Times, at most" className="h-8 w-[60px] text-[13px] tabular-nums md:text-[13px]" />
+                <Input type="number" min={1} max={MAX_TRIES} value={s.tries ?? DEFAULT_TRIES} onChange={(e) => setStep(s.id, { tries: Math.min(MAX_TRIES, Math.max(1, Math.round(Number(e.target.value) || 1))) })} aria-label="Times, at most" className="h-9 w-[64px] text-[13px] tabular-nums md:text-[13px]" />
                 times
               </div>
             )}
           </div>
         </Field>
         {sendsOn(s) && !s.otherwise && !kit && <FixPick identity={identity} s={s} d={d} steps={steps} names={names} lead={lead} setStep={setStep} />}
-        <Field label="When it runs">
-          <div className="flex flex-wrap gap-1.5">
-            <Button variant="outline" size="sm" className="h-8 border-[var(--border)] px-2.5 text-[13px] shadow-none" disabled={s.col === 0} onClick={() => moveStep(s.id, -1)}>
-              <ChevronLeftIcon /> Earlier
-            </Button>
-            <Button variant="outline" size="sm" className="h-8 border-[var(--border)] px-2.5 text-[13px] shadow-none" disabled={s.col === cols.length - 1} onClick={() => moveStep(s.id, 1)}>
-              Later <ChevronRightIcon />
-            </Button>
-          </div>
-        </Field>
+        {order()}
+        </Section>
         <div className="wf-insp-foot">
           <Button variant="ghost" size="sm" className="h-8 px-2 text-[13px] text-[var(--red)] hover:text-[var(--red)]" onClick={() => removeStep(s.id)}>
             <Trash2Icon /> Remove step {n}
@@ -2738,26 +2792,33 @@ function StepForm({ identity, s, n, steps, d, names, set, setStep, moveStep, rem
   return (
     <>
       {kindTabs}
+      <Section name="Who">
       {kit ? (
         kit.stepWho(s, setStep, false, d, set)
       ) : (
-        <Field label="Who does it" hint={d.room === TEAM_ROOM ? undefined : `Only teammates in ${names.room(d.room)} can take a step there.`}>
+        <Field row label="Teammate" hint={d.room === TEAM_ROOM ? undefined : `Only teammates in ${names.room(d.room)} can take a step there.`}>
           <MatePick identity={identity} s={s} d={d} names={names} lead={lead} setStep={setStep} />
         </Field>
       )}
-      <Field label="What it does" hint={n > 1 && s.col > 0 ? "Gets what the steps before it found." : "Gets what started the run."}>
+      </Section>
+      <Section name="Task">
+      <Field label="" hint={n > 1 && s.col > 0 ? "Gets what the steps before it found." : "Gets what started the run."}>
         {kit ? (
           kit.stepDoes(s, setStep)
         ) : (
           <>
-            <Textarea value={s.does} onChange={(e) => setStep(s.id, { does: e.target.value })} placeholder="Read what merged this week and list the changes, grouped as new, improved and fixed." className="min-h-[132px] text-[13px] leading-relaxed md:text-[13px]" maxLength={4000} />
+            <Textarea value={s.does} onChange={(e) => setStep(s.id, { does: e.target.value })} aria-label="What it does" placeholder="Read what merged this week and list the changes, grouped as new, improved and fixed." className="min-h-[132px] text-[13px] leading-relaxed md:text-[13px]" maxLength={4000} />
             {/* A crew skill for the step: its line leads what it does, and the teammate fetches the steps (CrewSkills.tsx). */}
             <StepSkill does={s.does} onChange={(does) => setStep(s.id, { does })} />
           </>
         )}
       </Field>
+      </Section>
+      <Section name="Flow">
       <NextField s={s} steps={steps} setStep={setStep} />
-      <Field label="Files or folders it owns" hint="No other step edits these while it runs.">
+      {/* A fix step runs when its check doesn't pass, wherever its column is: no earlier or later for it. */}
+      {!fixSteps(steps).has(s.id) && order(cols.length > 1 || !alone ? (alone ? "Waits on the column before it." : "Side by side with its column.") : undefined, s.col === 0 && alone, s.col === cols.length - 1 && alone)}
+      <Field label="Files it owns" hint="No other step edits these while it runs.">
         {s.owns.length > 0 && (
           <span className="wf-owns">
             {s.owns.map((o) => (
@@ -2786,19 +2847,7 @@ function StepForm({ identity, s, n, steps, d, names, set, setStep, moveStep, rem
           className="h-9 text-[13px] md:text-[13px]"
         />
       </Field>
-      {/* A fix step runs when its check doesn't pass, wherever its column is: no earlier or later for it. */}
-      {!fixSteps(steps).has(s.id) && (
-      <Field label="When it runs" hint={cols.length > 1 || !alone ? (alone ? "On its own in its column: it waits on the column before it." : "Side by side with the others in its column.") : undefined}>
-        <div className="flex flex-wrap gap-1.5">
-          <Button variant="outline" size="sm" className="h-8 border-[var(--border)] px-2.5 text-[13px] shadow-none" disabled={s.col === 0 && alone} onClick={() => moveStep(s.id, -1)}>
-            <ChevronLeftIcon /> Earlier
-          </Button>
-          <Button variant="outline" size="sm" className="h-8 border-[var(--border)] px-2.5 text-[13px] shadow-none" disabled={s.col === cols.length - 1 && alone} onClick={() => moveStep(s.id, 1)}>
-            Later <ChevronRightIcon />
-          </Button>
-        </div>
-      </Field>
-      )}
+      </Section>
       <div className="wf-insp-foot">
         <Button variant="ghost" size="sm" className="h-8 px-2 text-[13px] text-[var(--red)] hover:text-[var(--red)]" onClick={() => removeStep(s.id)}>
           <Trash2Icon /> Remove step {n}
@@ -2817,7 +2866,8 @@ function TriggerForm({ identity, d, names, hookUrl, set }: { identity: Identity;
   const pick = (k: TriggerKind) => set({ trigger: triggerOf(k, names, d.room) });
   return (
     <>
-      <Field label="What starts it">
+      <Section name="Start">
+      <Field row label="Starts">
         <Select value={t.kind} onValueChange={(v) => pick(v as TriggerKind)}>
           <SelectTrigger size="sm" aria-label="What starts it" className="h-9 w-full text-[13px]">
             <SelectValue />
@@ -2833,9 +2883,12 @@ function TriggerForm({ identity, d, names, hookUrl, set }: { identity: Identity;
       </Field>
       {sched && (
         <>
-          <Field label="How often">
-            <PageTabs<AgentSchedule["every"]>
-              label="How often"
+          <Field label="">
+            <SegmentedControl<AgentSchedule["every"]>
+              aria-label="How often"
+              variant="tray"
+              size="sm"
+              fullWidth
               value={sched.every}
               onChange={(v) => setSched({ every: v, ...(v === "weekly" && !sched.days.length ? { days: WEEKDAYS } : {}) })}
               options={[
@@ -2856,7 +2909,7 @@ function TriggerForm({ identity, d, names, hookUrl, set }: { identity: Identity;
             </div>
           )}
           {sched.every !== "hourly" && (
-            <Field label="At" hint={`In ${sched.tz}`}>
+            <Field row label="At" hint={`In ${sched.tz}`}>
               <Input type="time" value={sched.at} onChange={(e) => e.target.value && setSched({ at: e.target.value })} aria-label="At" className="h-9 w-[140px] text-[13px] md:text-[13px]" />
             </Field>
           )}
@@ -2877,7 +2930,7 @@ function TriggerForm({ identity, d, names, hookUrl, set }: { identity: Identity;
         </Field>
       )}
       {t.kind === "teammate" && (
-        <Field label="Whose work" hint="Wherever it works: the Crew room or a room. A workflow's own steps don't start it again while it runs.">
+        <Field row label="Whose work" hint="Wherever it works: the Crew room or a room. A workflow's own steps don't start it again while it runs.">
           <div className="flex flex-col gap-2">
             <Select value={t.mate || undefined} onValueChange={(v) => set({ trigger: { ...t, mate: v } })}>
               <SelectTrigger size="sm" aria-label="Which teammate" className="h-9 w-full text-[13px]">
@@ -2891,8 +2944,11 @@ function TriggerForm({ identity, d, names, hookUrl, set }: { identity: Identity;
                 ))}
               </SelectContent>
             </Select>
-            <PageTabs<"turn" | "task">
-              label="Finishes"
+            <SegmentedControl<"turn" | "task">
+              aria-label="Finishes"
+              variant="tray"
+              size="sm"
+              fullWidth
               value={t.on}
               onChange={(v) => set({ trigger: { ...t, on: v } })}
               options={[
@@ -2904,17 +2960,18 @@ function TriggerForm({ identity, d, names, hookUrl, set }: { identity: Identity;
         </Field>
       )}
       {t.kind === "board" && (
-        <Field label="Whose board" hint="Once every task on a board there is done or stuck. Its own boards don't start it.">
+        <Field row label="Whose board" hint="Once every task on a board there is done or stuck. Its own boards don't start it.">
           <RoomSelect value={t.room} names={names} onChange={(room) => set({ trigger: { kind: "board", room } })} label="Which room's board" />
         </Field>
       )}
-      <Field label="Ask when you run it" hint="Optional. Run now asks you this, and the first steps get your answer.">
+      <Field label="Ask when you run it" hint="Optional. The first steps get your answer.">
         <Input value={d.ask ?? ""} onChange={(e) => set({ ask: e.target.value })} placeholder="Which feature is launching?" aria-label="Ask when you run it" maxLength={200} className="h-9 text-[13px] md:text-[13px]" />
       </Field>
-      <div className="wf-insp-rule" />
+      </Section>
+      <Section name="Crew">
       {/* Which crew team it is for (Arun, 2026-11-28: "the workflow to be selected for what teams"): its steps pick from that team. */}
       {folders.folders.length > 0 && (
-        <Field label="Team">
+        <Field row label="Team">
           <Select value={d.team || "__any"} onValueChange={(v) => set({ team: v === "__any" ? "" : v })}>
             <SelectTrigger size="sm" aria-label="Team" className="h-9 w-full text-[13px]">
               <SelectValue placeholder="Any of the crew" />
@@ -2930,10 +2987,12 @@ function TriggerForm({ identity, d, names, hookUrl, set }: { identity: Identity;
           </Select>
         </Field>
       )}
-      <Field label="Where it runs" hint="Its board is posted there, from the room's lead.">
+      <Field row label="Room" hint="Its board is posted there, from the room's lead.">
         <RoomSelect value={d.room} names={names} onChange={(room) => set({ room })} label="Where it runs" />
       </Field>
-      <Field label="Runs a day, at most">
+      </Section>
+      <Section name="Limits">
+      <Field row label="Runs a day">
         <Input type="number" min={1} max={48} value={d.limits.perDay} onChange={(e) => set({ limits: { ...d.limits, perDay: Math.min(48, Math.max(1, Math.round(Number(e.target.value) || 1))) } })} aria-label="Runs a day, at most" className="h-9 w-[96px] text-[13px] tabular-nums md:text-[13px]" />
       </Field>
       <label className="wf-switch-row">
@@ -2943,6 +3002,7 @@ function TriggerForm({ identity, d, names, hookUrl, set }: { identity: Identity;
         </span>
         <Switch checked={d.limits.skipIfRunning} onCheckedChange={(v) => set({ limits: { ...d.limits, skipIfRunning: v } })} />
       </label>
+      </Section>
     </>
   );
 }
@@ -2978,11 +3038,13 @@ function OutcomesForm({ d, others, set }: { d: Draft; others: WorkflowView[]; se
   );
   return (
     <>
+      <Section name="When it ends">
       {row("brief", "Post a brief in the room", "Each step done or stuck, by who, and what the run came to.")}
       {row("notify", "Tell you when it ends", "A notification on this computer, done or not.")}
       {row("pr", "The lead opens one pull request", "It merges the teammates' branches, runs the tests, and opens one PR for you to review.")}
-      <div className="wf-insp-rule" />
-      <Field label="Then hand its result to" hint="That workflow starts with this one's result, three in a row at most.">
+      </Section>
+      <Section name="Then">
+      <Field row label="Hand to" hint="That workflow starts with this one's result, three in a row at most.">
         <Select value={o.then || "none"} onValueChange={(v) => set({ outcomes: { ...o, then: v === "none" ? "" : v } })}>
           <SelectTrigger size="sm" aria-label="Then hand its result to" className="h-9 w-full text-[13px]">
             <SelectValue />
@@ -2998,6 +3060,7 @@ function OutcomesForm({ d, others, set }: { d: Draft; others: WorkflowView[]; se
           </SelectContent>
         </Select>
       </Field>
+      </Section>
     </>
   );
 }
@@ -3015,7 +3078,7 @@ function NextField({ s, steps, setStep }: { s: WorkflowStep; steps: WorkflowStep
   const back = steps.findIndex((x) => x.id === dflt) < steps.indexOf(s);
   const gone = !!s.next && s.next !== "$finish" && !steps.some((x) => x.id === s.next);
   return (
-    <Field label={label} hint={fixIds.has(s.id) ? "A fix step: it runs only when its check doesn't pass." : s.next && s.next !== "$finish" ? "The steps alongside that one run with it." : undefined}>
+    <Field row label={isGate(s) ? "Then" : "After it"} hint={fixIds.has(s.id) ? "A fix step: it runs only when its check doesn't pass." : s.next && s.next !== "$finish" ? "The steps alongside that one run with it." : undefined}>
       <Select value={s.next && s.next !== dflt ? s.next : "$default"} onValueChange={(v) => setStep(s.id, { next: v === "$default" ? undefined : v })}>
         <SelectTrigger size="sm" aria-label={label} className="h-9 w-full text-[13px]">
           <SelectValue />

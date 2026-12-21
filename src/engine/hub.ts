@@ -2481,6 +2481,8 @@ class LaneHost {
     // The runner moved its folder onto the session's branch after attaching (it attached on the branch it was on). Recorded as
     // any switch is, so the lane, the header and the review card name the branch the work is really on.
     if (m.kind === "switched" && typeof m.branch === "string" && /^[^\x00-\x1f]{1,100}$/.test(m.branch)) {
+      // Already said (Friday's own rename, recorded when it was made, then noticed by the runner at the turn's end): once is enough.
+      if (m.branch === this.info.branch) return;
       this.info = { ...this.info, branch: m.branch };
       return void this.append({ type: "folder.switched", branch: m.branch, from: typeof m.from === "string" ? m.from.slice(0, 100) : "" }).catch((e) => console.error("[engine] switched:", e));
     }

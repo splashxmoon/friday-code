@@ -1,27 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { answered, readCard, type FailKind } from "../beside.js";
-import type { SessionEvent } from "../types.js";
+import { useEffect, useRef, useState } from "react";
+import { answered, type FailKind } from "../beside.js";
 import { useAttention } from "./Attention.js";
-import { api } from "./api.js";
 import { loadBeside, saveBeside, type BesideSettings } from "./beside-settings.js";
 import { FridayMark, Icon } from "./icons.js";
-import { md } from "./markdown.js";
 import { loadRecents, type Identity, type RecentSession } from "./storage.js";
-import { Face, useTeam } from "./Teammates.js";
 import "./quick-start.css";
 
 /**
  * Friday beside you's corner window (spec 23, phase 2; desktop-beside.ts): what is worth seeing while you work in another app,
- * newest on top, each its own small card. A crew mate's task from the ⌘⇧Space box, working and then its answer, with a reply line
- * (Arun, 2026-12-08: "the responses… can happen in the side card thing… but also with the option to open in friday"); a thread that
- * finished or needs you, with Open; a command that failed in Terminal or iTerm, with Fix it and Why?. Its page stays loaded while
- * Friday runs: it reads how threads stand (useAttention, quiet here), tells the window what finished or waits, and keeps the menu
+ * newest on top, each its own small card: a command that failed in Terminal or iTerm, with Fix it and Why?, and a habit's question.
+ * Threads and crew mates' tasks are tabs in the quick start panel now. Its page stays loaded while Friday runs: it reads how
+ * threads stand (useAttention, quiet here), tells the main side what finished or waits (which makes the tabs), and keeps the menu
  * bar's mark and count right (the menu bar's own panel is gone: Arun, 2026-12-08, "we should get rid of this then").
  */
 
 type Item =
-  | { id: string; kind: "mate"; sid: string; invite: string; lane: string; mate: string; task: string; after: number; at: number }
-  | { id: string; kind: "thread"; sid: string; invite: string; title: string; line: string; state: "working" | "done" | "needs"; lane?: string; at: number }
   | { id: string; kind: "noticed"; app: string; title: string; line: string; fail: FailKind; at: number }
   | { id: string; kind: "habit"; fail: FailKind; title: string; at: number };
 
@@ -30,13 +23,11 @@ type PillApi = {
   onItems: (fn: (items: unknown[]) => void) => () => void;
   size: (h: number) => void;
   dismiss: (id: string) => void;
-  open: (sid: string, invite?: string, lane?: string) => void;
   act: (id: string, how: "fix" | "why") => void;
   state: (working: number, needs: number) => void;
   config: (c: { on: boolean; notice: boolean; clip: boolean; never: string[]; habits: Record<string, string>; quiet?: { from: string; to: string }; pausedUntil?: number }) => void;
   ask: (fail: FailKind) => void;
   onPause: (fn: (until: number) => void) => () => void;
-  focus: () => void;
   mode?: () => Promise<unknown>;
   onMode?: (fn: (m: unknown) => void) => () => void;
   hover?: (on: boolean, now?: boolean) => void;
@@ -171,9 +162,7 @@ function BesidePill({ identity }: { identity: Identity }) {
   }, [isle, p]);
   const paused = pausedUntil > Date.now();
   const rows = items.map((it) =>
-        it.kind === "mate" ? (
-          <MateRow key={it.id} identity={identity} item={it} api={p} onDismiss={() => dismiss(it.id)} />
-        ) : it.kind === "habit" ? (
+        it.kind === "habit" ? (
           <section key={it.id} className="bc bp-row bp-ask" aria-label={it.title}>
             <span className="bp-mark" aria-hidden="true">
               <FridayMark size={14} />
@@ -187,22 +176,6 @@ function BesidePill({ identity }: { identity: Identity }) {
             </button>
             <button type="button" className="bc-open quiet" onClick={() => dismiss(it.id)}>
               Not now
-            </button>
-          </section>
-        ) : it.kind === "thread" ? (
-          <section key={it.id} className="bc bp-row" aria-label={it.title}>
-            <span className={`bp-mark ${it.state}`} aria-hidden="true">
-              <FridayMark size={14} />
-            </span>
-            <div className="bp-text">
-              <b>{it.title}</b>
-              <span className={`bp-line ${it.state}`}>{it.line}</span>
-            </div>
-            <button type="button" className="bc-open" onClick={() => p?.open(it.sid, it.invite, it.lane)}>
-              {it.state === "needs" ? "Answer" : "Open"}
-            </button>
-            <button type="button" className="bc-x" aria-label="Put it away" onClick={() => dismiss(it.id)}>
-              <Icon name="x" size={13} />
             </button>
           </section>
         ) : (
@@ -258,7 +231,7 @@ function BesidePill({ identity }: { identity: Identity }) {
   );
   // At rest, a dot in the colour of the newest thing waiting in it (failed, needs you, done), so it says there's something to see.
   const top = items[0];
-  const tone = !top ? "" : top.kind === "noticed" ? "failed" : top.kind === "thread" ? top.state : top.kind === "habit" ? "needs" : "working";
+  const tone = !top ? "" : top.kind === "noticed" ? "failed" : "needs";
   const counts = <IsleCounts working={working} needs={needs} paused={paused} news={mode.open ? "" : tone} waiting={items.length} />;
   const body = (
     <div className="isle-body">
@@ -361,97 +334,6 @@ function IsleCounts({ working, needs, paused, news, waiting }: { working: number
 /** Above the Dock or taskbar at rest: one line, the newest thing, so the island says something without opening. */
 function IsleLine({ items, working, needs, paused }: { items: Item[]; working: number; needs: number; paused: boolean }) {
   const top = items[0];
-  const text = top ? (top.kind === "mate" ? `${top.mate}: ${top.task}` : top.title) : paused ? "Paused" : needs ? "Needs you" : working ? "Working" : "Friday";
+  const text = top ? top.title : paused ? "Paused" : needs ? "Needs you" : working ? "Working" : "Friday";
   return <span className="isle-line">{text}</span>;
-}
-
-/** A crew mate's task: its step while it works, then its answer, with a reply line and Open in Friday. */
-function MateRow({ identity, item, api: p, onDismiss }: { identity: Identity; item: Extract<Item, { kind: "mate" }>; api?: PillApi; onDismiss: () => void }) {
-  const { sid, invite, lane } = item;
-  const [after, setAfter] = useState(item.after);
-  const team = useTeam(identity);
-  const mate = team?.teammates.find((m) => m.id === item.mate);
-  const name = mate?.name ?? "Your crew mate";
-
-  const [view, setView] = useState<ReturnType<typeof readCard>>({ state: "working", step: "", answer: "" });
-  const [asked, setAsked] = useState(item.task);
-  const load = useCallback(async () => {
-    const got = await api<{ events: SessionEvent[] }>(identity, `/api/sessions/${encodeURIComponent(sid)}/history?invite=${encodeURIComponent(invite)}&lane=${encodeURIComponent(lane)}&limit=60`).catch(() => null);
-    if (got) setView(readCard(got.events, after));
-  }, [identity, sid, invite, lane, after]);
-  // Read often while it works, then now and then (a reply starts it again).
-  useEffect(() => {
-    void load();
-    const t = setInterval(() => void load(), view.state === "working" ? 1500 : 6000);
-    return () => clearInterval(t);
-  }, [load, view.state]);
-
-  const [reply, setReply] = useState("");
-  const [sending, setSending] = useState(false);
-  const [err, setErr] = useState("");
-  const send = async () => {
-    const text = reply.trim();
-    if (!text || sending) return;
-    setSending(true);
-    setErr("");
-    try {
-      const r = await api<{ seq: number }>(identity, `/api/sessions/${encodeURIComponent(sid)}/instruct?invite=${encodeURIComponent(invite)}`, { method: "POST", body: JSON.stringify({ text, lane }), headers: { "Content-Type": "application/json" } });
-      setReply("");
-      setAsked(text);
-      setAfter(r.seq);
-      setView({ state: "working", step: "", answer: "" });
-    } catch (e) {
-      setErr((e as Error).message || "That didn't send.");
-    } finally {
-      setSending(false);
-    }
-  };
-  const open = () => (p ? p.open(sid, invite, lane) : location.assign(`/?session=${encodeURIComponent(sid)}&invite=${encodeURIComponent(invite)}&agent=${encodeURIComponent(lane)}`));
-
-  const said = view.state === "working" ? view.step || "Working on it" : view.state === "stopped" ? "Stopped" : "Done";
-  return (
-    <section className="bc" aria-label={`${name}'s task`}>
-      <div className="bc-head">
-        {mate ? <Face seed={mate.look ?? mate.name} size={22} status={view.state === "working" ? "working" : "idle"} /> : <span className="bc-face" />}
-        <div className="bc-who">
-          <b>{name}</b>
-          <span className={`bc-state ${view.state}`} aria-live="polite">
-            {view.state === "working" && <i className="bc-dot" aria-hidden="true" />}
-            {said}
-          </span>
-        </div>
-        <button type="button" className="bc-x" aria-label="Put it away" onClick={onDismiss}>
-          <Icon name="x" size={13} />
-        </button>
-      </div>
-      <div className="bc-ask" title={asked}>
-        {asked}
-      </div>
-      {view.answer && <div className="bc-answer md" dangerouslySetInnerHTML={{ __html: md(view.answer.length > 3000 ? `${view.answer.slice(0, 3000)}…` : view.answer) }} />}
-      {view.state === "stopped" && view.error && <div className="bc-err">{view.error.slice(0, 200)}</div>}
-      <div className="bc-foot">
-        <input
-          className="bc-reply"
-          value={reply}
-          placeholder={view.state === "working" ? `Tell ${name} more` : `Reply to ${name}`}
-          aria-label={`Reply to ${name}`}
-          maxLength={8000}
-          onFocus={() => p?.focus()}
-          onChange={(e) => setReply(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (e.key === "Enter") (e.preventDefault(), void send());
-          }}
-        />
-        <button type="button" className="bc-open" onClick={open}>
-          Open in Friday
-        </button>
-      </div>
-      {err && (
-        <div className="bc-err" role="alert">
-          {err}
-        </div>
-      )}
-    </section>
-  );
 }

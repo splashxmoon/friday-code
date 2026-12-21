@@ -23,22 +23,22 @@ export interface WhatsNewNotes {
 }
 
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
-export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed" | "linked" | "fastchecks" | "prpanel" | "workin" | "composer" | "repos" | "messages" | "away" | "commitpr" | "setup" | "runson" | "placesteps" | "agree" | "usage" | "calm";
+export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed" | "linked" | "fastchecks" | "prpanel" | "workin" | "composer" | "repos" | "messages" | "away" | "commitpr" | "setup" | "runson" | "placesteps" | "agree" | "usage" | "calm" | "talk" | "ask" | "states" | "quicktabs" | "branch";
 
-// 0.4.20 (2026-12-20): threads on any of your computers, every step said as it happens.
+// 0.4.21 (2026-12-20): Talk to Friday in any coding thread, its jobs started where they belong (HQ release-covers/0.4.21).
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.20",
-  title: "Any computer. Every step.",
-  summary: "Put a thread on a VM, an SSH host or another Mac, watch each step as it starts there, and let the agents agree on how their work fits.",
+  version: "0.4.21",
+  title: "Talk to Friday.",
+  summary: "Say what you want in any coding thread. Friday listens, splits it into jobs, and starts each one where it belongs.",
   bento: {
-    headline: "Any computer. Every step.",
-    also: ["Captains gone, linked threads stay", "Local models pickable as they start", "Usage and Automations redrawn", "Sidebar diffs and PR colours back"],
+    headline: "Talk to Friday.",
+    also: ["Quick start keeps tabs of threads", "Branches renamed by you or agents", "Split view tabs match", "Automations panels line up"],
     tiles: [
-      { art: "runson", title: "Run it on any computer", line: "A VM, an SSH host or a Tailscale Mac, set up live." },
-      { art: "placesteps", title: "Every step in sight", line: "Sending, cloning, sign-in, starting." },
-      { art: "agree", title: "Agents that agree", line: "Agreed, then checked in the code." },
-      { art: "calm", title: "One calmer look", line: "Sidebar, panel and pages alike." },
-      { art: "usage", title: "Usage, redrawn", line: "Each account's windows and pace." },
+      { art: "talk", title: "Talk in any coding thread", line: "Your computer's own dictation. Friday splits it into jobs and threads." },
+      { art: "ask", title: "Asks when it isn't sure", line: "One tap, no guessing." },
+      { art: "states", title: "Always says what it's doing", line: "Listening, splitting, sent." },
+      { art: "quicktabs", title: "Quick start, as tabs", line: "Every thread it starts, one tab each." },
+      { art: "branch", title: "Branches, renamed", line: "By you, or by the agent." },
     ],
   },
 };

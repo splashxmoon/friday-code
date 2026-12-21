@@ -21,6 +21,7 @@ import { registerAlwaysOn } from "./desktop-always-on.js";
 import { registerBeside } from "./desktop-beside.js";
 import { pauseUntil } from "../beside.js";
 import { registerQuickStart } from "./desktop-quick.js";
+import { registerHear } from "./desktop-hear.js";
 import { registerPointCapture } from "./desktop-point.js";
 import { registerPageTools } from "./desktop-devtools.js";
 import { registerHosts } from "./desktop-hosts.js";
@@ -167,28 +168,50 @@ function setGlass(w: BrowserWindow, on: boolean, theme: "dark" | "light") {
  */
 function sessionWindowOr(own: (u: string) => boolean) {
   return ({ url: u }: { url: string }) => {
-    if (own(u) && new URL(u).searchParams.get("window") === "solo") {
-      return {
-        action: "allow" as const,
-        overrideBrowserWindowOptions: {
-          width: 1040,
-          height: 820,
-          minWidth: 640,
-          minHeight: 520,
-          title: "Friday",
-          backgroundColor: WINDOW_BG[lastTheme()],
-          show: false,
-          autoHideMenuBar: true,
-          ...(process.platform === "darwin"
-            ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 14 } }
-            : { titleBarStyle: "hidden" as const, titleBarOverlay: OVERLAY[lastTheme()] }),
-          webPreferences: { contextIsolation: true, sandbox: true, webviewTag: true, preload: path.join(here, "preload.cjs") },
-        },
-      };
-    }
+    if (own(u) && new URL(u).searchParams.get("window") === "solo") return { action: "allow" as const, overrideBrowserWindowOptions: soloWindowOptions() };
     if (!own(u) && /^https?:/.test(u)) void shell.openExternal(u);
     return { action: "deny" as const };
   };
+}
+
+/** A session's own window's size and chrome: sized for one session, with the main window's locked-down page settings. */
+function soloWindowOptions(): Electron.BrowserWindowConstructorOptions {
+  return {
+    width: 1040,
+    height: 820,
+    minWidth: 640,
+    minHeight: 520,
+    title: "Friday",
+    backgroundColor: WINDOW_BG[lastTheme()],
+    show: false,
+    autoHideMenuBar: true,
+    ...(process.platform === "darwin"
+      ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 14 } }
+      : { titleBarStyle: "hidden" as const, titleBarOverlay: OVERLAY[lastTheme()] }),
+    webPreferences: { contextIsolation: true, sandbox: true, webviewTag: true, preload: path.join(here, "preload.cjs") },
+  };
+}
+
+/** The session windows popped out of the quick start panel, by thread: a second Pop out brings its window forward. */
+const poppedOut = new Map<string, BrowserWindow>();
+/** Pop out from the quick start panel (desktop-quick.ts): the thread in a session window of its own, as client/session-window.ts opens one. */
+function popOutSession(sid: string, invite: string): void {
+  if (!friday) return;
+  const had = poppedOut.get(sid);
+  if (had && !had.isDestroyed()) {
+    if (had.isMinimized()) had.restore();
+    had.show();
+    return had.focus();
+  }
+  const base = friday.url;
+  const own = (u: string) => !!friday && isOwnUrl(u, friday.url);
+  const child = new BrowserWindow(soloWindowOptions());
+  poppedOut.set(sid, child);
+  child.on("closed", () => {
+    if (poppedOut.get(sid) === child) poppedOut.delete(sid);
+  });
+  dressSessionWindow(child, own);
+  void child.loadURL(`${new URL(base).origin}/?session=${encodeURIComponent(sid)}&invite=${encodeURIComponent(invite)}&window=solo`);
 }
 
 /** A session's own window: the main window's rules for what its page may load and open, its chrome, and shown once drawn. */
@@ -640,7 +663,7 @@ else {
     preload: path.join(here, "preload.cjs"),
     trusted: fromApp,
     main: () => (win && !win.isDestroyed() ? win : null),
-    openSession: openThread,
+    side: () => quick,
     openBox: (o) => quick?.openWith(o),
     trayState: (w, n) => tray.setState(w, n),
     toggleBox: () => quick?.toggle(),
@@ -651,7 +674,9 @@ else {
     if (!win || win.isDestroyed() || e.sender !== win.webContents) return;
     tray.setState(Math.max(0, Math.min(99, Number(working) || 0)), Math.max(0, Math.min(99, Number(needs) || 0)));
   });
-  quick = registerQuickStart({ origin: () => friday?.url ?? null, preload: path.join(here, "preload.cjs"), openSession: openThread, trusted: fromApp, pill: beside });
+  quick = registerQuickStart({ origin: () => friday?.url ?? null, preload: path.join(here, "preload.cjs"), openSession: openThread, popOut: popOutSession, trusted: fromApp, pill: beside, background: () => WINDOW_BG[lastTheme()] });
+  // Talk to Friday's ears (desktop-hear.ts): the system's own dictation, run here for the box's talk view.
+  registerHear({ trusted: fromApp });
   // Point at it's pictures (desktop-point.ts).
   registerPointCapture(fromApp);
   // The browser side panel's page look, slow network, cache, site data and network list (desktop-devtools.ts).
@@ -669,6 +694,7 @@ else {
     try {
       writeFileSync(themeFile(), which);
       if (!lastGlass()) win.setBackgroundColor(WINDOW_BG[which]);
+      quick?.ground(WINDOW_BG[which]);
       if (process.platform !== "darwin") win.setTitleBarOverlay(OVERLAY[which]);
     } catch {
       // Not every platform draws an overlay; the window is fine without one.

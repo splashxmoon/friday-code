@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ENGINE_NAMES, ENGINE_TOOLS, type EngineTool } from "../types.js";
 import type { Need } from "../needs-rank.js";
 import { useAttention } from "./Attention.js";
@@ -17,6 +17,13 @@ import { folderName } from "./Workspace.js";
 import { helperFor, mateFor, projectFor, seenFrom, withSeen, type Seen, type SeenRaw } from "../beside.js";
 import { loadBeside, saveBeside } from "./beside-settings.js";
 import { Face, refreshTeam, useTeam, type Team } from "./Teammates.js";
+import { canAdd, shownRoute, type Edge, type SideTab } from "../quick-panel.js";
+import { QuickPanel } from "./QuickPanel.js";
+import { talkWords, type TalkJob } from "../talk.js";
+import { startTalkJob } from "./talk-start.js";
+import { useVoice, VoiceBar, VoiceButton, VoiceLive } from "./VoiceMic.js";
+import { isLocal } from "./edition.js";
+import { voicePrefs } from "./voice-prefs.js";
 import "./quick-start.css";
 
 /**
@@ -26,20 +33,39 @@ import "./quick-start.css";
  * or are working, to carry on instead (↑↓ and Enter). Its own small page (?view=quickstart), not the app.
  */
 
-type QuickApi = {
+/** The panel's state from the window (desktop-quick.ts): its shape, its tabs, the open one, pin and edge; full when a ninth tab was just refused. */
+export type QuickSide = { shape: "box" | "panel"; tabs: SideTab[]; active: string | null; pinned: boolean; edge: Edge; full?: boolean };
+
+export type QuickApi = {
   size: (height: number) => void;
   hide: () => void;
   open: (sid: string, invite?: string) => void;
-  started: (what: { sid: string; invite?: string; title: string; where: string }) => void;
+  started: (what: { sid: string; invite?: string; title: string; where: string; quiet?: boolean }) => void;
   menu: (items: { id: string; label: string; sub?: string; checked?: boolean }[], at: { x: number; y: number }) => Promise<string | null>;
   onShown: (fn: (front: Shown | null) => void) => () => void;
   read?: (never: string[]) => Promise<SeenRaw | null>;
   unplaced?: () => void;
   shot?: () => Promise<{ ok: boolean; url?: string; width?: number; height?: number; error?: string; settings?: boolean }>;
   screenSettings?: () => void;
-  card?: (what: { sid: string; invite: string; lane: string; mate: string; task: string; kind?: string; after?: string }) => void;
+  card?: (what: { sid: string; invite: string; lane: string; mate: string; task: string; kind?: string; after?: string; quiet?: boolean }) => void;
+  side?: () => Promise<QuickSide | null>;
+  onSide?: (fn: (s: QuickSide) => void) => () => void;
+  select?: (sid: string) => void;
+  /** "Or carry on": the thread becomes a tab in the state it is in, and the panel shows on it. */
+  carry?: (what: { sid: string; invite: string; title: string; state: SideTab["state"] }) => void;
+  closeTab?: (sid: string) => void;
+  pin?: (on: boolean) => void;
+  collapse?: () => void;
+  newTask?: () => void;
+  dock?: (where: "left" | "right" | "float") => void;
+  popOut?: (sid: string) => void;
+  /** A tab looked at: its 24 hours start again. Main sends the side state back, so only on a change of the tab shown. */
+  touch?: (sid: string) => void;
+  settle?: (sid: string, state: "done" | "failed") => void;
+  /** A menu or the pick panel open: the unpinned panel stays while it has the focus. */
+  menuOpen?: (on: boolean) => void;
 };
-const quickApi = (): QuickApi | undefined => (window as unknown as { fridayDesktop?: { quickStart?: QuickApi } }).fridayDesktop?.quickStart;
+export const quickApi = (): QuickApi | undefined => (window as unknown as { fridayDesktop?: { quickStart?: QuickApi } }).fridayDesktop?.quickStart;
 
 /** What the box was opened on: the app in front, and from Beside you's corner window (a failed command's Fix it or Why?) words
  *  to start with, whether to start them at once, and Plan for a look that changes nothing. */
@@ -56,15 +82,100 @@ export function QuickStartRoot() {
   const [identity, setIdentity] = useState<Identity>({ id: "", name: "" });
   useEffect(() => {
     document.documentElement.classList.add("quick-view");
+    // Off the Mac the window is solid (desktop-quick.ts): square, the page's own ground to its edges, no clear corners.
+    if (!/Mac/.test(navigator.platform)) document.documentElement.classList.add("quick-solid");
     void fetch("/api/me", { credentials: "same-origin" })
       .then((r) => (r.ok ? r.json() : null))
       .then((b: { user?: { id: string; name: string } } | null) => b?.user && setIdentity({ id: b.user.id, name: b.user.name }))
       .catch(() => {});
   }, []);
-  return identity.id ? <QuickStart identity={identity} /> : null;
+  // After Start the window is the panel (QuickPanel.tsx): a tab per thread, the box drawn in it for another task.
+  const [side, setSide] = useState<QuickSide | null>(null);
+  // The shape main last said, known at once: main reshapes and says what to start back to back, and the second can land before
+  // React has drawn the first.
+  const shapeNow = useRef<QuickSide["shape"]>("box");
+  useEffect(() => {
+    const q = quickApi();
+    if (!q?.side || !q.onSide) return;
+    // A push that lands first is newer than the answer to the ask: the answer is dropped then.
+    let pushed = false;
+    void q.side().then((s) => s && !pushed && ((shapeNow.current = s.shape), setSide(s))).catch(() => {});
+    return q.onSide((s) => ((pushed = true), (shapeNow.current = s.shape), setSide(s)));
+  }, []);
+  // What main says on a show reaches the box drawn now. With none drawn, main may have just reshaped the window and said what to start
+  // in one breath, before this page has drawn the box (or knows who you are): kept, and given to the next box drawn. A quiet start
+  // with the panel drawn gets a box of its own, out of sight, that starts it and goes. Each box listens for its own shape: the
+  // panel's new-task line never takes words meant for the plain box that replaces it.
+  const hub = useRef<{ fns: Map<(f: Shown | null) => void, QuickSide["shape"]>; kept: { front: Shown | null } | null }>({ fns: new Map(), kept: null });
+  const [aside, setAside] = useState<{ n: number; front: Shown; given: { v: boolean } } | null>(null);
+  useEffect(
+    () =>
+      quickApi()?.onShown((front) => {
+        const h = hub.current;
+        const shape = shapeNow.current;
+        const here = [...h.fns].flatMap(([fn, s]) => (s === shape ? [fn] : []));
+        const route = shownRoute(front, { listening: here.length > 0, shape });
+        if (route === "box") return here.forEach((fn) => fn(front));
+        if (route === "out-of-sight" && front) return setAside((a) => ({ n: (a?.n ?? 0) + 1, front, given: { v: false } }));
+        h.kept = { front };
+      }),
+    [],
+  );
+  const listen = useCallback((shape: QuickSide["shape"]) => (fn: (f: Shown | null) => void) => {
+    const h = hub.current;
+    h.fns.set(fn, shape);
+    const k = h.kept;
+    h.kept = null;
+    if (k) fn(k.front);
+    return () => void h.fns.delete(fn);
+  }, []);
+  const onShownBox = useMemo(() => listen("box"), [listen]);
+  const onShownPanel = useMemo(() => listen("panel"), [listen]);
+  if (!identity.id) return null;
+  const tabs = side?.tabs ?? [];
+  const unseen = aside && (
+    <div hidden>
+      <QuickStart key={aside.n} identity={identity} tabs={tabs} onShown={(fn) => (aside.given.v || ((aside.given.v = true), fn(aside.front)), () => {})} inPanel={{ close: () => {} }} outOfSight={() => setAside((a) => (a?.n === aside.n ? null : a))} />
+    </div>
+  );
+  if (side?.shape === "panel")
+    return (
+      <>
+        <QuickPanel identity={identity} side={side} box={(close) => <QuickStart identity={identity} tabs={tabs} onShown={onShownPanel} inPanel={{ close }} />} />
+        {unseen}
+      </>
+    );
+  return (
+    <>
+      <QuickStart identity={identity} tabs={tabs} onShown={onShownBox} />
+      {unseen}
+    </>
+  );
 }
 
-function QuickStart({ identity }: { identity: Identity }) {
+/** Talk to Friday (Talk.tsx), loaded at the first press of its button. */
+const Talk = lazy(() => import("./Talk.js").then((m) => ({ default: m.Talk })));
+
+/** Said when the panel holds eight threads and none is done: nothing is started or added. */
+const FULL = "Close a tab to start another";
+
+/** The box. In the panel (`inPanel`) it is the new-task line above the tabs: Esc closes it there, and the window keeps its own size. */
+function QuickStart({
+  identity,
+  tabs,
+  inPanel,
+  onShown,
+  outOfSight,
+}: {
+  identity: Identity;
+  /** The panel's open tabs: a ninth start is refused here, before its thread is made. */
+  tabs: SideTab[];
+  inPanel?: { close: () => void };
+  /** What main says each time the box is shown (QuickStartRoot keeps it until a box is drawn to hear it). */
+  onShown: (fn: (front: Shown | null) => void) => () => void;
+  /** Drawn out of sight only to start a quiet fix under the panel: called once it is started, or given up. */
+  outOfSight?: () => void;
+}) {
   const q = quickApi();
   const [recents, setRecents] = useState<RecentSession[]>(loadRecents);
   useEffect(() => {
@@ -122,6 +233,8 @@ function QuickStart({ identity }: { identity: Identity }) {
   const [who, setWho] = useState<{ kind: "code" } | { kind: "mate"; id: string } | null>(null);
   const [text, setText] = useState("");
   const [where, setWhere] = useState<Where>({ kind: "new" });
+  // Talk to Friday: the box becomes the talk view until it ends (✕, Esc, Start jobs).
+  const [talking, setTalking] = useState(false);
   const branch = guessBranch(text);
   // Who takes it: your pick, else the words and the app (beside.ts), else what you picked last from this kind of app.
   const guessed = helperFor(text, seen);
@@ -168,11 +281,12 @@ function QuickStart({ identity }: { identity: Identity }) {
     if (got) setNeeds(got.items.filter((n) => !n.putOff && n.kind !== "review" && n.where.sid));
   }, [identity, sids]);
   useEffect(() => void loadNeeds(), [loadNeeds]);
-  const titleOf = (sid: string) => ((r) => (r ? r.alias || r.title : "A thread"))(recents.find((r) => r.sid === sid));
+  // The needs-you item's own title first, then your list's; "A thread" only when neither has one.
+  const titleOf = (sid: string, need?: string) => ((r) => need?.trim() || r?.alias || r?.title || "A thread")(recents.find((r) => r.sid === sid));
   const carry = useMemo(() => {
     const seen = new Set<string>();
     const out: { sid: string; title: string; state: "needs" | "working" | "parked"; said: string }[] = [];
-    for (const n of needs) if (n.where.sid && !seen.has(n.where.sid)) (seen.add(n.where.sid), out.push({ sid: n.where.sid, title: titleOf(n.where.sid), state: "needs", said: "needs you" }));
+    for (const n of needs) if (n.where.sid && !seen.has(n.where.sid)) (seen.add(n.where.sid), out.push({ sid: n.where.sid, title: titleOf(n.where.sid, n.where.title), state: "needs", said: "needs you" }));
     for (const w of a.working.values()) if (!seen.has(w.sid) && !a.needSids.has(w.sid)) (seen.add(w.sid), out.push({ sid: w.sid, title: titleOf(w.sid), state: "working", said: "working" }));
     // Parked chats (park.ts, spec 26 item 9), after what needs you and what is working: Enter resumes one.
     for (const r of parkedOf(recents)) if (!seen.has(r.sid)) (seen.add(r.sid), out.push({ sid: r.sid, title: r.alias || r.title, state: "parked", said: "parked" }));
@@ -185,10 +299,11 @@ function QuickStart({ identity }: { identity: Identity }) {
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     box.current?.focus();
-    return q?.onShown((front) => {
+    return onShown((front) => {
       void readSeen(front);
       setFrontName(front?.app ?? "");
       setShowChips(false);
+      setTalking(false);
       setShot(null);
       setShotSaid(null);
       setWho(front?.text ? { kind: "code" } : null);
@@ -211,15 +326,25 @@ function QuickStart({ identity }: { identity: Identity }) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = root.current;
-    if (!el || !q) return;
+    if (!el || !q || inPanel) return;
     const ro = new ResizeObserver(() => q.size(Math.ceil(el.getBoundingClientRect().height) + 2));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [q]);
+  }, [q, inPanel]);
 
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
   const [started, setStarted] = useState<{ sid: string; invite: string; title: string } | null>(null);
+  // Carried on: a tab in the panel, which shows on it (⌘↵ opens it in Friday instead).
+  const carryOn = (c: { sid: string; title: string; state: "needs" | "working" | "parked" }) => {
+    const invite = recents.find((x) => x.sid === c.sid)?.invite;
+    if (!q?.carry) return openThread(c.sid, invite);
+    if (!canAdd(tabs, c.sid)) return setSaid(FULL);
+    const kept = loadRecents();
+    if (kept.some((r) => r.sid === c.sid && r.park)) saveRecents(kept.map((r) => (r.sid === c.sid ? resumed(r) : r)));
+    q.carry({ sid: c.sid, invite: invite ?? "", title: c.title === "A thread" ? "" : c.title, state: c.state === "parked" ? "done" : c.state });
+    inPanel?.close();
+  };
   const openThread = (sid: string, invite?: string) => {
     // A parked chat opened from here is resumed: off Home's Parked, its back line set (the main window hears the list change).
     const kept = loadRecents();
@@ -228,9 +353,10 @@ function QuickStart({ identity }: { identity: Identity }) {
     location.assign(`/?session=${encodeURIComponent(sid)}${invite ? `&invite=${encodeURIComponent(invite)}` : ""}`);
   };
   // A crew mate takes it: a thread of its own with the mate, the task sent there, and the card at the corner follows it.
-  const startMate = async (andOpen: boolean) => {
+  const startMate = async (andOpen: boolean, quiet = false) => {
     const task = text.trim();
     if (!task || !mate || busy) return;
+    if (!andOpen && q?.card && !canAdd(tabs)) return setSaid(FULL);
     setBusy(true);
     setSaid("");
     try {
@@ -250,7 +376,7 @@ function QuickStart({ identity }: { identity: Identity }) {
         if (q) return q.open(room.sid, room.invite);
         return location.assign(`/?session=${encodeURIComponent(room.sid)}&invite=${encodeURIComponent(room.invite)}&agent=${encodeURIComponent(lane)}`);
       }
-      if (q?.card) q.card({ sid: room.sid, invite: room.invite, lane, mate: mate.id, task, after: String(sent.seq) });
+      if (q?.card) q.card({ sid: room.sid, invite: room.invite, lane, mate: mate.id, task, after: String(sent.seq), ...(quiet ? { quiet: true } : {}) });
       else setStarted({ sid: room.sid, invite: room.invite, title: `${mate.name}: ${task.slice(0, 60)}` });
     } catch (e) {
       setSaid((e as Error).message || "That didn't start.");
@@ -259,9 +385,15 @@ function QuickStart({ identity }: { identity: Identity }) {
     }
   };
   const start = async (andOpen: boolean, mode?: "plan") => {
-    if (toMate) return startMate(andOpen);
+    // A quiet start (a habit's fix): its tab is added with the panel left as it is. Read and cleared first, so an early return below
+    // can't leave it set for your next own Start.
+    const quiet = quietStart.current;
+    quietStart.current = false;
+    if (toMate) return startMate(andOpen, quiet);
     const task = text.trim();
     if (!task || !project || !toolNow || busy) return;
+    // Its tab would be refused (eight open, none done): nothing is started.
+    if (!andOpen && q && !canAdd(tabs)) return setSaid(FULL);
     setBusy(true);
     setSaid("");
     try {
@@ -276,7 +408,7 @@ function QuickStart({ identity }: { identity: Identity }) {
       setText("");
       const whereSaid = [project.name, where.kind === "new" ? aside?.branch : "in the folder", ENGINE_NAMES[toolNow]].filter(Boolean).join(" · ");
       if (andOpen) openThread(s.sid, s.invite);
-      else if (q) q.started({ sid: s.sid, invite: s.invite, title: s.title, where: whereSaid });
+      else if (q) q.started({ sid: s.sid, invite: s.invite, title: s.title, where: whereSaid, ...(quiet ? { quiet: true } : {}) });
       else setStarted({ sid: s.sid, invite: s.invite, title: s.title });
     } catch (e) {
       setSaid((e as Error).message || "That didn't start.");
@@ -285,19 +417,67 @@ function QuickStart({ identity }: { identity: Identity }) {
     }
   };
 
+  // The mic: words into the box (VoiceMic.tsx), as in every box where you tell an agent what to do.
+  const voice = useVoice({ box, onText: setText, send: () => void start(false), context: () => ({ repo: project?.name, branch: project?.branch }) });
+
+  // Talk to Friday's jobs, each started as this box starts a task: a coding tool's on a new branch of its project, a crew mate's in
+  // a thread with the mate. Each its own tab; only the last one brings the panel to it.
+  const startJobs = async (jobs: TalkJob[]): Promise<string | null> => {
+    const held: SideTab[] = [...tabs];
+    let done = 0;
+    for (const [i, job] of jobs.entries()) {
+      const quiet = i < jobs.length - 1;
+      if (q && !canAdd(held)) return done ? `Started ${done} of ${jobs.length}. ${FULL}.` : FULL;
+      try {
+        const got = await startTalkJob(identity, job, { projects, ...(project ? { project } : {}), tools, toolNow, mates });
+        held.push({ sid: got.sid, invite: got.invite, title: got.title, state: "working", from: "box", touched: Date.now() });
+        if (got.kind === "mate") {
+          if (q?.card) q.card({ sid: got.sid, invite: got.invite, lane: got.lane, mate: got.mateId, task: job.task, after: String(got.seq), ...(quiet ? { quiet: true } : {}) });
+          else setStarted({ sid: got.sid, invite: got.invite, title: `${got.mateName}: ${job.title}` });
+        } else if (q) q.started({ sid: got.sid, invite: got.invite, title: got.title, where: got.where, ...(quiet ? { quiet: true } : {}) });
+        else setStarted({ sid: got.sid, invite: got.invite, title: got.title });
+        done++;
+      } catch (e) {
+        const why = (e as Error).message || "That didn't start.";
+        return done ? `Started ${done} of ${jobs.length}. ${job.title}: ${why}` : `${job.title}: ${why}`;
+      }
+    }
+    setRecents(loadRecents());
+    void refreshTeam(identity);
+    return null;
+  };
+  // While talking, the window keeps its focus the way it does for a pick panel: an unpinned panel doesn't hide mid-sentence.
+  useEffect(() => {
+    if (!talking) return;
+    q?.menuOpen?.(true);
+    return () => q?.menuOpen?.(false);
+  }, [talking]); // eslint-disable-line react-hooks/exhaustive-deps
+  // What Friday knows in the talk: the threads working now, and the words the hearing should expect.
+  const talkSessions = () =>
+    [...a.working.values()].slice(0, 12).map((w) => {
+      const r = recents.find((x) => x.sid === w.sid);
+      const tool = a.crews.get(w.sid)?.agents[0]?.tool as EngineTool | undefined;
+      return { title: titleOf(w.sid), ...(tool && ENGINE_NAMES[tool] ? { tool: ENGINE_NAMES[tool] } : {}), ...(r?.repos?.[0]?.name ? { project: r.repos[0].name } : {}) };
+    });
+  const words = () => talkWords({ projects: projects.map((x) => x.name), branch: project?.branch, mates: mates.map((m) => m.name), tools: tools.map((t) => ENGINE_NAMES[t]), own: voicePrefs().talkWords });
+
   // Opened from the corner window with Fix it or Why?: started as soon as what you were on is read and it's in one of your projects
   // (a command in a folder Friday doesn't know waits for you to pick one).
   const going = useRef<{ mode?: "plan"; quiet?: boolean } | null>(null);
+  // Whether the start now beginning came from a quiet go (going is cleared before start runs).
+  const quietStart = useRef(false);
   useEffect(() => {
     const g = going.current;
     if (!g || !seen || busy || !text.trim() || !toolNow) return;
     if (!projectFor(seen.folder, projects)) {
       // Out of sight, it can't ask which project: the corner window offers it instead.
       if (g.quiet) q?.unplaced?.();
-      return void (going.current = null);
+      going.current = null;
+      return void outOfSight?.();
     }
     going.current = null;
-    void start(false, g.mode);
+    quietStart.current = !!g.quiet;
+    void start(false, g.mode).finally(() => outOfSight?.());
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A chip's choices: Friday's own panel inside the box, under the chips (Arun, 2026-12-08: "get rid of native control and design
@@ -313,6 +493,13 @@ function QuickStart({ identity }: { identity: Identity }) {
     if (back) requestAnimationFrame(() => (from?.isConnected ? from.focus() : box.current?.focus()));
   };
   const chips = useRef<HTMLDivElement>(null);
+  // While the pick panel is open the window keeps the focus it lends it, so an unpinned panel doesn't hide.
+  const picking = !!picker;
+  useEffect(() => {
+    if (!picking) return;
+    q?.menuOpen?.(true);
+    return () => q?.menuOpen?.(false);
+  }, [picking]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Who takes it: the coding tools, then the crew mates.
   const whoGroups: PickGroup[] = [
@@ -329,8 +516,42 @@ function QuickStart({ identity }: { identity: Identity }) {
   useEffect(() => {
     if (!nothing) box.current?.focus();
   }, [nothing]);
+  if (talking)
+    return (
+      <div ref={root} className={`qs${inPanel ? " in-panel" : ""}`} role="dialog" aria-label="Talk to Friday">
+        <Suspense fallback={<div className="tk-head" />}>
+          <Talk
+            projects={projects}
+            project={project?.name ?? ""}
+            tools={tools}
+            toolNow={toolNow}
+            mates={mates}
+            {...(team?.lead ? { lead: team.lead } : {})}
+            sessions={talkSessions()}
+            words={words()}
+            onEnd={() => (setTalking(false), setPicker(null), requestAnimationFrame(() => box.current?.focus()))}
+            onStart={startJobs}
+            pickWho={(el, job, set) =>
+              pick(
+                el,
+                "Who takes it",
+                [
+                  { label: "Coding tools", grid: true, items: tools.map((t) => ({ id: `tool:${t}`, label: ENGINE_NAMES[t], icon: <EngineMark tool={t} size={15} />, checked: job.who.kind === "tool" && job.who.name === ENGINE_NAMES[t] })) },
+                  { label: "Crew mates", items: mates.map((m) => ({ id: `mate:${m.id}`, label: m.name, sub: m.role ? m.role.split("\n")[0]!.slice(0, 90) : undefined, icon: <Face seed={m.look ?? m.name} size={20} />, checked: job.who.kind === "mate" && job.who.name === m.name })) },
+                ],
+                (id) => {
+                  if (id.startsWith("tool:")) set({ kind: "tool", name: ENGINE_NAMES[id.slice(5) as EngineTool] });
+                  else if (id.startsWith("mate:")) set({ kind: "mate", name: mates.find((m) => m.id === id.slice(5))?.name ?? "" });
+                },
+              )
+            }
+            picker={picker && <PickPanel title={picker.title} groups={picker.groups} onPick={(id) => (picker.onPick(id), closePicker())} onClose={() => closePicker()} />}
+          />
+        </Suspense>
+      </div>
+    );
   return (
-    <div ref={root} className="qs" role="dialog" aria-label="Start a task">
+    <div ref={root} className={`qs${inPanel ? " in-panel" : ""}`} role="dialog" aria-label="Start a task">
       {(seen || shot || (frontName && q?.shot)) && (
         <div className="qs-seen-row">
           {seen && (<span className="qs-seen" title={seen.folder ?? seen.url ?? ""}>
@@ -393,7 +614,8 @@ function QuickStart({ identity }: { identity: Identity }) {
           onKeyDown={(e) => {
             // Mid-word in Chinese, Japanese or Korean, Enter picks the word and Escape drops it: neither is for the box.
             if (e.nativeEvent.isComposing) return;
-            if (e.key === "Escape") return void (q ? q.hide() : setText(""));
+            if (voice.keyDown(e)) return;
+            if (e.key === "Escape") return void (e.preventDefault(), inPanel ? inPanel.close() : q ? q.hide() : setText(""));
             if (e.key === "Backspace" && !text && seen) return (e.preventDefault(), setSeen(null));
             if (e.key === "ArrowDown" && carry.length && !text.includes("\n")) return (e.preventDefault(), setSel((s) => Math.min(carry.length - 1, s + 1)));
             if (e.key === "ArrowUp" && sel >= 0) return (e.preventDefault(), setSel((s) => s - 1));
@@ -403,12 +625,14 @@ function QuickStart({ identity }: { identity: Identity }) {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               if (sel >= 0 && carry[sel]) {
+                if (!(e.metaKey || e.ctrlKey)) return carryOn(carry[sel]!);
                 const r = recents.find((x) => x.sid === carry[sel]!.sid);
                 return openThread(carry[sel]!.sid, r?.invite);
               }
               void start(e.metaKey || e.ctrlKey);
             }
           }}
+          onKeyUp={(e) => void voice.keyUp(e)}
           style={{ height: "auto" }}
           onInput={(e) => {
             const t = e.currentTarget;
@@ -416,7 +640,24 @@ function QuickStart({ identity }: { identity: Identity }) {
             t.style.height = `${Math.min(t.scrollHeight, 96)}px`;
           }}
         />
+        {isLocal() && !nothing && (
+          <span className="qs-voice">
+            <VoiceButton v={voice} kind="prompt" />
+            <button
+              type="button"
+              className="qs-talk"
+              aria-label="Talk to Friday"
+              title="Talk to Friday: say what you want worked on, and the jobs form as you talk"
+              disabled={voice.phase.kind === "listening" || voice.phase.kind === "starting" || voice.phase.kind === "finishing"}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => (voice.cancel(), setPicker(null), setTalking(true))}
+            >
+              <Icon name="waveform" size={16} />
+            </button>
+          </span>
+        )}
       </div>
+      <VoiceLive v={voice} />
       {!nothing && decides && !showChips && text.trim() && (
         <div className="qs-route" aria-live="polite">
           <span className="qs-route-t">
@@ -449,7 +690,7 @@ function QuickStart({ identity }: { identity: Identity }) {
         </div>
       )}
       {!nothing && (!decides || showChips) && (
-        <div ref={chips} className="qs-chips" onKeyDown={(e) => e.key === "Escape" && box.current?.focus()}>
+        <div ref={chips} className="qs-chips" onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), box.current?.focus())}>
           {mate && (
             <button type="button" className="qs-chip" aria-label={`Crew mate: ${mate.name}. Change who takes it`} aria-expanded={picker?.title === "Who takes it"} onClick={(e) => pick(e.currentTarget, "Who takes it", whoGroups, onWho)}>
               <Face seed={mate.look ?? mate.name} size={15} />
@@ -505,7 +746,7 @@ function QuickStart({ identity }: { identity: Identity }) {
               aria-selected={i === sel}
               className={`qs-row${i === sel ? " sel" : ""}`}
               onMouseEnter={() => setSel(i)}
-              onClick={() => openThread(c.sid, recents.find((x) => x.sid === c.sid)?.invite)}
+              onClick={(e) => (e.metaKey || e.ctrlKey ? openThread(c.sid, recents.find((x) => x.sid === c.sid)?.invite) : carryOn(c))}
             >
               <i className={`qs-ring ${c.state}`} aria-hidden="true" />
               <span className="qs-row-t">{c.title}</span>
@@ -526,7 +767,9 @@ function QuickStart({ identity }: { identity: Identity }) {
         </div>
       )}
       <div className="qs-foot">
-        {said ? (
+        {voice.phase.kind !== "idle" ? (
+          <VoiceBar v={voice} />
+        ) : said ? (
           <span className="qs-err" role="alert">
             {said}
           </span>

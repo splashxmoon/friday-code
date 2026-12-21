@@ -1,5 +1,6 @@
 import { type AgentRing, agentState, phaseRing } from "../../agent-state.js";
 import { Avatar, Icon } from "../icons.js";
+import { FridayMark } from "../BrandMarks.js";
 import { CheckIcon, CircleHelpIcon, FilePenIcon, FileTextIcon, GlobeIcon, ListChecksIcon, type LucideIcon, PencilIcon, PlugIcon, QuoteIcon, Redo2Icon, SearchIcon, SparklesIcon, TerminalIcon, Trash2Icon, WrenchIcon, XIcon, ZapIcon } from "lucide-react";
 import { CheckInLine, FridayLine, HandoffLine, MentionText, isCheckIn, queueWhy, queueWhyAll, useSendCopies, useSentTo } from "../Teammates.js";
 import { InTalkCard } from "../talk-group.js";
@@ -650,6 +651,7 @@ export const isLongMessage = (text: string): boolean => text.length > 600 || tex
  * "to the people here" where a message to an agent says "to agent"; a line that names you stands out.
  */
 export function ChatMessage({ ev, ctx }: { ev: Ev<"chat">; ctx: Ctx }) {
+  if (ev.actor.id === "friday") return <FridayNote ev={ev} />;
   const { me } = ctx;
   const mine = ev.actor.id === me.id;
   const forMe = !mine && (ev.body.mentions ?? []).includes(me.id);
@@ -668,6 +670,40 @@ export function ChatMessage({ ev, ctx }: { ev: Ev<"chat">; ctx: Ctx }) {
       <DecidedTag state={ctx.state} seq={ev.seq} mine={mine} />
       <CopyMessage text={ev.body.text} mine={mine} />
     </Message>
+  );
+}
+
+/**
+ * Friday's own note in the chat (CI that couldn't start, a watch it gave up on): Friday's mark, not a letter in a circle, and no
+ * "to the people here", since it is Friday speaking, not a person (Arun, 2026-12-20: "design this better too use the actual friday
+ * logo"). Its first paragraph reads on its own; the rest (a list of jobs) folds under Details.
+ */
+function FridayNote({ ev }: { ev: Ev<"chat"> }) {
+  const [open, setOpen] = useState(false);
+  const [head, ...rest] = ev.body.text.split(/\n\s*\n/);
+  const more = rest.join("\n\n").trim();
+  return (
+    <div className="friday-note" role="note" aria-label="Friday">
+      <span className="friday-note-mark" aria-hidden="true">
+        <FridayMark size={13} />
+      </span>
+      <div className="friday-note-body">
+        <div className="friday-note-head">
+          <b>Friday</b>
+          <Stamp ev={ev} />
+        </div>
+        <p className="friday-note-text">{head}</p>
+        {more && (
+          <>
+            <button type="button" className="friday-note-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+              {open ? "Hide details" : "Details"}
+              <Icon name="chevronDown" size={11} />
+            </button>
+            {open && <p className="friday-note-detail">{more}</p>}
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 

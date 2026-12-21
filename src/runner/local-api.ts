@@ -8,7 +8,7 @@ import { isUnknown, orElse, probeTool } from "./tool-probe.js";
 import { mkdir, mkdtemp, open, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import path from "node:path";
 import { ENGINE_NAMES, ENGINE_TOOLS, TOOL_INFO, toolList, type EngineMode, type EngineTool } from "../types.js";
 import { ADAPTERS, ANTIGRAVITY_MODELS, antigravityModels, childEnv, findBin, formatCommandLine, isClaudeAppBundled, launcher, loginStatus, noteSignInStarted, readCustomAcp, runCli, saveCustomAcp } from "./adapters.js";
@@ -50,6 +50,7 @@ import { readActions, writeActions } from "./repo-actions.js";
 import { folderSetup, saveEnvironment } from "./environment.js";
 import { approvedSetups, listWorkspaces, makeWorkspace, patchWorkspace, proposeFor, revokeSetup, setupLog, workspaceAct, workspaceAt } from "./workspaces.js";
 import type { WorkspaceInfo } from "../workspace-model.js";
+import { gitStatus, hasWinget, installCommand } from "./git-setup.js";
 import { cancelLogin, finishLogin, loginProgress, openInTerminal, pendingLogins, shellLine, startLogin } from "./terminal.js";
 import { accountDir, accountEnv, addAccount, afterRemoving, DEFAULT_ACCOUNT, getAccount, hasAccounts, isOut, listAccounts, preferredAccount, removeAccount, renameAccount, sameLoginAs, setPreferredAccount, type AccountTool } from "./accounts.js";
 import { browse, cloneRepo, defaultCloneRoot, describe, findByName, parseRepo, ghBin, githubRepos, issues, pullRequests, recentReposCached, teamPullRequests } from "./workspace.js";
@@ -1243,6 +1244,19 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     case "tools.updates.auto":
       await setAutoUpdates(params.on !== false);
       return { auto: await autoUpdates() };
+    // The welcome's Get ready list (git-setup.ts): is git here, and installing it the system's own way.
+    case "git.status":
+      return gitStatus();
+    case "git.install": {
+      if (process.platform === "darwin") {
+        // Apple's installer, opened by the system: nothing to run in a window, and nothing for Friday to watch but git appearing.
+        await new Promise<void>((resolve) => execFile("xcode-select", ["--install"], { timeout: 15_000 }, () => resolve()));
+        return { opened: true, command: "xcode-select --install" };
+      }
+      // No winget (Windows 10 before its App Installer update): nothing to open, so the welcome offers git-scm.com instead.
+      if (process.platform === "win32" && !(await hasWinget())) return { opened: false, command: "" };
+      return openInTerminal(installCommand()!);
+    }
     case "gh-login": {
       const gh = await ghBin();
       if (!gh) throw new Error("The GitHub CLI (gh) isn't installed. Install it from cli.github.com, then try again.");

@@ -2068,6 +2068,8 @@ export class Runner {
       void (m.op === "checkpoint" ? this.checkpoint(read) : read)
         .then((output) => {
           this.send({ kind: "repo.result", id: m.id, output });
+          // Friday's own rename or switch, recorded by the session as it was made: known here too, so the turn's end doesn't say it again.
+          if (!named && (m.op === "renamebranch" || m.op === "switch")) void repoInfo(this.opts.cwd).then((r) => r && (this.repo = r), () => {});
           if (m.op === "checkpoint" && m.query === "run" && /^[0-9a-f]{40}$/.test(output)) this.before = { sha: output, at: Date.now() };
           // A CLI reports its diff when its turn ends. Nothing ends a turn when
           // the folder was lent without one, so a change made through this
@@ -2614,7 +2616,7 @@ ${prompt}`;
     if (outcome === "error") this.acp?.reset();
 
     // Together: neither waits on the other, and the next message in the queue waits on both (queue-send).
-    await Promise.all([this.reportDiff(), this.saveResume()]);
+    await Promise.all([this.reportDiff(), this.saveResume(), this.reportBranch()]);
     // Stopped from doing something in Manual mode: say so, where the driver can answer, before the turn is over. Not what was
     // asked about while it ran: that was refused because a person said no, or the turn ended before they answered, and the
     // question is still there for them.
@@ -3093,6 +3095,21 @@ ${prompt}`;
   private async reposInside(): Promise<string[]> {
     if (!this.inside || Date.now() - this.inside.at > 60_000) this.inside = { at: Date.now(), dirs: await reposInside(this.opts.cwd).catch(() => []) };
     return this.inside.dirs;
+  }
+
+  /**
+   * The branch the folder is on at the end of a turn, said when it moved (Arun, 2026-12-20: branches "fully agentic and dynamic"): an
+   * agent's own `git branch -m` or `git switch`, or the person's in a terminal, showed the old name in Friday until the session ended.
+   * A detached checkout (mid-rebase, a commit looked at) isn't a branch to name, so it's left until it is one again.
+   */
+  private async reportBranch(): Promise<void> {
+    if (this.stopped || !this.repo) return;
+    const now = await repoInfo(this.opts.cwd).catch(() => null);
+    if (!now?.branch || now.branch === this.repo.branch) return;
+    const from = this.repo.branch;
+    this.repo = now;
+    this.log(`${this.opts.cwd} is on ${now.branch} now${from ? `, not ${from}` : ""}`);
+    this.send({ kind: "switched", branch: now.branch, from: from || "" });
   }
 
   private async reportDiff(quietIfEmpty = false): Promise<void> {

@@ -68,6 +68,8 @@ export const SETTINGS: SettingDef[] = [
   { id: "start-talking", page: "voice", card: "Speech to text", label: "Start talking", words: "voice hold tap option alt space shortcut microphone", control: () => <StartTalkingControl />, when: local },
   { id: "language", page: "voice", card: "Speech to text", label: "Language", words: "voice speak", control: () => <LanguageControl />, when: local },
   { id: "send-when-stop", page: "voice", card: "Speech to text", label: "Send when you stop", words: "voice dictation auto send", control: () => <SendWhenStopControl />, when: local },
+  { id: "talk-engine", page: "voice", card: "Talk to Friday", label: "Hearing", words: "talk to friday speech recognition dictation engine whisper mac windows", when: local },
+  { id: "talk-words", page: "voice", card: "Talk to Friday", label: "Words it should know", words: "talk to friday hints vocabulary names words", when: local },
   // General › Beside you
   { id: "beside", page: "beside", card: "Beside you", label: "See what you're on", words: "beside you context terminal browser mail email front app quick start shortcut privacy read" , when: local },
   { id: "beside-who", page: "beside", card: "Beside you", label: "Who takes a task", words: "beside you friday decides pick crew mate coding tool route agent who box", when: local },

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- friday-hear's own Info.plist, linked into the binary (scripts/hear-bundle.mts): macOS refuses speech recognition and the
+     microphone to a program without these lines. Friday.app, which runs it, is who macOS asks about and names. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.tryfridaywork.friday.hear</string>
+  <key>CFBundleName</key>
+  <string>Friday</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Friday hears what you say when you talk to Friday, on this Mac only.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Friday uses the microphone when you talk to Friday.</string>
+</dict>
+</plist>

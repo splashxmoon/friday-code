@@ -46,6 +46,7 @@ import { applyTheme, readTheme } from "./theme.js";
 import { currentLook, loadRecentFolders, loadSectionOrder, saveSectionOrder } from "./storage.js";
 import { flipGroup, Fold, useGroupOpen } from "./sidebar-fold.js";
 import type { Identity, Project, RecentSession } from "./storage.js";
+import { branchName } from "./branch-names.js";
 import { ContextMenu, InlineEdit, MenuButton, relTime, useConfirm, type Confirmation, type MenuItem } from "./ui.js";
 import { StatusMark } from "./status-mark.js";
 import type { WorkspaceUsage } from "./workspace-types.js";
@@ -86,7 +87,7 @@ import { isCodeChat } from "./ide/code-chats.js";
 const lines = (n: number) => (n < 10_000 ? String(n) : n < 1_000_000 ? `${Math.round(n / 1000)}k` : `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`);
 
 /** `fresh`: a project just made, whose name box was never confirmed: Escape takes it away again. */
-type Renaming = { kind: "session" | "project"; id: string; fresh?: boolean } | null;
+type Renaming = { kind: "session" | "project" | "branch"; id: string; fresh?: boolean } | null;
 const DRAG_TYPE = "application/x-mpa-session";
 /** A title that starts with a web address, as people read one: no scheme or www. ("https://paper.design/x" is "paper.design/x"). */
 const linkTitle = (t: string) => t.replace(/^\s*https?:\/\/(www\.)?(?=\S)/i, "");
@@ -2198,6 +2199,22 @@ function SessionsList({ p }: { p: SidebarProps }) {
    * the server), as the header's rename does; anyone else, who may not, gives it a name of their own in this list (2026-10-27
    * QA: the sidebar's rename was only ever that name of one's own). Refused, the name stays as one's own.
    */
+  /** Its branch, renamed as the Details panel's branch button renames it; the row shows the new name at once and the old one back if it fails. */
+  const renameBranch = async (r: RecentSession, name: string) => {
+    const typed = branchName(name);
+    const was = r.repos?.find((u) => u.branch)?.branch ?? "";
+    if (!typed || typed === was) return;
+    const named = (branch: string) => r.repos?.map((u) => (u.branch === was ? { ...u, branch } : u));
+    p.updateRecent(r.sid, { repos: named(typed) });
+    try {
+      const done = await api<{ branch: string }>(p.identity, `/api/sessions/${encodeURIComponent(r.sid)}/branch?invite=${encodeURIComponent(r.invite)}`, { method: "POST", body: JSON.stringify({ name: typed }) });
+      if (done.branch && done.branch !== typed) p.updateRecent(r.sid, { repos: named(done.branch) });
+    } catch (e) {
+      p.updateRecent(r.sid, { repos: r.repos });
+      sayNotice((e as Error).message || "Couldn't rename the branch.");
+    }
+  };
+
   const renameSession = async (r: RecentSession, name: string) => {
     const title = name.trim();
     if (!title || title === (r.alias || r.title)) return;
@@ -2326,6 +2343,8 @@ function SessionsList({ p }: { p: SidebarProps }) {
           : { label: "Park", icon: "pause" as const, sub: "Come back to it from Home", onSelect: () => void parkActions().then((m) => (m.parkChat(r), p.onNew(r.projectId))) }
       : null,
     { label: "Rename session", icon: "pencil", onSelect: () => setRenaming({ kind: "session", id: r.sid }) },
+    // Its branch, named on the row's branch line (Arun, 2026-12-20: "be able to rename branches"): only a thread of its own, on one.
+    r.role === "owner" && !r.parent && r.repos?.some((u) => u.branch) ? { label: "Rename branch", icon: "gitBranch" as const, onSelect: () => setRenaming({ kind: "branch", id: r.sid }) } : null,
     // New again on every device, as a mail list's "Mark as unread" (Herdr's most-asked-for, 2026-11-01): its last finished turn unread.
     r.sid !== p.activeSid && !unreadNow.has(r.sid) ? { label: "Mark as unread", icon: "mail", onSelect: () => (markUnread([r.sid]), void api(p.identityForApi, `/api/sessions/${encodeURIComponent(r.sid)}/unread`, { method: "POST" }).catch(() => {})) } : null,
     { label: r.pinnedAt ? "Unpin" : "Pin to top", icon: "pin", onSelect: () => pin(r) },
@@ -2444,8 +2463,8 @@ function SessionsList({ p }: { p: SidebarProps }) {
   // What a row's clicks do, now: a row drawn again only when what it shows changes (ChatRow's memo) still acts on today's list.
   // A thread dropped on another: linked to it, and filed under it at once (the server says no to one with links of its own).
   const link = (r: RecentSession, child: string) => groupAct(r.sid, r.invite, { action: "adopt", sid: child }).then((x) => (x.ok ? p.updateRecent(child, { parent: r.sid }) : sayNotice(x.error ?? "It didn't link.")));
-  const act = useRef({ open: p.onOpen, rename: renameSession, pickWith, pin, chatMenu, link });
-  act.current = { open: p.onOpen, rename: renameSession, pickWith, pin, chatMenu, link };
+  const act = useRef({ open: p.onOpen, rename: renameSession, renameBranch, pickWith, pin, chatMenu, link });
+  act.current = { open: p.onOpen, rename: renameSession, renameBranch, pickWith, pin, chatMenu, link };
   const row = (r: RecentSession, compact = false, quiet?: string, group?: string, linkedFrom?: string) => (
     <ChatRow
       key={linkedFrom ? `linked:${r.sid}` : r.sid}
@@ -2463,6 +2482,11 @@ function SessionsList({ p }: { p: SidebarProps }) {
         void act.current.rename(r, name);
       }}
       onCancelRename={() => setRenaming(null)}
+      renamingBranch={renaming?.kind === "branch" && renaming.id === r.sid}
+      onRenameBranch={(name) => {
+        setRenaming(null);
+        void act.current.renameBranch(r, name);
+      }}
       working={p.attention.working.get(r.sid) ?? null}
       needs={p.attention.items.find((i) => i.sid === r.sid) ?? null}
       waiting={p.attention.needSids.has(r.sid)}
@@ -3061,6 +3085,8 @@ function ChatRowView({
   onOpen,
   onRename,
   onCancelRename,
+  renamingBranch = false,
+  onRenameBranch,
   onPin,
   menu,
   compact = false,
@@ -3127,6 +3153,9 @@ function ChatRowView({
   onOpen: () => void;
   onRename: (alias: string) => void;
   onCancelRename: () => void;
+  /** Its branch being renamed on its branch line (the row menu's Rename branch). */
+  renamingBranch?: boolean;
+  onRenameBranch?: (name: string) => void;
   /** Pin it to the top, or let it go back: the row's time turns into this on hover (Herdr, 2026-11-01). */
   onPin: () => void;
   menu: () => MenuItem[];
@@ -3237,9 +3266,8 @@ function ChatRowView({
     >
       {ctx && <ContextMenu at={ctx} items={menu} onClose={() => setCtx(null)} />}
       <div className="flex min-w-0 items-center gap-2">
-        {/* New since you looked, or marked unread: an accent dot in the row's margin and its name in semibold, as a mail list does
-            (audit CODE-8, Arun 2026-11-04: "Mark as unread" had changed nothing to see). */}
-        {unread && !renaming && <span className="sb-unread-dot" aria-hidden="true" />}
+        {/* New since you looked, or marked unread: its check solid and its name in semibold, with no dot of its own (Arun, 2026-12-20:
+            "instead of a blue dot to the left", option A: the solid check already says it finished while you were away). */}
         {/* How it stands, first and a size up, in a slot of its own so every name starts in one column (Arun, 2026-11-19: "the
             ring status too the placement of it ... make it slightly bigger"). */}
         <span className="sb-lead" aria-hidden={renaming || undefined}>
@@ -3328,7 +3356,7 @@ function ChatRowView({
           phase 3). Only for a thread on a branch of its own: no second line for one on main, and no status words. */}
       {/* A linked thread has one line, its title, its tool's mark and its age (Arun, 2026-12-14): no second line of model, change and "shared". */}
       {/* On another of your computers: "Running on MacM4" first on this line, its branch after it (Arun, 2026-12-16). */}
-      {(ownBranch || r.machine) && !renaming && !linkedFrom && !r.parent && (
+      {(ownBranch || r.machine || renamingBranch) && !renaming && !linkedFrom && !r.parent && (
         <div className="sb-row-branch">
           {r.machine && (
             <span className="sb-running-on" title={`Running on ${r.machine}`}>
@@ -3336,7 +3364,11 @@ function ChatRowView({
               <span className="sb-running-on-name">Running on {r.machine}</span>
             </span>
           )}
-          {ownBranch && <span className="sb-branch" title={ownBranch}>{ownBranch}</span>}
+          {renamingBranch ? (
+            <InlineEdit className="sb-rename sb-branch-rename" value={anyBranch} label="Branch name" onSave={(v) => onRenameBranch?.(v)} onCancel={onCancelRename} caretAtEnd />
+          ) : (
+            ownBranch && <span className="sb-branch" title={ownBranch}>{ownBranch}</span>
+          )}
           {!compact && <SessionPrBadge urls={prs} number mergedUrl={pr?.merged ? pr.url : undefined} landed={pr?.merged ? pr.landed : undefined} />}
         </div>
       )}

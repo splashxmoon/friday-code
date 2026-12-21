@@ -93,6 +93,51 @@ const CAPTAIN = "v2:Ivy-7";
 const tick = <span className="wnb-mk ok" aria-hidden="true"><Icon name="check" size={9} /></span>;
 
 function Art({ art }: { art: BentoArt }) {
+  // 0.4.21 (2026-12-20, "Talk to Friday."): the listening well over the jobs it split, a question, its states, quick start's tabs,
+  // a branch renamed. As the release cover draws them (HQ release-covers/0.4.21).
+  if (art === "talk")
+    return (
+      <div className="wnb-card wnb-talk">
+        <div className="wnb-well"><i className="wnb-rec" /><b>Listening</b><span className="wnb-bars">{[5,11,16,8,14,6,12,17,9,4,10,15,7,13].map((h, i) => <i key={i} style={{ height: h }} />)}</span><em>0:18</em></div>
+        <p className="wnb-heard">Fix the rounding, add dark mode, <span>and research how others do invoices</span></p>
+        {([["Fix the rounding", "Here", "claude", "Claude Code"], ["Dark mode in settings", "New thread", "codex", "Codex"], ["Invoice research", "New thread", "claude", "Claude Code"]] as const).map(([t, w, tool, name]) => (
+          <div key={t} className="wnb-job"><span>{t}</span><em className={w === "Here" ? "" : "n"}>{w}</em><span className="wnb-taker"><EngineMark tool={tool} size={12} />{name}</span></div>
+        ))}
+        <div className="wnb-talkft"><span><Icon name="check" size={10} />3 jobs · 2 new threads</span><i>Send 1 · start 2 threads</i></div>
+      </div>
+    );
+  if (art === "ask")
+    return (
+      <div className="wnb-card wnb-ask">
+        <div className="wnb-qh"><b>Research patching</b><span>Who takes it?</span></div>
+        <div className="wnb-qc"><p>Who should do the research?</p><div className="wnb-opts"><i>Claude Code</i><i>Both</i></div></div>
+      </div>
+    );
+  if (art === "states")
+    return (
+      <div className="wnb-card wnb-rows wnb-steps wnb-states">
+        <div className="wnb-line wnb-later"><span className="wnb-mk todo" aria-hidden="true" /><span>Starting the mic</span></div>
+        <div className="wnb-line"><span className="wnb-mk" aria-hidden="true"><i className="wnb-rec" /></span><b>Listening</b><em>0:12</em></div>
+        <div className="wnb-line"><span className="wnb-mk live" aria-hidden="true" /><b>Splitting into jobs</b><em>0:14</em></div>
+        <div className="wnb-line">{tick}<span>Sent · started 2 threads</span></div>
+      </div>
+    );
+  if (art === "quicktabs")
+    return (
+      <div className="wnb-card wnb-qtabs">
+        <div className="wnb-qt on"><i className="wnb-sd w" /><span>Fix the rounding</span><em>working</em></div>
+        <div className="wnb-qt"><i className="wnb-sd a" /><span>Dark mode in settings</span><em>asks you</em></div>
+        <div className="wnb-qt"><i className="wnb-sd d" /><span>Invoice research</span><em>done</em></div>
+      </div>
+    );
+  if (art === "branch")
+    return (
+      <div className="wnb-card wnb-brn">
+        <div className="wnb-bl">Branch</div>
+        <div className="wnb-bf">fix/cart-rounding<i /></div>
+        <div className="wnb-bo">friday/fix-the-rounding-c86f</div>
+      </div>
+    );
   // 0.4.15 (2026-12-09, "The crew works overnight"): the night's log, a coding tool's own check, the phone, Slack and Linear, the repo's ways.
   if (art === "night")
     return (

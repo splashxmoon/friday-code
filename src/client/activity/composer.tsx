@@ -12,6 +12,8 @@ import { ENGINE_NAMES, MAIN_LANE, type SessionEvent, liveMachine } from "../../t
 import { agentsOf } from "../../orchestration.js";
 import { Face, MentionBackdrop, RoomFolderCard, TeamRecipients, TeamWorking, TeammateBoxPicker, TeammateFolderCard, crewLeadName, mateOn, matesIn, namesSomeone, refreshTeam, teamKnown, teamNow, teamSid, teamSid as teamSidNow, teammateAgents, teammatesNamed, useTeamVersion } from "../Teammates.js";
 import { Icon } from "../icons.js";
+import type { TalkThread } from "../../talk.js";
+import { loadRecents } from "../storage.js";
 import { InTerminalNote } from "../Terminal.js";
 import { PromptInput, usePromptInputAttachments, PromptInputActionAddAttachments, PromptInputActionMenu, PromptInputActionMenuContent, PromptInputActionMenuItem, PromptInputActionMenuTrigger, PromptInputAttachment, PromptInputAttachments, PromptInputBody, PromptInputFooter, PromptInputHeader, type PromptInputMessage, PromptInputSubmit, PromptInputTextarea, PromptInputTools } from "@/components/ai-elements/prompt-input";
 import { type ReactNode, type RefObject, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -59,6 +61,8 @@ import { QuoteBox, SendToFace, sendRing, waitsOnPerson } from "./messages.js";
 // The slim box's + and mode menus on the affectUI kit (composer-menus.tsx): fetched as this file loads, beside the session screen
 // rather than in its first download, so they are in hand by the time the box draws.
 const kit = import("../composer-menus.js");
+/** Talk to Friday in this box (SessionTalk.tsx), loaded at the first press of its waveform. */
+const SessionTalk = lazy(() => import("./SessionTalk.js").then((m) => ({ default: m.SessionTalk })));
 const KitPlus = lazy(() => kit.then((m) => ({ default: m.PlusMenu })));
 const KitMode = lazy(() => kit.then((m) => ({ default: m.ModeMenu })));
 type KitItem = import("../composer-menus.js").DropdownMenuItem;
@@ -277,6 +281,9 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
       return { ...(repo ? { repo } : {}), ...(e?.branch ? { branch: e.branch } : {}) };
     },
   });
+  // Talk to Friday (SessionTalk.tsx): the box becomes the talk view until it ends (✕, Esc, Send). What is typed stays in the box,
+  // hidden under it, untouched.
+  const [talking, setTalking] = useState(false);
   // Set while a Friday lane asked for from this menu is still being created.
   const wantFriday = useRef(false);
   // A saved agent was just added from the Agents menu: point at its lane when it arrives, so the next
@@ -870,6 +877,39 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
     }
   };
 
+  // The thread a talk here is inside: the agent here, where it works, the last thing asked of it and what it is doing now.
+  // Its project by the name and folder the thread was started in (a worktree's own folder is not the project's), else its folder.
+  const talkProject = (): { name?: string; path?: string } => {
+    const e = state.engines[lane];
+    const kept = loadRecents().find((r) => r.sid === sid)?.repos?.[0];
+    const path = kept?.path ?? e?.cwd;
+    const name = kept?.name || (path ?? "").split(/[\\/]/).filter(Boolean).pop();
+    return { ...(name ? { name } : {}), ...(path ? { path } : {}) };
+  };
+  const talkThread = (): TalkThread => {
+    const e = state.engines[lane];
+    const project = talkProject().name;
+    const asked = [...events].reverse().find((x) => x.body.type === "instruction" && (x.lane ?? MAIN_LANE) === lane && x.actor.kind === "human" && !x.body.keepGoing && !x.body.peer && !x.body.mesh && !x.body.agreement);
+    const run = runOf(state, lane).status;
+    const status = run === "running" ? "working" : run === "waiting_for_human" ? "waiting on you" : paused ? "paused" : "idle";
+    return { tool: agentNameFor(state, lane), ...(project ? { project } : {}), ...(e?.branch ? { branch: e.branch } : {}), ...(state.title ? { title: state.title } : {}), ...(asked?.body.type === "instruction" ? { lastUser: asked.body.text.slice(0, 600) } : {}), status };
+  };
+  // The talk's jobs for this thread, sent as a typed message is (queued behind a run, or taking it), and the box's own draft left
+  // as it was whatever happens: a message that didn't go stays with the talk, not in the box.
+  const sendTalk = async (text: string): Promise<string | null> => {
+    const el = textarea.current;
+    const draft = el?.value ?? "";
+    try {
+      await onSubmit({ text, files: [] });
+      return null;
+    } catch (e) {
+      if (el) el.value = draft;
+      return (e as Error).message || "That didn't send. Try again.";
+    } finally {
+      setTyped(textarea.current?.value ?? draft);
+    }
+  };
+
   /** Sends what is in the box as Enter does, then opens the next session that waits on you. */
   const sendAndNext = () => {
     const el = textarea.current;
@@ -994,7 +1034,21 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
       </div>
       {managing && <CommandsDialog commands={saved.commands} me={me} onClose={() => setManaging(false)} onChanged={saved.reload} />}
       {/* The box and the list that opens above it, so the list sits on the box's own edge and never over what is typed. */}
-      <div className="composer-box">
+      {talking && (
+        <Suspense fallback={null}>
+          <SessionTalk
+            identity={ctx.identity}
+            thread={talkThread()}
+            tool={laneTool ?? ""}
+            {...(talkProject().path ? { path: talkProject().path! } : {})}
+            onEnd={() => (setTalking(false), requestAnimationFrame(() => textarea.current?.focus()))}
+            onSend={sendTalk}
+            notify={notify}
+            link={state.options.parent || state.options.team || state.options.work ? undefined : { sid, send }}
+          />
+        </Suspense>
+      )}
+      <div className="composer-box" hidden={talking}>
       {shortcuts.popover}
       {/* No "N files waiting for review" bar over the box (Arun, 2026-11-03: "get rid of this"): each reply's own change card and
           the Changes panel say what changed. */}
@@ -1335,6 +1389,12 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
               />
             )}
             {(mode !== "view" || toPeople) && <VoiceButton v={voice} kind="prompt" />}
+            {/* Talk to Friday, beside the mic: a talk about what to do next, its jobs sent here or started elsewhere. */}
+            {mode !== "view" && !toPeople && !state.options.team && isLocal() && voice.phase.kind === "idle" && (
+              <button type="button" className="voice-mic voice-talk" aria-label="Talk to Friday" title={`Talk to Friday: say what you want done, and ${agentNameFor(state, lane)} gets the jobs`} onMouseDown={(e) => e.preventDefault()} onClick={() => setTalking(true)}>
+                <Icon name="waveform" size={16} />
+              </button>
+            )}
             {/* Stop only while the box holds nothing to send, a file included: with a screenshot dropped in and nothing typed, the
                 button was Stop, so a press ended the run and sent nothing (the 2026-12-10 sweep). */}
             <WithAttachments>

@@ -167,6 +167,18 @@ export const neverRan = (j: CiJob) => !j.steps.some((s) => s.conclusion === "suc
 export const failedStep = (j: CiJob) => j.steps.find((s) => s.conclusion === "failure")?.name ?? "";
 
 /** The OS a job ran on, from its runner labels or its name ("test (macos-latest)"). */
+/**
+ * CI jobs that couldn't get a runner, said plainly: one line of what happened and why it isn't the code, then the jobs on a line of
+ * their own, which Friday's note folds away (ChatMessage, messages.tsx). Jobs a workflow runs twice ("tests / server") count once.
+ */
+export function stuckNote(jobs: Pick<CiJob, "labels" | "name">[], repo: string, sha: string): string {
+  const names = [...new Set(jobs.map((x) => x.name.replace(/^.*\/\s*/, "")))];
+  const systems = [...new Set(jobs.map((x) => osOf(x)).filter(Boolean))];
+  const where = `${repo.replace(/^[^/]+\//, "")}${sha ? ` ${sha.slice(0, 7)}` : ""}`;
+  const count = `${names.length} ${names.length === 1 ? "job" : "jobs"}${systems.length === 1 ? ` on ${systems[0]}` : ""}`;
+  return `CI is waiting for GitHub on ${where}: ${count} couldn't get a runner, even after a re-run. That's GitHub's capacity or the account's Actions minutes, not a failing test.\n\n${names.join(", ")}`;
+}
+
 export function osOf(j: Pick<CiJob, "labels" | "name">): string {
   const s = `${j.labels.join(" ")} ${j.name}`.toLowerCase();
   return /macos|\bmac\b|osx/.test(s) ? "macOS" : /windows|\bwin\b/.test(s) ? "Windows" : /ubuntu|linux/.test(s) ? "Linux" : "";
@@ -379,8 +391,13 @@ export function pushCiWatch(d: PushCiDeps) {
     }
     if (act.stuck.length) {
       told.push(...act.stuck.map((x) => x.id));
-      const names = act.stuck.map((x) => `${x.name}${osOf(x) ? ` (${osOf(x)})` : ""}`).join(", ");
-      await d.say(j.sid, j.lane, `CI couldn't get a runner for ${names} on ${j.repo} ${j.sha?.slice(0, 7) ?? ""}, even after a re-run. That's GitHub's capacity or the account's Actions minutes, not a test failure.`);
+      // Said once a commit (Arun, 2026-12-20: three of these in five minutes, each listing a dozen jobs): a re-run's jobs come back
+      // with new ids, so the commit is marked as told, not only its jobs.
+      const mark = `stuck:${j.sha ?? ""}`;
+      if (!told.includes(mark)) {
+        told.push(mark);
+        await d.say(j.sid, j.lane, stuckNote(act.stuck, j.repo, j.sha ?? ""));
+      }
     }
     let wokeNow = false;
     if (act.red.length) {

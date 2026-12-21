@@ -4,7 +4,7 @@ import type { AgentSchedule, AgentView } from "../agents.js";
 import type { Automation, AutomationRun, GithubEvent } from "../automations.js";
 import { ENGINE_NAMES, type EngineMode, type EngineTool } from "../types.js";
 import { api } from "./api.js";
-import { Builder, Chip as DayChip, CrewWorkflowRow, Field, useCrewWorkflows, useNames, type Draft as FlowDraft, type FlowKit } from "./TeamWorkflows.js";
+import { Builder, Chip as DayChip, CrewWorkflowRow, Field, Section, useCrewWorkflows, useNames, type Draft as FlowDraft, type FlowKit } from "./TeamWorkflows.js";
 import { AutoDoors, WhoMark as WeekWhoMark, type WeekItem, type WeekSched, type WeekWho } from "./AutoWeek.js";
 import { refreshTeam, useTeamNow } from "./Teammates.js";
 import { ifNotOf, LEAD, packSteps, WORKFLOW_TEMPLATES, type WorkflowLayout, type WorkflowRun, type WorkflowStep, type WorkflowView } from "../team-workflow-model.js";
@@ -32,8 +32,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/dass";
-import { PageTabs, Tip } from "@/components/dass/page-bits";
-import { Button as KitButton, NumberInput, TagInput } from "@/components/affect";
+import { Tip } from "@/components/dass/page-bits";
+import { Button as KitButton, NumberInput, SegmentedControl, TagInput } from "@/components/affect";
 
 /**
  * Automations (Arun, 2026-10-23: "get rid of the agents tab page and replace it with automations, this will for the coding
@@ -949,7 +949,7 @@ function CodeBuilder({
       outcomes: (d) => [...(d.outcomes.notify && !isLocal() ? [[BellRingIcon, "Tells you"] as [LucideIcon, string]] : []), ...(d.outcomes.pr ? [[GitPullRequestIcon, "One pull request"] as [LucideIcon, string]] : [])],
       triggerForm: (d, set) => <CodeTriggerForm identity={identity} id={id} d={d} set={set} recents={recents} runs={runs} look={look} onLook={setLook} hookUrl={hookUrl} />,
       outcomesForm: (d, set) => (
-        <>
+        <Section name="When it ends">
           <label className="wf-switch-row">
             <span>
               <span className="wf-switch-title">Open one pull request</span>
@@ -967,7 +967,7 @@ function CodeBuilder({
               <Switch checked={d.outcomes.notify} onCheckedChange={(notify) => set({ outcomes: { ...d.outcomes, notify } })} aria-label="Tell me" />
             </label>
           )}
-        </>
+        </Section>
       ),
       stepWho: (s, setStep, check, d, set) => <ToolFields identity={identity} s={s as AutoStep} check={check} d={d} set={set} setStep={setStep} tools={tools} installed={installed} agents={agents} onSavedAgents={onSavedAgents} />,
       stepDoes: (s, setStep) => <PromptField value={s.does} onChange={(does) => setStep(s.id, { does })} placeholder={s.kind === "check" ? "The tests pass and the change does what was asked." : "Fix whatever made the build fail, and run the tests again."} />,
@@ -1060,7 +1060,7 @@ function ToolFields({ identity, s, check, d, set, setStep, tools, installed, age
   const alone = d.steps.length === 1;
   return (
     <>
-      <Field label={check ? "Who checks" : "Who does it"} hint={check ? "Often another tool, in Plan so it changes nothing. It only says PASS or FAIL." : friday ? "Friday's own agent runs an automation on its own, as its one step." : undefined}>
+      <Field row label={check ? "Checker" : "Tool"} hint={check ? "Often another tool, in Plan. It only says PASS or FAIL." : friday ? "Friday's own agent, as the one step." : undefined}>
         <Select value={s.mate || undefined} onValueChange={(v) => setStep(s.id, { mate: v, ...(v === "friday" ? { mode: undefined, model: undefined, folder: undefined } : {}) })}>
           <SelectTrigger size="sm" aria-label="Coding tool" className="h-9 w-full text-[13px]">
             <SelectValue placeholder="Pick a coding tool" />
@@ -1082,7 +1082,7 @@ function ToolFields({ identity, s, check, d, set, setStep, tools, installed, age
         </Select>
       </Field>
       {friday ? (
-        <Field label="Saved agent" hint={<button type="button" className="underline-offset-2 hover:underline" onClick={onSavedAgents}>Manage saved agents</button>}>
+        <Field row label="Agent" hint={<button type="button" className="underline-offset-2 hover:underline" onClick={onSavedAgents}>Manage saved agents</button>}>
           <Select value={c.agentId || "none"} onValueChange={(v) => set({ code: { ...c, agentId: v === "none" ? "" : v } })}>
             <SelectTrigger size="sm" aria-label="Saved agent" className="h-9 w-full text-[13px]">
               <SelectValue />
@@ -1099,7 +1099,7 @@ function ToolFields({ identity, s, check, d, set, setStep, tools, installed, age
         </Field>
       ) : (
         <>
-          <Field label="What it may do">
+          <Field row label="May do">
             <Select value={s.mode ?? "full"} onValueChange={(v) => setStep(s.id, { mode: v as EngineMode })}>
               <SelectTrigger size="sm" aria-label="What it may do" className="h-9 w-full text-[13px]">
                 {/* The icon and the value together at the start: the trigger spreads its children, which put the value in the middle. */}
@@ -1117,21 +1117,21 @@ function ToolFields({ identity, s, check, d, set, setStep, tools, installed, age
               </SelectContent>
             </Select>
           </Field>
-          <Field label="Model" hint="Empty is the tool's own.">
+          <Field row label="Model">
             <Input value={s.model ?? ""} onChange={(e) => setStep(s.id, { model: e.target.value.trim() || undefined })} placeholder="Its own default" aria-label="Model" spellCheck={false} maxLength={80} className="h-9 text-[13px] md:text-[13px]" />
           </Field>
-          <Field label="Where" hint={s.folder ? "Every step in this folder works in one copy of it, so each picks up where the one before left it." : "No folder: one of its own, kept between runs."}>
+          <Field row label="Where" hint={s.folder ? "Steps in this folder share one copy, each picking up where the last left off." : undefined}>
             <WherePick identity={identity} tool={(s.mate || "claude") as EngineTool} folder={s.folder ?? ""} onFolder={(folder) => setStep(s.id, { folder })} />
-            {s.folder && (
-              <label className="wf-switch-row">
-                <span>
-                  <span className="wf-switch-title">Work on a copy</span>
-                  <span className="wf-field-hint">Your own work in the folder is left alone.</span>
-                </span>
-                <Switch checked={c.copy} onCheckedChange={(copy) => set({ code: { ...c, copy } })} aria-label="Work on its own copy" />
-              </label>
-            )}
           </Field>
+          {s.folder && (
+            <label className="wf-switch-row">
+              <span>
+                <span className="wf-switch-title">Work on a copy</span>
+                <span className="wf-field-hint">Your own work in the folder is left alone.</span>
+              </span>
+              <Switch checked={c.copy} onCheckedChange={(copy) => set({ code: { ...c, copy } })} aria-label="Work on its own copy" />
+            </label>
+          )}
         </>
       )}
     </>
@@ -1166,7 +1166,8 @@ function CodeTriggerForm({ identity, id, d, set, recents, runs, look, onLook, ho
   const who = { tool: (first?.mate || "claude") as EngineTool | "friday", team: [] as EngineTool[], mode: first?.mode ?? "full", model: first?.model ?? "", agentId: c.agentId };
   return (
     <>
-      <Field label="What starts it">
+      <Section name="Start">
+      <Field row label="Starts">
         <Select value={w.kind} onValueChange={(v) => setWhen(whenOf(v as Draft["when"]["kind"], recents, runs))}>
           <SelectTrigger size="sm" aria-label="What starts it" className="h-9 w-full text-[13px]">
             <SelectValue />
@@ -1182,9 +1183,12 @@ function CodeTriggerForm({ identity, id, d, set, recents, runs, look, onLook, ho
       </Field>
       {sched && (
         <>
-          <Field label="How often">
-            <PageTabs<AgentSchedule["every"]>
-              label="How often"
+          <Field label="">
+            <SegmentedControl<AgentSchedule["every"]>
+              aria-label="How often"
+              variant="tray"
+              size="sm"
+              fullWidth
               value={sched.every}
               onChange={(v) => setSched({ every: v, ...(v === "weekly" && !sched.days.length ? { days: WEEKDAYS } : {}) })}
               options={[
@@ -1204,7 +1208,7 @@ function CodeTriggerForm({ identity, id, d, set, recents, runs, look, onLook, ho
             </div>
           )}
           {sched.every !== "hourly" && (
-            <Field label="At" hint={`In ${sched.tz}`}>
+            <Field row label="At" hint={`In ${sched.tz}`}>
               <Input type="time" value={sched.at} onChange={(e) => e.target.value && setSched({ at: e.target.value })} aria-label="At" className="h-9 w-[140px] text-[13px] md:text-[13px]" />
             </Field>
           )}
@@ -1212,7 +1216,7 @@ function CodeTriggerForm({ identity, id, d, set, recents, runs, look, onLook, ho
       )}
       {w.kind === "github" && (
         <>
-          <Field label="What happens">
+          <Field row label="When">
             <Select value={w.event} onValueChange={(v) => setWhen({ ...w, event: v as GithubEvent, label: v === "issue" ? w.label : "" })}>
               <SelectTrigger size="sm" aria-label="What happens" className="h-9 w-full text-[13px]">
                 <SelectValue />
@@ -1226,14 +1230,14 @@ function CodeTriggerForm({ identity, id, d, set, recents, runs, look, onLook, ho
               </SelectContent>
             </Select>
           </Field>
-          <Field label="In" hint={`${look && !look.note ? `Looked ${relTime(look.at)}. ` : ""}Checks every 2 minutes while Friday runs. Only new ${GITHUB_NEW[w.event]} start a run.`}>
+          <Field row label="Repository" hint={`${look && !look.note ? `Looked ${relTime(look.at)}. ` : ""}Checks every 2 minutes while Friday runs. Only new ${GITHUB_NEW[w.event]} start a run.`}>
             <span className="af-repo">
               <GitHubMark size={13} />
               <Input value={w.repo} onChange={(e) => setWhen({ ...w, repo: e.target.value.trim() })} placeholder="owner/repository" aria-label="Which GitHub repository" spellCheck={false} className="h-9 w-full pl-7 text-[13px] md:text-[13px]" />
             </span>
           </Field>
           {w.event === "issue" && (
-            <Field label="Labelled">
+            <Field row label="Labelled">
               {/* The label as a tag you take off (the kit's tag input); one label, so a new one takes the old one's place. */}
               <TagInput className="af-label" aria-label="Only issues with this label" placeholder="any label" value={w.label ? [w.label] : []} onChange={(tags) => setWhen({ ...w, label: tags.at(-1) ?? "" })} />
             </Field>
@@ -1283,7 +1287,7 @@ function CodeTriggerForm({ identity, id, d, set, recents, runs, look, onLook, ho
       )}
       {w.kind === "session" && (
         <>
-          <Field label="When the agent">
+          <Field row label="When it">
             <Select value={w.on} onValueChange={(v) => setWhen({ ...w, on: v as "finished" | "failed" })}>
               <SelectTrigger size="sm" aria-label="When the agent" className="h-9 w-full text-[13px]">
                 <SelectValue />
@@ -1294,7 +1298,7 @@ function CodeTriggerForm({ identity, id, d, set, recents, runs, look, onLook, ho
               </SelectContent>
             </Select>
           </Field>
-          <Field label="In">
+          <Field row label="Session">
             <Select
               value={w.sessionId}
               onValueChange={(sid) => {
@@ -1317,20 +1321,22 @@ function CodeTriggerForm({ identity, id, d, set, recents, runs, look, onLook, ho
           </Field>
         </>
       )}
-      <Field label="Ask when you run it" hint="Optional. Run now asks you this, and the first steps get your answer.">
+      <Field label="Ask when you run it" hint="Optional. The first steps get your answer.">
         <Input value={d.ask ?? ""} onChange={(e) => set({ ask: e.target.value })} placeholder="Which bug should it fix?" aria-label="Ask when you run it" maxLength={200} className="h-9 text-[13px] md:text-[13px]" />
       </Field>
-      <div className="wf-insp-rule" />
+      </Section>
       {/* A cheap check between what starts it and the session it starts (AutoPreflight.tsx): runs it skips are listed with why. */}
-      <Field label="Preflight" hint="Whether a run starts a session at all.">
+      <Section name="Preflight">
+      <Field label="">
         <PreflightEditor identity={identity} id={id} value={c.preflight} onChange={(preflight) => setCode({ preflight })} draft={{ when: w, who, folder: first?.folder ?? "" }} />
       </Field>
-      <div className="wf-insp-rule" />
-      <Field label="Runs a day, at most">
+      </Section>
+      <Section name="Limits">
+      <Field row label="Runs a day">
         {/* The kit's number input: a step either side, typing still works, kept between 1 and 200. */}
         <NumberInput className="af-perday" size="sm" min={1} max={200} value={d.limits.perDay} onValueChange={(n) => set({ limits: { ...d.limits, perDay: Math.max(1, Math.min(200, n ?? 1)) } })} aria-label="Runs a day" />
       </Field>
-      <Field label="If the computer is off">
+      <Field row label="Computer off">
         <Select value={c.offline} onValueChange={(v) => setCode({ offline: v as "wait" | "skip" })}>
           <SelectTrigger size="sm" aria-label="If this computer is off" className="h-9 w-full text-[13px]">
             <SelectValue />
@@ -1341,6 +1347,7 @@ function CodeTriggerForm({ identity, id, d, set, recents, runs, look, onLook, ho
           </SelectContent>
         </Select>
       </Field>
+      </Section>
     </>
   );
 }

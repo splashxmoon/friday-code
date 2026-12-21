@@ -31,7 +31,7 @@ import {
   themeSub,
   VersionRow,
 } from "../SettingsPrefs.js";
-import { LanguageControl, SendWhenStopControl, SpeechModelRow, SpeechRow, StartTalkingControl } from "../VoiceSettings.js";
+import { LanguageControl, SendWhenStopControl, SpeechModelRow, SpeechRow, StartTalkingControl, TalkEngineRow, TalkWordsControl } from "../VoiceSettings.js";
 import { CodingToolsSection, GitHubRow, GitLabRow, PermissionsRows, ThisComputerSection } from "../SettingsComputer.js";
 import { FreehandRow } from "./freehand-row.js";
 import { BesideRows } from "./beside-row.js";
@@ -151,6 +151,7 @@ export function NotificationsPage({ identity }: { identity: Identity }) {
 /** Voice input (VoiceSettings.tsx): this computer's Friday only. */
 export function VoicePage({ identity }: { identity: Identity }) {
   return (
+    <>
     <SetSection id="speech" title="Speech to text">
       <SpeechRow />
       <SpeechModelRow identity={identity} />
@@ -164,6 +165,13 @@ export function VoicePage({ identity }: { identity: Identity }) {
         <SendWhenStopControl />
       </SetRow>
     </SetSection>
+    <SetSection id="talk" title="Talk to Friday">
+      <TalkEngineRow />
+      <SetRow label="Words it should know" setting="talk-words" help="Names it might mishear, separated by commas. Your projects, branches, crew mates and coding tools are known already.">
+        <TalkWordsControl />
+      </SetRow>
+    </SetSection>
+    </>
   );
 }
 

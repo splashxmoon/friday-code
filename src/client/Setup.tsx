@@ -5,7 +5,7 @@ import { WELCOME_TOOLS } from "./engines.js";
 import { isLocal } from "./edition.js";
 import { GitHubConnect, useGithub } from "./GitHubConnect.js";
 import { Icon, type IconName } from "./icons.js";
-import { RELEASES, connectThisComputer, useMachine } from "./local.js";
+import { RELEASES, connectThisComputer, hostApi, useMachine } from "./local.js";
 import { MachineBadge } from "./MachineBadge.js";
 import { openOutside } from "./openOutside.js";
 import type { Identity, RecentSession } from "./storage.js";
@@ -67,7 +67,7 @@ interface Step {
 
 /** Which step to show first: the first that still needs something, else the last. */
 /** The welcome's three steps, by name, for its stepper. */
-const OB_STEPS = ["Welcome", "Coding tool", "Extras"] as const;
+const OB_STEPS = ["Welcome", "Get ready", "Your project"] as const;
 
 export function firstOpen(steps: { done: boolean }[]): number {
   const i = steps.findIndex((s) => !s.done);
@@ -119,7 +119,43 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
     return () => window.removeEventListener("friday:setup", on);
   }, []);
   const gh = useGithub(identity, open && connected);
-  const [ghOpen, setGhOpen] = useState(false);
+  // Get ready's own setups (Arun, 2026-12-20: "add setups within the get ready step page... because there is not alot of space"):
+  // the step is three one-line rows, and Coding tools or GitHub opens its setup in the same sheet with room of its own.
+  const [sub, setSub] = useState<null | "tools" | "github">(null);
+  const subNow = useRef(sub);
+  subNow.current = sub;
+  // Git, the first thing on Get ready (runner git-setup.ts): Windows has none until it's installed, and the coding tools need it.
+  // Looked at while the welcome is open, every few seconds until it's here, so the row ticks itself once an install finishes.
+  const [git, setGit] = useState<{ ok: boolean; version: string; how: string } | null>(null);
+  const [gitRun, setGitRun] = useState<"" | "running" | "opened" | "failed">("");
+  useEffect(() => {
+    if (!open || !connected || git?.ok) return;
+    let live = true;
+    const look = () => void hostApi<{ ok: boolean; version: string; how: string }>(identity, "/api/runner/git.status", { method: "POST", body: "{}" }).then((g) => live && setGit(g), () => {});
+    look();
+    const t = setInterval(look, gitRun ? 3000 : 10_000);
+    return () => ((live = false), clearInterval(t));
+  }, [open, connected, git?.ok, gitRun]); // eslint-disable-line react-hooks/exhaustive-deps
+  // When no window could open (a Linux with no terminal Friday knows), the command to run by hand; "" means go to git-scm.com.
+  const [gitCmd, setGitCmd] = useState("");
+  const [gitCopied, setGitCopied] = useState(false);
+  // An install still not done after three minutes (a winget that stopped, Apple's installer closed): git-scm.com is offered beside it.
+  const [gitSlow, setGitSlow] = useState(false);
+  useEffect(() => {
+    if (gitRun !== "opened") return void setGitSlow(false);
+    const t = setTimeout(() => setGitSlow(true), 180_000);
+    return () => clearTimeout(t);
+  }, [gitRun]);
+  const installGit = () => {
+    setGitRun("running");
+    hostApi<{ opened: boolean; command?: string }>(identity, "/api/runner/git.install", { method: "POST", body: "{}" }).then(
+      (r) => (setGitCmd(r.opened ? "" : (r.command ?? "")), setGitRun(r.opened ? "opened" : "failed")),
+      () => (setGitCmd(""), setGitRun("failed")),
+    );
+  };
+  // What they want to make, on Your project: it goes into the box as the first task, and with no folder picked the box starts it in
+  // a new project folder of its own (Code.tsx), so someone with no code and no GitHub still has a first task a press away.
+  const [want, setWant] = useState("");
   const desktop = typeof window !== "undefined" && !!window.fridayDesktop?.link;
   // The open-source edition's usage counts, asked here rather than only in the sidebar (UsageSharing.tsx): on until changed, and
   // answered by going on from the welcome or by changing it. Leaving with "Set up later" untouched answers nothing; the sidebar
@@ -200,8 +236,9 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
     el.addEventListener("transitionend", done, { once: true });
     const t = setTimeout(done, 260);
     return () => (clearTimeout(t), el.removeEventListener("transitionend", done));
-  }, [ob, open]);
+  }, [ob, open, sub]);
   useEffect(() => void (open && setOb(0)), [open]);
+  useEffect(() => setSub(null), [ob, open]);
   // Opened: on the first step that still needs something.
   const placed = useRef(false);
   useEffect(() => {
@@ -233,6 +270,13 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (document.querySelector('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]')) return;
+      // A setup open inside Get ready goes back to its three rows first.
+      if (subNow.current) {
+        e.preventDefault();
+        obWay.current = "back";
+        setSub(null);
+        return;
+      }
       const opened = [...document.querySelectorAll<HTMLElement>('.setup-overlay [aria-expanded="true"]')].pop();
       if (opened) {
         e.preventDefault();
@@ -268,6 +312,19 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
   const introEl = intro ? <FirstLaunch onHandOff={() => setIntro("reveal")} onDone={() => setIntro(null)} /> : null;
   if (!open) return introEl;
 
+  // Your project's Start: the welcome closes and what they wrote waits in the box, which starts it in a new project folder when none
+  // is picked (Code.tsx listens for friday:box-text).
+  const startWith = (text: string) => {
+    finish(true);
+    const t = text.trim();
+    if (!t) return;
+    // Kept as the home box's draft too (Code.tsx DRAFT), for a box drawn again as the welcome closes; the event fills one already up.
+    try {
+      const was = sessionStorage.getItem("mpa.draft.home") ?? "";
+      sessionStorage.setItem("mpa.draft.home", was.trim() && !was.includes(t) ? `${was.trimEnd()}\n\n${t}` : t);
+    } catch {}
+    setTimeout(() => window.dispatchEvent(new CustomEvent("friday:box-text", { detail: t })), 0);
+  };
   const i = Math.min(at, steps.length - 1);
   const last = i === steps.length - 1;
   const next = () => (last ? finish(true) : setAt(i + 1));
@@ -310,7 +367,7 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
             <Icon name="x" size={14} />
           </button>
 
-          <div className="wn-body" key={n} data-way={obWay.current}>
+          <div className="wn-body" key={`${n}-${sub ?? ""}`} data-way={obWay.current}>
             {n === 0 && (
               <>
                 <h2>Welcome to Friday</h2>
@@ -330,55 +387,147 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
                 </ul>
               </>
             )}
-            {n === 1 && (
+            {n === 1 && !sub && (
               <>
-                <h2>Pick a coding tool</h2>
-                <p className="wn-sub">Friday drives the tools you already have, each on your own plan. One is enough to start; add the rest any time.</p>
-                <div className="ob-label" aria-live="polite">
-                  <b>On this computer</b>
-                  <span data-ready={ready ? "true" : undefined}>{status}</span>
+                <h2>Let's get Friday ready</h2>
+                <p className="wn-sub">Friday checks this computer and sets up what's missing. Each row ticks itself when it's done.</p>
+                <div className="ob-scroll" ref={gutter}>
+                  <ul className="ob-list ob-ready-list" aria-live="polite">
+                    <li className="ob-row" data-state={git?.ok ? "ok" : git ? "missing" : "checking"}>
+                      <span className="wn-tile ob-tile" aria-hidden="true">
+                        <Icon name="gitBranch" size={15} />
+                      </span>
+                      <span className="wn-item">
+                        <b>Git</b>
+                        <span>
+                          {!git
+                            ? "Looking…"
+                            : git.ok
+                              ? `Version ${git.version}`
+                              : gitRun === "opened"
+                                ? gitSlow
+                                  ? "Still not here. Finish the install window, or get it from git-scm.com."
+                                  : "Installing. This ticks itself when it's done."
+                                : gitRun === "failed"
+                                  ? gitCmd
+                                    ? "No terminal opened. Run this in one, then come back:"
+                                    : "Couldn't start the install here. Get it from git-scm.com."
+                                  : `Coding tools need it. ${git.how}`}
+                        </span>
+                      </span>
+                      {git?.ok ? (
+                        <span className="ob-ready">
+                          <Icon name="check" size={13} /> Ready
+                        </span>
+                      ) : git && ((gitRun === "failed" && !gitCmd) || gitSlow) ? (
+                        <button type="button" className="btn small" onClick={() => openOutside("https://git-scm.com/downloads")}>
+                          Get git
+                        </button>
+                      ) : git && gitRun === "failed" ? (
+                        <button type="button" className="btn small" onClick={() => void navigator.clipboard?.writeText(gitCmd).then(() => (setGitCopied(true), setTimeout(() => setGitCopied(false), 1800)))}>
+                          {gitCopied ? "Copied" : "Copy"}
+                        </button>
+                      ) : git ? (
+                        <button type="button" className="btn small primary" disabled={gitRun === "running"} onClick={installGit}>
+                          {gitRun === "opened" ? "Installing…" : "Install"}
+                        </button>
+                      ) : null}
+                      {!git?.ok && gitRun === "failed" && gitCmd && <code className="ob-cmd">{gitCmd}</code>}
+                    </li>
+                    <li className="ob-row" data-state={ready ? "ok" : machine.mode === "checking" ? "checking" : "missing"}>
+                      <span className="wn-tile ob-tile" aria-hidden="true">
+                        <Icon name="terminal" size={15} />
+                      </span>
+                      <span className="wn-item">
+                        <b>Coding tools</b>
+                        <span>{!connected || machine.mode === "checking" ? "Looking…" : ready ? (shownReady.length <= 1 ? `${ready.name} is ready` : `${shownReady.length} ready, ${ready.name} first`) : toSign ? `${toSign.name} needs a sign-in` : "None yet. Install one in a press."}</span>
+                      </span>
+                      <button type="button" className={`btn small${ready ? "" : " primary"} ob-open`} aria-label={ready ? "Manage coding tools" : "Set up coding tools"} onClick={() => ((obWay.current = "on"), setSub("tools"))}>
+                        {ready ? "Manage" : "Set up"}
+                        <Icon name="chevronRight" size={12} />
+                      </button>
+                    </li>
+                    <li className="ob-row" data-state={gh.status?.connected ? "ok" : "missing"}>
+                      <span className="wn-tile ob-tile" aria-hidden="true">
+                        <GitHubMark size={16} />
+                      </span>
+                      <span className="wn-item">
+                        <b>
+                          GitHub <span className="ob-opt">Optional</span>
+                        </b>
+                        <span>{gh.status?.connected ? `Connected as @${gh.status.login ?? "you"}` : "For pull requests and issues."}</span>
+                      </span>
+                      {gh.status?.connected ? (
+                        <span className="ob-ready">
+                          <Icon name="check" size={13} /> Connected
+                        </span>
+                      ) : (
+                        <button type="button" className="btn small ob-open" onClick={() => ((obWay.current = "on"), setSub("github"))}>
+                          Sign in
+                          <Icon name="chevronRight" size={12} />
+                        </button>
+                      )}
+                    </li>
+                  </ul>
                 </div>
-                <div className="ob-tools ob-scroll" ref={gutter}>
-                  {connected ? (
-                    <MachineBadge inline welcome identity={identity} machine={machine} refresh={refresh} />
-                  ) : (
+              </>
+            )}
+            {n === 1 && sub && (
+              <>
+                <h2 className="ob-sub-head">
+                  <button type="button" className="ob-sub-back" aria-label="Back to Get ready" title="Back to Get ready" onClick={() => ((obWay.current = "back"), setSub(null))}>
+                    <Icon name="arrowLeft" size={14} />
+                  </button>
+                  {sub === "tools" ? "Coding tools" : "GitHub"}
+                </h2>
+                <p className="wn-sub">{sub === "tools" ? "Each runs on its own plan. The first one ready starts your work." : gh.status?.connected ? `Connected as @${gh.status.login ?? "you"}.` : "Sign in in your browser with a code. Only for pull requests and issues."}</p>
+                <div className="ob-scroll" ref={gutter}>
+                  {sub === "tools" ? (
+                    <>
+                      <div className="ob-label" aria-live="polite">
+                        <b>On this computer</b>
+                        <span data-ready={ready ? "true" : undefined}>{status}</span>
+                      </div>
+                      <div className="ob-tools">
+                        {connected ? (
+                          <MachineBadge inline welcome identity={identity} machine={machine} refresh={refresh} />
+                        ) : (
+                          <p className="ob-wait">
+                            <span className="spinner" aria-hidden /> Looking for your coding tools…
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  ) : gh.status?.connected ? (
                     <p className="ob-wait">
-                      <span className="spinner" aria-hidden /> Looking for your coding tools…
+                      <Icon name="check" size={14} /> GitHub is connected.
                     </p>
+                  ) : (
+                    <div className="ob-gh">
+                      <GitHubConnect bare identity={identity} />
+                    </div>
                   )}
                 </div>
               </>
             )}
             {n === 2 && (
               <>
-                <h2>{ready ? "Your crew is ready" : "Nearly there"}</h2>
-                <p className="wn-sub">All optional, and each one waits for you if you skip it now.</p>
-                <ul className="ob-list ob-scroll" ref={gutter}>
-                  {/* Your project is the step's main button now, Pick a folder (below): a row here read as one more optional extra, and a
-                      first task ran in a folder of its own (Arun, 2026-12-09; the audit's fix 3). */}
-                  <li className="ob-row">
-                    <span className="wn-tile ob-tile" aria-hidden="true">
-                      <GitHubMark size={16} />
-                    </span>
-                    <span className="wn-item">
-                      <b>GitHub</b>
-                      <span>{gh.status?.connected ? `Connected as @${gh.status.login ?? "you"}` : "For pull requests and issues, as you."}</span>
-                    </span>
-                    {gh.status?.connected ? (
-                      <span className="ob-ready">
-                        <Icon name="check" size={13} /> Connected
-                      </span>
-                    ) : (
-                      <button type="button" className="btn small" aria-expanded={ghOpen} onClick={() => setGhOpen(!ghOpen)}>
-                        {ghOpen ? "Hide" : "Connect"}
-                      </button>
-                    )}
-                    {ghOpen && !gh.status?.connected && (
-                      <div className="ob-row-body">
-                        <GitHubConnect bare identity={identity} />
-                      </div>
-                    )}
-                  </li>
+                <h2>What do you want to make?</h2>
+                <p className="wn-sub">Say it in a sentence. Friday makes a project folder for it and {ready ? ready.name : "your coding tool"} starts on it.</p>
+                <div className="ob-scroll" ref={gutter}>
+                  <textarea
+                    className="ob-want"
+                    aria-label="What do you want to make?"
+                    rows={3}
+                    value={want}
+                    placeholder="A website for my bakery with the menu and opening hours"
+                    onChange={(e) => setWant(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.preventDefault(), startWith(want));
+                    }}
+                  />
+                  <p className="ob-want-note">Already have the code? Open its folder instead. GitHub can come later.</p>
+                <ul className="ob-list">
                   {askUsage && (
                     <li className="ob-row">
                       <span className="wn-tile ob-tile" aria-hidden="true">
@@ -404,6 +553,7 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
                     </li>
                   )}
                 </ul>
+                </div>
               </>
             )}
           </div>
@@ -411,7 +561,7 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
           <footer className="wn-foot">
             {/* One way to leave on every step, the × at the top (Set up later, and Esc does the same); Back is a button beside the
                 way on (audit ONB-D, ONB-E). */}
-            {n === 0 ? (
+            {n === 0 || sub ? (
               <span />
             ) : (
               <button type="button" className="btn ghost small wn-back" onClick={back}>
@@ -419,20 +569,25 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
                 Back
               </button>
             )}
-            {n < 2 ? (
+            {n === 1 && sub ? (
+              // GitHub's own Connect is the way on there until it is connected; Done is then the quiet way back.
+              <button type="button" className={`btn small wn-got${sub === "github" && !gh.status?.connected ? "" : " primary"}`} onClick={() => ((obWay.current = "back"), setSub(null))}>
+                Done
+              </button>
+            ) : n < 2 ? (
               <button type="button" className="btn small primary wn-got" autoFocus onClick={() => go(n + 1)}>
                 {n === 0 ? "Get started" : "Next"}
               </button>
             ) : (
               <span className="ob-foot-acts">
-                <button type="button" className="btn ghost small" onClick={() => finish(true)}>
-                  {ready ? "Not now" : "Look around first"}
-                </button>
                 {/* The box's own folder picker, behind this sheet: the welcome closes first so it's seen. The folder picked is the box's
                     from then on (Code.tsx keeps the latest project picked). */}
-                <button type="button" className="btn small primary wn-got" autoFocus onClick={() => (finish(true), setTimeout(() => document.querySelector<HTMLButtonElement>(".cw-where .cw-drop")?.click(), 0))}>
+                <button type="button" className="btn ghost small" onClick={() => (finish(true), setTimeout(() => document.querySelector<HTMLButtonElement>(".cw-where .cw-drop")?.click(), 0))}>
                   <Icon name="folder" size={13} />
-                  Pick a folder
+                  Open a folder
+                </button>
+                <button type="button" className="btn small primary wn-got" onClick={() => startWith(want)}>
+                  {want.trim() ? "Start" : ready ? "Done" : "Look around first"}
                 </button>
               </span>
             )}

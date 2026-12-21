@@ -74,7 +74,6 @@ html .sb-panel-inner .sb-scroll .sb-card .sb-tree .dass-row.sb-row { min-height:
 .sb-card .sb-tree .sb-row .dass-row-title { font-size: 13px; font-weight: 500; letter-spacing: -0.005em; }
 .sb-card .sb-tree .sb-row[data-unread] .dass-row-title { font-weight: 600; }
 .sb-card .sb-tree .sb-row .dass-row-time { color: var(--faint); }
-.sb-card .sb-tree .sb-unread-dot { left: -6px; }
 html .sb-scroll .sb-card .sb-tree .sb-row[data-needs]:not([data-active="true"]) { background: color-mix(in srgb, var(--amber) 7%, transparent); }
 html .sb-scroll .sb-card .sb-tree .sb-row:not([data-active="true"]):hover { background: var(--hover); }
 html .sb-scroll .sb-card .sb-tree .sb-row[data-active="true"]:not(:focus-visible) { background: var(--hover-strong) !important; box-shadow: none !important; }
@@ -237,3 +236,5 @@ html .sb-panel-inner .sb-scroll .sb-kids > .dass-row.sb-row, html .sb-panel-inne
    alone, the same width on every row so they line up, its name on hover; the project card says "2 on ArunsMacStudio". */
 html .sb-panel-inner .sb-scroll .sb-row .sb-on-machine { flex: none; width: 20px; padding: 0; justify-content: center; }
 html .sb-panel-inner .sb-scroll .sb-row .sb-on-machine-name { display: none; }
+/* Its branch renamed in place (the row menu's Rename branch): the field takes the branch line's height, in its own text. */
+.sb-row-branch .inline-edit.sb-branch-rename { flex: 1 1 auto; height: 20px; margin: 0 0 0 -6px; padding: 0 5px; font: 400 12px/18px var(--font-sans); }

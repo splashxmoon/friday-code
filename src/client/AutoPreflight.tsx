@@ -83,6 +83,7 @@ export function PreflightEditor({
         aria-label="Preflight"
         variant="tray"
         size="sm"
+        fullWidth
         value={kind}
         onChange={(k) => (setTried(null), onChange(k === "none" ? null : k === "words" ? { kind: "words", text: value?.kind === "words" ? value.text : "" } : { kind: "script", script: value?.kind === "script" ? value.script : "" }))}
         options={[
@@ -113,10 +114,7 @@ export function PreflightEditor({
       )}
       {value?.kind === "script" && (
         <>
-          <div className="pf-label pf-label-row">
-            <span>Preflight script · runs on this computer, 30 s at most</span>
-            <span>exit 0 starts, anything else skips</span>
-          </div>
+          <div className="pf-label">Runs on this computer, 30 s at most. Exit 0 starts the run, anything else skips it.</div>
           <textarea
             className="pf-text pf-code"
             aria-label="Preflight script"
@@ -138,7 +136,7 @@ export function PreflightEditor({
             <KitButton variant="secondary" size="sm" disabled={empty || trying} icon={trying ? <Spinner size={13} /> : undefined} onClick={() => void tryIt()}>
               {trying ? "Trying" : tried ? "Try again" : "Try it"}
             </KitButton>
-            <span>{tried ? (tried.results.length ? triedOn(tried.source, draft.when, tried.results.length) : tried.note) : "On the last 5 times it was triggered, before you save"}</span>
+            <span className="pf-try-on">{tried ? (tried.results.length ? triedOn(tried.source, draft.when, tried.results.length) : tried.note) : "On the last 5 times it was triggered"}</span>
             {tried && tried.results.length > 0 && (
               <span className="pf-count">
                 {going} would start{tried.for !== key ? " · changed since" : ""}
@@ -177,7 +175,7 @@ export function PreflightEditor({
 
 type RunFilter = "all" | "ran" | "skipped" | "failed";
 const ran = (r: AutomationRun) => r.status !== "skipped" && r.status !== "failed";
-const minutes = (r: AutomationRun) => (r.ended && r.ended > r.at ? Math.max(1, Math.round((r.ended - r.at) / 60_000)) : 0);
+const minutes = (r: AutomationRun) => (r.ended && r.ended > r.at ? Math.round((r.ended - r.at) / 60_000) : -1);
 
 /**
  * Every run it kept: started ones with their session and check verdict, and the ones its preflight skipped, with the reason, which
@@ -223,13 +221,16 @@ export function RunsList({ runs, mine, onOpen, onRetry }: { runs: AutomationRun[
             return (
               <li key={r.id}>
                 <button type="button" className="pf-run" disabled={!open} onClick={open} aria-label={open ? `Open the session of the run ${relTime(r.at)}` : undefined}>
-                  <span className="pf-run-at">{relTime(r.at)}</span>
                   {byPreflight ? <CircleDashedIcon className="pf-mark" aria-hidden /> : <TaskMark state={runMark(r.status)} />}
                   <span className="pf-run-text">
                     <span className={cn("pf-run-title", byPreflight && "muted")}>{byPreflight ? "Skipped by preflight" : RUN_WORD[r.status]}</span>
                     {sub && <span className="pf-run-sub">{sub}</span>}
                   </span>
-                  <span className="pf-run-end">{byPreflight || !r.sid ? (r.status === "skipped" ? "No session" : "") : minutes(r) ? `${minutes(r)} min` : "Open"}</span>
+                  {/* When, then how long or why there is nothing to open: one column at the end, not a wide date column in front. */}
+                  <span className="pf-run-end">
+                    <span className="pf-run-at">{relTime(r.at)}</span>
+                    {byPreflight || !r.sid ? (r.status === "skipped" ? "No session" : "") : minutes(r) > 0 ? `${minutes(r)} min` : minutes(r) === 0 ? "<1 min" : "Open"}
+                  </span>
                 </button>
                 {onRetry && mine && r.flow && (r.status === "failed" || r.status === "stopped") && (
                   <button type="button" className="wf-run-retry" disabled={retrying === r.id} onClick={() => (setRetrying(r.id), void onRetry(r).finally(() => setRetrying("")))}>

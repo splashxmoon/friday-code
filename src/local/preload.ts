@@ -7,9 +7,15 @@
  * that server, as it does in a browser.
  */
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { Edge, SideTab } from "../quick-panel.js";
+
+/** The quick start panel as the page draws it (desktop-quick.ts sideNow). */
+type QuickSide = { shape: "box" | "panel"; tabs: SideTab[]; active: string | null; pinned: boolean; edge: Edge; full?: boolean };
 
 contextBridge.exposeInMainWorld("fridayDesktop", {
   platform: process.platform,
+  /** The main window's thread news for the quick start panel's tabs (desktop-beside.ts friday:panel-news). */
+  panelNews: (t: { sid: string; invite?: string; title: string; line: string; state: "done" | "needs"; ask?: string; lane?: string }): void => ipcRenderer.send("friday:panel-news", t),
   /** Where the macOS window buttons sit (desktop.ts trafficLightPosition), so the page's header lines up with them. */
   trafficLightY: 14,
   /** Told when the window enters or leaves full screen, where macOS hides those buttons (desktop.ts). */
@@ -83,9 +89,8 @@ contextBridge.exposeInMainWorld("fridayDesktop", {
     },
     size: (height: number): void => ipcRenderer.send("friday:beside-size", height),
     dismiss: (id: string): void => ipcRenderer.send("friday:beside-dismiss", id),
-    open: (sid: string, invite?: string, lane?: string): void => ipcRenderer.send("friday:beside-open", sid, invite, lane),
     act: (id: string, how: "fix" | "why"): void => ipcRenderer.send("friday:beside-act", id, how),
-    thread: (t: { sid: string; invite?: string; title: string; line: string; state: "done" | "needs"; lane?: string }): void => ipcRenderer.send("friday:beside-thread", t),
+    thread: (t: { sid: string; invite?: string; title: string; line: string; state: "done" | "needs"; ask?: string; lane?: string }): void => ipcRenderer.send("friday:beside-thread", t),
     state: (working: number, needs: number): void => ipcRenderer.send("friday:beside-state", working, needs),
     config: (c: { on: boolean; notice: boolean; clip?: boolean; never: string[]; habits: Record<string, string>; quiet?: { from: string; to: string }; pausedUntil?: number; place?: string }): void => ipcRenderer.send("friday:beside-config", c),
     ask: (fail: string): void => ipcRenderer.send("friday:beside-ask", fail),
@@ -94,7 +99,6 @@ contextBridge.exposeInMainWorld("fridayDesktop", {
       ipcRenderer.on("friday:beside-pause", h);
       return () => void ipcRenderer.off("friday:beside-pause", h);
     },
-    focus: (): void => ipcRenderer.send("friday:beside-focus"),
     /** Where it sits and whether it's open (phase 5): at the notch, above the Dock or taskbar, or in the corner. */
     mode: (): Promise<unknown> => ipcRenderer.invoke("friday:beside-mode-now"),
     onMode: (fn: (m: unknown) => void): (() => void) => {
@@ -113,12 +117,28 @@ contextBridge.exposeInMainWorld("fridayDesktop", {
     editors: (): Promise<{ name: string; added: boolean }[]> => ipcRenderer.invoke("friday:beside-editors"),
     addEditor: (name: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("friday:beside-add-editor", name),
   },
+  /**
+   * Talk to Friday's ears (desktop-hear.ts): which engine hears, and a hearing started and stopped, what it hears coming as events.
+   * "whisper" from status or start means the page hears with its own model (talk-hear.ts).
+   */
+  hear: {
+    status: (): Promise<{ engine: string; why: string } | null> => ipcRenderer.invoke("friday:hear-status"),
+    start: (o: { language: string; words: string[] }): Promise<{ ok: boolean; engine?: string; why?: string; error?: string }> => ipcRenderer.invoke("friday:hear-start", o),
+    stop: (how?: "cancel"): Promise<boolean> => ipcRenderer.invoke("friday:hear-stop", how),
+    /** The system's microphone privacy settings (Mac, Windows): false where there are none to open. */
+    settings: (): Promise<boolean> => ipcRenderer.invoke("friday:hear-settings"),
+    onEvent: (fn: (e: unknown) => void): (() => void) => {
+      const h = (_e: unknown, ev: unknown) => fn(ev);
+      ipcRenderer.on("friday:hear-event", h);
+      return () => void ipcRenderer.off("friday:hear-event", h);
+    },
+  },
   /** The quick start (desktop-quick.ts, QuickStart.tsx): its height, putting it away, a thread opened or started, a chip's menu. */
   quickStart: {
     size: (height: number): void => ipcRenderer.send("friday:quickstart-size", height),
     hide: (): void => ipcRenderer.send("friday:quickstart-hide"),
     open: (sid: string, invite?: string): void => ipcRenderer.send("friday:quickstart-open", sid, invite),
-    started: (what: { sid: string; invite?: string; title: string; where: string }): void => ipcRenderer.send("friday:quickstart-started", what),
+    started: (what: { sid: string; invite?: string; title: string; where: string; quiet?: boolean }): void => ipcRenderer.send("friday:quickstart-started", what),
     menu: (items: { id: string; label: string; sub?: string; checked?: boolean }[], at: { x: number; y: number }): Promise<string | null> => ipcRenderer.invoke("friday:quickstart-menu", items, at),
     onShown: (fn: (front: { app: string; text?: string; go?: boolean; mode?: "plan"; quiet?: boolean } | null) => void): (() => void) => {
       const h = (_e: unknown, front: { app: string; text?: string; go?: boolean; mode?: "plan"; quiet?: boolean } | null) => fn(front ?? null);
@@ -133,7 +153,29 @@ contextBridge.exposeInMainWorld("fridayDesktop", {
     shot: (): Promise<{ ok: boolean; url?: string; width?: number; height?: number; error?: string; settings?: boolean }> => ipcRenderer.invoke("friday:quickstart-shot"),
     screenSettings: (): void => ipcRenderer.send("friday:quickstart-screen-settings"),
     /** A crew mate took the task: its row in the corner window (desktop-beside.ts). */
-    card: (what: { sid: string; invite: string; lane: string; mate: string; task: string; kind?: string; after?: string }): void => ipcRenderer.send("friday:quickstart-card", what),
+    card: (what: { sid: string; invite: string; lane: string; mate: string; task: string; kind?: string; after?: string; quiet?: boolean }): void => ipcRenderer.send("friday:quickstart-card", what),
+    /** The panel (desktop-quick.ts): its shape, tabs, open tab, pin and edge; full when a ninth tab was just refused. */
+    side: (): Promise<QuickSide | null> => ipcRenderer.invoke("friday:quickstart-side-now"),
+    onSide: (fn: (s: QuickSide) => void): (() => void) => {
+      const h = (_e: unknown, s: QuickSide) => fn(s);
+      ipcRenderer.on("friday:quickstart-side", h);
+      return () => void ipcRenderer.off("friday:quickstart-side", h);
+    },
+    select: (sid: string): void => ipcRenderer.send("friday:quickstart-select", sid),
+    /** "Or carry on": the thread becomes a tab, in the state it is in, and the panel shows on it. */
+    carry: (what: { sid: string; invite: string; title: string; state: "working" | "needs" | "done" | "failed" }): void => ipcRenderer.send("friday:quickstart-carry", what),
+    closeTab: (sid: string): void => ipcRenderer.send("friday:quickstart-close-tab", sid),
+    pin: (on: boolean): void => ipcRenderer.send("friday:quickstart-pin", on),
+    collapse: (): void => ipcRenderer.send("friday:quickstart-collapse"),
+    newTask: (): void => ipcRenderer.send("friday:quickstart-new-task"),
+    dock: (where: "left" | "right" | "float"): void => ipcRenderer.send("friday:quickstart-dock", where),
+    popOut: (sid: string): void => ipcRenderer.send("friday:quickstart-pop-out", sid),
+    /** A working tab the panel's live read finds finished (quick-panel.ts settle). */
+    settle: (sid: string, state: "done" | "failed"): void => ipcRenderer.send("friday:quickstart-settle", sid, state),
+    /** A tab looked at: its 24 hours start again. */
+    touch: (sid: string): void => ipcRenderer.send("friday:quickstart-touch", sid),
+    /** A MenuButton menu or the pick panel open: the unpinned panel stays while it has the focus. */
+    menuOpen: (on: boolean): void => ipcRenderer.send("friday:quickstart-menu-open", on),
   },
   /** Point at it (point-it.tsx): the part of the window a rectangle covers, as a PNG data URL; a Preview tab's page by its webview's id. */
   pointCapture: (rect: { x: number; y: number; width: number; height: number }, wcId?: number): Promise<string | null> => ipcRenderer.invoke("friday:point-capture", rect, wcId ?? 0),

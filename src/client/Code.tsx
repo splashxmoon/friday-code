@@ -517,6 +517,19 @@ export function Code({
   // Sent again once the choice it offers is made (Use that branch): after the render that holds the choice.
   const [again, setAgain] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null);
+  // The welcome's Your project (Setup.tsx): what they want to make arrives here as the first task, after anything half-written,
+  // with the folder left as it is (none picked: a new project folder of its own). Only the home box takes it.
+  useEffect(() => {
+    if (quiet || inColumn) return;
+    const on = (e: Event) => {
+      const text = String((e as CustomEvent).detail ?? "").trim();
+      if (!text) return;
+      setGoal((g) => (g.trim() && !g.includes(text) ? `${g.trimEnd()}\n\n${text}` : text));
+      requestAnimationFrame(() => input.current?.focus());
+    };
+    window.addEventListener("friday:box-text", on);
+    return () => window.removeEventListener("friday:box-text", on);
+  }, [quiet, inColumn]);
   const starters = useStarters();
   // Your computer: the one Friday runs on, or the one you linked.
   const hasMachine = machine.mode === "local" || machine.mode === "linked";

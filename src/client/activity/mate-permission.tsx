@@ -1,5 +1,5 @@
 import { ShieldIcon } from "lucide-react";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { MAIN_LANE } from "../../types.js";
 import { ENGINE_NAMES } from "../../types.js";
 import { api } from "../api.js";
@@ -11,6 +11,7 @@ import { taskAllowApplies } from "../../session/projection.js";
 import { Ctx, Ev } from "./fold.js";
 import { Notice } from "./notices.js";
 import { riskOf, runKey } from "./diff-card.js";
+import { AskEscOff } from "./ask-esc.js";
 import { WaitedFor, restatesKind, useAskKeys } from "./permissions.js";
 
 // A crew mate's go-ahead card, its Expired state and the line after Always allow: a chunk of their own, drawn only where a crew mate
@@ -35,6 +36,8 @@ export function MatePermission({ ev, ctx, who, waiting, may, hostWait, busy, ans
   const blocked = !!requester && requester.id !== ctx.me.id;
   const mayAnswer = may && !blocked;
   const { card, keys } = useAskKeys(waiting && mayAnswer && !hostWait);
+  // In the quick start panel Esc is the panel's (it collapses): the focused card never answers on it there.
+  const escOff = useContext(AskEscOff);
   keys.current = { yes: () => void answer(true), no: () => void answer(false) };
   // Always allow saves the rule the card names, scoped in words, and answers this one yes (server: /api/teammates/always-allow).
   const rule = b.guard && ctx.me.role === "owner" ? ruleFor(facts) : null;
@@ -57,7 +60,7 @@ export function MatePermission({ ev, ctx, who, waiting, may, hostWait, busy, ans
       tabIndex={waiting && mayAnswer ? 0 : -1}
       onKeyDown={(e) => {
         if (!waiting || !mayAnswer || busy || hostWait) return;
-        if (e.key === "Escape") return void (e.preventDefault(), e.stopPropagation(), void answer(false));
+        if (e.key === "Escape") return void (escOff || (e.preventDefault(), e.stopPropagation(), void answer(false)));
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) return void (e.preventDefault(), e.stopPropagation(), void answer(true));
         if (e.target !== e.currentTarget) return;
         if (e.key === "a" || e.key === "A") (e.preventDefault(), void answer(true));

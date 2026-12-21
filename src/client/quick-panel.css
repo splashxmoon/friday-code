@@ -1,0 +1,58 @@
+/* The quick start panel (QuickPanel.tsx, desktop-quick.ts): the ⌘⇧Space window after Start, docked to a screen edge or floating.
+   Header, tabs, the thread's chat. Theme tokens throughout and its own solid surface, as the box has, so it reads the same on
+   Windows and Linux where the window has no vibrancy behind it. Nothing wraps at its narrowest, 340 wide. */
+html.quick-view #root:has(> .qp) { height: 100vh; }
+
+.qp { display: flex; flex-direction: column; box-sizing: border-box; height: 100vh; margin: 0; overflow: hidden; background: var(--ch-pop, var(--card)); box-shadow: inset 0 0 0 var(--hair) var(--border-strong); color: var(--ink); font: 13px/1.45 var(--font); }
+.qp[data-edge="float"] { height: calc(100vh - 2px); margin: 1px; border-radius: 14px; box-shadow: 0 0 0 var(--hair) var(--border-strong); }
+/* Off the Mac the window is solid and square (quick-start.css): floating, it fills it as docked does. */
+html.quick-solid .qp[data-edge="float"] { height: 100vh; margin: 0; border-radius: 0; box-shadow: inset 0 0 0 var(--hair) var(--border-strong); }
+
+/* The header: dragged by its background, its buttons on top of that and not part of it (a drag strip never lies over them). */
+.qp-head { display: flex; flex: none; align-items: center; gap: 2px; height: 40px; padding: 0 6px 0 14px; -webkit-app-region: drag; user-select: none; }
+.qp-head > * { -webkit-app-region: no-drag; }
+.qp-head > .qp-title { -webkit-app-region: drag; }
+.qp-head > .qp-dot { margin-right: 8px; -webkit-app-region: drag; }
+.qp-title { flex: 1; min-width: 0; overflow: hidden; color: var(--ink); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+
+.qp-btn { display: inline-grid; flex: none; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--text-muted); cursor: default; }
+.qp-btn:hover, .qp-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
+/* On (Pin, the new-task line open): its own accent tint, so it never reads as a hover that stayed. */
+.qp-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--acc) 12%, transparent); color: var(--acc-text, var(--acc)); }
+.qp-btn[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--acc) 18%, transparent); }
+.qp-btn:focus-visible { outline: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc) 35%, transparent); }
+
+/* The state dot: blue working (breathing), amber needs you, green done, red failed. */
+.qp-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }
+.qp-dot.working { background: var(--live, var(--acc)); animation: qp-breathe 1.6s ease-in-out infinite; }
+.qp-dot.needs { background: var(--amber); }
+.qp-dot.done { background: var(--green); }
+.qp-dot.failed { background: var(--red); }
+@keyframes qp-breathe { 50% { opacity: .4; } }
+@media (prefers-reduced-motion: reduce) { .qp-dot.working { animation: none; } }
+
+/* The tabs: dot and short title; the overflow menu and "+" at the end. */
+.qp-strip { display: flex; flex: none; align-items: center; gap: 2px; min-width: 0; height: 36px; padding: 0 6px 0 8px; border-bottom: 1px solid var(--border); }
+.qp-tabs { display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0; overflow: hidden; }
+.qp-tab { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 7px; min-width: 76px; max-width: 168px; height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--text-muted); font: inherit; font-size: 12.5px; white-space: nowrap; cursor: default; }
+.qp-tab > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.qp-tab:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink-2); }
+.qp-tab.on { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); font-weight: 500; }
+.qp-tab:focus-visible { outline: 0; box-shadow: inset 0 0 0 1px var(--acc), 0 0 0 2px color-mix(in srgb, var(--acc) 25%, transparent); }
+.qp-more { width: auto; min-width: 28px; padding: 0 6px; }
+.qp-more-n { font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* A ninth tab refused: one short line until the next change. */
+.qp-full { flex: none; padding: 7px 14px; border-bottom: 1px solid var(--border); color: var(--ink-2); font-size: 12.5px; white-space: nowrap; }
+
+/* The box for another task, above the tabs: today's box, without its own frame. */
+.qp-new { flex: none; max-height: 60vh; overflow: auto; border-bottom: 1px solid var(--border); }
+.qp-new .qs.in-panel { margin: 0; border-radius: 0; background: none; box-shadow: none; }
+
+/* The thread's chat: fills what is left. */
+.qp-body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
+.qp-body > .session-view.beside { flex: 1 1 auto; height: auto; min-width: 0; min-height: 0; }
+/* The model's name is the one chip word that must read whole: at the panel's widths the others give way first (the shield chip
+   folds to its icon at 340, its own rule). Panel only; the main window's message box is untouched. */
+.qp-body .send-pick .achip.mchip { flex-shrink: 0; }
+.qp-body .send-pick .achip.mchip .ui-buttonc__label { flex-shrink: 0; }

@@ -106,7 +106,6 @@ html .automations-page ul[aria-label="Your automations"]:not(.auto-cards) > .aut
    the Preflight step in the editor's own cards, Try it's results as hairline rows in one bordered list, the runs as rows with a
    time, a mark, a title over its reason and a trailing word, and the gallery as two columns of cards. Tokens only: both themes. */
 html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-label { font-size: 12px; line-height: 16px; color: var(--text-muted); }
-html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-label-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
 html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-hint { font-size: 12px; line-height: 18px; color: var(--text-muted); }
 html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-hint code { padding: 0 4px; border-radius: 4px; background: var(--hover); font: 12px/18px var(--font-mono, ui-monospace, monospace); color: var(--ink-2); }
 html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-text {
@@ -118,7 +117,8 @@ html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-text::placeholder 
 html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-code { font: 12.5px/19px var(--font-mono, ui-monospace, monospace); white-space: pre; overflow-x: auto; tab-size: 2; }
 html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-try { display: flex; flex-direction: column; gap: 8px; }
 html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-try-hd { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 12px; line-height: 16px; color: var(--text-muted); }
-html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-count { margin-left: auto; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-try-on { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-count { flex: none; margin-left: auto; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-error { margin: 0; font-size: 12px; color: var(--red); }
 html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-results { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; }
 html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-results li { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 10px; font-size: 13px; line-height: 20px; color: var(--ink); }
@@ -135,25 +135,23 @@ html :is(.automations-page, .pf-runs-pop) .pf-saved { font-size: 12px; color: va
 html :is(.automations-page, .pf-runs-pop) .pf-runs { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 html :is(.automations-page, .pf-runs-pop) .pf-runs li + li { border-top: 1px solid var(--border); }
 html :is(.automations-page, .pf-runs-pop) .pf-run {
-  display: grid; grid-template-columns: 76px 16px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 52px;
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 52px;
   padding: 8px 6px; border-radius: var(--r-sm); text-align: left; transition: background-color .14s ease;
 }
 html :is(.automations-page, .pf-runs-pop) .pf-run:not(:disabled):hover { background: var(--at-glow); }
 /* A run with no session can't be opened, and still reads at full strength: its reason is the point. */
 html :is(.automations-page, .pf-runs-pop) .pf-run:disabled { opacity: 1; cursor: default; }
 html :is(.automations-page, .pf-runs-pop) .pf-run:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
-html :is(.automations-page, .pf-runs-pop) .pf-run-at { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html :is(.automations-page, .pf-runs-pop) .pf-run-at { color: var(--ink-2); }
 html :is(.automations-page, .pf-runs-pop) .pf-run-text { display: flex; min-width: 0; flex-direction: column; }
 html :is(.automations-page, .pf-runs-pop) .pf-run-title { font-size: 13px; line-height: 20px; font-weight: 500; color: var(--ink); }
 html :is(.automations-page, .pf-runs-pop) .pf-run-title.muted { font-weight: 400; color: var(--ink-2); }
 html :is(.automations-page, .pf-runs-pop) .pf-run-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; color: var(--text-muted); }
-html :is(.automations-page, .pf-runs-pop) .pf-run-end { font-size: 12px; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+html :is(.automations-page, .pf-runs-pop) .pf-run-end { display: flex; flex-direction: column; align-items: flex-end; font-size: 12px; line-height: 18px; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (max-width: 520px) {
   html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-what { white-space: normal; }
   html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-why { display: block; }
   html :is(.automations-page, .wf-studio[data-kind="code"]) .pf-sep { display: none; }
-  html :is(.automations-page, .pf-runs-pop) .pf-run { grid-template-columns: 16px minmax(0, 1fr) auto; }
-  html :is(.automations-page, .pf-runs-pop) .pf-run-at { display: none; }
 }
 
 html .automations-page .pf-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }

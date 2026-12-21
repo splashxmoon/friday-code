@@ -39,9 +39,12 @@ const EVERY_MS = 15_000;
 const VIEW = typeof location !== "undefined" ? new URLSearchParams(location.search).get("view") : null;
 // Those two only: the main window's own pages are ?view= too (the board, Captains, Settings), and one loaded there still notifies.
 const QUIET = VIEW === "beside" || VIEW === "quickstart";
-type BesideBridge = { thread: (t: { sid: string; invite?: string; title: string; line: string; state: "done" | "needs"; lane?: string }) => void };
+type BesideBridge = { thread: (t: { sid: string; invite?: string; title: string; line: string; state: "done" | "needs"; ask?: string; lane?: string }) => void };
 const besideBridge = (): BesideBridge | undefined => (typeof window !== "undefined" ? (window as { fridayDesktop?: { beside?: BesideBridge } }).fridayDesktop?.beside : undefined);
 const toCorner = VIEW === "beside" ? besideBridge() : undefined;
+/** The main app's own page tells the quick start panel the same news (desktop-beside.ts friday:panel-news), since the corner page
+ *  runs only while Friday has no window of its own. Sent once, from the one page that is not quiet. */
+const panelNews = (): BesideBridge["thread"] | undefined => (QUIET ? undefined : (window as { fridayDesktop?: { panelNews?: BesideBridge["thread"] } }).fridayDesktop?.panelNews);
 /** While something waits on you, looked at this often, so one answered elsewhere (a teammate, another device, the agent moving
  *  on) leaves the badge and the list within a few seconds rather than a quarter of a minute (Arun, 2026-10-20). */
 const WAITING_MS = 4_000;
@@ -267,9 +270,13 @@ export function useAttention(identity: Identity, recents: RecentSession[], withS
         said = teamAttention(it);
         const inCode = codeChatOf(it.sid);
         if (inCode) said = { ...said, title: codeWhere(inCode) };
-        if (toCorner) {
+        if (toCorner || panelNews()) {
           const r = recents.find((x) => x.sid === it.sid);
-          toCorner.thread({ sid: it.sid, ...(r?.invite ? { invite: r.invite } : {}), title: r?.alias || said.title, line: `${WHY[it.kind]} · ${it.text}`, state: "needs", ...(it.lane ? { lane: it.lane } : {}) });
+          // The question it waits on (stable while it waits, a new question a new id): the panel keeps a tab closed on it closed.
+          const ask = got.needs?.find((n) => n.sid === it.sid)?.id;
+          const told = { sid: it.sid, ...(r?.invite ? { invite: r.invite } : {}), title: r?.alias || said.title, line: `${WHY[it.kind]} · ${it.text}`, state: "needs" as const, ...(ask ? { ask } : {}), ...(it.lane ? { lane: it.lane } : {}) };
+          toCorner?.thread(told);
+          panelNews()?.(told);
         }
         if (QUIET) continue;
         // While you type in the IDE, pings wait for a pause (ide/quiet.ts); an approval or a question, which stops an agent, still shows, with no sound.
@@ -285,9 +292,11 @@ export function useAttention(identity: Identity, recents: RecentSession[], withS
         if (codeChatOf(sid)) continue;
         let title = recents.find((r) => r.sid === sid)?.title ?? "A session";
         title = teamDoneTitle(sid, title);
-        if (toCorner) {
+        if (toCorner || panelNews()) {
           const r = recents.find((x) => x.sid === sid);
-          toCorner.thread({ sid, ...(r?.invite ? { invite: r.invite } : {}), title: r?.alias || title, line: `Finished · ${w.what}`, state: "done" });
+          const told = { sid, ...(r?.invite ? { invite: r.invite } : {}), title: r?.alias || title, line: `Finished · ${w.what}`, state: "done" as const };
+          toCorner?.thread(told);
+          panelNews()?.(told);
         }
         if (QUIET) continue;
         if (holdPing({ kind: "done", sid, title })) continue;

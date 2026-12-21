@@ -172,13 +172,53 @@
 .wf-inspector { position: absolute; top: 0; right: 0; bottom: 0; z-index: 9; display: flex; flex-direction: column; width: 340px; max-width: 100%; padding: 0; border: 0; border-left: 1px solid var(--border); border-radius: 0; background: var(--bg); box-shadow: none; animation: wf-in var(--t-open) var(--ease-out) both; }
 @keyframes wf-in { from { opacity: 0; transform: translateX(4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .wf-inspector { animation: none; } }
-.wf-insp-head { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--border); color: var(--ink); font-size: 14px; font-weight: 600; }
+.wf-insp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--border); color: var(--ink); font-size: 14px; font-weight: 600; }
 .wf-insp-body { display: flex; flex: 1; flex-direction: column; gap: 16px; min-height: 0; overflow-y: auto; padding: 16px; border-radius: 0; background: none; box-shadow: none; }
 .wf-field { display: flex; flex-direction: column; gap: 7px; }
 .wf-field-label { color: var(--ink); font-size: 13px; font-weight: 500; }
 .wf-field-hint { display: block; color: var(--text-muted); font-size: 12px; line-height: 1.45; }
 .wf-insp-rule { height: 1px; margin: 2px 0; background: var(--border); }
-.wf-insp-foot { margin-top: auto; padding-top: 8px; }
+/* ── the reworked panel (Arun, 2026-12-20, approving the mockup): sections, label-left rows, the tool in the head ─────────────── */
+.wf-insp-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.wf-insp-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-muted); font-size: 13px; font-weight: 400; }
+.wf-insp-who::before { content: "·"; margin-right: 2px; }
+.wf-insp-who > svg, .wf-insp-who > img { flex: none; }
+/* A group of settings: a quiet name, a hairline above the ones after the first. */
+.wf-sec { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.wf-insp-body > .wf-sec ~ .wf-sec { padding-top: 16px; border-top: 1px solid var(--border); }
+.wf-sec-name { margin: 0 0 2px; color: var(--text-muted); font-size: 12px; font-weight: 500; line-height: 16px; }
+/* A long setting's own name inside a section: small and quiet, not bold. */
+.wf-sec .wf-field:not(.wf-row) > .wf-field-label { color: var(--ink-2); font-size: 12px; font-weight: 500; }
+.wf-sec .wf-field + .wf-field:not(.wf-row) { margin-top: 4px; }
+/* A short setting: its name on the left, its choice on the right, 36px. */
+.wf-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; column-gap: 8px; row-gap: 2px; min-height: 36px; }
+.wf-row > .wf-field-label { color: var(--ink-2); font-size: 13px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wf-row > .wf-field-hint { grid-column: 2; padding-left: 10px; }
+.wf-row-ctl { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.wf-row-ctl > :is([data-slot="select-trigger"], input, .auto-where-btn, .af-repo, .ui-tagc) { width: 100%; }
+/* The choice is a quiet value until it is hovered or in use: then it shows its box, chevron at the end. */
+.wf-row-ctl :is([data-slot="select-trigger"], input:not([type="checkbox"]), .auto-where-btn) { border-color: transparent; background: transparent; box-shadow: none; transition: border-color var(--t-hover, 120ms) ease, background-color var(--t-hover, 120ms) ease; }
+.wf-row-ctl :is([data-slot="select-trigger"], input:not([type="checkbox"]), .auto-where-btn):hover { border-color: var(--border); background: var(--hover); }
+.wf-row-ctl :is([data-slot="select-trigger"], input:not([type="checkbox"]), .auto-where-btn):is(:focus-visible, :focus, [data-state="open"], [aria-expanded="true"]) { border-color: var(--border-strong); background: var(--bg); }
+/* The caret's strength set on the trigger itself, not by a ":hover > svg" rule: Chrome turns that into "on any hover change, restyle
+   every svg inside the hovered element", which restyled the sidebar's icons each time it opened under the pointer (perf spec). */
+.wf-row-ctl [data-slot="select-trigger"] { --wf-caret: .55; }
+.wf-row-ctl [data-slot="select-trigger"]:hover, .wf-row-ctl [data-slot="select-trigger"][data-state="open"] { --wf-caret: 1; }
+.wf-row-ctl [data-slot="select-trigger"] > svg:last-child { opacity: var(--wf-caret); transition: opacity var(--t-hover, 120ms) ease; }
+.wf-row-ctl input::placeholder { color: var(--text-muted); }
+/* The kit's number box keeps its own box: its steppers need it. */
+.wf-row-ctl .ui-nmic input { border-color: inherit; background: inherit; }
+/* A panel too narrow for a name beside its choice (never at 340px; a tight sheet): the name over it. */
+.wf-insp-body { container-type: inline-size; }
+@container (max-width: 260px) { .wf-row { grid-template-columns: minmax(0, 1fr); } .wf-row > .wf-field-hint { grid-column: 1; padding-left: 0; } }
+/* Remove step stays in reach at the panel's foot while its fields scroll, not under the last one. */
+.wf-insp-foot { position: sticky; bottom: -16px; z-index: 1; margin: auto -16px -16px; padding: 8px 8px 8px; border-top: 1px solid var(--border); background: inherit; }
+.wf-inspector .wf-insp-body:has(> .wf-insp-foot) { background: var(--bg); }
+@media (max-width: 760px) { .wf-inspector .wf-insp-body:has(> .wf-insp-foot) { background: var(--card); } }
+/* A pick that is only words ends in "…" when it is too long for the panel, not cut mid-letter. */
+.wf-inspector [data-slot="select-value"]:not(:has(svg, img)) { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Every picker as tall as the boxes beside it: the kit's small size (28px) won over the h-9 asked for. */
+.wf-inspector [data-slot="select-trigger"][data-slot] { min-width: 0; height: 36px; }
 .wf-switch-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; cursor: pointer; }
 .wf-switch-row > span { display: flex; flex-direction: column; gap: 2px; }
 .wf-switch-title { color: var(--ink); font-size: 13px; font-weight: 500; }
