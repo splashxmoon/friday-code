@@ -963,6 +963,7 @@ async function readMuse(): Promise<ToolAllowance | null> {
 export const SAID_LIMITS: Partial<Record<EngineTool, { plan: string | null; why: string }>> = {
   aider: { plan: "Your API key", why: "Aider runs on your own provider key: no plan limit. Your provider's rate limits and billing apply." },
   goose: { plan: "Your API key", why: "Goose runs on the provider you set up in goose configure: no plan limit here. That provider's rate limits and billing apply." },
+  rovo: { plan: "Rovo credits", why: "Billable work uses your organization's Rovo credits. Friday doesn't read the remaining balance." },
   crush: { plan: null, why: "Crush runs on the providers set up in it (your keys, or a sign-in like Copilot's): each keeps its own limits, and Crush doesn't report them." },
   pi: { plan: null, why: "Pi runs on the plan or key you signed in with inside it: a Claude or ChatGPT plan's limits show under Claude Code or Codex." },
   qwen: { plan: null, why: "Qwen Code runs on your Qwen subscription or a provider's key, and doesn't report what's left: see chat.qwen.ai or your provider." },

@@ -61,6 +61,16 @@ test("Goose is offered by name with its install script on every system", () => {
   assert.deepEqual(installStep("goose", "linux"), { shell: "Shell", command: "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash" });
 });
 
+test("Rovo CLI has the standalone installers and leaves model discovery to ACP", () => {
+  assert.ok(ENGINE_TOOLS.includes("rovo"));
+  assert.equal(ENGINE_NAMES.rovo, "Rovo CLI");
+  assert.deepEqual(ENGINE_MODEL_INFO.rovo, []);
+  assert.deepEqual(installStep("rovo", "windows"), { shell: "PowerShell", command: "irm https://acli.atlassian.com/plugins/rovodev/install.ps1 | iex" });
+  for (const os of ["mac", "linux"] as const) {
+    assert.equal(installStep("rovo", os).command, "bash <(curl -fsSL https://teamwork-graph.atlassian.com/cli/rovo-install)");
+  }
+});
+
 test("the system is read from the desktop app when it says, and from the browser otherwise", () => {
   assert.equal(osOf("win32", ""), "windows");
   assert.equal(osOf("darwin", ""), "mac");
