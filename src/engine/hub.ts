@@ -1999,7 +1999,7 @@ class LaneHost {
       slowly(`a turn's brief for ${this.sid}`, building, { events: events.length });
       // The shield hides typed keys from the agent too: told once, wherever in what it gets (a catch-up included) one is.
       let prompt = withShieldNote(`${brief}${catchUp}${decided}${missed}${turn.prompt}`);
-      const model = routed?.model ?? (picked !== "auto" ? picked : undefined);
+      let model = routed?.model ?? (picked !== "auto" ? picked : undefined);
       // The lane's pinned effort, as the log stood when this turn was built: a change made while it runs waits for the next.
       const effort = laneEffort(state, this.lane, this.info.tool, routed?.effort);
       /**

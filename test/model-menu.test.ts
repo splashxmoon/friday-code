@@ -106,13 +106,13 @@ test("each listed Claude Code and Codex model has its strength and context; othe
 });
 
 test("Default writes what it runs: what the tool said it ran, else its usual default; nothing for a tool that picks per account", () => {
-  assert.equal(defaultLabel("claude"), "Opus 5.5");
+  assert.equal(defaultLabel("claude"), "Opus 5.6");
   assert.equal(defaultLabel("codex"), "GPT-6.2 Sol");
   assert.equal(defaultLabel("claude", "claude-sonnet-5-5"), "Sonnet 5.5", "as Claude Code reported it");
   assert.equal(defaultLabel("claude", "claude-haiku-4-5-20251001"), "Haiku 4.5");
   assert.equal(defaultLabel("cursor"), "");
   assert.equal(defaultLabel(undefined), "");
-  assert.equal(modelLabel("claude", "sonnet"), "Sonnet 5.5");
+  assert.equal(modelLabel("claude", "sonnet"), "Sonnet 5.6");
   assert.equal(modelLabel("codex", "my-custom"), "my-custom");
 });
 

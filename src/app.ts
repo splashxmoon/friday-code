@@ -8430,6 +8430,7 @@ export async function createApp(o: AppOptions) {
       const got = await (token ? links.call<{ tools?: ToolHere[] }>(token, "tools", { tool: which }, 20_000) : localHost() ? (callHost("tools", { tool: which }, hostCtx(me)) as Promise<{ tools?: ToolHere[] }>) : Promise.resolve(null)).catch(() => null);
       // Gated models (Mythos 5.2) as this computer's own access check last found them, as the pickers offer them.
       let open: ((gate: string) => boolean) | undefined;
+      open = await import("./runner/mythos.js").then(async (m) => ((await m.readMythos())?.state === "yes" ? (g: string) => g === "mythos" : undefined), () => undefined);
       return resolveRun(t, parent, got?.tools ?? null, open);
     };
     /** One thread of a split opened, as start_session opened one before it asked first: its own copy of the repository, its task the agent's. */

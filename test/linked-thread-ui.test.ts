@@ -15,8 +15,9 @@ test("the linked thread dialog's model list: the usual one first, latest models 
   assert.equal(list[0]!.value, "");
   assert.equal(list[0]!.label, "Usual model");
   // Smart, gated and older models stay off the short list; accounts are their own choice beside it.
-  assert.ok(list.some((o) => o.label === "Opus 5.5" && o.value === "opus"));
-  assert.ok(!list.some((o) => /Smart|Mythos|Opus 4\.8| · /.test(o.label)));
+  // Opus 5.6 leads the latest; 5.5 went to More models with the older ones (Arun, 2026-12-21).
+  assert.ok(list.some((o) => o.label === "Opus 5.6" && o.value === "opus"));
+  assert.ok(!list.some((o) => /Smart|Mythos|Opus 5\.5|Opus 4\.8| · /.test(o.label)));
   assert.equal(new Set(list.map((o) => o.value)).size, list.length);
   assert.ok(modelOptions(ENGINE_MODEL_INFO.codex).some((o) => o.label === "GPT-6.3 Astra"));
 });

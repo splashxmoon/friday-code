@@ -69,6 +69,7 @@ import { installLlama, listLocal, logOf, refreshFiles, removeLocal, revealLocal,
 import { hfCancel, hfDiscard, hfDismiss, hfDownload, hfFiles, hfSearch, recommended } from "./hf.js";
 import { addOwnModels, detectLocal, discoverModels, listOwnModels, ownComplete, ownVision, ownWindow, removeOwnModel, saveOwnModel, testOwnModel } from "./own-models.js";
 import { sandboxStateDir } from "./sandbox.js";
+import { mythosAccess } from "./mythos.js";
 import { buildImage, clearIdle, clearSandbox, docker, dockerState, loginHere, loginState, removeOldImages, sandboxOf, saveSetupFrom, shellIn, stopAll, saveToken, saveVar, sandboxStatus, setResources, setupView, signIns, signInInside, startDocker, stopDocker, stopSandbox, variables } from "./sandbox-manage.js";
 import { imagePlan, loadSetup } from "./sandbox-setup.js";
 
@@ -186,6 +187,8 @@ export const HOST_METHODS = [
   "eng.log",
   "eng.prefs",
   "models.own.list",
+  "mythos", // Claude Mythos access, kept a day: mythos.ts
+  "mythos.check",
   "models.own.save",
   "models.own.addMany",
   "models.own.remove",
@@ -817,6 +820,12 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     // Your own models, kept on this computer with their keys (own-models.ts). Nothing here sends a key anywhere but its model's server.
     case "models.own.list":
       return listOwnModels();
+    // Claude Mythos access (mythos.ts): what is kept, asked again only when it is over a day old and `stale` is set, or
+    // now with mythos.check (the model menu's Check access). Never asked by a picker on its own.
+    case "mythos":
+      return { access: await mythosAccess({ stale: params.stale === true || params.stale === "1" }) };
+    case "mythos.check":
+      return { access: await mythosAccess({ force: true }) };
     case "models.own.save":
       return saveOwnModel({
         ...(str(params.id, 20) ? { id: str(params.id, 20) } : {}),

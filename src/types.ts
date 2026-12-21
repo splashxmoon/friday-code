@@ -615,15 +615,23 @@ export const ungated = <T extends { gate?: string }>(list: readonly T[], open: (
 export const ENGINE_MODEL_INFO: Record<EngineTool, EngineModelInfo[]> = {
   // As Claude Code's own model menu lists them (November 2026, Claude Code 2.1.321): the four latest by alias, then the earlier
   // versions it still runs. Its `fable` became Fable 5.2 in 2.1.321; an older Claude Code still runs Fable 5.1 by that name.
+  // `opus` and `sonnet` became Opus 5.6 and Sonnet 5.6 in 2.1.354 (2026-12-21); an older Claude Code still runs 5.5 by those names.
   claude: [
     // Friday picks for each message (routing.ts): Haiku, Sonnet or Opus, from how hard it reads and how much of the limits is left.
     // "Smart", not "Auto": beside the Auto mode pill, "Claude Code · Auto" read as two of one thing (Arun, 2026-10-28: "iron
     // everything and ensure we are good").
     { group: "Smart routing", id: "auto", label: "Smart", blurb: "Haiku, Sonnet or Opus, picked for each message" },
-    { group: "Latest", id: "opus", label: "Opus 5.5", blurb: "Complex reasoning and big pieces of work." },
+    { group: "Latest", id: "opus", label: "Opus 5.6", blurb: "Complex reasoning and big pieces of work." },
     { group: "Latest", id: "fable", label: "Fable 5.2", blurb: "Most capable. For the longest, hardest tasks." },
-    { group: "Latest", id: "sonnet", label: "Sonnet 5.5", blurb: "Everyday work at a good pace." },
+    { group: "Latest", id: "sonnet", label: "Sonnet 5.6", blurb: "Everyday work at a good pace." },
     { group: "Latest", id: "haiku", label: "Haiku 5.5", blurb: "Fast and light, for simple tasks." },
+    // Mythos: only to an account Anthropic verified for security work, once its check says so (runner/mythos.ts; Arun, 2026-12-02;
+    // public with the earlier ones since 2026-12-21: "add support for Mythos 5.2 as well and other mythos").
+    { group: "Latest", id: "claude-mythos-5-2", label: "Mythos 5.2", blurb: "For verified security work. Needs Cyber Verification Program access.", gate: "mythos" },
+    { group: "More models", id: "claude-opus-5-5", label: "Opus 5.5", blurb: "claude-opus-5-5" },
+    { group: "More models", id: "claude-sonnet-5-5", label: "Sonnet 5.5", blurb: "claude-sonnet-5-5" },
+    { group: "More models", id: "claude-mythos-5-1", label: "Mythos 5.1", blurb: "claude-mythos-5-1", gate: "mythos" },
+    { group: "More models", id: "claude-mythos-5", label: "Mythos 5", blurb: "claude-mythos-5", gate: "mythos" },
     { group: "More models", id: "claude-haiku-4-5", label: "Haiku 4.5", blurb: "claude-haiku-4-5" },
     { group: "More models", id: "claude-sonnet-5", label: "Sonnet 5", blurb: "claude-sonnet-5" },
     { group: "More models", id: "claude-opus-5", label: "Opus 5", blurb: "claude-opus-5" },
@@ -699,15 +707,21 @@ export const ENGINE_MODEL_INFO: Record<EngineTool, EngineModelInfo[]> = {
 export const PRICES: Record<string, [number, number]> = {
   fable: [8, 40],
   "claude-fable-5-2": [8, 40],
+  // Claude Mythos, each at its Fable's price (Anthropic's pricing page, 2026-12-21).
+  "claude-mythos-5-2": [8, 40],
+  "claude-mythos-5-1": [10, 50],
+  "claude-mythos-5": [10, 50],
   "claude-fable-5-1": [10, 50],
   "claude-fable-5": [10, 50],
   opus: [4, 20],
+  "claude-opus-5-6": [4, 20],
   "claude-opus-5-5": [4, 20],
   "claude-opus-5": [5, 25],
   "claude-opus-4-8": [5, 25],
   "claude-opus-4-7": [5, 25],
   "claude-opus-4-6": [5, 25],
   sonnet: [2, 10],
+  "claude-sonnet-5-6": [2, 10],
   "claude-sonnet-5-5": [2, 10],
   "claude-sonnet-5": [2, 10],
   "claude-sonnet-4-6": [3, 15],

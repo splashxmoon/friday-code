@@ -110,7 +110,7 @@ test("a reply's turn is only its own block's usage, its run found from before it
 
 test("models read as their menus name them, and the axis ends on a round figure", () => {
   assert.equal(modelWords("claude-opus-5-5-20261101"), "Opus 5.5");
-  assert.equal(modelWords("opus"), "Opus 5.5");
+  assert.equal(modelWords("opus"), "Opus 5.6");
   assert.equal(modelWords("claude-sonnet-4-6[1m]"), "Sonnet 4.6");
   assert.equal(modelWords("gpt-5.1-codex"), "GPT-5.1 Codex");
   assert.equal(modelWords(undefined), "");

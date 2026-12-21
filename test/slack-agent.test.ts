@@ -519,6 +519,7 @@ test("how it runs, said in the ask: the model, how careful, the folder; a channe
   const tools = [{ id: "claude", names: ["claude code", "claude"] }, { id: "codex", names: ["codex"] }];
   assert.deepEqual(runWords("fix the login bug on Opus"), { model: "opus", tool: "claude" }, "a model brings its tool");
   assert.deepEqual(runWords("opus: fix it"), { model: "opus", tool: "claude" });
+  assert.deepEqual(runWords("fix it on Opus 5.6"), { model: "opus", tool: "claude" }, "the newest by its name");
   assert.deepEqual(runWords("use gpt-6 sol to refactor"), { model: "gpt-6-sol", tool: "codex" }, "the longest name said wins");
   assert.deepEqual(runWords("with sonnet, plan first: add dark mode", "claude"), { model: "sonnet", mode: "plan" });
   assert.deepEqual(runWords("add tests in ~/code/web, ask before changes"), { mode: "edits", folder: "~/code/web" });
@@ -530,7 +531,7 @@ test("how it runs, said in the ask: the model, how careful, the folder; a channe
   assert.deepEqual(channelRunAsk("reset this channel", tools), { reset: true });
   assert.equal(channelRunAsk("this channel is web", tools), null, "a project, not a way of running");
   assert.equal(channelRunAsk("fix the bug here", tools), null);
-  assert.equal(runLine({ agent: "Claude Code", tool: "claude", model: "opus", mode: "plan", folder: "~/code/web" }), "Claude Code · Opus 5.5 · Plan first · ~/code/web");
+  assert.equal(runLine({ agent: "Claude Code", tool: "claude", model: "opus", mode: "plan", folder: "~/code/web" }), "Claude Code · Opus 5.6 · Plan first · ~/code/web");
 });
 
 test("controls from Slack: help, a channel's own tool, model and care, an ask's words winning, Change on the card, and /friday's form", LIMIT, async (t) => {
@@ -565,7 +566,7 @@ test("controls from Slack: help, a channel's own tool, model and care, an ask's 
   await until(() => inThread("1100.2").some((m) => /Plan first/.test(words(m))), "plan first kept");
   await event({ type: "app_mention", user: "UADA", channel: "C11", ts: "1100.3", text: "<@UBOT> use Opus in this channel" });
   const kept = await until(() => inThread("1100.3").find((m) => /Got it/.test(m.text)), "Opus kept");
-  assert.match(words(kept), /Claude Code · Opus 5\.5 · Plan first/);
+  assert.match(words(kept), /Claude Code · Opus 5\.6 · Plan first/);
   // Sam can't set Ada's channel: told so, just to him, and nothing is started.
   await event({ type: "app_mention", user: "USAM", channel: "C11", ts: "1100.31", text: "<@UBOT> this channel uses Codex" });
   await until(() => slack.ephemerals.find((e) => e.user === "USAM" && /Only Ada/.test(e.text)), "Sam told");
@@ -579,7 +580,7 @@ test("controls from Slack: help, a channel's own tool, model and care, an ask's 
   }, "the run started");
   assert.deepEqual([a.engine!.tool, a.engine!.model, a.engine!.mode], ["claude", "opus", "plan"]);
   const card = await until(() => inThread("1101.1").find((m) => buttons(m).includes("Change")), "Change on the card");
-  assert.match(words(card), /Opus 5\.5 · Plan first/);
+  assert.match(words(card), /Opus 5\.6 · Plan first/);
 
   // Change → the form, filled in with how it runs now; sent with Sonnet and full access → restarted that way, said in the thread.
   await click("UADA", "C11", card, "Change");
@@ -593,8 +594,8 @@ test("controls from Slack: help, a channel's own tool, model and care, an ask's 
     const e = await engineOf("C11:1101.1");
     return e?.engine?.model === "sonnet" && e.engine.mode === "full";
   }, "restarted on Sonnet with full access");
-  await until(() => inThread("1101.1").some((m) => /Ada changed it: Claude Code · Sonnet 5\.5/.test(words(m))), "the change said in the thread");
-  await until(() => /Sonnet 5\.5 · Full access/.test(words(inThread("1101.1")[0]!)), "the card says how it runs now");
+  await until(() => inThread("1101.1").some((m) => /Ada changed it: Claude Code · Sonnet 5\.6/.test(words(m))), "the change said in the thread");
+  await until(() => /Sonnet 5\.6 · Full access/.test(words(inThread("1101.1")[0]!)), "the card says how it runs now");
 
   // An ask's own words win over the channel's.
   await event({ type: "app_mention", user: "UADA", channel: "C11", ts: "1102.1", text: "<@UBOT> with haiku model, ask before changes: MARKER-c2" });

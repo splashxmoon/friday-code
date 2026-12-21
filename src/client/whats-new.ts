@@ -25,22 +25,17 @@ export interface WhatsNewNotes {
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
 export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed" | "linked" | "fastchecks" | "prpanel" | "workin" | "composer" | "repos" | "messages" | "away" | "commitpr" | "setup" | "runson" | "placesteps" | "agree" | "usage" | "calm" | "talk" | "ask" | "states" | "quicktabs" | "branch";
 
-// 0.4.21 (2026-12-20): Talk to Friday in any coding thread, its jobs started where they belong (HQ release-covers/0.4.21).
+// 0.4.22 (2026-12-21): the day's new Claude models, and Mythos for accounts that have it (HQ release-covers/0.4.22).
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.21",
-  title: "Talk to Friday.",
-  summary: "Say what you want in any coding thread. Friday listens, splits it into jobs, and starts each one where it belongs.",
-  bento: {
-    headline: "Talk to Friday.",
-    also: ["Quick start keeps tabs of threads", "Branches renamed by you or agents", "Split view tabs match", "Automations panels line up"],
-    tiles: [
-      { art: "talk", title: "Talk in any coding thread", line: "Your computer's own dictation. Friday splits it into jobs and threads." },
-      { art: "ask", title: "Asks when it isn't sure", line: "One tap, no guessing." },
-      { art: "states", title: "Always says what it's doing", line: "Listening, splitting, sent." },
-      { art: "quicktabs", title: "Quick start, as tabs", line: "Every thread it starts, one tab each." },
-      { art: "branch", title: "Branches, renamed", line: "By you, or by the agent." },
-    ],
-  },
+  version: "0.4.22",
+  title: "Opus 5.6 and Sonnet 5.6.",
+  summary: "Claude's newest models, in the model menu and on your own plan. They need Claude Code 2.1.354 or newer.",
+  items: [
+    { icon: "bulb", title: "Opus 5.6 and Sonnet 5.6", line: "Threads set to Opus or Sonnet move up by themselves." },
+    { icon: "clock", title: "5.5 is still there", line: "Opus 5.5 and Sonnet 5.5 are under More models." },
+    { icon: "shield", title: "Claude Mythos", line: "Search mythos in the model menu to check your access." },
+    { icon: "terminal", title: "Rovo CLI", line: "Atlassian's coding agent works as a coding tool." },
+  ],
 };
 
 /** The open-source repository, to star (2026-11-25: "I want more users and stars and contributors"). */

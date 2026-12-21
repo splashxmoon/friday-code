@@ -16,8 +16,12 @@ const parent = { tool: "claude" as const, model: "opus", account: { id: "a2", la
 test("models by what people call them", () => {
   assert.equal(modelNamed("codex", "astra 6.3")?.id, "gpt-6.3-astra");
   assert.equal(modelNamed("codex", "GPT-6.3 Astra")?.id, "gpt-6.3-astra");
-  assert.equal(modelNamed("claude", "Opus 5.5")?.id, "opus");
+  assert.equal(modelNamed("claude", "Opus 5.5")?.id, "claude-opus-5-5");
   assert.equal(modelNamed("claude", "opus")?.id, "opus");
+  // `opus` and `sonnet` are 5.6 since Claude Code 2.1.354 (2026-12-21); 5.5 goes by its own id.
+  assert.equal(modelNamed("claude", "Opus 5.6")?.id, "opus");
+  assert.equal(modelNamed("claude", "sonnet 5.6")?.id, "sonnet");
+  assert.equal(modelNamed("claude", "sonnet")?.id, "sonnet");
   assert.equal(modelNamed("claude", "sonnet 4.6")?.id, "claude-sonnet-4-6");
   assert.equal(modelNamed("claude", "gpt-6.3-astra"), null);
   assert.equal(modelNamed("claude", "mythos"), null, "a gated model is never picked from a prompt");
@@ -46,8 +50,8 @@ test("what can't be had falls back to the parent's, said in one line; the start 
   const r = resolveRun({ tool: "cursor", model: "auto" }, parent, here);
   assert.equal(r.tool, "claude");
   assert.match(r.note!, /^Cursor isn't on this computer/);
-  assert.match(r.note!, /runs on Claude Code · Opus 5\.5 · Work\.$/);
-  assert.match(resolveRun({ tool: "cursor" }, { tool: "claude", model: "opus", account: { id: "default", label: "Main" } }, here).note!, /runs on Claude Code · Opus 5\.5\.$/, "its only or default account isn't named");
+  assert.match(r.note!, /runs on Claude Code · Opus 5\.6 · Work\.$/);
+  assert.match(resolveRun({ tool: "cursor" }, { tool: "claude", model: "opus", account: { id: "default", label: "Main" } }, here).note!, /runs on Claude Code · Opus 5\.6\.$/, "its only or default account isn't named");
   const m = resolveRun({ tool: "claude", model: "gpt-9" }, parent, here);
   assert.deepEqual([m.tool, m.model], ["claude", "opus"]);
   assert.match(m.note!, /Claude Code has no model called “gpt-9”/);

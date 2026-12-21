@@ -147,6 +147,10 @@ async function store(models: OwnModel[]): Promise<void> {
   await chmod(FILE(), 0o600).catch(() => {});
 }
 
+/** The key of the person's own Anthropic model, when they saved one for api.anthropic.com: Mythos access is asked with it (mythos.ts). */
+export async function anthropicKey(): Promise<string | undefined> {
+  return (await load()).find((m) => m.apiKey && /^https:\/\/api\.anthropic\.com(\/|$)/i.test(m.baseUrl))?.apiKey;
+}
 
 export async function listOwnModels(): Promise<{ models: OwnModelView[] }> {
   return { models: (await load()).map(view) };

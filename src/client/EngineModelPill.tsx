@@ -3,6 +3,7 @@ import { ENGINE_MODEL_INFO, ENGINE_NAMES, ungated, type EngineModelInfo, type En
 import { EngineMark } from "./BrandMarks.js";
 import { hostApi } from "./local.js";
 import { useGates } from "./model-gates.js";
+import "./mythos.js"; // Claude Mythos access read for the pickers
 import type { Identity } from "./storage.js";
 import { InlineEdit, MenuButton, type MenuItem } from "./ui.js";
 

@@ -5,6 +5,7 @@ import { isOwnModel } from "../own-model-id.js";
 import { ownName, useOwnModels, useOwnModelsLive } from "./ownModelStore.js";
 import { ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, ungated, type EngineEffort, type EngineTool, type Thinking } from "../types.js";
 import { gateOpen } from "./model-gates.js";
+import { checkMythos, useMythos } from "./mythos.js";
 import { localWord, startForUse, useLocalRunning } from "./localModelStore.js";
 import { shortModelLabel, shortModelName } from "../model-label.js";
 import { useRailLimits } from "./gauge.js";
@@ -13,7 +14,7 @@ import { EngineMark, VendorMark } from "./BrandMarks.js";
 import { ModelNameInput, useEngineModelInfo } from "./EngineModelPill.js";
 import { Icon } from "./icons.js";
 import type { Identity } from "./storage.js";
-import { planLimits, startTeam } from "./edition.js";
+import { isLocal, planLimits, startTeam } from "./edition.js";
 import { floating, placeCard, Switch, uiZoom, useDismiss } from "./ui.js";
 import { splitTools, toolOrder } from "./engines.js";
 import type { RouteHint } from "./RouteWhy.js";
@@ -696,6 +697,8 @@ export function AgentModelPicker({
       return !st.disabled && !st.absent && st.ready !== false;
     };
     const headLimit = engine && shownKey === engine ? limitOf(engine) : null;
+    // Mythos is listed only once this account's check says it has it, and the check is asked for here, by who looks for it.
+    const mythosAsk = engine === "claude" && /^(claude[\s-]*)?myth/i.test(query) && !gateOpen("mythos") && isLocal();
     const listHead = query ? "Results" : shownKey === "fav" ? "Favourites" : shownKey === "own" ? "Your keys and local models" : shownKey === "more" ? "More tools" : agentName;
     const acct = accounts?.rows.find((a) => a.id === accounts.now);
 
@@ -836,7 +839,8 @@ export function AgentModelPicker({
                   ))}
               </>
             )}
-            {query && !hits && engine && (
+            {mythosAsk && identity && <MythosAsk identity={identity} />}
+            {query && !hits && engine && !mythosAsk && (
               <button type="button" data-row className="mpc-row mpc-add" onClick={() => choose(query)}>
                 <span className="mpc-mark" aria-hidden><Icon name="plus" size={13} /></span>
                 <span className="mpc-name">Use “{query}” in {ENGINE_NAMES[engine]}</span>
@@ -860,6 +864,21 @@ export function AgentModelPicker({
       </div>,
     );
   }
+}
+
+/** "mythos" searched with no yes yet: whether this account has it, asked with one tiny turn of its own Claude Code (runner/mythos.ts). */
+function MythosAsk({ identity }: { identity: Identity }) {
+  const { access, checking, error } = useMythos(identity);
+  const said = error ?? (access?.state === "no" ? "This Claude account doesn't have Mythos. Anthropic opens it to verified security work." : access?.state === "unknown" ? `Couldn't tell. ${access.why ?? ""}`.trim() : "");
+  return (
+    <>
+      <button type="button" data-row className="mpc-row" disabled={checking} onClick={() => void checkMythos(identity)}>
+        <span className="mpc-name">Claude Mythos</span>
+        <span className="mpc-word">{checking ? "Checking…" : access || error ? "Check again" : "Check access"}</span>
+      </button>
+      {said && !checking && <p className="mpc-none">{said}</p>}
+    </>
+  );
 }
 
 /**
