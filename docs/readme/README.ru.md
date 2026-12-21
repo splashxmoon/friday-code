@@ -9,7 +9,7 @@
   Claude Code, Codex, Cursor и ещё 19 инструментов, на подписках, за которые вы уже платите. Запускайте их рядом или дайте им задачу: они делят её между собой, проверяют работу друг друга и подхватывают, когда у одного заканчиваются лимиты. Бесплатно, с открытым кодом, на вашем компьютере.
 </p>
 
-<p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <b>Русский</b></sub></p>
+<p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.id.md">Bahasa Indonesia</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <b>Русский</b></sub></p>
 
 <p align="center"><sub>Это перевод английского README. Если они расходятся, актуальна английская версия.</sub></p>
 

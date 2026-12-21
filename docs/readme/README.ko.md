@@ -9,7 +9,7 @@
   Claude Code, Codex, Cursor 외 19종을 이미 결제 중인 구독 그대로 씁니다. 나란히 함께 돌리거나, 일을 통째로 맡길 수 있습니다. 맡기면 에이전트끼리 일을 나누고, 서로의 작업을 리뷰하고, 하나가 사용량이 떨어지면 다른 에이전트가 이어받습니다. 무료 오픈소스이며 내 컴퓨터에서 돌아갑니다.
 </p>
 
-<p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <b>한국어</b> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>
+<p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <b>한국어</b> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.id.md">Bahasa Indonesia</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>
 <p align="center"><sub>영어 README를 번역한 문서입니다. 내용이 다르면 영어판이 최신입니다.</sub></p>
 
 <p align="center">

@@ -9,7 +9,7 @@
   Claude Code, Codex, Cursor và 19 công cụ khác, chạy trên các gói đăng ký bạn đang trả tiền. Chạy chúng song song, hoặc giao cho chúng một việc: chúng tự chia việc, review công việc của nhau, và tiếp quản khi một agent hết lượt dùng. Miễn phí, mã nguồn mở, chạy trên máy tính của bạn.
 </p>
 
-<p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <b>Tiếng Việt</b> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>
+<p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <b>Tiếng Việt</b> · <a href="README.id.md">Bahasa Indonesia</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>
 
 <p align="center"><sub>Bản dịch từ README tiếng Anh. Nếu hai bản khác nhau, bản tiếng Anh là bản mới nhất.</sub></p>
 
