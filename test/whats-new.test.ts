@@ -43,7 +43,9 @@ test("what the sheet goes by is kept beside the data: the release it first ran, 
 
 test("the notes fit the sheet", () => {
   assert.match(WHATS_NEW.version, /^\d+\.\d+\.\d+$/);
-  const { items, bento } = WHATS_NEW;
+  const { items, bento, cover } = WHATS_NEW;
+  // The cover's words are big: three short lines (whats-new-cover.css).
+  if (cover) assert.ok(cover.lines.length <= 3 && cover.lines.every((l) => l.length <= 14), cover.lines.join(" "));
   assert.ok(items || bento, "four changes, or a bento");
   if (items) {
     assert.ok(items.length >= 1 && items.length <= 4);

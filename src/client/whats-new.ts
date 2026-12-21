@@ -12,6 +12,8 @@ export interface WhatsNewNotes {
   title?: string;
   /** One sentence under the title: what the release adds up to. */
   summary: string;
+  /** The release's cover across the top, in place of the crew's faces: its few big words, and the line under them (whats-new-cover.tsx). */
+  cover?: { lines: string[]; line: string };
   /** Up to four, in a two-by-two grid. The sheet without a bento. */
   items?: { icon: IconName; title: string; line: string }[];
   /**
@@ -30,6 +32,7 @@ export const WHATS_NEW: WhatsNewNotes = {
   version: "0.4.22",
   title: "Opus 5.6 and Sonnet 5.6.",
   summary: "Claude's newest models, in the model menu and on your own plan. They need Claude Code 2.1.354 or newer.",
+  cover: { lines: ["Opus 5.6.", "Sonnet 5.6.", "Mythos 5.2."], line: "Now in Friday, on your own Claude plan. Mythos where your account has access." },
   items: [
     { icon: "bulb", title: "Opus 5.6 and Sonnet 5.6", line: "Threads set to Opus or Sonnet move up by themselves." },
     { icon: "clock", title: "5.5 is still there", line: "Opus 5.5 and Sonnet 5.5 are under More models." },

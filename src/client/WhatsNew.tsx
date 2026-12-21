@@ -10,6 +10,7 @@ import "./whats-new.css";
 
 // A release told as a bento (whats-new.ts): its drawings load only when the sheet opens, never with the app.
 const BentoSheet = lazy(() => import("./whats-new-bento.js").then((m) => ({ default: m.BentoSheet })));
+const Cover = lazy(() => import("./whats-new-cover.js").then((m) => ({ default: m.Cover })));
 
 /**
  * What's new, once after an update (Arun, 2026-11-03: "Can we add a what's new card pop up after the user updates their app as
@@ -142,14 +143,24 @@ function Sheet({ onClose }: { onClose: () => void }) {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [onClose]);
-  const { version, summary, items, title } = WHATS_NEW;
+  const { version, summary, items, title, cover } = WHATS_NEW;
   return createPortal(
     <div className="overlay wn-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <section className="wn" role="dialog" aria-modal="true" aria-labelledby={title ? "wn-kicker wn-title" : "wn-title"}>
-        <div className="wn-hero" aria-hidden="true">
-          <CrewFaces />
-        </div>
-        <span className="wn-ver">{version}</span>
+        {cover ? (
+          <div className="wn-cover">
+            <Suspense fallback={null}>
+              <Cover {...cover} version={version} />
+            </Suspense>
+          </div>
+        ) : (
+          <>
+            <div className="wn-hero" aria-hidden="true">
+              <CrewFaces />
+            </div>
+            <span className="wn-ver">{version}</span>
+          </>
+        )}
         <button type="button" className="wn-x" aria-label="Close" onClick={onClose}>
           <Icon name="x" size={14} />
         </button>

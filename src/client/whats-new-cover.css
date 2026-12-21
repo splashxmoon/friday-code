@@ -1,0 +1,12 @@
+/* A release's cover in the What's new sheet (whats-new-cover.tsx): the release page's 1200 by 630 picture, each size a share of the
+   sheet's width (1cqw is 12 of its pixels). Its ground is on .wn-cover (whats-new.css). */
+.wn-cover { container-type: inline-size; }
+.wnc { position: relative; height: 100%; color: #141416; font-family: -apple-system, "SF Pro Display", "Segoe UI", "Helvetica Neue", var(--font), sans-serif; }
+.wnc-brand { position: absolute; left: 6cqw; top: 5cqw; display: flex; align-items: center; gap: 1cqw; font-size: max(13px, 2.4cqw); line-height: 1.2; font-weight: 600; letter-spacing: -.02em; }
+.wnc .wnc-logo { width: 2.9cqw; height: 2.9cqw; min-width: 15px; min-height: 15px; }
+.wnc-ver { position: absolute; right: 52px; top: 17px; color: #6e6f76; font-size: 12px; line-height: 18px; font-weight: 550; font-variant-numeric: tabular-nums; }
+.wnc-main { position: absolute; left: 6cqw; top: 12.6cqw; }
+.wnc-main strong { display: block; font-size: 8.4cqw; line-height: 1.05; font-weight: 700; letter-spacing: -.045em; white-space: nowrap; }
+.wnc-main strong > span { display: block; }
+.wnc-line { display: block; width: 88cqw; margin-top: 2cqw; color: #55565d; font-size: max(11px, 2.25cqw); line-height: 1.35; }
+.wnc .wnc-mark { position: absolute; right: 8cqw; top: 15cqw; width: 18cqw; height: 18cqw; }

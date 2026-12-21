@@ -15,6 +15,10 @@ html.glass .wn { -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-fil
 .wn-hero { display: grid; place-items: center; height: 148px; border-bottom: 1px solid var(--border); background:
   radial-gradient(60% 90% at 50% 100%, color-mix(in srgb, var(--ink) 6%, transparent), transparent 70%),
   color-mix(in srgb, var(--ink) 2.4%, transparent); }
+/* A release's own cover (whats-new-cover.tsx), as its release page has it: light in either theme, its shape kept as the sheet narrows. */
+.wn-cover { aspect-ratio: 1200 / 630; background: linear-gradient(to bottom, #eef0f6 0%, #e2e4ea 45%, #d0d7e4 100%); }
+.wn-cover ~ .wn-x { color: #6e6f76; }
+.wn-cover ~ .wn-x:hover { background: rgb(0 0 0 / .07); color: #141416; }
 .wn-faces { display: flex; align-items: flex-end; gap: 14px; padding-top: 22px; }
 .wn-faces > span { display: block; }
 /* The version: a chip, 20px at radius 5 on the card's own surface and ring. */

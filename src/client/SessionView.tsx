@@ -110,12 +110,33 @@ import { showCanvas } from "./canvas-open.js";
 // Threads load on their own, after the session: the title stands in for their tabs until then (budget, client-bundle.test.ts).
 const ThreadTabs = lazy(() => import("./threads.js").then((m) => ({ default: m.ThreadTabs })));
 // Tab groups load on their own too (budget, client-bundle.test.ts), asked for as soon as this screen is, so they are here by the time
-// a thread has anything to show; until then the chat stands alone where they go.
-const tabGroupsChunk = () => import("./TabGroups.js");
-const TabGroups = lazy(() => tabGroupsChunk().then((m) => ({ default: m.TabGroups })));
+// a thread has anything to show. The chat is drawn once, in them: it stood alone as a Suspense fallback until they came, which React
+// keeps up 300 ms, and was then thrown away for the same chat in its tab, with whatever was begun in its message box in that time
+// (Talk to Friday closed as it opened, the caret went; Arun, 2026-12-21: "fix the talk to friday bug").
+type TabGroupsView = typeof import("./TabGroups.js").TabGroups;
+let tabGroups: TabGroupsView | undefined;
+const tabGroupsChunk = () => import("./TabGroups.js").then((m) => ((tabGroups = m.TabGroups), m));
+/** The tab groups once they are here, undefined until then; only where `on`. One that can't load is this screen's error, as lazy's is. */
+function useTabGroups(on: boolean): TabGroupsView | undefined {
+  const [, drawn] = useState<TabGroupsView | undefined>(() => tabGroups);
+  const [failed, setFailed] = useState<{ error: unknown } | null>(null);
+  const have = tabGroups;
+  useEffect(() => {
+    // Asked even when they came between this draw and here: only a draw that had them is done.
+    if (!on || have) return;
+    let live = true;
+    tabGroupsChunk().then(
+      (m) => live && drawn(() => m.TabGroups),
+      (error: unknown) => live && setFailed({ error }),
+    );
+    return () => void (live = false);
+  }, [on, !!have]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (failed) throw failed.error;
+  return have;
+}
 // The band's menu of the side panel's views, where they are tabs: from the same chunk.
 const ViewsMenu = lazy(() => tabGroupsChunk().then((m) => ({ default: m.ViewsMenu })));
-if (isLocal()) void tabGroupsChunk();
+if (isLocal()) void tabGroupsChunk().catch(() => undefined); // said by useTabGroups, where they are needed
 import { openTab, VIEW_KIND } from "./tab-open.js";
 import { usePaneLink } from "./pane-link.js";
 // The split's Layout control in the band (split-layout.tsx), from its own chunk, which the tab groups load too.
@@ -180,6 +201,7 @@ export function SessionView({
   const inCodeColumn = useContext(IdeChatContext) !== null;
   const offstage = () => !!beside || (inCodeColumn && getMode() !== "code");
   const s = useSession(sid, invite, identity);
+  const TabGroups = useTabGroups(isLocal());
   // Where this session's coding tools run, among your computers (open-source edition): what it asks of a computer goes there.
   useSessionMachine(beside ? undefined : isLocal() && s.state && !s.state.options.team ? sessionComputer(s.state.engines) : null);
   /** The latest state, for listeners added once. */
@@ -1448,11 +1470,12 @@ export function SessionView({
             </div>
           );
           if (!tabsOn) return chat;
+          if (!TabGroups) return <div className="sv-main" aria-busy="true" />;
           // A coding thread's work area as tab groups (TabGroups.tsx; Arun, 2026-12-05, Orca's): the chat is a tab, the project's
           // threads lead its bar, and files, the browser, a terminal and the side panel's views open as tabs beside it.
           const project = ((p) => (p?.path ? { ...p, path: p.path } : null))(reposOf(state)[0]);
           return (
-            <Suspense fallback={chat}>
+            <Suspense fallback={null}>
             <TabGroups
               kit={TAB_KIT}
               sid={sid}
