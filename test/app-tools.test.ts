@@ -71,10 +71,8 @@ test("from any session a coding tool sees, reads, searches and tells the others 
   assert.match(found.output, /"Launch posts" .*Work session\n  - .*November 3/);
   assert.match((await call("search_sessions", { query: "zz" })).output, /three letters/);
 
-  // Not a thread linked to this one (spec 31 F5): nothing is sent; linked, it reaches it as a message from this one.
-  const refused = await call("message_session", { to: "Launch posts", text: "The date moved to November 5." });
-  assert.ok(refused.isError && /isn't linked/.test(refused.output), refused.output);
-  await app.store.append(code.sessionId, { id: "agent", name: "Main", kind: "agent" }, { type: "thread.started", sid: work.sessionId, title: "Launch posts", tool: "claude", invite: "x", fromName: "Main" });
+  // Another of the person's own threads, linked or not (Arun, 2026-12-21: a thread had to ask him to paste a finding over): it
+  // reaches it as a message from this one.
   const told = await call("message_session", { to: "Launch posts", text: "The date moved to November 5." });
   assert.ok(!told.isError, told.output);
   const got = (await app.store.events(work.sessionId)).findLast((e) => e.body.type === "instruction");

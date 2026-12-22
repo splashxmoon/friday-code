@@ -1390,7 +1390,7 @@ export async function sweepWorktrees(olderThanMs = 3 * 24 * 60 * 60_000, inUse: 
     if (await dropWorktree(dir, "committed").catch(() => false)) gone++;
   }
   // The kept snapshot indexes of folders not looked at in a fortnight: a cache, made again when one is (10,600 files on one computer).
-  const kept = path.join(homedir(), ".friday", "snapshot-index");
+  const kept = snapshotIndexDir();
   for (const f of await readdir(kept).catch(() => [] as string[])) {
     if (!/^[0-9a-f]{16}/.test(f)) continue;
     const at = path.join(kept, f);
@@ -1668,7 +1668,9 @@ function gitEnv(cwd: string, args: string[], env: Record<string, string>, { inpu
  * a name anyone can work out would be trusted for what the files hold, so a checkpoint, and an undo to it, would put back
  * someone else's choice of old content. A worktree's goes with the worktree (see dropWorktree).
  */
-const keptIndex = (root: string) => path.join(homedir(), ".friday", "snapshot-index", createHash("sha1").update(root).digest("hex").slice(0, 16));
+/** Where the kept indexes live: under Friday's own folder (FRIDAY_HOME), so a test run's never lands in the person's (42,000 of them on his Mac, 2026-12-20). */
+export const snapshotIndexDir = (): string => path.join(process.env.FRIDAY_HOME || path.join(homedir(), ".friday"), "snapshot-index");
+const keptIndex = (root: string) => path.join(snapshotIndexDir(), createHash("sha1").update(root).digest("hex").slice(0, 16));
 
 /**
  * Untracked files a snapshot leaves out: a picture, video or sound over a megabyte, anything over 25 MB, and, past

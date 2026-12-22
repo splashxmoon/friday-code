@@ -93,6 +93,50 @@ const CAPTAIN = "v2:Ivy-7";
 const tick = <span className="wnb-mk ok" aria-hidden="true"><Icon name="check" size={9} /></span>;
 
 function Art({ art }: { art: BentoArt }) {
+  // 0.4.23 ("Less disk. More talk."): Settings › Storage's total and its button, a message from one thread to another, the clean-up's
+  // steps, the split card's accounts, a bar of whole thread tabs. As the release cover draws them (HQ release-covers/0.4.23).
+  if (art === "storage")
+    return (
+      <div className="wnb-card wnb-sto">
+        <div className="wnb-stoh"><span><b>8.2 GB</b>Friday uses</span><span><b>74 GB</b>free on this disk</span><i>Free 3.1 GB</i></div>
+        <div className="wnb-stob">{([["w", 46], ["t", 20], ["p", 16], ["c", 10], ["o", 8]] as const).map(([k, w]) => <i key={k} className={k} style={{ width: `${w}%` }} />)}</div>
+        {([["w", "Workspaces", "3.8 GB"], ["t", "Trash", "1.6 GB"], ["p", "Projects", "1.3 GB"]] as const).map(([k, name, size]) => (
+          <div key={k} className="wnb-line"><i className={`wnb-stok ${k}`} /><span>{name}</span><em>{size}</em></div>
+        ))}
+      </div>
+    );
+  if (art === "reach")
+    return (
+      <div className="wnb-card wnb-agree">
+        <div className="wnb-who"><EngineMark tool="claude" size={11} />Totals<Icon name="arrowRight" size={11} /><EngineMark tool="codex" size={11} />Receipts</div>
+        <p>I changed how cents round. Check your totals.</p>
+        <div className="wnb-line">{tick}<span>Delivered</span></div>
+      </div>
+    );
+  if (art === "cleanup")
+    return (
+      <div className="wnb-card wnb-rows wnb-steps">
+        <div className="wnb-line">{tick}<span>Work kept on its branch</span></div>
+        <div className="wnb-line">{tick}<span>Packages cleared</span><em>1.9 GB</em></div>
+        <div className="wnb-line">{tick}<span>Caches cleared</span><em>420 MB</em></div>
+        <div className="wnb-line wnb-later"><span className="wnb-mk todo" aria-hidden="true" /><span>Next clean-up</span><em>in 6 h</em></div>
+      </div>
+    );
+  if (art === "accounts")
+    return (
+      <div className="wnb-card wnb-qtabs">
+        <div className="wnb-qt on"><EngineMark tool="claude" size={13} /><span>Main</span><em>34% used</em><Icon name="check" size={12} /></div>
+        <div className="wnb-qt"><EngineMark tool="claude" size={13} /><span>Work</span><em>12% used</em></div>
+        <div className="wnb-qt"><EngineMark tool="claude" size={13} /><span>Team</span><em>0% used</em></div>
+      </div>
+    );
+  if (art === "wholetabs")
+    return (
+      <div className="wnb-card wnb-tabbar">
+        <span className="on"><i className="wnb-sd w" /><EngineMark tool="claude" size={12} /><b>Totals</b><Icon name="x" size={11} /></span>
+        <span><i className="wnb-sd d" /><b>Icons</b></span>
+      </div>
+    );
   // 0.4.21 (2026-12-20, "Talk to Friday."): the listening well over the jobs it split, a question, its states, quick start's tabs,
   // a branch renamed. As the release cover draws them (HQ release-covers/0.4.21).
   if (art === "talk")

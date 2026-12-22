@@ -8198,8 +8198,10 @@ export async function createApp(o: AppOptions) {
         storageMeasuring = null;
       }
     })());
-  const tidyDisk = async () => {
+  const tidyDisk = async (byItself = false) => {
     if (!o.local || !localHost()) return null;
+    // Clean up by itself turned off in Settings › Storage: only the person's press cleans up.
+    if (byItself && !((await callHost("storage.settings", {}, storageCtx()).catch(() => null)) as { auto?: boolean } | null)?.auto) return null;
     const kept = await keptOnDisk();
     const r = (await callHost("storage.tidy", { referenced: kept.referenced, liveSids: kept.liveSids, quiet: kept.quiet }, storageCtx())) as { dropped: number; trashed: number; purged: number; files: number; parked?: number; freed?: number; projects?: number };
     if (r.dropped || r.trashed || r.purged || r.parked || r.projects) console.log(`[storage] cleared ${r.dropped} copies, ${r.trashed} to the trash, ${r.purged} emptied from it, ${r.files} files, ${r.parked ?? 0} idle copies parked (${Math.round((r.freed ?? 0) / 1e6)} MB), ${r.projects ?? 0} empty project folders to the trash`);
@@ -8228,10 +8230,27 @@ export async function createApp(o: AppOptions) {
     }, 4000);
     retiring.timer.unref?.();
   };
-  const tidyStart = o.local ? setTimeout(() => void tidyDisk().catch((e) => closingOr("[storage]", e)), 5 * 60_000) : null;
+  const tidyStart = o.local ? setTimeout(() => void tidyDisk(true).catch((e) => closingOr("[storage]", e)), 5 * 60_000) : null;
   tidyStart?.unref?.();
-  const tidyLoop = o.local ? setInterval(() => void tidyDisk().catch((e) => closingOr("[storage]", e)), 6 * 60 * 60_000) : null;
+  const tidyLoop = o.local ? setInterval(() => void tidyDisk(true).catch((e) => closingOr("[storage]", e)), 6 * 60 * 60_000) : null;
   tidyLoop?.unref?.();
+  // A low disk (Settings › Storage, on by default, under 10 GB free): looked at every ten minutes, cleaned up at once when it is,
+  // at most hourly (runner/storage.ts lowDisk). What it freed shows on the Storage page, never in a feed.
+  const lowDiskLoop =
+    o.local
+      ? setInterval(() => {
+          void (async () => {
+            if (!localHost()) return;
+            const kept = await keptOnDisk();
+            const r = (await callHost("storage.lowDisk", { referenced: kept.referenced, liveSids: kept.liveSids, quiet: kept.quiet }, storageCtx())) as { freed: number } | null;
+            if (r) {
+              console.log(`[storage] the disk was low: freed ${Math.round(r.freed / 1e6)} MB`);
+              void measureDisk().catch(() => undefined);
+            }
+          })().catch((e) => closingOr("[storage]", e));
+        }, Number(process.env.FRIDAY_LOW_DISK_EVERY_MS) || 10 * 60_000)
+      : null;
+  lowDiskLoop?.unref?.();
   // ── Agents outside Friday (outside-agents.ts): Claude Code, Codex, Cursor on this computer, over Friday's MCP server ──────
   // They act for the person at this computer, as its in-Friday agents do (below), and what they write says it came from them.
   const outsideAgents = o.local?.outside
@@ -12293,6 +12312,27 @@ export async function createApp(o: AppOptions) {
         const r = (await callHost("storage.clearCache", {}, storageCtx())) as { freed: number };
         return json(res, 200, { freed: r.freed, ...((await measured()) as object) });
       }
+      // Storage v2 (runner/storage.ts): everything safe at once, an idle copy's packages, the folder caches, and the settings.
+      if (req.method === "POST" && url.pathname === "/api/storage/all") {
+        const kept = await keptOnDisk();
+        const r = (await callHost("storage.freeAll", { referenced: kept.referenced, liveSids: kept.liveSids, quiet: kept.quiet }, storageCtx())) as { freed: number };
+        return json(res, 200, { freed: r.freed, ...((await measured()) as object) });
+      }
+      if (req.method === "POST" && url.pathname === "/api/storage/packages") {
+        const r = (await callHost("storage.freePackages", {}, storageCtx())) as { freed: number; bytes: number };
+        return json(res, 200, { freed: r.freed || r.bytes, ...((await measured()) as object) });
+      }
+      if (req.method === "POST" && url.pathname === "/api/storage/caches") {
+        const r = (await callHost("storage.clearCaches", { referenced: (await keptOnDisk()).referenced }, storageCtx())) as { freed: number };
+        return json(res, 200, { freed: r.freed, ...((await measured()) as object) });
+      }
+      if (req.method === "POST" && url.pathname === "/api/storage/settings") {
+        const body = (await readJson(req)) as Record<string, unknown>;
+        const patch = { ...(typeof body.auto === "boolean" ? { auto: body.auto } : {}), ...(typeof body.lowDisk === "boolean" ? { lowDisk: body.lowDisk } : {}), ...(typeof body.trashLimitGB === "number" ? { trashLimitGB: body.trashLimitGB } : {}) };
+        const settings = await callHost("storage.settings", { patch }, storageCtx());
+        if (storageSeen) storageSeen = { ...storageSeen, data: { ...storageSeen.data, settings } };
+        return json(res, 200, { settings });
+      }
       return json(res, 404, { error: "Not found" });
     }
 
@@ -15715,6 +15755,7 @@ export async function createApp(o: AppOptions) {
       clearInterval(usageLoop);
       clock.stop();
       if (tidyLoop) clearInterval(tidyLoop);
+      if (lowDiskLoop) clearInterval(lowDiskLoop);
       if (tidyStart) clearTimeout(tidyStart);
       if (retiring.timer) clearTimeout(retiring.timer);
       if (reapAtStart) clearTimeout(reapAtStart);

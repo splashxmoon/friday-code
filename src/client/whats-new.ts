@@ -12,8 +12,6 @@ export interface WhatsNewNotes {
   title?: string;
   /** One sentence under the title: what the release adds up to. */
   summary: string;
-  /** The release's cover across the top, in place of the crew's faces: its few big words, and the line under them (whats-new-cover.tsx). */
-  cover?: { lines: string[]; line: string };
   /** Up to four, in a two-by-two grid. The sheet without a bento. */
   items?: { icon: IconName; title: string; line: string }[];
   /**
@@ -25,20 +23,24 @@ export interface WhatsNewNotes {
 }
 
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
-export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed" | "linked" | "fastchecks" | "prpanel" | "workin" | "composer" | "repos" | "messages" | "away" | "commitpr" | "setup" | "runson" | "placesteps" | "agree" | "usage" | "calm" | "talk" | "ask" | "states" | "quicktabs" | "branch";
+export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed" | "linked" | "fastchecks" | "prpanel" | "workin" | "composer" | "repos" | "messages" | "away" | "commitpr" | "setup" | "runson" | "placesteps" | "agree" | "usage" | "calm" | "talk" | "ask" | "states" | "quicktabs" | "branch" | "storage" | "reach" | "cleanup" | "accounts" | "wholetabs";
 
-// 0.4.22 (2026-12-21): the day's new Claude models, and Mythos for accounts that have it (HQ release-covers/0.4.22).
+// 0.4.23: Friday's own disk use kept in check, and linked threads that reach the others (HQ release-covers/0.4.23).
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.22",
-  title: "Opus 5.6 and Sonnet 5.6.",
-  summary: "Claude's newest models, in the model menu and on your own plan. They need Claude Code 2.1.354 or newer.",
-  cover: { lines: ["Opus 5.6.", "Sonnet 5.6.", "Mythos 5.2."], line: "Now in Friday, on your own Claude plan. Mythos where your account has access." },
-  items: [
-    { icon: "bulb", title: "Opus 5.6 and Sonnet 5.6", line: "Threads set to Opus or Sonnet move up by themselves." },
-    { icon: "clock", title: "5.5 is still there", line: "Opus 5.5 and Sonnet 5.5 are under More models." },
-    { icon: "shield", title: "Claude Mythos", line: "Search mythos in the model menu to check your access." },
-    { icon: "terminal", title: "Rovo CLI", line: "Atlassian's coding agent works as a coding tool." },
-  ],
+  version: "0.4.23",
+  title: "Less disk. More talk.",
+  summary: "Friday cleans up after itself, and linked threads can message any of your others.",
+  bento: {
+    headline: "Less disk. More talk.",
+    also: ["Free idle packages in one tap", "Cleans up when the disk is low", "Each account's usage shown", "Trash size limit you can set"],
+    tiles: [
+      { art: "storage", title: "Disk kept in check", line: "Settings, Storage shows what Friday uses. One button frees it." },
+      { art: "reach", title: "Linked threads reach out", line: "To any of your other threads." },
+      { art: "cleanup", title: "Cleans up by itself", line: "At start, and every six hours." },
+      { art: "accounts", title: "An account per thread", line: "Picked on the split card." },
+      { art: "wholetabs", title: "Thread tabs, whole", line: "The close button always in reach." },
+    ],
+  },
 };
 
 /** The open-source repository, to star (2026-11-25: "I want more users and stars and contributors"). */

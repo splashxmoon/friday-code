@@ -134,6 +134,9 @@ async function gitLink(dir: string): Promise<{ to: string; there: boolean; temp:
 /** When a folder was made: its birth time where the system keeps one, else when it last changed. */
 const madeAt = (st: { birthtimeMs: number; mtimeMs: number }) => (st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs);
 
+/** In a trashed copy's name: its work was saved on a ref first. */
+const SAVED = "-saved";
+
 /**
  * A copy put away: deleted when nothing in it is only there (its changes committed on a branch, or none), else moved to Friday's
  * trash for a week. Returns what happened.
@@ -147,10 +150,15 @@ export async function retireCopy(dir: string): Promise<"dropped" | "trashed" | "
   if (!(await lstat(dir).then(() => true, () => false))) return "dropped";
   const link = await gitLink(dir);
   // Its work saved on a ref first (git.ts saveWork), so the trash emptying a week on loses nothing; one that can't be saved stays.
-  if (link?.there && (await saveWork(dir, "moved to the trash")) === null) return "kept";
+  const saved = !!link?.there && (await saveWork(dir, "moved to the trash")) !== null;
+  if (link?.there && !saved) return "kept";
+  // Without what can be made again (node_modules, build folders), while git can still say what is ignored: the trash is for the
+  // copy's own files (2.1 GB of 2.3 GB in his trash was packages, 2026-12-20).
+  if (link?.there) await dropRebuildable((await ignoredRebuildable(dir)) ?? []).catch(() => 0);
   await releaseStack(dir).catch(() => undefined);
   await mkdir(copiesTrash(), { recursive: true });
-  const to = path.join(copiesTrash(), `${path.basename(dir)}-${Date.now()}`);
+  // Said in its name when its work is on a ref: only such a one may leave before its week is up (trimTrash).
+  const to = path.join(copiesTrash(), `${path.basename(dir)}${saved ? SAVED : ""}-${Date.now()}`);
   try {
     await rename(dir, to);
   } catch {
@@ -408,6 +416,12 @@ export async function tidy(o: {
       if (when && Date.now() - when > days * DAY) await rm(at, { recursive: true, force: true }).then(() => res.purged++, () => undefined);
     }
   }
+  // What can be made again out of the trash, the folder caches no folder here uses, the update's second copy, and the trash held to
+  // its limit (storage v2, below).
+  await stripTrash().catch(() => 0);
+  await clearCaches({ referenced: o.referenced, inUse: using, all: false }).catch(() => 0);
+  const limit = (await storageSettings()).trashLimitGB;
+  if (limit > 0) await trimTrash(limit * 1024 ** 3).catch(() => 0);
   // A lane's MCP settings and its link to the other agents, written as it starts, from lanes before this app started.
   for (const [dir, re] of [
     [path.join(home(), "run"), /^mcp-.+\.json$/],
@@ -471,7 +485,7 @@ export async function clearBrowserCaches(): Promise<number> {
   return Math.max(0, before - after);
 }
 
-export type PileId = "copies" | "spares" | "leftover" | "older" | "transcripts" | "trash" | "cache" | "index" | "shots" | "logs" | "models" | "other";
+export type PileId = "copies" | "spares" | "leftover" | "older" | "transcripts" | "trash" | "cache" | "index" | "notes" | "update" | "projects" | "shots" | "logs" | "models" | "other";
 export interface Pile {
   id: PileId;
   bytes: number;
@@ -503,7 +517,7 @@ export async function retireOlder(referenced: ReadonlySet<string> | null, inUse:
 }
 
 /** What Friday keeps here, by kind, for Settings › Storage. `referenced` as for tidy. */
-export async function measure(referenced: ReadonlySet<string> | null, inUse: ReadonlySet<string> = new Set()): Promise<{ piles: Pile[]; total: number; home: string; /** What Clean up now would clear this moment (see tidy): copies no session uses once a day old, ones whose repository is gone an hour on. */ due: number; /** Copies no session uses that aren't a day old yet: they go by themselves once they are. */ soon: number }> {
+export async function measure(referenced: ReadonlySet<string> | null, inUse: ReadonlySet<string> = new Set()) {
   const using = new Set([...inUse].map((d) => path.resolve(d)));
   const named = copiesNamed(referenced);
   const all = await copies();
@@ -550,8 +564,400 @@ export async function measure(referenced: ReadonlySet<string> | null, inUse: Rea
   const copiesIn = inside(worktreeRoot());
   const counted = piles.filter((p) => p.id !== "cache" && p.id !== "transcripts" && (copiesIn || !["copies", "leftover", "older", "spares"].includes(p.id))).reduce((a, p) => a + p.bytes, 0);
   piles.push({ id: "other", bytes: Math.max(0, whole - counted) });
-  return { piles, total: piles.reduce((a, p) => a + p.bytes, 0), home: h, due, soon };
+  // Storage v2: what lives outside Friday's folder, and what each one-tap would free.
+  const [notes, update, projects] = await sizeOf([notesDir(), updates?.dir ?? path.join(h, ".no-update-cache"), projectsRoot()]);
+  // Repo notes are in Friday's folder, so out of "other"; the update download and projects are outside it.
+  const other = piles.find((p) => p.id === "other")!;
+  other.bytes = Math.max(0, other.bytes - (notes ?? 0));
+  piles.push({ id: "notes", bytes: notes ?? 0 }, { id: "update", bytes: update ?? 0 }, { id: "projects", bytes: projects ?? 0, count: (await readdir(projectsRoot()).catch(() => [] as string[])).length });
+  const stale = await staleCaches(referenced, using);
+  const staleBytes = stale.reduce((a, f) => a + f.size, 0);
+  const pending = updates && !updates.busy() ? (await sizeOf(updateFiles(false)))[0]! : 0;
+  const strip = await trashRebuildable();
+  const packages = await packagesFreeable(using);
+  return {
+    piles,
+    total: piles.reduce((a, p) => a + p.bytes, 0),
+    home: h,
+    due,
+    soon,
+    disk: await diskSpace(h),
+    packages,
+    /** What Free all frees now (freeAll), by du: the clean-up's, the trash's packages, stale caches, the update's second copy. */
+    can: due + strip + staleBytes + pending,
+    projectsDir: projectsRoot(),
+    settings: await storageSettings(),
+  };
 }
 
 /** When this app started: what a lane wrote before then belongs to a lane that has gone (tidy). */
 export const appStarted = Date.now();
+
+// ── Storage v2 (Arun, 2026-12-20: "friday uses up so much disk space when left unchecked") ─────────────────────────────────────
+// Measured on his Mac, nothing deleted: of 3.4 GB in the trash, 2.1 GB was node_modules and build folders; of 3.3 GB of copies,
+// 2.8 GB; 42,000 kept indexes and 35,800 repo notes for folders long gone; the update download kept twice. What follows keeps each
+// from growing: what can be made again goes first, caches of folders no longer used go, the trash has a size limit, and a low disk
+// gets a clean-up at once. Nothing a person made, nothing on a branch, nothing a session or a process is using.
+
+export interface StorageSettings {
+  /** Clean up by itself: five minutes after the start and every six hours (app.ts). */
+  auto: boolean;
+  /** When the disk has under `lowDiskGB` free: a clean-up at once (lowDisk). */
+  lowDisk: boolean;
+  lowDiskGB: number;
+  /** The trash's most, in GB; 0 is no limit. */
+  trashLimitGB: number;
+  /** The last clean-up a low disk started, for Settings › Storage to say. */
+  last?: { at: number; freed: number };
+}
+export const STORAGE_DEFAULTS: StorageSettings = { auto: true, lowDisk: true, lowDiskGB: 10, trashLimitGB: 2 };
+export const TRASH_LIMITS = [1, 2, 5, 0] as const;
+const settingsFile = () => path.join(home(), "storage.json");
+
+export async function storageSettings(): Promise<StorageSettings> {
+  const raw = await readFile(settingsFile(), "utf8").then((t) => JSON.parse(t) as Partial<StorageSettings>, () => ({}) as Partial<StorageSettings>);
+  const s = { ...STORAGE_DEFAULTS };
+  if (typeof raw.auto === "boolean") s.auto = raw.auto;
+  if (typeof raw.lowDisk === "boolean") s.lowDisk = raw.lowDisk;
+  if (typeof raw.lowDiskGB === "number" && raw.lowDiskGB >= 1 && raw.lowDiskGB <= 500) s.lowDiskGB = raw.lowDiskGB;
+  if (typeof raw.trashLimitGB === "number" && (TRASH_LIMITS as readonly number[]).includes(raw.trashLimitGB)) s.trashLimitGB = raw.trashLimitGB;
+  if (raw.last && typeof raw.last.at === "number" && typeof raw.last.freed === "number") s.last = { at: raw.last.at, freed: raw.last.freed };
+  return s;
+}
+
+/** Only the known fields, each checked; anything else is left as it was. */
+export async function setStorageSettings(patch: Record<string, unknown>): Promise<StorageSettings> {
+  const s = await storageSettings();
+  if (typeof patch.auto === "boolean") s.auto = patch.auto;
+  if (typeof patch.lowDisk === "boolean") s.lowDisk = patch.lowDisk;
+  if (typeof patch.trashLimitGB === "number" && (TRASH_LIMITS as readonly number[]).includes(patch.trashLimitGB)) s.trashLimitGB = patch.trashLimitGB;
+  if (patch.last && typeof patch.last === "object") {
+    const l = patch.last as { at?: unknown; freed?: unknown };
+    if (typeof l.at === "number" && typeof l.freed === "number") s.last = { at: l.at, freed: l.freed };
+  }
+  await mkdir(home(), { recursive: true });
+  const { writeFile } = await import("node:fs/promises");
+  const tmp = `${settingsFile()}.${process.pid}.tmp`;
+  await writeFile(tmp, JSON.stringify(s, null, 2));
+  await rename(tmp, settingsFile());
+  return s;
+}
+
+/** Free space on the disk Friday's folder is on. Null where it can't be read. */
+export async function diskSpace(at = home()): Promise<{ free: number; size: number } | null> {
+  const { statfs } = await import("node:fs/promises");
+  let p = path.resolve(at);
+  // The folder may not be there yet: its nearest parent that is.
+  while (!(await lstat(p).then(() => true, () => false)) && path.dirname(p) !== p) p = path.dirname(p);
+  try {
+    const s = await statfs(p);
+    return { free: Number(s.bavail) * Number(s.bsize), size: Number(s.blocks) * Number(s.bsize) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Folders anyone can make again from what is committed: packages (`npm install`), and frameworks' and tools' caches. Only ever
+ * removed when git says they are ignored, or, in the trash where a copy's git has gone, by these names alone.
+ */
+const DEP_DIRS = new Set(["node_modules", ".next", ".nuxt", ".turbo", ".parcel-cache", ".svelte-kit", ".vite", ".expo", "__pycache__", ".gradle", "DerivedData", ".pytest_cache", ".mypy_cache", ".ruff_cache"]);
+/** Build outputs: made again by a build, so only when git says they're ignored (a folder named dist can be anyone's own). */
+const BUILD_DIRS = new Set(["dist", "build", "target", ".venv", "venv"]);
+export const rebuildableName = (rel: string, ignored: boolean): boolean => {
+  const n = rel.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+  return DEP_DIRS.has(n) || (ignored && BUILD_DIRS.has(n));
+};
+
+/** The ignored folders in a checkout git lists at their top (`--directory`), the rebuildable ones; null when git can't say. */
+async function ignoredRebuildable(dir: string): Promise<string[] | null> {
+  try {
+    const p = run("git", ["-C", dir, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+    p.child.stdin?.end();
+    const { stdout } = await p;
+    const out: string[] = [];
+    for (const rel of stdout.split("\0")) {
+      if (!rel.endsWith("/") || !rebuildableName(rel, true)) continue;
+      const at = path.resolve(dir, rel);
+      if (!at.startsWith(path.resolve(dir) + path.sep)) continue;
+      out.push(at);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** By name alone, four levels down at most, never into .git or a folder already found: for a copy in the trash, whose git is gone. */
+async function namedRebuildable(dir: string, depth = 4): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (at: string, left: number) => {
+    const entries = await readdir(at, { withFileTypes: true }).catch(() => []);
+    for (const e of entries) {
+      const sub = path.join(at, e.name);
+      // A copy's node_modules link to its main checkout's, left in the trash: the link goes, never what it points to.
+      if (e.isSymbolicLink() && DEP_DIRS.has(e.name)) {
+        out.push(sub);
+        continue;
+      }
+      if (!e.isDirectory() || e.name === ".git") continue;
+      if (DEP_DIRS.has(e.name)) out.push(sub);
+      // A Rust build or a Python environment, only when what it belongs to says so.
+      else if (e.name === "target" && (await lstat(path.join(at, "Cargo.toml")).then(() => true, () => false))) out.push(sub);
+      else if ((e.name === ".venv" || e.name === "venv") && (await lstat(path.join(sub, "pyvenv.cfg")).then(() => true, () => false))) out.push(sub);
+      else if (left > 1) await walk(sub, left - 1);
+    }
+  };
+  await walk(dir, depth);
+  return out;
+}
+
+/** What in a folder can be made again: git's word where it has one, else by name. Never a link (a copy's node_modules may be one). */
+export async function rebuildableIn(dir: string): Promise<string[]> {
+  const found = (await ignoredRebuildable(dir)) ?? (await namedRebuildable(dir));
+  const real: string[] = [];
+  for (const p of found) if ((await lstat(p).catch(() => null))?.isDirectory()) real.push(p);
+  return real;
+}
+
+/** Removes them; what they took, by du. */
+async function dropRebuildable(paths: string[]): Promise<number> {
+  if (!paths.length) return 0;
+  const bytes = (await sizeOf(paths)).reduce((a, b) => a + b, 0);
+  for (const p of paths) await rm(p, { recursive: true, force: true }).catch(() => undefined);
+  return bytes;
+}
+
+/**
+ * A copy's top-level node_modules put back as the link a new copy starts with, to its main checkout's, when that has one and the
+ * lockfiles are the same: the copy works again at once, and nothing was installed twice.
+ */
+const LOCKS = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"];
+async function relinkPackages(dir: string): Promise<boolean> {
+  const link = await gitLink(dir);
+  if (!link?.there) return false;
+  // .git/worktrees/<name> → .git → the main checkout.
+  const main = path.dirname(path.resolve(link.to, "..", ".."));
+  const from = path.join(main, "node_modules");
+  if (!(await lstat(from).then((s) => s.isDirectory() || s.isSymbolicLink(), () => false))) return false;
+  if (await lstat(path.join(dir, "node_modules")).then(() => true, () => false)) return false;
+  let same = false;
+  for (const f of LOCKS) {
+    const [a, b] = await Promise.all([readFile(path.join(main, f)).catch(() => null), readFile(path.join(dir, f)).catch(() => null)]);
+    if (!a && !b) continue;
+    same = !!a && !!b && a.equals(b);
+    break;
+  }
+  if (!same) return false;
+  const { symlink } = await import("node:fs/promises");
+  return symlink(from, path.join(dir, "node_modules"), "junction").then(() => true, () => false);
+}
+
+/**
+ * Packages and build folders in copies nobody has used for `idleMs`: removed (their node_modules put back as a link where it can
+ * be), so an idle copy keeps its files and branch but not 400 MB of installs. Never one an agent or a process is in, never a
+ * parked or spare one, never anything outside the worktrees folder.
+ */
+export async function freePackages(o: { inUse: ReadonlySet<string>; idleMs?: number; procs?: string[] | null; /** Nobody pressed anything (a low disk). */ byItself?: boolean }): Promise<{ copies: number; bytes: number }> {
+  const idle = o.idleMs ?? DAY;
+  // By itself, only what is surely Friday's and surely made again: copies it made here, their packages and Rust builds, never a
+  // dist or a Python environment someone may have set up by hand. Not on Windows, where what runs in a folder can't be read.
+  if (o.byItself && process.platform === "win32") return { copies: 0, bytes: 0 };
+  const using = [...o.inUse].map((d) => path.resolve(d));
+  const procs = o.procs !== undefined ? o.procs : await processDirs();
+  // Without knowing what runs where, nothing is touched (Windows says [] and only Friday's own are known there).
+  if (procs === null) return { copies: 0, bytes: 0 };
+  const busy = [...using, ...procs.map((d) => path.resolve(d))];
+  const res = { copies: 0, bytes: 0 };
+  for (const dir of await copies()) {
+    if (busy.some((b) => within(dir, b) || within(b, dir)) || inSparePool(dir) || (await isSpareCopy(dir).catch(() => true))) continue;
+    const link = await gitLink(dir);
+    if (!link?.there) continue;
+    if (o.byItself && !(await madeHere(dir))) continue;
+    if (Date.now() - (await laneTouched(dir, link.to)) < idle) continue;
+    const found = await ignoredRebuildable(dir);
+    if (!found?.length) continue;
+    const real: string[] = [];
+    for (const p of found) {
+      if (!(await lstat(p).catch(() => null))?.isDirectory()) continue;
+      const cargo = path.basename(p) === "target" && (await lstat(path.join(path.dirname(p), "Cargo.toml")).then(() => true, () => false));
+      if (!o.byItself || DEP_DIRS.has(path.basename(p)) || cargo) real.push(p);
+    }
+    if (!real.length) continue;
+    res.bytes += await dropRebuildable(real);
+    res.copies++;
+    if (real.some((p) => p === path.join(dir, "node_modules"))) await relinkPackages(dir).catch(() => false);
+  }
+  return res;
+}
+
+/** What freePackages would remove now, for Settings › Storage: the same copies, the same rule. */
+async function packagesFreeable(inUse: ReadonlySet<string>, idleMs = DAY): Promise<{ copies: number; bytes: number }> {
+  const using = [...inUse].map((d) => path.resolve(d));
+  const res = { copies: 0, bytes: 0 };
+  for (const dir of await copies()) {
+    if (using.some((b) => within(dir, b) || within(b, dir)) || inSparePool(dir)) continue;
+    const link = await gitLink(dir);
+    if (!link?.there) continue;
+    if (Date.now() - (await laneTouched(dir, link.to)) < idleMs) continue;
+    const found = (await ignoredRebuildable(dir)) ?? [];
+    const real: string[] = [];
+    for (const p of found) if ((await lstat(p).catch(() => null))?.isDirectory()) real.push(p);
+    if (!real.length) continue;
+    res.copies++;
+    res.bytes += (await sizeOf(real)).reduce((a, b) => a + b, 0);
+  }
+  return res;
+}
+
+/** The trash's copies, each without what can be made again: what is in the trash is there for its uncommitted files. */
+export async function stripTrash(): Promise<number> {
+  let freed = 0;
+  for (const name of await readdir(copiesTrash()).catch(() => [] as string[])) freed += await dropRebuildable(await namedRebuildable(path.join(copiesTrash(), name)));
+  return freed;
+}
+async function trashRebuildable(): Promise<number> {
+  const found: string[] = [];
+  for (const name of await readdir(copiesTrash()).catch(() => [] as string[])) found.push(...(await namedRebuildable(path.join(copiesTrash(), name))));
+  return found.length ? (await sizeOf(found)).reduce((a, b) => a + b, 0) : 0;
+}
+
+/**
+ * The trash held to its limit: the oldest copies out first, never one put there in the last `minAgeMs` (a day), and only copies
+ * whose work was saved on a ref as they went in (retireCopy says so in the name), so nothing is lost with them. Everything else in
+ * the trash, a made project, a conversation, a skill, a backdrop or a copy from before this, has its whole week whatever the size,
+ * and one whose date can't be read is left (review before 0.4.23, 2026-12-21: the limit took those too, dateless ones first).
+ */
+export async function trimTrash(limitBytes: number, minAgeMs = DAY): Promise<number> {
+  if (!(limitBytes > 0)) return 0;
+  const items: { at: string; when: number }[] = [];
+  for (const name of await readdir(copiesTrash()).catch(() => [] as string[])) {
+    if (!/-saved-\d{13}$/.test(name)) continue;
+    const at = path.join(copiesTrash(), name);
+    const when = await trashedAt(at);
+    if (when && Date.now() - when >= minAgeMs) items.push({ at, when });
+  }
+  if (!items.length) return 0;
+  items.sort((x, y) => x.when - y.when);
+  let total = (await sizeOf([trashRoot()]))[0]!;
+  let freed = 0;
+  for (const it of items) {
+    if (total <= limitBytes) break;
+    const [size] = await sizeOf([it.at]);
+    if (!(await rm(it.at, { recursive: true, force: true }).then(() => true, () => false))) continue;
+    total -= size ?? 0;
+    freed += size ?? 0;
+  }
+  return freed;
+}
+
+/** The desktop app's update download (desktop-update.ts), and whether the updater is using it now. Absent elsewhere. */
+let updates: { dir: string; busy: () => boolean } | null = null;
+export function setUpdateCache(u: { dir: string; busy: () => boolean }): void {
+  updates = u;
+}
+/** The download kept after an update installed: `pending` always (a second copy of it), the base zip too when `all`. */
+const updateFiles = (all: boolean) => (updates ? [path.join(updates.dir, "pending"), ...(all ? [path.join(updates.dir, "update.zip")] : [])] : []);
+async function clearUpdate(all: boolean): Promise<number> {
+  if (!updates || updates.busy()) return 0;
+  return dropRebuildable(updateFiles(all));
+}
+
+/** The folder caches kept per folder (a snapshot's index, a repo's notes), by the hash of the folder they are for. */
+const indexDir = () => path.join(home(), "snapshot-index");
+const notesDir = () => path.join(home(), "repo-ways");
+const hash16 = async (p: string) => (await import("node:crypto")).createHash("sha1").update(p).digest("hex").slice(0, 16);
+
+/**
+ * Cache files of folders nothing here uses any more: every spelling of every folder a session names, an agent works in, a copy
+ * or a made project is, hashed as git.ts and repo-ways.ts hash them; a file for none of those, a day untouched, is stale. Two
+ * weeks untouched is stale whatever it is for. `referenced` null: only the age rule.
+ */
+async function staleCaches(referenced: ReadonlySet<string> | null, inUse: ReadonlySet<string>): Promise<{ at: string; size: number }[]> {
+  const { realpathSync } = await import("node:fs");
+  const live = new Set<string>();
+  if (referenced) {
+    const roots = [...referenced, ...inUse, ...(await copies()), ...(await readdir(projectsRoot()).catch(() => [] as string[])).map((n) => path.join(projectsRoot(), n))];
+    for (const r of roots) {
+      const spellings = new Set([r, path.resolve(r)]);
+      try {
+        spellings.add(realpathSync.native(r));
+      } catch {
+        // Gone: its cache is stale too.
+      }
+      for (const s of spellings) live.add(await hash16(s));
+    }
+  }
+  const out: { at: string; size: number }[] = [];
+  for (const dir of [indexDir(), notesDir()])
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      const m = /^([0-9a-f]{16})/.exec(name);
+      if (!m) continue;
+      const at = path.join(dir, name);
+      const st = await stat(at).catch(() => null);
+      if (!st) continue;
+      const age = Date.now() - st.mtimeMs;
+      if (age > 14 * DAY || (referenced && age > DAY && !live.has(m[1]!))) out.push({ at, size: st.size });
+    }
+  return out;
+}
+
+/** The folder caches: the stale ones (all false), or all of them but those written in the last ten minutes (a snapshot under way). */
+export async function clearCaches(o: { referenced: ReadonlySet<string> | null; inUse: ReadonlySet<string>; all: boolean }): Promise<number> {
+  let files: string[];
+  if (o.all) {
+    files = [];
+    for (const dir of [indexDir(), notesDir()])
+      for (const name of await readdir(dir).catch(() => [] as string[])) {
+        const at = path.join(dir, name);
+        const st = await stat(at).catch(() => null);
+        if (st && Date.now() - st.mtimeMs > 10 * 60_000) files.push(at);
+      }
+  } else files = (await staleCaches(o.referenced, o.inUse)).map((f) => f.at);
+  let freed = 0;
+  // In batches: tens of thousands of small files, one du each would take minutes.
+  for (let i = 0; i < files.length; i += 500) {
+    const batch = files.slice(i, i + 500);
+    freed += (await sizeOf(batch)).reduce((a, b) => a + b, 0);
+    await Promise.all(batch.map((f) => rm(f, { recursive: true, force: true }).catch(() => undefined)));
+  }
+  return freed + (await clearUpdate(o.all));
+}
+
+/**
+ * Everything that is safe to free at once (Settings › Storage's one button): the clean-up, what can be made again in the trash,
+ * stale folder caches, the second copy of the update download. Freed is what the disk says, since a cloned node_modules (APFS)
+ * shares its blocks and du counts them twice.
+ */
+export async function freeAll(o: Parameters<typeof tidy>[0]): Promise<{ freed: number }> {
+  const before = await diskSpace();
+  await tidy(o);
+  await stripTrash();
+  await clearCaches({ referenced: o.referenced, inUse: o.inUse, all: false });
+  const after = await diskSpace();
+  return { freed: before && after ? Math.max(0, after.free - before.free) : 0 };
+}
+
+let lowDiskAt = 0;
+/**
+ * A low disk, as the settings say (on, under 10 GB): a clean-up at once, packages in copies idle a day freed, the folder caches
+ * cleared, the trash down to its limit (or 1 GB when it has none), at most once an hour. Returns null when the disk isn't low.
+ */
+export async function lowDisk(o: Parameters<typeof tidy>[0], now = Date.now()): Promise<{ freed: number } | null> {
+  const s = await storageSettings();
+  if (!s.lowDisk || now - lowDiskAt < 60 * 60_000) return null;
+  const before = await diskSpace();
+  if (!before || before.free >= s.lowDiskGB * 1024 ** 3) return null;
+  lowDiskAt = now;
+  await tidy(o);
+  await stripTrash();
+  await freePackages({ inUse: o.inUse, idleMs: DAY, byItself: true });
+  await clearCaches({ referenced: o.referenced, inUse: o.inUse, all: true });
+  await trimTrash((s.trashLimitGB || 1) * 1024 ** 3);
+  const after = await diskSpace();
+  const freed = after ? Math.max(0, after.free - before.free) : 0;
+  await setStorageSettings({ last: { at: now, freed } }).catch(() => undefined);
+  return { freed };
+}
+/** Tests: the hour between low-disk clean-ups starts again. */
+export const resetLowDisk = (): void => void (lowDiskAt = 0);

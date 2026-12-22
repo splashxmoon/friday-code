@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { CODEOWNERS_PATHS, CONTRIBUTING_PATHS, WAYS_TEMPLATE_PATHS, waysFrom, waysNote, type RepoWays, type WaysRaw } from "../repo-ways.js";
 import { repoOf } from "./repo-rules.js";
@@ -15,7 +15,11 @@ import { repoOf } from "./repo-rules.js";
 
 const KEEP_MS = 10 * 60_000;
 const memo = new Map<string, { at: number; ways: Promise<RepoWays> }>();
-const store = () => path.join(process.env.FRIDAY_HOME || path.join(homedir(), ".friday"), "repo-ways");
+export const repoWaysDir = (): string => path.join(process.env.FRIDAY_HOME || path.join(homedir(), ".friday"), "repo-ways");
+const store = repoWaysDir;
+/** The system's temporary folder, in each spelling: a repo there is a test's or a one-off's, and its notes would only pile up (35,800 on his Mac, 2026-12-20). */
+const inTemp = (p: string) => [tmpdir(), "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"].some((t) => p.startsWith(path.resolve(t) + path.sep));
+const seenTemp = new Set<string>();
 /** One file per repo however its path is spelled: a worktree names its repo by the real path (/private/var on a Mac), a person by theirs. */
 const real = (p: string) => {
   try {
@@ -79,13 +83,17 @@ export async function readWays(cwd: string, fresh = false): Promise<{ root: stri
   if (!root || root === path.resolve(homedir()) || root === path.parse(root).root) return null;
   const kept = memo.get(real(root));
   const file = fileFor(root);
-  const first = !existsSync(file);
+  // A temporary folder's notes aren't kept on disk (inTemp), so this run remembers it was read.
+  const first = !existsSync(file) && !seenTemp.has(real(root));
   if (kept && !fresh && Date.now() - kept.at < KEEP_MS) return { root, ways: await kept.ways, first: false };
   const ways = readRaw(root).then((raw) => waysFrom(raw));
   memo.set(real(root), { at: Date.now(), ways });
   const w = await ways;
-  await mkdir(store(), { recursive: true }).catch(() => {});
-  await writeFile(file, JSON.stringify({ root, ...w })).catch(() => {});
+  if (inTemp(real(root))) seenTemp.add(real(root));
+  else {
+    await mkdir(store(), { recursive: true }).catch(() => {});
+    await writeFile(file, JSON.stringify({ root, ...w })).catch(() => {});
+  }
   return { root, ways: w, first };
 }
 

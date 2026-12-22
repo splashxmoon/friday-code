@@ -31,3 +31,16 @@
 .sto-card2 .sto-when { flex: none; font-size: 12px; }
 .sto-card2 .sto-when:not(:empty)::before { content: "· "; }
 @media (max-width: 560px) { .sto-card2 .sto-total > span.sto-where { white-space: nowrap; } }
+/* Storage v2 (2026-12-20): free space beside the total, the one button under the bar, the groups and By itself as cards. */
+.sto-card2 .sto-where > span:first-child { color: var(--ink-2); }
+.sto-card2 .sto-where .sto-when:not(:empty)::before { content: "· "; }
+.sto-free { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sto-free-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; color: var(--ink); font-size: 13px; line-height: 18px; }
+.sto-low { color: var(--text-muted); font-size: 12px; line-height: 16px; }
+.sto-rows { margin-top: 12px; }
+.sto-h { margin: 18px 0 0; padding: 0 4px; color: var(--text-muted); font-size: 12px; line-height: 16px; }
+.sto-h + .sto-rows { margin-top: 6px; }
+@media (max-width: 560px) {
+  .sto-free { flex-wrap: wrap; }
+  .sto-rows .sto-size { min-width: 48px; text-align: right; }
+}

@@ -114,6 +114,12 @@ test("threads only write to their own group: parent, the threads it started, and
   assert.ok(mayWrite(P, A) && mayWrite(A, P), "parent and child");
   assert.ok(mayWrite(A, B), "siblings");
   assert.ok(!mayWrite(P, S) && !mayWrite(S, P) && !mayWrite(A, S), "nobody outside the group");
+  // The person's own threads write to each other, linked or not (Arun, 2026-12-21); someone else's stay out unless linked.
+  const mineA = { sid: "m1", state: { ...code, ownerId: "u-ada" } as SessionState, events: stranger };
+  const mineB = { sid: "m2", state: { ...code, ownerId: "u-ada" } as SessionState, events: stranger };
+  const bos = { sid: "b1", state: { ...code, ownerId: "u-bo" } as SessionState, events: stranger };
+  assert.ok(mayWrite(mineA, mineB) && mayWrite(mineB, mineA), "two of one person's threads");
+  assert.ok(!mayWrite(mineA, bos) && !mayWrite(bos, mineA), "another person's thread");
   // Asked something by another thread is no link: only a task given (started or handed over) is.
   const asked = log([...base, [{ id: "agent", name: "Codex", kind: "agent" }, { type: "instruction", text: "Which date format?", interrupt: false, peer: { fromSid: "other", fromTitle: "x", fromLane: MAIN_LANE, fromName: "Codex", by: { id: "u-bo", name: "Bo" }, ask: "q1" } }]]);
   assert.equal(linkedSids(asked).size, 0);

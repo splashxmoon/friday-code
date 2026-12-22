@@ -139,7 +139,14 @@ export function ThreadTabs({ sid, title, project, identity, tool, running, onRen
   const strip = useRef<HTMLDivElement>(null);
   const over = useOverflow(strip, sid);
   // How many tabs the chat's bar has room for at a readable width (THREAD_TAB_W each): three in a wide one, fewer in a narrow one.
-  const fits = useBarFits(strip, !!bar);
+  const room = useBarFits(strip, !!bar);
+  // Tabs dropped while the strip still runs past its edge, so every tab in it is whole, its name readable and its × in sight. Two
+  // tabs squeezed into a strip too narrow for them scrolled, cut the open one's × off under the fade and brought up "2 ⌄" over threads
+  // that were all tabs (Arun, 2026-12-21: "why is there the dropdwon for the threads", "the X close button is hidden"). Counted
+  // again from the bar's room each time it changes.
+  const [cut, setCut] = useState(0);
+  useLayoutEffect(() => setCut(0), [room]);
+  const fits = Math.max(1, room - cut);
   // The threads listed, told to the tab group's bar as they change (split-layout.tsx): read after the draw, set further down.
   const listedNow = useRef("");
   const told = useRef<string | null>(null);
@@ -147,6 +154,14 @@ export function ThreadTabs({ sid, title, project, identity, tool, running, onRen
     if (told.current === listedNow.current) return;
     told.current = listedNow.current;
     bar?.listed?.(listedNow.current ? listedNow.current.split(",") : []);
+  });
+  // One tab fewer for each measure that finds the strip running past its edge (read after the draw: tooMany is set further down).
+  const tooMany = useRef(false);
+  const cutFor = useRef<Overflow | null>(null);
+  useLayoutEffect(() => {
+    if (!tooMany.current || cutFor.current === over) return;
+    cutFor.current = over;
+    setCut((c) => c + 1);
   });
   if (!d) return null;
   const here: RecentSession = d.recents.find((r) => r.sid === sid) ?? { sid, title, invite: "", role: "owner", openedAt: now };
@@ -176,6 +191,7 @@ export function ThreadTabs({ sid, title, project, identity, tool, running, onRen
   const offStrip = threads.filter((r) => !tabbed.includes(r)).map((r) => r.sid);
   const hiddenNeeds = [...over.hidden, ...offStrip].some((x) => standing(d, x).state === "needs");
   listedNow.current = tabbed.map((r) => r.sid).join(",");
+  tooMany.current = over.any && tabbed.length > 1;
   return (
     <div className="thr-tabs" data-fits={fits}>
       <div ref={strip} className="thr-strip" role="tablist" aria-label={`Threads in ${name}`} data-l={over.left || undefined} data-r={over.right || undefined}>
@@ -204,7 +220,8 @@ export function ThreadTabs({ sid, title, project, identity, tool, running, onRen
       </div>
       {/* More threads than the strip can show: every one of them, in a list to pick from (Arun, 2026-11-18: "we need to add design
           support for large amount of threads too"). */}
-      {(over.any || listing || offStrip.length > 0) && (
+      {/* Only when a thread isn't a tab: a strip that merely scrolls a little is not a second list of the same tabs. */}
+      {(listing || offStrip.length > 0) && (
         <button
           ref={allBtn}
           type="button"
@@ -269,8 +286,8 @@ function useBarFits(ref: RefObject<HTMLDivElement | null>, inBar: boolean): numb
 }
 
 /** How far the strip runs past its edges: whether it does at all, on which side, and which tabs are out of sight (by sid). */
-type Overflow = { any: boolean; left: boolean; right: boolean; hidden: string[] };
-const FITS: Overflow = { any: false, left: false, right: false, hidden: [] };
+type Overflow = { any: boolean; left: boolean; right: boolean; hidden: string[]; /** Tabs in the strip when measured. */ n: number };
+const FITS: Overflow = { any: false, left: false, right: false, hidden: [], n: 0 };
 /** A tab counts as out of sight once less than this much of it shows, under the edge's fade. */
 const PEEK = 24;
 
@@ -290,8 +307,9 @@ function useOverflow(ref: RefObject<HTMLDivElement | null>, sid: string): Overfl
     const hidden = any
       ? [...el.querySelectorAll<HTMLElement>(".thr-tab")].filter((t) => ((r) => r.right < box.left + PEEK || r.left > box.right - PEEK)(t.getBoundingClientRect())).map((t) => t.dataset.sid ?? "")
       : [];
-    const next = { any, left: any && el.scrollLeft > 1, right: any && el.scrollLeft + el.clientWidth < el.scrollWidth - 1, hidden };
-    setOver((o) => (o.any === next.any && o.left === next.left && o.right === next.right && o.hidden.join() === next.hidden.join() ? o : next));
+    const n = el.querySelectorAll(".thr-tab").length;
+    const next = { any, left: any && el.scrollLeft > 1, right: any && el.scrollLeft + el.clientWidth < el.scrollWidth - 1, hidden, n };
+    setOver((o) => (o.any === next.any && o.left === next.left && o.right === next.right && o.n === next.n && o.hidden.join() === next.hidden.join() ? o : next));
   };
   // Measured when something it measures can have changed: the strip's size or a tab's (a ResizeObserver on each), a tab come or
   // gone, a scroll. Not after every render: the strip renders on every live event, and reading its widths there laid out the whole

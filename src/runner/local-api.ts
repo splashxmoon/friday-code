@@ -13,7 +13,7 @@ import path from "node:path";
 import { ENGINE_NAMES, ENGINE_TOOLS, TOOL_INFO, toolList, type EngineMode, type EngineTool } from "../types.js";
 import { ADAPTERS, ANTIGRAVITY_MODELS, antigravityModels, childEnv, findBin, formatCommandLine, isClaudeAppBundled, launcher, loginStatus, noteSignInStarted, readCustomAcp, runCli, saveCustomAcp } from "./adapters.js";
 import { discoverAgentFiles, parseModelList } from "./agent-files.js";
-import { appStarted, clearBrowserCaches, dropShots, emptyTrash, measure, projectsRoot, retireCopy, retireOlder, retireProject, tidy } from "./storage.js";
+import { appStarted, clearBrowserCaches, clearCaches, diskSpace, dropShots, emptyTrash, freeAll, freePackages, lowDisk, measure, projectsRoot, retireCopy, retireOlder, retireProject, setStorageSettings, storageSettings, tidy } from "./storage.js";
 import { randomUUID } from "node:crypto";
 import { worktreeRoot } from "./git.js";
 import { dirsInCopies, originalOf, originalsOf } from "./dir-copies.js";
@@ -298,6 +298,11 @@ export const HOST_METHODS = [
   "storage.retireOlder",
   "storage.emptyTrash",
   "storage.clearCache",
+  "storage.freeAll",
+  "storage.freePackages",
+  "storage.clearCaches",
+  "storage.settings",
+  "storage.lowDisk",
   "agents.discover",
   "models",
   "preview.options",
@@ -374,6 +379,14 @@ const paths = (v: unknown): Set<string> | null => (Array.isArray(v) ? new Set(v.
 /** The folders this computer's agents work in now: never touched by a clean-up. */
 // Its own folder and the copies of other repos it works in (dir-copies.ts): none put away while it runs.
 const working = (ctx: HostContext): Set<string> => new Set([...ctx.runners.values()].flatMap((r) => [r.opts.cwd, ...(r.opts.dirs ?? [])].map((d) => path.resolve(d))));
+/** A clean-up's folders as the app sends them (storage.tidy, freeAll, lowDisk): with the folders commands run in here among those in use. */
+const tidyArgs = (params: Record<string, unknown>, ctx: HostContext) => ({
+  inUse: new Set([...working(ctx), ...runningDirs().map((d) => path.resolve(d))]),
+  referenced: paths(params.referenced),
+  quiet: paths(params.quiet),
+  liveSids: Array.isArray(params.liveSids) ? new Set(params.liveSids.filter((x): x is string => typeof x === "string")) : null,
+  since: appStarted,
+});
 
 /**
  * A directory for an agent that was not given one.
@@ -1753,7 +1766,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     case "storage.tidy":
       // `quiet`: the folders whose lanes the sessions say are offline and quiet, whose copies may be parked; with the folders
       // commands run in here among those in use.
-      return await tidy({ inUse: new Set([...working(ctx), ...runningDirs().map((d) => path.resolve(d))]), referenced: paths(params.referenced), quiet: paths(params.quiet), liveSids: Array.isArray(params.liveSids) ? new Set(params.liveSids.filter((x): x is string => typeof x === "string")) : null, since: appStarted });
+      return await tidy(tidyArgs(params, ctx));
     case "storage.retire": {
       // A deleted session's copies (its lanes' folders under the worktrees folder only), and its screenshots.
       const own = (paths(params.paths) ?? new Set<string>()).values();
@@ -1773,6 +1786,25 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       return { freed: await emptyTrash() };
     case "storage.clearCache":
       return { freed: await clearBrowserCaches() };
+    // Storage v2 (storage.ts): Settings › Storage's one button, a row's own, its settings, and the low-disk check.
+    case "storage.freeAll":
+      return await freeAll(tidyArgs(params, ctx));
+    case "storage.freePackages": {
+      const before = await diskSpace();
+      const r = await freePackages({ inUse: new Set([...working(ctx), ...runningDirs().map((d) => path.resolve(d))]) });
+      const after = await diskSpace();
+      return { ...r, freed: before && after ? Math.max(0, after.free - before.free) : 0 };
+    }
+    case "storage.clearCaches": {
+      const before = await diskSpace();
+      const bytes = await clearCaches({ referenced: paths(params.referenced), inUse: working(ctx), all: true });
+      const after = await diskSpace();
+      return { freed: before && after ? Math.max(after.free - before.free, 0) || bytes : bytes };
+    }
+    case "storage.settings":
+      return params.patch && typeof params.patch === "object" ? await setStorageSettings(params.patch as Record<string, unknown>) : await storageSettings();
+    case "storage.lowDisk":
+      return await lowDisk(tidyArgs(params, ctx));
     case "agents.discover": {
       // The person's own agent files, and those of the folders they have worked in: nothing else is looked at.
       const roots = Array.isArray(params.roots) ? params.roots.slice(0, 12).map((r) => at(r)) : [];

@@ -196,8 +196,11 @@ export function linkedSids(events: readonly SessionEvent[]): Set<string> {
  * linked threads, or two linked threads of one parent. A crew's room keeps its own ways (spec 31 open decision 10). Reading
  * another thread (read_session, search_sessions) is never held back.
  */
-export function mayWrite(from: { sid: string; state: Pick<SessionState, "options">; events: readonly SessionEvent[] }, to: { sid: string; state: Pick<SessionState, "options">; events: readonly SessionEvent[] }): boolean {
+export function mayWrite(from: { sid: string; state: Pick<SessionState, "options"> & { ownerId?: string }; events: readonly SessionEvent[] }, to: { sid: string; state: Pick<SessionState, "options"> & { ownerId?: string }; events: readonly SessionEvent[] }): boolean {
   if (from.state.options.team || to.state.options.team) return true;
+  // Any of the person's own threads, linked or not: a thread passing a finding to another of theirs was refused and had to ask the
+  // person to paste it over (Arun, 2026-12-21: "FIX THIS NOW"). The hop, per-run and back-and-forth limits still hold.
+  if (from.state.ownerId && from.state.ownerId === to.state.ownerId) return true;
   const mine = linkedSids(from.events);
   const theirs = linkedSids(to.events);
   if (mine.has(to.sid) || theirs.has(from.sid)) return true;
@@ -207,7 +210,7 @@ export function mayWrite(from: { sid: string; state: Pick<SessionState, "options
 
 /** Said when a message to another thread is held back because the two aren't linked. */
 export const NOT_LINKED =
-  "That thread isn't linked to this one, so Friday doesn't send it messages: threads only write to their own group (the thread that started them, and the threads it started). read_session shows where it is; if it needs to know something, say so in your reply for the person.";
+  "That thread is someone else's and isn't linked to this one, so Friday doesn't send it messages. read_session shows where it is; if it needs to know something, say so in your reply for the person.";
 
 // ── Where a task stands (F7) and whether it is finished (F1) ────────────────────────────────────────────────────────────────────
 

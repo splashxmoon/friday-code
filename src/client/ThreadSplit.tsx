@@ -6,6 +6,7 @@
 //     (group-run.ts, manage_threads bring_together), with no card or button of its own (Arun, 2026-12-16).
 //   ManagedLine: a thread.managed event: a thread renamed or handed a note, with Open and, for a rename, Undo.
 import { AgentModelPicker } from "./AgentModelPicker.js";
+import { useAccountChoice } from "./Accounts.js";
 import { leadOf } from "../orchestration.js";
 import { lazy, Suspense, useContext, useMemo, useState, type ReactNode } from "react";
 const SplitLiveCard = lazy(() => import("./group-strip.js").then((m) => ({ default: m.SplitLive })));
@@ -561,9 +562,16 @@ function RunChip({ t, parent, identity, onSet }: { t: SplitThread; parent: Engin
       hint: f ? (f.path ? (f.unavailable ? "not here yet" : f.loggedIn === false ? "sign in" : "ready") : "not installed") : machine.mode === "checking" ? "…" : "connect",
     };
   };
-  const rows = machine.tools.find((x) => x.tool === tool)?.accounts ?? [];
-  const nowAccount = t.account ? (rows.find((a) => a.label === t.account)?.id ?? "") : tool === own ? (parent?.account?.id ?? "default") : "default";
+  const local = machine.tools.find((x) => x.tool === tool);
+  const rows = local?.accounts ?? [];
+  // The account as the picker everywhere has it (Accounts.tsx useAccountChoice): the one named, however it was named (its label in
+  // any case, its id, its email), else the asking agent's, else the one new threads start on. An account the list didn't hold by
+  // that exact id or label left the picker with no account row at all (Arun, 2026-12-21: "wont let me switch accounts!!!").
+  const said = (t.account ?? "").trim().toLowerCase();
+  const named = said ? rows.find((a) => a.label.toLowerCase() === said || a.id.toLowerCase() === said || (a.email ?? "").toLowerCase() === said)?.id : undefined;
+  const parents = tool === own ? rows.find((a) => a.id === parent?.account?.id)?.id : undefined;
   const keep = { ...(t.tool || t.model ? { tool } : {}), ...(t.model ? { model: t.model } : {}) };
+  const accounts = useAccountChoice(identity, local, named ?? parents ?? "", (id) => onSet({ ...keep, account: rows.find((a) => a.id === id)?.label ?? id }));
   return (
     <span className="tsp-model" onMouseDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
       <AgentModelPicker
@@ -579,7 +587,7 @@ function RunChip({ t, parent, identity, onSet }: { t: SplitThread; parent: Engin
         toolState={toolState}
         toolsOnly
         {...(machine.machine?.name ? { machineName: machine.machine.name } : {})}
-        accounts={rows.length > 1 ? { rows: rows.map((a) => ({ id: a.id, label: a.label })), now: nowAccount, set: (id) => onSet({ ...keep, account: rows.find((a) => a.id === id)?.label ?? id }) } : null}
+        accounts={accounts}
       />
     </span>
   );

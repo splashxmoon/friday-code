@@ -27,9 +27,9 @@ import { registerPageTools } from "./desktop-devtools.js";
 import { registerHosts } from "./desktop-hosts.js";
 import { registerScreen } from "../desktop-screen.js";
 import { registerTerminal, stopTerminals } from "../desktop-terminal.js";
-import { beforeInstall, busyNow, registerUpdates } from "../desktop-update.js";
+import { beforeInstall, busyNow, registerUpdates, updateState } from "../desktop-update.js";
 import { killTools } from "../runner/spawn-cli.js";
-import { setBrowserCaches, sizeOf } from "../runner/storage.js";
+import { setBrowserCaches, setUpdateCache, sizeOf } from "../runner/storage.js";
 import { watchBorrowed } from "./borrowed.js";
 import { isOwnUrl } from "./own-url.js";
 import { refusesFrameNavigation } from "../frame-guard.js";
@@ -532,17 +532,38 @@ const CACHE_MB = 256;
 app.commandLine.appendSwitch("disk-cache-size", String(CACHE_MB * 1024 * 1024));
 // Arun's own build opens Chromium's debug port, on this computer only (this file is his window; desktop/main.ts is the hosted app's), so the
 // window's console and DOM can be read while chasing a bug in the real app, like the Mode menu opening and closing over and over (Arun, 2026-12-18). The public edition never has it.
+/**
+ * Where electron-updater keeps what it downloads (its updaterCacheDirName, from app-update.yml beside the app): the update zip, and
+ * a second copy of it in pending/ kept after it installs (446 MB on his Mac, 2026-12-20). Settings › Storage measures and clears it.
+ */
+function updaterCacheDir(): string {
+  let name = "";
+  try {
+    name = /^updaterCacheDirName:\s*(.+)$/m.exec(readFileSync(path.join(process.resourcesPath, "app-update.yml"), "utf8"))?.[1]?.trim().replace(/^["']|["']$/g, "") ?? "";
+  } catch {
+    // A checkout has no app-update.yml.
+  }
+  if (!name) name = "friday-work-updater";
+  const base = process.platform === "darwin" ? path.join(app.getPath("home"), "Library", "Caches") : process.platform === "win32" ? process.env.LOCALAPPDATA || path.join(app.getPath("home"), "AppData", "Local") : process.env.XDG_CACHE_HOME || path.join(app.getPath("home"), ".cache");
+  return path.join(base, name);
+}
+
 function keepCachesSmall(): void {
   const data = app.getPath("userData");
   const dirs = ["", path.join("Partitions", "preview")].flatMap((p) => [path.join(data, p, "Cache"), path.join(data, p, "Code Cache")]);
+  // The Preview's service workers' caches too: the dev servers it shows keep theirs there, uncapped (70 MB on his Mac, 2026-12-20).
+  const swDirs = [path.join(data, "Partitions", "preview", "Service Worker")];
   const jars = () => [session.defaultSession, session.fromPartition("persist:preview")];
   const clear = async () => {
     for (const s of jars()) {
       await s.clearCache();
       await s.clearCodeCaches({});
     }
+    // Never cookies or a site's saved data: only what pages fetch again.
+    await session.fromPartition("persist:preview").clearStorageData({ storages: ["serviceworkers", "cachestorage", "shadercache"] });
   };
-  setBrowserCaches({ dirs, clear });
+  setBrowserCaches({ dirs: [...dirs, ...swDirs], clear });
+  setUpdateCache({ dir: updaterCacheDir(), busy: () => ["checking", "available", "downloading", "ready"].includes(updateState().stage) });
   // Over twice the cap (what grew before it, or the compiled scripts' cache, which it doesn't hold): cleared, a minute on.
   setTimeout(() => {
     void sizeOf(dirs)
