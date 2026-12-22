@@ -745,7 +745,9 @@ async function relinkPackages(dir: string): Promise<boolean> {
   for (const f of LOCKS) {
     const [a, b] = await Promise.all([readFile(path.join(main, f)).catch(() => null), readFile(path.join(dir, f)).catch(() => null)]);
     if (!a && !b) continue;
-    same = !!a && !!b && a.equals(b);
+    // The same words, whichever line endings git checked each out with (Windows, core.autocrlf).
+    const plain = (x: Buffer) => x.toString("utf8").replace(/\r\n/g, "\n");
+    same = !!a && !!b && plain(a) === plain(b);
     break;
   }
   if (!same) return false;

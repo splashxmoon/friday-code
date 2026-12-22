@@ -24,14 +24,16 @@
 .session-view .rsp-answer :is(ul, ol):not(.steps, .checks):not(.rfp-card *, .stk-card *) { padding-left: 18px; }
 
 /* A file named in the answer: a quiet tinted chip in the line (Collaboration Stream's attachment chip), 20 tall, radius 5, no frame,
-   the path in mono at 12 with no second box round it. */
+   the path in mono at 12 with no second box round it. A long command or path wraps, and the chip grows with it, its icon on the
+   first line: held to 20px, its lines ran over the text above and below (GitHub #63). */
 .session-view .rsp-answer .file-chip {
-  height: 20px; gap: 4px; padding: 0 6px 0 5px; vertical-align: -4px; border: 0; border-radius: calc(var(--r-sm) - 1px);
+  align-items: flex-start; height: auto; min-height: 20px; gap: 4px; padding: 0 6px 0 5px; vertical-align: -4px; border: 0; border-radius: calc(var(--r-sm) - 1px);
   background: var(--hover); color: var(--ink-2); line-height: 20px;
 }
 .session-view .rsp-answer .file-chip:hover { background: var(--hover-strong); color: var(--ink); }
 .session-view .rsp-answer .file-chip code { padding: 0; border: 0; background: none; color: inherit; font: 400 12px/20px var(--mono); }
-.session-view .rsp-answer .file-chip .file-icon { width: 12px; height: 12px; }
+.session-view .rsp-answer .file-chip > svg { flex: none; margin-top: 3px; }
+.session-view .rsp-answer .file-chip .file-icon { width: 12px; height: 12px; margin-top: 4px; }
 
 /* A table of figures: 40px rows at 13/400, a 36px head at 12/500 in the muted ink (Data Table). */
 .session-view .rsp [data-streamdown="table"] th { height: 35px; padding: 10px 14px; font-size: 12px; line-height: 16px; font-weight: 500; }

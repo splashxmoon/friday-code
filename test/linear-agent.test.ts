@@ -108,12 +108,14 @@ await new Promise<void>((r) => stand.listen(0, "127.0.0.1", r));
 process.env.FRIDAY_LINEAR_URL = `http://127.0.0.1:${(stand.address() as { port: number }).port}`;
 test.after(() => stand.close());
 
+/** The threads last listed, said when a wait runs out: a rare miss of the first one on GitHub's machines (2026-12-21) left no trace. */
+let listed: unknown = null;
 async function until<T>(f: () => T | Promise<T>, what: string, ms = 30_000): Promise<NonNullable<T>> {
   const end = Date.now() + ms;
   for (;;) {
     const v = await f();
     if (v) return v as NonNullable<T>;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}: ${JSON.stringify(linear.sessions.map((x) => ({ id: x.id, acts: x.acts.map((a) => [a.content.type, a.content.body ?? a.content.action]) })))}`);
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what} (listed: ${JSON.stringify(listed)}): ${JSON.stringify(linear.sessions.map((x) => ({ id: x.id, acts: x.acts.map((a) => [a.content.type, a.content.body ?? a.content.action]) })))}`);
     await new Promise((r) => setTimeout(r, 100));
   }
 }
@@ -162,6 +164,7 @@ test("an issue delegated to Friday is worked on this computer and reported on th
   // The thread on this computer says where it came from.
   const sid = await until(async () => {
     const r = (await (await fetch(`${friday.url}/api/sessions/mine`, { headers: { "x-friday-local": "1", "x-friday-key": friday.key } })).json()) as { sessions: { sid: string; title: string }[] };
+    listed = r.sessions?.map((x) => x.title) ?? r;
     return r.sessions.find((x) => x.title.startsWith("ENG-1"))?.sid;
   }, "the thread");
   const link = (await (await fetch(`${friday.url}/api/channels/link/${sid}`, { headers: { "x-friday-local": "1", "x-friday-key": friday.key } })).json()) as { link: { side: string; label: string; url: string } };

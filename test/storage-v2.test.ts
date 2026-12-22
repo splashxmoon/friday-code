@@ -94,6 +94,9 @@ test("idle copies' packages go and node_modules links back; a busy or recent cop
   fill(path.join(idle.copy, "dist"));
   writeFileSync(path.join(idle.copy, "wip.txt"), "uncommitted, kept\n");
   idleFor(idle.copy, 3 * DAY);
+  // As git on Windows checks a copy out: the same lockfile with the other line endings.
+  writeFileSync(path.join(idle.copy, "package-lock.json"), '{"lockfileVersion":3}\r\n');
+  idleFor(idle.copy, 3 * DAY);
   const busy = await repoWithCopy("busy");
   fill(path.join(busy.copy, "node_modules", "react"));
   idleFor(busy.copy, 3 * DAY);
