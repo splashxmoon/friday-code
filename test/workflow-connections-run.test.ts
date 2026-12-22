@@ -128,6 +128,8 @@ test("successful circular connections stop at the global bound and cannot spin f
   const key = `friday:teammates:workflow-runs:${w.id}`;
   await h.kv.redis.lset(key, 0, JSON.stringify({ ...run, connections: MAX_CONNECTIONS_PER_RUN }));
   await h.complete();
+  // Settled when it is: the board's own events sync the run too, and one of those may still be finishing it (public CI, Windows).
+  for (let i = 0; i < 50 && (await h.engine.runs(w.id))[0]!.status === "running"; i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal((await h.engine.runs(w.id))[0]!.status, "failed");
   assert.match((await h.engine.runs(w.id))[0]!.note!, /loop without an exit/);
 });

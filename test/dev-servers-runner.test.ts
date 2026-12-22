@@ -199,8 +199,8 @@ test("stopping a managed server from the Preview's Local servers (stop-port) lea
     await startManaged(dir, "script:dev");
     assert.ok(await until(async () => (await find(dir, "script:dev")).phase === "running"));
     const up = await find(dir, "script:dev");
-    const r = (await serversOp("stop-port", { root: dir, port: up.port! })) as { stopped: boolean };
-    assert.equal(r.stopped, true);
+    const r = (await serversOp("stop-port", { root: dir, port: up.port! })) as { stopped: boolean; error?: string };
+    assert.equal(r.stopped, true, r.error);
     // Stopped when it is, not after a fixed wait: a Windows runner took longer than 3.5 s to end the process tree (public CI,
     // 2026-12-06). Then it stays stopped: nothing starts it again.
     assert.ok(await until(async () => (await find(dir, "script:dev")).phase === "stopped"), "stopped");

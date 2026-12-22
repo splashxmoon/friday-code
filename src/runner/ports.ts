@@ -304,8 +304,14 @@ async function scan(folder: string): Promise<LocalServer[]> {
  * hands since the menu was drawn isn't the one stopped. Asked to end first; ended outright if it is still there 3s later.
  */
 export async function stopServer(folder: string, port: number): Promise<{ stopped: boolean; error?: string }> {
-  cache = null;
-  const s = (await listServers(folder)).find((x) => x.port === port);
+  // Looked for again before it is called gone: one that has only just started can be missing from the system's own list for a
+  // moment (Windows on a busy machine), and Stop then did nothing and said nothing (public CI, 2026-12-21).
+  let s: Awaited<ReturnType<typeof listServers>>[number] | undefined;
+  for (let i = 0; i < 4 && !s; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 400));
+    cache = null;
+    s = (await listServers(folder)).find((x) => x.port === port);
+  }
   if (!s) return { stopped: false, error: `Nothing Friday knows of is serving localhost:${port} any more.` };
   if (s.pid === process.pid || s.pid === process.ppid) return { stopped: false, error: "That's Friday itself." };
   if (managedStop && (await managedStop(s.pid, s.port))) return (cache = null), { stopped: true };

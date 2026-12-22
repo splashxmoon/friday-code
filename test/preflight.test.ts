@@ -89,7 +89,8 @@ test("a script: stopped at its time limit and skipped, saying so", async () => {
     assert.equal(r.go, false);
     assert.match(r.reason, /took over 30 s and was stopped/);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    // The stopped script may still hold its folder for a moment (Windows: EBUSY).
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 });
 
