@@ -1,4 +1,4 @@
-import { nameAsk, nameFrom } from "./name-from-work.js";
+import { nameAsk, nameFrom, namesIssue } from "./name-from-work.js";
 import { workspaceParam } from "./workspace-model.js";
 import { laterRoutes, type LaterDeps } from "./routes/later.js";
 import { idleCompactRoutes } from "./routes/idle-compact.js";
@@ -1611,6 +1611,7 @@ export async function createApp(o: AppOptions) {
     if (first?.body.type !== "instruction" || !first.body.text.trim()) return;
     // Named by someone already (the person, an agent, or Friday from a linked thread's first message): that name stands.
     if (events.some((x) => x.body.type === "session.updated" && x.body.title)) return;
+    if (namesIssue(state.title)) return;
     if (!(await redis.set(`${o.prefix}named:${sid}`, "1", "EX", 30 * 86_400, "NX"))) return;
     const reader = await learnerFor(state, lane).catch(() => null);
     if (!reader) return;

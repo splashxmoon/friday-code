@@ -1444,32 +1444,9 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
               ))}
             </ul>
           ))(ofType(ctx.events, "repo.checked", ctx.sid).filter((e) => e.body.run === item.ended!.seq))}
-      {/* What its answer claimed passes, held against its turn (claims.ts), said only when it isn't so: a claim it backed with what it
-          ran says nothing (Arun, 2026-11-18: "get rid of this too", a "Checked:" line carrying its whole command). Friday's own run
-          of the check is the line above. */}
-      {item.ended &&
-        ((c) =>
-          c && c.body.type === "claim.checked" && c.body.verdict !== "checked" && c.body.verdict !== "backed" ? (
-            <p className={`rsp-claim ${c.body.verdict}`} role="note">
-              <Icon name={c.body.verdict === "contradicted" ? "x" : "help"} size={12} />
-              {c.body.verdict === "contradicted" ? (
-                <span>
-                  Not so: it said {claimSaid(c.body.kind)}, but <code>{c.body.command}</code> failed{" "}
-                </span>
-              ) : (
-                <span>
-                  Unverified: it said {claimSaid(c.body.kind)}, but nothing in its turn ran {c.body.kind === "tests" ? "them" : "it"}
-                  {c.body.command ? (
-                    <>
-                      {" "}and Friday couldn't run <code>{c.body.command}</code> here
-                    </>
-                  ) : (
-                    " and Friday found no command to check it"
-                  )}
-                </span>
-              )}
-            </p>
-          ) : null)(ofType(ctx.events, "claim.checked", ctx.sid).findLast((e) => e.body.run === item.ended!.seq && (e.lane ?? MAIN_LANE) === lane))}
+      {/* What its answer claimed passes, held against its turn (claims.ts), isn't said here at all (Arun, 2026-11-18: "get rid of
+          this too", of a "Checked:" line; 2026-12-21: "get rid of this in chat please", of "Not so: it said the tests pass, but …
+          failed" with its whole command). It still counts where a finished task's state is read (orchestration.ts taskState). */}
       {item.ended && !didChange(item.diffs.at(-1)?.body.files) && item.asked.some((a) => a.answer !== "yes" && a.answer !== "no") && (
         <ul className="rsp-asked" aria-label="What it asked before running">
           {item.asked.filter((a) => a.answer !== "yes" && a.answer !== "no").map((a, i) => (
@@ -1584,9 +1561,6 @@ export const AGAIN = [
   { label: "Every Monday at 9:00", every: "weekly" as const, days: [1] },
   { label: "Every hour", every: "hourly" as const, days: [] as number[], hours: undefined as number | undefined },
 ];
-
-/** A claim said plainly: "the tests pass". */
-export const claimSaid = (k: string) => (k === "tests" ? "the tests pass" : k === "build" ? "the build passes" : k === "lint" ? "the linter passes" : "the types check");
 
 /** The branch a lane's run ended on, from the log (a folder switched or committed to a new branch, its tool attached): not the lane's now. */
 /** What branchAt reads, kept as the log grows (log-memo.ts ofTypes). */

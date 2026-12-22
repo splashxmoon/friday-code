@@ -35,3 +35,10 @@ export function nameFrom(text: string): string {
   const at = cut.lastIndexOf(" ");
   return (at > 30 ? cut.slice(0, at) : cut).replace(/[,.;:-]+$/, "");
 }
+
+/**
+ * A thread called by the issue it is about ("ENG-1: Checkout total off by a cent", "#63 Long chips"), from Linear, a ticket or an
+ * agent: that name is how its person finds it, so it is never swapped for one of Friday's. It was, once its first turn ended, and
+ * the number went (public CI's Linear walk, 2026-12-21).
+ */
+export const namesIssue = (title: string): boolean => /^(?:[A-Z][A-Z0-9]{0,9}-\d+|#\d+)(?![\w-])/.test(title.trim());

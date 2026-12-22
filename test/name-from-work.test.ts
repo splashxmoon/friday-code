@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { nameAsk, nameFrom } from "../src/name-from-work.js";
+import { nameAsk, nameFrom, namesIssue } from "../src/name-from-work.js";
 
 test("a model's answer becomes a short plain title, or nothing when it isn't one", () => {
   assert.equal(nameFrom("Fix the flaky LIMIT test"), "Fix the flaky LIMIT test");
@@ -19,4 +19,9 @@ test("the ask carries the request, the end of what the agent said, and at most 1
   assert.match(q.prompt, /Fixed the race in limit\.ts\./);
   assert.ok(q.prompt.includes("f14.ts") && !q.prompt.includes("f15.ts"));
   assert.match(q.system, /3 to 7 words/);
+});
+
+test("a name that starts with its issue's number is the issue's, and stands", () => {
+  for (const t of ["ENG-1: Checkout total off by a cent", "#63 Long chips overlap", "AB2-104 Fix it", "ENG-7"]) assert.ok(namesIssue(t), t);
+  for (const t of ["Fix ENG-1 and push", "Add a notes section", "eng-1 lower case words", "#general is noisy", "A - B testing", "GPT-5-mini in the picker"]) assert.ok(!namesIssue(t), t);
 });

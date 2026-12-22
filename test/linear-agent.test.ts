@@ -190,6 +190,9 @@ test("an issue delegated to Friday is worked on this computer and reported on th
   // Status for Settings: connected, as Acme's Friday, Ada.
   const st = (await (await fetch(`${friday.url}/api/channels`, { headers: { "x-friday-local": "1", "x-friday-key": friday.key } })).json()) as { linear: { connected: boolean; org: string; me: { name: string } } };
   assert.deepEqual([st.linear.connected, st.linear.org, st.linear.me.name], [true, "Acme", "Ada"]);
+  // Friday names a thread for its work once its first turn ends, never one called by its issue: "ENG-1: …" is how it is found.
+  const names = (await (await fetch(`${friday.url}/api/sessions/mine`, { headers: { "x-friday-local": "1", "x-friday-key": friday.key } })).json()) as { sessions: { sid: string; title: string }[] };
+  assert.equal(names.sessions.find((x) => x.sid === sid)?.title, "ENG-1: Checkout total off by a cent");
 });
 
 test("an issue in a team with no folder yet asks which project, keeps the answer, and starts there", async (t) => {

@@ -1916,16 +1916,6 @@ html.reduce-motion :is(.tm-face.tm-dozing, .tm-zz i) { animation: none !importan
 .rsp-chat :is(.rsp-say, .rsp-answer) [data-streamdown="table-wrapper"] :is(thead, tbody) { border: 0; }
 .rsp-chat :is(.rsp-say, .rsp-answer) [data-streamdown="table-wrapper"] :is(th, td) { padding: 5px 16px 5px 0; }
 
-/* What an answer claimed passes, held against its turn (Activity.tsx, claims.ts): one quiet line under it, its colour only on the
-   mark: green when backed, red when not so, amber when nothing checked it. */
-.rsp-claim { display: flex; align-items: flex-start; gap: 6px; margin: 2px 0 0; color: var(--text-muted); font-size: 13px; line-height: 18px; }
-.rsp-claim > svg { flex: none; margin-top: 3px; }
-.rsp-claim.backed > svg { color: var(--green); }
-.rsp-claim.contradicted > svg { color: var(--red); }
-.rsp-claim.contradicted { color: var(--ink-2); }
-.rsp-claim.unverified > svg { color: var(--amber); }
-.rsp-claim code { padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 7%, transparent); font-size: 12px; }
-
 /* A crew mate gone quiet mid-turn (Activity.tsx QuietLine): the words, then Nudge and Restart on the same line. */
 .quiet-line { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .quiet-acts { display: inline-flex; gap: 10px; }

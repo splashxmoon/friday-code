@@ -504,7 +504,7 @@ export const HIDDEN = new Set<string>([
   "tests.base",
   // Said on its run's card ("Friday ran npm test after this run: passed").
   "repo.checked",
-  // Said under its answer ("Unverified: it said the tests pass…"), claims.ts.
+  // Not said in the chat (run-block.tsx; Arun, 2026-12-21): it counts where a finished task's state is read.
   "claim.checked",
   // Said where its card was ("Allowed on its own…"), PermissionCard.
   "goahead.trusted",
