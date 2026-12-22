@@ -768,6 +768,18 @@ export const MCP_CATALOG: CatalogEntry[] = [
     category: "Design and content",
   },
   {
+    id: "magic-hour",
+    name: "Magic Hour",
+    domain: "magichour.ai",
+    mark: "globe",
+    blurb: "Generate and edit images, video and audio.",
+    url: "https://mcp.magichour.ai/",
+    // Checked 2026-12-22: `initialize` succeeds without a key, so a wrong key only shows when a tool is called.
+    auth: "token",
+    tokenHint: "A Magic Hour API key from magichour.ai/developer. Generating uses your Magic Hour credits.",
+    category: "Design and content",
+  },
+  {
     id: "sourcegraph",
     name: "Sourcegraph",
     domain: "sourcegraph.com",
