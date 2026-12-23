@@ -625,7 +625,8 @@ process.on("SIGTERM", () => { appendFileSync(${JSON.stringify(path.join(home, "a
     if (!closed) await app.close();
     await kv.close();
     for (const [k, v] of Object.entries(was)) v === undefined ? delete process.env[k] : (process.env[k] = v);
-    await rm(home, { recursive: true, force: true });
+    // Windows holds a folder a moment after the program in it was ended; one left running would hold it past this, and fail here.
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   const api = async (method: string, p: string, body?: unknown) => {
     const r = await fetch(app.url + p, { method, headers: { "Content-Type": "application/json", "x-friday-local": "1" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });

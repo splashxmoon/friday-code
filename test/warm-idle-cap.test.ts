@@ -17,7 +17,8 @@ await chmod(bin, 0o755);
 const kept: InstanceType<typeof WarmClaude>[] = [];
 after(async () => {
   for (const w of kept) w.close();
-  await rm(dir, { recursive: true, force: true });
+  // Windows holds a folder a moment after the program in it was ended.
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 const alive = (pid: number | undefined) => {
   if (!pid) return false;
