@@ -4,7 +4,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test, { type TestContext } from "node:test";
+import test, { after, type TestContext } from "node:test";
 import type { Redis } from "ioredis";
 import RedisMock from "ioredis-mock";
 import type { Blobs } from "../src/blobs.js";
@@ -32,6 +32,10 @@ const shelf = (kept = new Map<string, Buffer>()): Blobs & { kept: Map<string, Bu
   removeAll: async (p) => [...kept.keys()].forEach((k) => (k === p || k.startsWith(`${p}/`)) && kept.delete(k)),
 });
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+// Something to keep this file running: Friday's own timers never do (a server does that), so on Node 22 a test waiting only on one ended early.
+const awake = setInterval(() => {}, 1000);
+after(() => clearInterval(awake));
+
 async function until<T>(fn: () => Promise<T | null | undefined | false> | T | null | undefined | false, ms = 4000): Promise<T> {
   for (const end = Date.now() + ms; ; await sleep(10)) {
     const v = await fn();
@@ -606,10 +610,9 @@ let input = ""; process.stdin.on("data", (d) => (input += d)); process.stdin.on(
 process.on("SIGTERM", () => { appendFileSync(${JSON.stringify(path.join(home, "asked.txt"))}, '"ended"\\n'); process.exit(0); });
 `,
   );
-  const bin = path.join(home, process.platform === "win32" ? "claude.cmd" : "claude");
-  await writeFile(bin, process.platform === "win32" ? `@"${process.execPath}" "${js}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`);
-  await chmod(bin, 0o755);
-  env.FRIDAY_CLAUDE_BIN = bin;
+  // The script itself: Friday runs one with its own node on every system (adapters.ts launcher), where Windows starts no wrapper.
+  await chmod(js, 0o755);
+  env.FRIDAY_CLAUDE_BIN = js;
   const was = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
   Object.assign(process.env, env);
   const { createApp } = await import("../src/app.js");

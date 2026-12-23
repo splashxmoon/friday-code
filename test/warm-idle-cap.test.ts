@@ -33,7 +33,8 @@ test("past the cap the longest idle kept tool is ended; the newest stay", async 
   for (let i = 0; i < 5; i++) {
     const w = new WarmClaude();
     kept.push(w);
-    w.prepare(bin, ["-p"], { cwd: dir });
+    // By node, not by its own first line: Windows starts no script that way.
+    w.prepare(process.execPath, [bin, "-p"], { cwd: dir });
   }
   assert.equal(idleKeptCount(), 3);
   assert.equal(kept[0]!.pid, undefined, "the first one kept is ended");

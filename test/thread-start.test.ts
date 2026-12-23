@@ -12,7 +12,8 @@ import test, { after } from "node:test";
 import { WebSocketServer } from "ws";
 
 // A home of its own before anything of Friday's is loaded: never the person's.
-const ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), "friday-start-")));
+// Spelled in full, as git says it: the temp folder on Windows is often its short name (RUNNER~1).
+const ROOT = realpathSync.native(mkdtempSync(path.join(tmpdir(), "friday-start-")));
 const HOME = path.join(ROOT, "home");
 mkdirSync(HOME, { recursive: true });
 writeFileSync(path.join(ROOT, "gitconfig"), "[user]\n\tname = Test\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n");
@@ -59,7 +60,12 @@ const leave = async () => {
 after(async () => {
   await leave();
   wss.close();
-  rmSync(ROOT, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  try {
+    rmSync(ROOT, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  } catch (e) {
+    // Windows, a git still leaving the folder: a temp folder left behind is no failure of what is tested here.
+    if (process.platform !== "win32") throw e;
+  }
 });
 
 let n = 0;

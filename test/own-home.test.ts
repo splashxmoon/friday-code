@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { fridayHome, personHome, useFridayHome } from "../src/own-home.js";
 
@@ -76,8 +76,8 @@ test("a Friday started on a home of its own, its helper opened for Cursor too, l
   const script = path.join(base, "start.mts");
   await writeFile(
     script,
-    `import { startLocal } from ${JSON.stringify(path.join(ROOT, "src", "local", "start.ts"))};
-import { ensureCursorEntry, openFridayMcp } from ${JSON.stringify(path.join(ROOT, "src", "runner", "friday-mcp.ts"))};
+    `import { startLocal } from ${JSON.stringify(pathToFileURL(path.join(ROOT, "src", "local", "start.ts")).href)};
+import { ensureCursorEntry, openFridayMcp } from ${JSON.stringify(pathToFileURL(path.join(ROOT, "src", "runner", "friday-mcp.ts")).href)};
 const friday = await startLocal({ home: ${JSON.stringify(own)}, port: 0 });
 const f = await openFridayMcp({ tools: async () => ({ tools: [] }), call: async () => ({ output: "" }) }, process.execPath);
 await ensureCursorEntry(f.spec);

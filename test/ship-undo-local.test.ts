@@ -11,6 +11,8 @@ const g = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name
 function repo(): string {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "friday-undo-t-")));
   g(dir, "init", "-q", "-b", "main");
+  // Files as they were written, whatever this computer's git makes of line endings (Windows: CRLF).
+  g(dir, "config", "core.autocrlf", "false");
   writeFileSync(path.join(dir, "a.txt"), "one\n");
   g(dir, "add", "-A");
   g(dir, "commit", "-qm", "first");

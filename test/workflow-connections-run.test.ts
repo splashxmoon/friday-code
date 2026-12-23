@@ -126,7 +126,13 @@ test("successful circular connections stop at the global bound and cannot spin f
   const run = await h.engine.start(w, "test");
   // Exercise the last allowed transition without producing a hundred unrelated boards.
   const key = `friday:teammates:workflow-runs:${w.id}`;
-  await h.kv.redis.lset(key, 0, JSON.stringify({ ...run, connections: MAX_CONNECTIONS_PER_RUN }));
+  // Until it holds: a board event of the start may still be saving the run, and would write its own count over this one.
+  for (let held = 0; held < 5; ) {
+    const cur = JSON.parse((await h.kv.redis.lindex(key, 0))!) as { connections?: number };
+    if (cur.connections === MAX_CONNECTIONS_PER_RUN) held++;
+    else (held = 0), await h.kv.redis.lset(key, 0, JSON.stringify({ ...run, ...cur, connections: MAX_CONNECTIONS_PER_RUN }));
+    await new Promise((ok) => setTimeout(ok, 20));
+  }
   await h.complete();
   // Settled when it is: the board's own events sync the run too, and one of those may still be finishing it (public CI, Windows).
   for (let i = 0; i < 50 && (await h.engine.runs(w.id))[0]!.status === "running"; i++) await new Promise((r) => setTimeout(r, 100));
