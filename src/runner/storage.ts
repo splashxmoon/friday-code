@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { copiesOf } from "./dir-copies.js";
 import { dropWorktree, forgetParked, inSparePool, inWorktreeLine, isSpareCopy, madeHere, parkedLanes, parkLane, parkIdleMs, saveWork, sweepWorktrees, worktreeRoot } from "./git.js";
 import { releaseStack } from "./stack.js";
+import { fridayHome } from "../own-home.js";
 
 /**
  * What Friday keeps on this computer, how much of it, and keeping it from piling up (Arun, 2026-11-19: "there is alot of stuff
@@ -23,7 +24,7 @@ import { releaseStack } from "./stack.js";
 
 const TRASH_DAYS = 7;
 const DAY = 24 * 60 * 60_000;
-const home = () => path.resolve(process.env.FRIDAY_HOME || path.join(homedir(), ".friday"));
+const home = fridayHome;
 export const trashRoot = (): string => path.join(home(), "trash");
 const copiesTrash = () => path.join(trashRoot(), "copies");
 const shotsDir = () => path.join(home(), "shots");
@@ -425,7 +426,7 @@ export async function tidy(o: {
   // A lane's MCP settings and its link to the other agents, written as it starts, from lanes before this app started.
   for (const [dir, re] of [
     [path.join(home(), "run"), /^mcp-.+\.json$/],
-    [path.join(home(), "mesh"), /\.url$/],
+    [path.join(home(), "mesh"), /\.(?:url|turn-hooks\.(?:json|cmd))$/],
   ] as const) {
     for (const name of await readdir(dir).catch(() => [] as string[])) {
       if (!re.test(name)) continue;
@@ -769,10 +770,12 @@ export async function freePackages(o: { inUse: ReadonlySet<string>; idleMs?: num
   const procs = o.procs !== undefined ? o.procs : await processDirs();
   // Without knowing what runs where, nothing is touched (Windows says [] and only Friday's own are known there).
   if (procs === null) return { copies: 0, bytes: 0 };
-  const busy = [...using, ...procs.map((d) => path.resolve(d))];
+  const running = procs.map((d) => path.resolve(d));
   const res = { copies: 0, bytes: 0 };
   for (const dir of await copies()) {
-    if (busy.some((b) => within(dir, b) || within(b, dir)) || inSparePool(dir) || (await isSpareCopy(dir).catch(() => true))) continue;
+    // A program runs in the copy or inside it: left. One running in a folder above it (a shell in the home folder, the worktrees
+    // folder itself) isn't in the copy, and with that rule one Terminal kept every copy's packages (settings-6).
+    if (using.some((b) => within(dir, b) || within(b, dir)) || running.some((b) => within(dir, b)) || inSparePool(dir) || (await isSpareCopy(dir).catch(() => true))) continue;
     const link = await gitLink(dir);
     if (!link?.there) continue;
     if (o.byItself && !(await madeHere(dir))) continue;

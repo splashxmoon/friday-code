@@ -62,7 +62,7 @@ export function ThisComputerSection({ identity }: { identity: Identity }) {
         <MachineBadge identity={identity} machine={machine} refresh={refresh} inline part="computer" />
         <KeepAwakeSetRow />
         {/* The crew, always on (spec 24): open at login, quitting with the crew working, plugged in, and where the crew runs. */}
-        {isLocal() && <AlwaysOnRows identity={identity} Row={(p) => <SetRow {...p} />} Switch={(p) => <Switch {...p} />} />}
+        {isLocal() && <AlwaysOnRows identity={identity} Row={SetRow} Switch={Switch} />}
       </SetSection>
       {/* Where new sessions start: this computer, or a machine of yours that stays on, so agents keep running when this one shuts. */}
     </>

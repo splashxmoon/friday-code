@@ -419,7 +419,14 @@ export function RoomProfile({ identity, state, events, send, notify }: { identit
           {crew ? (
             <h3 className="msd-id-name rp-name">Crew room</h3>
           ) : (
-            <input className="msd-id-name" value={name} maxLength={60} aria-label="Room name" onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name.trim() !== r!.name && void patch({ name: name.trim() })} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), e.currentTarget.blur())} />
+            <input className="msd-id-name" value={name} maxLength={60} aria-label="Room name" onChange={(e) => setName(e.target.value)} onBlur={(e) => {
+                if (e.currentTarget.dataset.dropped) return void delete e.currentTarget.dataset.dropped;
+                if (name.trim() && name.trim() !== r!.name) void patch({ name: name.trim() });
+              }} onKeyDown={(e) => {
+                if (e.key === "Enter") (e.preventDefault(), e.currentTarget.blur());
+                // Escape cancels, as it does for a mate's name (crew-18).
+                if (e.key === "Escape") (e.preventDefault(), setName(r!.name), (e.currentTarget.dataset.dropped = "1"), e.currentTarget.blur());
+              }} />
           )}
           <span className="msd-id-line">
             <span>
@@ -583,7 +590,8 @@ function RoomSend({ identity, sid, roomId, name, notify }: { identity: Identity;
     .filter((x) => x.sid !== sid && !isTeamSid(x.sid))
     .sort((a, b) => b.openedAt - a.openedAt)
     .slice(0, 6);
-  const rooms = [...(t && t.sid !== sid ? [{ sid: t.sid, invite: t.invite, name: "Crew room", lead: null as string | null }] : []), ...(t?.rooms ?? []).filter((x) => !x.thread && x.sid !== sid).map((x) => ({ sid: x.sid, invite: x.invite, name: x.name, lead: x.lead ?? null }))];
+  // Not the Crew room itself (crew-9): a message there with no mate named reached nobody, while the toast said "Sent".
+  const rooms = (t?.rooms ?? []).filter((x) => !x.thread && x.sid !== sid).map((x) => ({ sid: x.sid, invite: x.invite, name: x.name, lead: x.lead ?? null }));
   const toRoom = async (x: (typeof rooms)[number]) => {
     if (!brief) return;
     try {
@@ -1052,7 +1060,7 @@ export function TeamBanner({ identity, notify }: { identity: Identity; notify: (
       <div className="tm-banner" data-kind="paused" role="status">
         <CirclePauseIcon className="size-4 tm-banner-icon" />
         <p>
-          <b>The crew is paused.</b> Nothing new starts: what you send waits with their queues, check-ins and wakes.
+          <b>The crew is paused.</b> Their queues, check-ins and wakes wait; what you send yourself still goes through.
         </p>
         <button type="button" className="tm-banner-btn" disabled={busy} onClick={() => act(setPaused(identity, false), "The crew is back at work.")}>
           <PlayIcon className="size-3.5" /> Resume

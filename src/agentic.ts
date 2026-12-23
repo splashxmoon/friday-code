@@ -1,4 +1,5 @@
 import { asksToGoOn, progressSince, reportsDone, unfinishedPlan } from "./keep-going.js";
+import { DONE_HOLD_HEAD } from "./stop-hook.js";
 import { receiptOf } from "./receipt.js";
 import type { GoalEvidence, Verdict } from "./goal.js";
 import type { SessionState } from "./session/projection.js";
@@ -93,8 +94,8 @@ export function turnEvidence(events: readonly SessionEvent[], state: SessionStat
   const diff = run.findLast((e) => e.body.type === "agent.diff");
   const files = diff?.body.type === "agent.diff" ? diff.body.files : [];
   const calls = run.flatMap((e) => (e.body.type === "agent.message" ? e.body.toolCalls : []));
-  const results = new Map<string, boolean>();
-  for (const e of run) if (e.body.type === "tool.result") results.set(e.body.callId, e.body.isError);
+  const results = new Map<string, boolean | null>();
+  for (const e of run) if (e.body.type === "tool.result") results.set(e.body.callId, e.body.cut ? null : e.body.isError);
   const receipt = receiptOf({ calls, failed: (id) => (results.has(id) ? results.get(id)! : null), files });
   return {
     answer: said?.body.type === "agent.message" ? said.body.text.trim() : "",
@@ -123,7 +124,7 @@ export function doneJudgeWanted(events: SessionEvent[], ev: GoalEvidence, lane: 
   const shown = ev.tests === "pass" || (ev.tests === "none" && !ev.files.length);
   const failed = ev.commands.at(-1)?.ok === false;
   if (shown && !failed && reportsDone(ev.answer) && !unfinishedPlan(events, lane, sinceSeq, { notStarted: true })) return false;
-  const mine = events.filter((e) => e.seq > sinceSeq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && !!e.body.keepGoing && e.body.text.startsWith(DONE_NUDGE_HEAD));
+  const mine = events.filter((e) => e.seq > sinceSeq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && !!e.body.keepGoing && (e.body.text.startsWith(DONE_NUDGE_HEAD) || e.body.text.startsWith(DONE_HOLD_HEAD)));
   if (mine.length >= MAX_DONE_NUDGES) return false;
   const last = mine.at(-1);
   return !last || progressSince(events, lane, sinceSeq, last.seq);
@@ -145,10 +146,12 @@ export function doneNudge(cond: string, v: Verdict, again = false): string {
 /**
  * What a person's heavy task gets: split at once under Full access, a one-press offer (the hub's own plan card, Approve or Cancel)
  * otherwise, or nothing. Never in a crew's room, a Work session, a Captain's own session, Freehand, Plan mode, a session with a hub
- * already, or a lane other than the main one (a hub's parts are lanes of the session).
+ * already, a lane other than the main one (a hub's parts are lanes of the session), or an automation's run: nobody carries linked
+ * threads on there (orchestration.ts codeThread), so its agent does the whole task (the 2026-12-22 desktop pass: they sat queued for
+ * good while the run said Done).
  */
-export function splitWay(o: { heavy: boolean; lane: string; mode?: string; freehand: boolean; team?: boolean; work?: boolean; captain?: boolean; hub?: string; folder: boolean; byPerson: boolean }): "auto" | "offer" | null {
-  if (!o.heavy || !o.byPerson || o.lane !== MAIN_LANE || o.freehand || o.team || o.work || o.captain || !o.folder) return null;
+export function splitWay(o: { heavy: boolean; lane: string; mode?: string; freehand: boolean; team?: boolean; work?: boolean; captain?: boolean; hub?: string; folder: boolean; byPerson: boolean; automation?: boolean }): "auto" | "offer" | null {
+  if (!o.heavy || !o.byPerson || o.lane !== MAIN_LANE || o.freehand || o.team || o.work || o.captain || o.automation || !o.folder) return null;
   if (o.hub === "planned" || o.hub === "running" || o.hub === "merging") return null;
   if (o.mode === "plan") return null;
   return o.mode === "full" ? "auto" : "offer";

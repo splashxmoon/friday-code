@@ -8,7 +8,7 @@ import "./project-hint.css";
 const SHOWN: [WayKind, string][] = [["test", "Tests"], ["lint", "Lint"], ["types", "Types"], ["build", "Build"], ["run", "Run"]];
 
 /**
- * How the repo works, in the folder menu (FolderMenu.tsx; spec 26 item 3, repo-ways.ts): the commands, commit style, PR template and
+ * How the repo works, in a project's card in the picker (start-pickers.tsx; spec 26 item 3, repo-ways.ts): the commands, commit style, PR template and
  * CODEOWNERS every agent here is told, read from the repo itself. Nothing when nothing was found.
  */
 export default function FolderWays({ identity, folder }: { identity: Identity; folder: string }) {
@@ -28,11 +28,11 @@ export default function FolderWays({ identity, folder }: { identity: Identity; f
   if (!rows.length) return null;
   return (
     <>
-      <p className="fmenu-head" title="Read from the repo itself; every agent here follows it">
+      <p className="repo-way-head" title="Read from the repo itself; every agent here follows it">
         How it works here
       </p>
       {rows.map((w) => (
-        <div key={w.k} className="fmenu-way">
+        <div key={w.k} className="repo-way">
           <span>{w.k}</span>
           <span className={w.mono ? "mono" : ""} title={w.v}>
             {w.v}

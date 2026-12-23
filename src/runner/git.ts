@@ -17,6 +17,9 @@ import { forgeRepoOf } from "../forge/repo.js";
 import { releaseStack, setupStack, stackFor } from "./stack.js";
 import { folderOwnDb } from "./environment.js";
 import { contains } from "../folder-key.js";
+import { fridayHome } from "../own-home.js";
+import { whereOf } from "./git-exec.js";
+import { midwayOf } from "./git-flow.js";
 
 /** git's id for the empty tree: a base for repositories with no commits yet. */
 export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -117,7 +120,11 @@ export function gitCall(args: string[], env?: NodeJS.ProcessEnv, isUntrusted = !
 }
 
 /** `timeout`: how long git may take before it is killed, for the commands that can wait on a hook or a network. */
-function git(cwd: string, args: string[], okCodes = [0], timeout = 0): Promise<string> {
+export function git(cwd: string, args: string[], okCodes = [0], timeout = 0): Promise<string> {
+  // Where the repository is: kept a little while per folder (git-exec.ts whereOf), not a process each time.
+  return whereOf(cwd, args, () => gitOnce(cwd, args, okCodes, timeout));
+}
+function gitOnce(cwd: string, args: string[], okCodes: number[], timeout: number): Promise<string> {
   const call = gitCall([...LONG, ...args]);
   return new Promise((resolve, reject) => {
     execFile("git", call.args, { cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout, env: call.env }, (err, stdout, stderr) => {
@@ -233,16 +240,83 @@ export async function repoInfo(cwd: string): Promise<RepoInfo | null> {
  * a checkout somebody may be using, and their next commit lands on a branch
  * they didn't choose. See `guardBranchSwitch` for when not to ask at all.
  */
-/** `from`: where a branch that has to be made starts (a branch, or `origin/<name>`), instead of whatever is checked out. */
-export async function switchBranch(cwd: string, name: string, from?: string): Promise<void> {
-  try {
-    await git(cwd, ["switch", name]);
-  } catch (e) {
-    // Made only when there is no such branch. One that exists and can't be moved onto (held by another copy, a file in the way)
-    // says why: the retry buried it under "a branch named X already exists" (the 2026-12-10 sweep).
-    if (await git(cwd, ["rev-parse", "--verify", "-q", `refs/heads/${name}`]).then(() => true, () => false)) throw e;
-    await git(cwd, from ? ["switch", "-c", name, from] : ["switch", "-c", name]);
+/**
+ * `from`: where a branch that has to be made starts (a branch, a commit, or `origin/<name>`), instead of whatever is checked out;
+ * `base`: that start's name, kept for its pull request (markFrom). Asked first whether there is such a branch, never by trying:
+ * `git switch` guesses at a remote's branch of that name, so a new branch could be somebody else's, and with two remotes having it
+ * the guess failed and the branch was made here with none of its commits (2026-12-22, the pickers).
+ */
+export async function switchBranch(cwd: string, name: string, from?: string, base?: string): Promise<void> {
+  if (await branchHere(cwd, name)) return void (await git(cwd, ["switch", name]));
+  if (from) {
+    // Following nothing until it is pushed: it followed the branch it came from, and a plain `git push` aimed there.
+    await git(cwd, ["switch", "--no-track", "-c", name, from]);
+    await noteTheirs(cwd).catch(() => undefined);
+    return markFrom(cwd, name, base ?? from);
   }
+  const onOrigin = await git(cwd, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${name}`]).then(() => true, () => false);
+  await git(cwd, onOrigin ? ["switch", "--track", "-c", name, `refs/remotes/origin/${name}`] : ["switch", "-c", name]);
+}
+
+/**
+ * The new files that were in the folder, never committed, when a thread's branch was made there: the person's, which stay in place and
+ * out of the thread's commits (commitAll) for as long as they are as they were. Kept in the folder's own git folder.
+ */
+const THEIRS = "friday-theirs.json";
+const theirsFile = async (cwd: string) => path.join((await git(cwd, ["rev-parse", "--absolute-git-dir"])).trim(), THEIRS);
+const asIs = (f: string) => lstat(f).then((s) => `${s.size}:${s.mtimeMs}`, () => "");
+async function noteTheirs(cwd: string): Promise<void> {
+  const root = await toplevel(cwd);
+  // ponytail: past two thousand new files it is a build output nobody ignored, not somebody's draft.
+  const found = (await git(root, ["ls-files", "-z", "--others", "--exclude-standard"])).split("\0").filter(Boolean).slice(0, 2000);
+  await writeFile(await theirsFile(cwd), JSON.stringify(Object.fromEntries(await Promise.all(found.map(async (f) => [f, await asIs(path.join(root, f))] as const)))));
+}
+/** Those still untouched, as pathspecs that leave them out. */
+async function theirsExcluded(root: string): Promise<string[]> {
+  const had = await readFile(await theirsFile(root), "utf8").then((t) => JSON.parse(t) as Record<string, string>, () => ({}) as Record<string, string>);
+  const same = await Promise.all(Object.entries(had).map(async ([f, was]) => (was && (await asIs(path.join(root, f))) === was ? [`:(exclude,literal)${f}`] : [])));
+  return same.flat();
+}
+
+/**
+ * The branch a thread's branch was started from, kept in the repository's own config beside it, where git carries it through a
+ * rename and drops it with the branch: its pull request goes onto that branch (prBase), and it says a thread made this one.
+ */
+const MADE_FROM = "friday-from";
+export async function markFrom(cwd: string, branch: string, base: string): Promise<void> {
+  const name = base.replace(/^refs\/(heads|remotes\/origin)\//, "").replace(/^origin\//, "");
+  if (name === "HEAD" || !SAFE_BASE.test(name)) return;
+  const known = await git(cwd, ["for-each-ref", "--count=1", "--format=%(refname)", `refs/heads/${name}`, `refs/remotes/origin/${name}`]).catch(() => "");
+  if (known.trim()) await note(cwd, `branch.${branch}.${MADE_FROM}`, name);
+}
+/** A word kept in the repository's own config. Two starts at once can find it locked for a moment. */
+const note = (cwd: string, key: string, value: string, how: string[] = []) => {
+  const set = () => git(cwd, ["config", ...how, key, value]);
+  return set().catch(() => new Promise((r) => setTimeout(r, 150)).then(set)).catch(() => "");
+};
+/**
+ * The copies a branch was opened in, by their folders' names, kept beside it the same way: a copy removed comes back on that branch
+ * (restoreLane) when its thread is written to. Found by the id at the end of both names, which a branch named by hand, one continued
+ * on, and one the new thread box named before there was a copy don't share: its thread sat on "Connecting" for good (2026-12-22).
+ */
+const OPEN_IN = "friday-copy";
+const noteCopy = (dir: string, branch: string) => note(dir, `branch.${branch}.${OPEN_IN}`, path.basename(dir), ["--add"]);
+async function branchOfCopy(repo: string, dir: string): Promise<string[]> {
+  const out = await git(repo, ["config", "-z", "--get-regexp", `^branch\\..*\\.${OPEN_IN}$`]).catch(() => "");
+  return [...new Set(out.split("\0").map((l) => l.split("\n")).filter(([, at]) => at === path.basename(dir)).map(([k]) => k!.slice("branch.".length, -(OPEN_IN.length + 1))))];
+}
+
+/**
+ * What a branch's pull request goes onto: the branch its thread started from, while origin has that one and it isn't merged itself,
+ * else the default branch. A thread started from checkout-v2 opened onto main brought all of checkout-v2's commits with it.
+ */
+export async function prBase(root: string, branch: string): Promise<string> {
+  const main = await defaultBranch(root);
+  const from = (await git(root, ["config", "--get", `branch.${branch}.${MADE_FROM}`]).catch(() => "")).trim();
+  if (!from || from === main || from === branch) return main;
+  const at = `refs/remotes/origin/${from}`;
+  if (!(await git(root, ["rev-parse", "--verify", "-q", at]).then(() => true, () => false))) return main;
+  return (await git(root, ["merge-base", "--is-ancestor", at, `refs/remotes/origin/${main}`]).then(() => true, () => false)) ? main : from;
 }
 
 /** Whether this checkout has a branch of that name. */
@@ -261,7 +335,8 @@ export const dropBranch = (cwd: string, name: string): Promise<void> => git(cwd,
  * window on a linked machine nobody is sitting at held the whole start for as long as it stayed open.
  */
 export async function fetchBranch(cwd: string, name: string): Promise<boolean> {
-  if (!BRANCH_NAME.test(name)) return false;
+  // SAFE_BASE, not BRANCH_NAME: a branch named for an issue, fix/#12-login, was never fetched and the thread started on main.
+  if (!SAFE_BASE.test(name)) return false;
   await gitEnv(cwd, ["fetch", "-q", "origin", name], { ...NO_PROMPT, ...(await authEnv()) }, { timeout: 20_000 }).catch(() => {});
   const has = (ref: string) => git(cwd, ["rev-parse", "--verify", "-q", ref]).then(() => true, () => false);
   return (await has(`refs/heads/${name}`)) || has(`refs/remotes/origin/${name}`);
@@ -275,10 +350,10 @@ export async function fetchBranch(cwd: string, name: string): Promise<boolean> {
  * a branch of that name from whatever was checked out. Origin's copy is named outright, so a second remote with the same
  * branch, or `checkout.guess` off, can't stop it either. The catching up is fast-forward only: commits made here stay.
  */
-export async function trackBranch(cwd: string, name: string): Promise<void> {
+export async function trackBranch(cwd: string, name: string, upTo = `refs/remotes/origin/${name}`): Promise<void> {
   const local = await git(cwd, ["rev-parse", "--verify", "-q", `refs/heads/${name}`]).then(() => true, () => false);
   await git(cwd, local ? ["switch", "-q", name] : ["switch", "-q", "--track", `origin/${name}`]);
-  await git(cwd, ["merge", "--ff-only", "-q", `refs/remotes/origin/${name}`]).catch(() => {});
+  await git(cwd, ["merge", "--ff-only", "-q", upTo]).catch(() => {});
 }
 
 /**
@@ -632,11 +707,16 @@ export interface WorktreeHow {
    * rather than for the tool (`friday/claude-code-1a2b3c4d`). The folder keeps its id: Claude Code keeps conversations by folder.
    */
   title?: string;
+  /**
+   * The folder whose work it starts from, when that isn't `cwd`: a linked thread's parent in a copy of its own. Cut from the folder
+   * the parent was copied from, the linked thread had none of the parent's commits (2026-12-22).
+   */
+  from?: string;
   /** Each step as it starts (the workspace's live line, runner/workspaces.ts). */
   onStep?: (step: "make" | "env" | "deps" | "ports") => void;
 }
 
-export async function addWorktree(cwd: string, name?: string, carry = false, on?: { branch: string; base?: string }, how: WorktreeHow = {}): Promise<{ path: string; branch: string; repo: RepoInfo | null; include?: () => Promise<string[]>; root: string; baseSha: string }> {
+export async function addWorktree(cwd: string, name?: string, carry = false, on?: { branch: string; base?: string; /** The commit `base` stands at, as the start worked it out (start-plan.ts). */ at?: string }, how: WorktreeHow = {}): Promise<{ path: string; branch: string; repo: RepoInfo | null; include?: () => Promise<string[]>; root: string; baseSha: string }> {
   const root = path.resolve((await git(cwd, ["rev-parse", "--show-toplevel"])).trim());
   // A racer's copy (no name) is made where a lane's is, never in the temp folder, which macOS and a reboot sweep (spec 32 G5).
   const race = !name;
@@ -644,16 +724,21 @@ export async function addWorktree(cwd: string, name?: string, carry = false, on?
   const named = (id: string) => (how.title?.trim() ? branchForTitle(how.title, id, own) : `friday/${own}-${id}`);
   how.onStep?.("make");
   // A lane's copy is a spare made ahead of time when there is one (see topUpSpares): `worktree add` is 3-9s of the attach.
-  // Not for a branch of its own: a spare is cut at the folder's HEAD, on a branch of Friday's.
-  const spare = !race && !on ? await takeSpare(root, named) : null;
+  // Not for a branch there is already: a spare is moved to where a new one starts, on that name or one of Friday's.
+  const source = how.from ? path.resolve(await toplevel(how.from)) : root;
+  const startAt = on?.at ?? (on ? "" : (await git(source, ["rev-parse", "HEAD"])).trim());
+  const spare = !race && startAt ? await takeSpare(root, on ? () => on.branch : named, startAt) : null;
   const id = spare?.id ?? randomUUID().slice(0, 8);
   const dir = spare?.dir ?? path.join(worktreeRoot(), `${slug(path.basename(root)) || "repo"}-${id}`);
   const branch = on?.branch ?? spare?.branch ?? named(id);
-  const baseSha = (await git(root, ["rev-parse", "HEAD"]).catch(() => "")).trim();
-  if (on) await worktreeAdd(root, on.base ? ["-q", "-b", on.branch, dir, on.base] : ["-q", dir, on.branch], 120_000);
-  else if (!spare) await worktreeAdd(root, ["-q", "-b", branch, dir, "HEAD"]);
+  const baseSha = startAt || (await git(root, ["rev-parse", "HEAD"]).catch(() => "")).trim();
+  // --no-track: a branch started from origin's follows nothing until it is pushed, or a plain `git push` aims at the one it came from.
+  if (!spare) await worktreeAdd(root, on && !on.base ? ["-q", dir, on.branch] : ["-q", "--no-track", "-b", branch, dir, startAt || on!.base!], on ? 120_000 : 0);
+  if (on) await noteCopy(dir, branch);
+  if (on?.base) await markFrom(dir, branch, on.base);
+  else if (how.from) await markFrom(dir, branch, (await git(source, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "HEAD")).trim());
   if (carry) {
-    const { tree } = await snapshotTree(root);
+    const { tree } = await snapshotTree(source);
     await git(dir, ["read-tree", "-m", "-u", "HEAD", tree]);
     await git(dir, ["reset", "-q"]);
   }
@@ -799,8 +884,8 @@ function topUpSpares(root: string): Promise<void> {
   return p;
 }
 
-/** A spare for a lane, on the lane's own branch at the folder's HEAD. Null when there is none, or it can't be used. */
-async function takeSpare(root: string, named: (id: string) => string): Promise<{ id: string; dir: string; branch: string } | null> {
+/** A spare for a lane, on the lane's own branch at the commit it starts from. Null when there is none, or it can't be used. */
+async function takeSpare(root: string, named: (id: string) => string, at: string): Promise<{ id: string; dir: string; branch: string } | null> {
   // One still being made (a second tool brought within seconds of the first) is waited for rather than raced with another
   // `worktree add`; bounded, so a stuck one falls back to a copy of its own. Whoever resumes first takes it, the rest find none.
   if (findingTop.size) await Promise.all(findingTop);
@@ -814,9 +899,9 @@ async function takeSpare(root: string, named: (id: string) => string): Promise<{
   if (!s) return null;
   clearTimeout(s.timer);
   try {
-    const [head, mark] = await Promise.all([git(root, ["rev-parse", "HEAD"]).then((o) => o.trim()), spareMark(s.dir)]);
+    const mark = await spareMark(s.dir);
     // Nothing is in a spare to lose: it was made clean and nobody has had it since.
-    if (head !== s.head) await git(s.dir, ["reset", "-q", "--hard", head]);
+    if (at !== s.head) await git(s.dir, ["reset", "-q", "--hard", at]);
     const branch = named(s.id);
     await git(s.dir, ["checkout", "-q", "-b", branch]);
     await rm(mark, { force: true });
@@ -936,9 +1021,6 @@ function ownTop(dir: string): string | null {
   const top = `${base}/${norm.slice(base.length + 1).split("/")[0]}`;
   return LANE_DIR.test(top) ? path.resolve(top) : null;
 }
-
-/** Whether `dir` is, or is inside, a checkout Friday made (a racer's copy, a lane's worktree): the only folders it opens as a repository for the IDE. */
-export const isOwnCheckout = (dir: string): boolean => path.isAbsolute(dir) && ownTop(dir) !== null;
 
 /**
  * What would be lost if this worktree went: files not committed, and commits on
@@ -1179,7 +1261,7 @@ export interface ParkedLane {
   /** Its uncommitted and new files, saved on a ref before its folder went (saveWork), put back by restoreLane. */
   saved?: { ref: string; sha: string };
 }
-const parkedRoot = () => path.join(path.resolve(process.env.FRIDAY_HOME || path.join(homedir(), ".friday")), "parked");
+const parkedRoot = () => path.join(fridayHome(), "parked");
 const parkedFile = (top: string) => path.join(parkedRoot(), `${path.basename(top)}.json`);
 /** Park and restore of one copy, one at a time: a session opened while tidy parks it waits for that, then brings it back. */
 const laneLine = new Map<string, Promise<unknown>>();
@@ -1304,7 +1386,8 @@ export async function restoreLane(dir: string, copyOf?: string, branch?: string)
       const refsLike = async (tail: string) => (id && from ? (await git(from, ["for-each-ref", "--format=%(refname:short)", `refs/heads/friday/*-${tail}`]).catch(() => "")).split("\n").filter(Boolean) : []);
       // Or a workspace's, named for its thread with the id's first four (spec 32, `friday/<title>-1a2b`): a worktree removed from its
       // sheet never came back, and the next message to its thread sat on "Thinking" in a folder that wasn't there (the review walk).
-      let refs = await refsLike(id ?? "");
+      let refs = from ? await branchOfCopy(from, top) : [];
+      if (!refs.length) refs = await refsLike(id ?? "");
       if (!refs.length && id) refs = await refsLike(id.slice(0, 4));
       // Or the branch it is known to have been on (a thread's other repo, dir-copies.ts, is on the thread's branch).
       if (!refs.length && branch && from && (await git(from, ["rev-parse", "--verify", "-q", `refs/heads/${branch}`]).then(() => true, () => false))) refs = [branch];
@@ -1641,7 +1724,7 @@ const FRIDAY_IDENT = { GIT_AUTHOR_NAME: "Friday", GIT_AUTHOR_EMAIL: "checkpoint@
  */
 const RAW = ["-c", "core.autocrlf=false", "-c", "core.safecrlf=false"];
 
-function gitEnv(cwd: string, args: string[], env: Record<string, string>, { input, timeout = 0 }: { input?: string; timeout?: number } = {}): Promise<string> {
+export function gitEnv(cwd: string, args: string[], env: Record<string, string>, { input, timeout = 0 }: { input?: string; timeout?: number } = {}): Promise<string> {
   const call = gitCall([...LONG, ...RAW, ...args], env);
   return new Promise((resolve, reject) => {
     const child = execFile("git", call.args, { cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout, env: call.env }, (err, stdout, stderr) => {
@@ -1669,7 +1752,7 @@ function gitEnv(cwd: string, args: string[], env: Record<string, string>, { inpu
  * someone else's choice of old content. A worktree's goes with the worktree (see dropWorktree).
  */
 /** Where the kept indexes live: under Friday's own folder (FRIDAY_HOME), so a test run's never lands in the person's (42,000 of them on his Mac, 2026-12-20). */
-export const snapshotIndexDir = (): string => path.join(process.env.FRIDAY_HOME || path.join(homedir(), ".friday"), "snapshot-index");
+export const snapshotIndexDir = (): string => path.join(fridayHome(), "snapshot-index");
 const keptIndex = (root: string) => path.join(snapshotIndexDir(), createHash("sha1").update(root).digest("hex").slice(0, 16));
 
 /**
@@ -2415,6 +2498,12 @@ export async function commitAll(cwd: string, message: string, branch?: string, o
   if (!root) throw new Error("This folder isn't a git repository, so there's nothing to commit to.");
   if (branch && !BRANCH_NAME.test(branch)) throw new Error(`"${branch}" isn't a branch name git accepts.`);
   if (only?.some((f) => f.startsWith("-") || f.includes("..") || f.includes("\0"))) throw new Error("That isn't a path in this folder.");
+  // Stopped halfway through a merge (or a clash a stash left): the reset below would throw the merge away and the add would commit
+  // the clash marks (the 2026-12-22 desktop pass: Ship did). Finishing it is Changes' Continue, or Abort.
+  const midway = await midwayOf(root);
+  if (midway) throw new Error(`The ${midway.kind}${midway.what ? ` of ${midway.what}` : ""} isn't finished here. Finish it or stop it in Changes, then commit.`);
+  const clashing = await clashingIn(root);
+  if (clashing.length) throw new Error(`${clashing.length === 1 ? `${clashing[0]} still clashes` : `${clashing.length} files still clash`}. Settle ${clashing.length === 1 ? "it" : "them"} in Changes, then commit.`);
   // What the person had staged themselves, to give back once the commit is made (or isn't): it is theirs, not this
   // commit's. Null when the index can't be written as a tree (a merge in progress), which is left as it always was.
   const saved = await git(root, ["write-tree"]).then((s) => s.trim(), () => null);
@@ -2436,7 +2525,11 @@ export async function commitAll(cwd: string, message: string, branch?: string, o
       // Literal: `app/[id].tsx` is one file, not a pattern that also takes `app/i.tsx` along.
       await git(root, ["--literal-pathspecs", "add", "-A", "--", ...named]);
     } else {
-      await git(root, ["add", "-A", "--", ".", ":(exclude)friday-runner.mjs", ":(exclude)runner.log", ...(await fridayExcludes(root))]);
+      const add = async (but: string[]) => git(root, ["add", "-A", "--", ".", ":(exclude)friday-runner.mjs", ":(exclude)runner.log", ...(await fridayExcludes(root)), ...but]);
+      const theirs = await theirsExcluded(root).catch(() => []);
+      await add(theirs);
+      // Only the person's own new files are there: then they are what this commit is for.
+      if (theirs.length && !(await git(root, ["diff", "--cached", "--name-only"])).trim()) await add([]);
     }
     const staged = (await git(root, ["diff", "--cached", "--name-only", "--no-renames", "-z"])).split("\0").filter(Boolean);
     if (!staged.length) throw new Error("There's nothing to commit — the folder matches the last commit.");
@@ -2493,12 +2586,15 @@ export async function commitAll(cwd: string, message: string, branch?: string, o
   }
 }
 
-/** The remote's default branch, as origin sees it. */
+/** What a repository's default branch is usually called, for one whose origin hasn't said (a remote added by hand, or none). */
+const MAINS = ["main", "master", "trunk", "develop"];
+/** The remote's default branch, as origin sees it: the name it gave while that branch is there, else one of the usual, here at last. */
 export async function defaultBranch(root: string): Promise<string> {
-  const head = await git(root, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]).then((s) => s.trim().replace(/^origin\//, ""), () => "");
-  if (head) return head;
-  for (const b of ["main", "master"]) if (await git(root, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${b}`]).then(() => true, () => false)) return b;
-  return "main";
+  const out = await git(root, ["for-each-ref", "--format=%(refname) %(symref)", "refs/remotes/origin/HEAD", ...MAINS.flatMap((b) => [`refs/remotes/origin/${b}`, `refs/heads/${b}`])]).catch(() => "");
+  const refs = new Map(out.split(/\r?\n/).filter(Boolean).map((l) => [l.split(" ")[0]!, l.split(" ")[1] ?? ""] as const));
+  // Git lists origin/HEAD only while the branch it names is there.
+  const head = refs.get("refs/remotes/origin/HEAD")?.replace("refs/remotes/origin/", "");
+  return head || MAINS.find((b) => refs.has(`refs/remotes/origin/${b}`)) || MAINS.find((b) => refs.has(`refs/heads/${b}`)) || "main";
 }
 
 /** owner/repo for a GitHub remote, in any of the shapes a remote URL takes. */
@@ -2515,7 +2611,9 @@ export async function remoteOf(cwd: string): Promise<{ url: string; github: stri
   // a password can hold an "@" of its own, and stopping at the first left the rest of it in.
   const safe = url.replace(/\/\/[^/]*@/, "//");
   // origin's own default branch, where it says one (origin/HEAD): what a pull request goes into.
-  const base = url ? await git(cwd, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]).then((x) => x.trim().replace(/^origin\//, ""), () => "") : "";
+  // Or the branch this one was started from (prBase).
+  const known = url ? await git(cwd, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]).then((x) => x.trim().replace(/^origin\//, ""), () => "") : "";
+  const base = known && branch && branch !== "HEAD" ? await prBase(cwd, branch) : known;
   // A url.<x>.insteadOf (a mirror, a local copy) rewrites what get-url says: the repository on GitHub is the one configured.
   const configured = url ? (await git(cwd, ["config", "--get", "remote.origin.url"]).catch(() => "")).trim() : "";
   const github = githubSlug(url) ?? (url ? githubSlug(configured) : null);
@@ -2550,7 +2648,9 @@ export async function publish(cwd: string, opts: { pr: boolean; title: string; b
   if (branch === "HEAD") throw new Error("The folder isn't on a branch, so there's nothing to push. Commit to a new branch first.");
   const remote = (await git(root, ["remote", "get-url", "origin"]).catch(() => "")).trim();
   if (!remote) throw new Error("This repository has no remote called origin to push to.");
-  const base = opts.base?.trim() || (await defaultBranch(root));
+  let base = opts.base?.trim() || (await prBase(root, branch));
+  // The branch it started from can be gone from origin since the last fetch (merged, and deleted there).
+  if (opts.pr && !opts.base?.trim() && base !== (await defaultBranch(root)) && !(await gitEnv(root, ["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${base}`], { ...NO_PROMPT, ...(await authEnv()) }, { timeout: 15_000 }).then(() => true, () => false))) base = await defaultBranch(root);
   if (opts.pr && branch === base) throw new Error(`You're on ${base}, which is what a pull request would merge into. Commit to a new branch to open one.`);
 
   try {
@@ -2581,7 +2681,10 @@ export async function publish(cwd: string, opts: { pr: boolean; title: string; b
   const configured = (await git(root, ["config", "--get", "remote.origin.url"]).catch(() => "")).trim();
   const { forge, remote: named } = await forgeOfRemotes([remote, configured]);
   const made = await forge.create({ cwd: root, remote: named, branch, base, title: opts.title, body: opts.body ?? "", ...(opts.draft ? { draft: true } : {}) });
-  const { url: created, why } = made;
+  const { url: created } = made;
+  // gh not signed in prints its whole "To get started with GitHub CLI, please run: gh auth login … GH_TOKEN" (panels-26): said as
+  // what it means, and what to do.
+  const why = made.why && /gh auth login|GH_TOKEN|not logged in|authentication required/i.test(made.why) ? "GitHub isn't signed in on this computer. Run gh auth login in Terminal, then open it again" : made.why;
   if (created) return { branch, pushed: true, ...onto, prUrl: created, prCreated: true };
   const compare = forge.newChangeUrl(named, base, branch);
   if (!compare) return { branch, pushed: true, ...onto, ...(why ? { prError: why } : {}) };
@@ -2878,10 +2981,27 @@ export async function gitDiffOf(cwd: string, staged: boolean, path?: string): Pr
 
 const safePaths = (paths: string[]) => paths.map((p) => p.trim()).filter((p) => p && !p.startsWith("-") && !p.includes("..")).slice(0, 500);
 
+/** The files git holds more than one side of: what still clashes. */
+async function clashingIn(root: string): Promise<string[]> {
+  return (await git(root, ["diff", "--name-only", "--diff-filter=U", "-z"])).split("\0").filter(Boolean);
+}
+
+/** Of these files, the ones that still hold a clash's marks, its start and its end each on a line of their own. */
+export async function stillMarked(root: string, paths: string[]): Promise<string[]> {
+  const marked = await Promise.all(paths.map((p) => readFile(path.join(root, p), "utf8").then((t) => /^<{7}(?: |\r?$)/m.test(t) && /^>{7}(?: |\r?$)/m.test(t), () => false)));
+  return paths.filter((_, i) => marked[i]);
+}
+export const markedWords = (files: string[]) =>
+  `${files.length === 1 ? `${files[0]} still has` : `${files.length} files still have`} both sides of the clash in ${files.length === 1 ? "it" : "them"}, between <<<<<<< and >>>>>>>. Keep what you want, take the marks out, then try again.`;
+
 export async function stageFiles(cwd: string, paths: string[]): Promise<{ staged: number }> {
   const root = await toplevel(cwd);
   const ps = safePaths(paths);
   if (!ps.length) throw new Error("Nothing to stage.");
+  // Mark resolved is this stage: not for a clashing file nobody has settled yet.
+  const clashing = await clashingIn(root);
+  const marked = clashing.length ? await stillMarked(root, ps.filter((p) => clashing.includes(p))) : [];
+  if (marked.length) throw new Error(markedWords(marked));
   // A file's name is its name, never a pattern: staging app/[id]/page.tsx took app/i/page.tsx with it (the 2026-12-10 sweep).
   await git(root, ["--literal-pathspecs", "add", "-A", "--", ...ps]);
   return { staged: ps.length };
@@ -2940,9 +3060,9 @@ export async function applyPatch(cwd: string, patch: string, o: { cached?: boole
 /**
  * The branch checked out here, renamed (Arun, 2026-11-16: "be able to rename the branch and stuff too"): `git branch -m`, the name
  * checked as git checks one first. Only the local branch: one already pushed keeps its old name on the remote until the next push
- * publishes the new one.
+ * publishes the new one. `expected`: the branch it is asked for; on any other, somebody moved the folder and that one isn't renamed.
  */
-export async function renameBranchOf(cwd: string, name: string): Promise<{ renamed: true; from: string; branch: string }> {
+export async function renameBranchOf(cwd: string, name: string, expected?: string): Promise<{ renamed: true; from: string; branch: string }> {
   const root = await toplevel(cwd);
   const to = name.trim();
   if (!to || !BRANCH_NAME.test(to)) throw new Error("That isn't a branch name git takes. Use letters, numbers, /, - and _.");
@@ -2951,6 +3071,7 @@ export async function renameBranchOf(cwd: string, name: string): Promise<{ renam
   });
   const from = (await git(root, ["symbolic-ref", "--short", "-q", "HEAD"]).catch(() => "")).trim();
   if (!from) throw new Error("No branch is checked out here to rename.");
+  if (expected && from !== expected) throw new Error(`This folder is on ${from} now, not ${expected}, so nothing was renamed.`);
   if (from === to) return { renamed: true, from, branch: to };
   await git(root, ["branch", "-m", from, to]).catch((e: Error) => {
     throw new Error(/already exists/.test(e.message) ? `A branch called “${to}” is here already.` : e.message);
@@ -3170,96 +3291,4 @@ export async function repoItems(cwd: string): Promise<{ issues: RepoItem[]; prs:
     const m = (e as Error).message;
     return { error: /ENOENT/.test(m) ? "The GitHub CLI (gh) isn't installed on this computer." : /no git remotes|not a git repository|none of the git remotes/i.test(m) ? "This folder isn't on GitHub." : /auth|login/i.test(m) ? "Sign in to GitHub with gh first." : m };
   }
-}
-
-// ── A teammate's pull request, checked out on the side (Arun, 2026-11-19, wave 3: "Review your teammates' pull requests in the IDE:
-// their branch checked out on the side") ─────────────────────────────────────────────────────────────────────────────────
-
-/**
- * The pull request's head in a copy of its own, beside the person's checkout and never over it: `<repo>-pr<n>-<id>` under the
- * worktrees folder, detached at the head GitHub has for it (`pull/<n>/head` works for a fork's too). Made once and used again:
- * the next time it is brought to the pull request's newest head, unless the person has changed something in it. The base is
- * fetched too, so the IDE can compare the head against it.
- */
-export async function prCheckout(cwd: string, p: { name: string; number: number; base: string; url?: string }): Promise<{ dir: string; sha: string; reused: boolean }> {
-  const root = (await git(cwd, ["rev-parse", "--show-toplevel"])).trim();
-  const env = { ...NO_PROMPT, ...(await authEnv()) };
-  const number = Math.floor(p.number);
-  // Into refs of its own, read back by name: a shared FETCH_HEAD is overwritten by a second pull request opened at the same time.
-  const headRef = `refs/friday/pr/${number}`;
-  await gitEnv(root, ["fetch", "-q", "origin", `+pull/${number}/head:${headRef}`], env, { timeout: 120_000 });
-  const sha = (await git(root, ["rev-parse", "--verify", `${headRef}^{commit}`])).trim();
-  if (SAFE_BASE.test(p.base)) await gitEnv(root, ["fetch", "-q", "origin", `+refs/heads/${p.base}:refs/remotes/origin/${p.base}`], env, { timeout: 120_000 }).catch(() => {});
-  const common = await commonDir(root);
-  const want = p.url ? parsePrUrl(p.url) : null;
-  // A link that can't be read says nothing about which pull request a copy is of: no copy is taken as this one's then.
-  const names = p.url && !want ? [] : await readdir(worktreeRoot()).catch(() => [] as string[]);
-  for (const name of names.filter((n) => n.startsWith(`${p.name}-`) && LANE_DIR.test(n)).sort()) {
-    const dir = path.join(worktreeRoot(), name);
-    const here = (await git(dir, ["rev-parse", "HEAD"]).catch(() => "")).trim();
-    if (!here) continue;
-    // Only a copy of this very pull request in this very repository: a fork and its upstream, or two clones of one repository,
-    // each have a #5, and a folder is not this one's because its name starts alike.
-    if (want) {
-      const kept = await prKept(dir).then((j) => (j ? (JSON.parse(j) as { url?: string }) : null), () => null);
-      const had = kept?.url ? parsePrUrl(kept.url) : null;
-      if (!had || had.number !== want.number || had.owner.toLowerCase() !== want.owner.toLowerCase() || had.repo.toLowerCase() !== want.repo.toLowerCase()) continue;
-    }
-    if ((await commonDir(dir)) !== common) continue;
-    // Looked at and changed (a fix tried out, a file edited): left as the person has it. The IDE's own files in .vscode are not changes.
-    const dirty = (await git(dir, ["status", "--porcelain"]).catch(() => "")).split("\n").filter((l) => l && !/^\?\? "?\.vscode\//.test(l)).length;
-    if (here !== sha && !dirty) {
-      await showVscode(dir);
-      await git(dir, ["checkout", "-q", "--detach", sha], [0], 120_000);
-    }
-    await hideVscode(dir);
-    return { dir, sha: dirty ? here : sha, reused: true };
-  }
-  const dir = path.join(worktreeRoot(), `${p.name}-${randomUUID().slice(0, 8)}`);
-  await mkdir(worktreeRoot(), { recursive: true });
-  await worktreeAdd(root, ["-q", "--detach", dir, sha], 120_000);
-  await hideVscode(dir);
-  return { dir, sha, reused: false };
-}
-
-/** A repository's shared git folder, as one real path, to tell whether two folders are worktrees of the same repository. */
-async function commonDir(dir: string): Promise<string> {
-  const out = (await git(dir, ["rev-parse", "--git-common-dir"]).catch(() => "")).trim();
-  if (!out) return "";
-  const full = path.resolve(dir, out);
-  return realpath(full).catch(() => full);
-}
-
-/**
- * The pull request's own `.vscode` is left out of its copy. The IDE runs with workspace trust off (vscode.ts), so a folder it opens
- * has its workspace settings and tasks applied as it opens, and this folder is a stranger's. The files stay in git (marked so git
- * does not call their absence a change) and come back when the copy moves to a newer head (showVscode).
- */
-async function hideVscode(dir: string): Promise<void> {
-  const files = (await git(dir, ["ls-files", "-z", "--", ".vscode"]).catch(() => "")).split("\0").filter(Boolean);
-  for (let i = 0; i < files.length; i += 100) await git(dir, ["update-index", "--skip-worktree", "--", ...files.slice(i, i + 100)]).catch(() => {});
-  if (files.length) await rm(path.join(dir, ".vscode"), { recursive: true, force: true }).catch(() => {});
-}
-async function showVscode(dir: string): Promise<void> {
-  const files = (await git(dir, ["ls-files", "-z", "--", ".vscode"]).catch(() => "")).split("\0").filter(Boolean);
-  for (let i = 0; i < files.length; i += 100) await git(dir, ["update-index", "--no-skip-worktree", "--", ...files.slice(i, i + 100)]).catch(() => {});
-  if (files.length) await git(dir, ["checkout", "-q", "--", ".vscode"]).catch(() => {});
-}
-
-/** What a pull request's checkout is of (pr-ide.ts PrContext), kept in the copy's own git folder, where nothing else looks. */
-export async function prKeep(dir: string, json: string): Promise<void> {
-  if (!isOwnCheckout(dir)) throw new Error("That isn't a copy Friday made.");
-  await writeFile(path.join((await git(dir, ["rev-parse", "--absolute-git-dir"])).trim(), "friday-pr.json"), json);
-}
-export async function prKept(dir: string): Promise<string | null> {
-  if (!isOwnCheckout(dir)) return null;
-  const at = await git(dir, ["rev-parse", "--absolute-git-dir"]).then((s) => s.trim(), () => "");
-  return at ? readFile(path.join(at, "friday-pr.json"), "utf8").catch(() => null) : null;
-}
-
-/** The change a pull request makes, as git sees it in its copy: what the head has that the base's merge point doesn't. Read-only. */
-export async function prDiff(dir: string, base: string): Promise<string> {
-  if (!isOwnCheckout(dir)) throw new Error("That isn't a pull request copy of Friday's.");
-  if (!SAFE_BASE.test(base)) throw new Error(`Friday can't compare against a branch named "${base.slice(0, 60)}": it has characters git would read as something else.`);
-  return git(dir, ["diff", "--no-color", "--no-ext-diff", "-U3", `origin/${base}...HEAD`], [0], 60_000);
 }

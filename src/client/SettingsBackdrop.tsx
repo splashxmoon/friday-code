@@ -82,6 +82,8 @@ export function BackdropMaker({ identity }: { identity: Identity }) {
     if (!ADD.split(",").includes(file.type)) return setNote({ ok: false, text: "A backdrop can be a JPEG, PNG, WebP, AVIF or GIF picture, or an MP4, WebM or MOV video." });
     setBusy(true);
     try {
+      // Opened here first: a broken file was taken and showed as nothing behind the app (settings-26).
+      if (!(await opens(file))) throw new Error(`${file.name} doesn't open as a ${file.type.startsWith("video/") ? "video" : "picture"}. It may be damaged: try another.`);
       const r = await fetch(`/api/local/backdrops?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "Content-Type": file.type }, body: file });
       const j = (await r.json().catch(() => ({}))) as { error?: string; backdrop?: FolderBackdrop };
       if (!r.ok || !j.backdrop) throw new Error(j.error ?? "Couldn't add it.");
@@ -370,4 +372,20 @@ export function BackdropMoreRows() {
       {note && <Note ok={false}>{note}</Note>}
     </>
   );
+}
+
+/** Whether the browser can open it: a picture decodes, a video reads its size. */
+function opens(file: File): Promise<boolean> {
+  if (!file.type.startsWith("video/")) return createImageBitmap(file).then((b) => (b.close(), true), () => false);
+  return new Promise((done) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement("video");
+    const end = (ok: boolean) => (URL.revokeObjectURL(url), v.removeAttribute("src"), done(ok));
+    v.preload = "metadata";
+    v.muted = true;
+    v.onloadedmetadata = () => end(v.videoWidth > 0);
+    v.onerror = () => end(false);
+    setTimeout(() => end(false), 10_000);
+    v.src = url;
+  });
 }

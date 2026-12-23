@@ -1,0 +1,12 @@
+/* Export in the right panel (inspect-export.tsx): each way with its size, name ending and type, and a picture of the first. */
+.dzx-way.dz-export { grid-template-columns: 62px minmax(0, 1fr) 74px 24px; gap: 4px; margin-inline-end: -5px; }
+.dzx-way[data-plain] > :first-child:nth-last-child(3) { grid-column: span 2; }
+.dzx-look { min-width: 0; }
+.dzx-look > .ui-buttonc { margin-inline-start: -8px; font-weight: 400; }
+.dzx-look__card { overflow: hidden; border-radius: var(--r-md); box-shadow: 0 0 0 1px var(--border); }
+.dzx-look__pic { display: grid; place-items: center; box-sizing: border-box; height: 148px; padding: 10px; background: repeating-conic-gradient(rgb(127 127 127 / .14) 0 25%, transparent 0 50%) 0 0 / 12px 12px; }
+.dzx-look__pic img { display: block; max-width: 100%; max-height: 128px; object-fit: contain; }
+.dz-ins .dzx-look__card ul { padding: 6px 8px; border-top: 1px solid var(--border); }
+.dzx-look__card li { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 20px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.dzx-look__card li > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dzx-look__card li > :last-child:not(:first-child) { flex: none; }

@@ -51,7 +51,7 @@ And when one agent runs out of usage, another picks up its task with a record of
 <td width="50%" valign="top"><sub><b>They split the work.</b> Every task, who has it and where it stands, on one board.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/assets/site/review.png" alt="Friday IDE: a self-review of checkout.ts with the fixed bug as a note on line 12 and the review card: three fixed, one for you" /></td>
+<td width="50%"><img src="docs/assets/site/review.png" alt="A self-review of checkout.ts with the fixed bug as a note on line 12 and the review card: three fixed, one for you" /></td>
 <td width="50%"><img src="docs/assets/site/own-copy.png" alt="Adding Kilo to the storefront repo on its own worktree and branch" /></td>
 </tr>
 <tr>
@@ -59,14 +59,6 @@ And when one agent runs out of usage, another picks up its task with a record of
 <td width="50%" valign="top"><sub><b>Each in its own copy.</b> Every agent gets its own worktree and branch, so nobody overwrites anybody.</sub></td>
 </tr>
 </table>
-
-### Friday IDE
-
-Your editor, terminal and extensions, with every agent's chat beside them. Edit in place with ⌘K, race two or three coding tools on one ask and keep the best, and get a self-review before the pull request.
-
-<p align="center">
-  <img src="docs/assets/site/ide.png" alt="Friday IDE: checkout.ts open in the editor, and three coding tools racing one ask in the chat beside it, each with Compare and Keep" width="960" />
-</p>
 
 ## Get started in five minutes
 
@@ -179,7 +171,7 @@ Keep AI teammates on your computer, each with a name, a role, a memory and its o
 | **Amp** | `npm install -g @ampcode/cli` | `amp login` |
 | **Muse Code** | **Windows** `irm https://dev.meta.ai/install.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://dev.meta.ai/install.sh \| sh` | `muse login` |
 | **Qwen Code** | `npm install -g @qwen-code/qwen-code` | run `qwen` once and sign in |
-| **Pi** | `npm install -g @mariozechner/pi-coding-agent` | run `pi` once and type `/login` (or set a provider's API key) |
+| **Pi** | `npm install -g @earendil-works/pi-coding-agent` | run `pi` once and type `/login` (or set a provider's API key) |
 | **Goose** | **Windows** `irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh \| bash` | run `goose configure` and pick a provider |
 | **[Rovo CLI](https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta/p1)** | **Windows** `irm https://acli.atlassian.com/plugins/rovodev/install.ps1 \| iex` <br> **Mac/Linux** `bash <(curl -fsSL https://teamwork-graph.atlassian.com/cli/rovo-install)` | run `rovo` once and sign in with Atlassian |
 | **Auggie** | `npm install -g @augmentcode/auggie` | `auggie auth login` |

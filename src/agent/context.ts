@@ -3,6 +3,7 @@ import { formatBytes, type ResolvedFile } from "../files.js";
 import { ENGINE_NAMES, MAIN_LANE, type Attachment, type PeerNote, type SessionEvent } from "../types.js";
 import { isRedo, withoutRewound } from "../rewind.js";
 import { meshHead } from "../mesh-note.js";
+import { CUT_NOTE } from "../steer-wait.js";
 import { HIDDEN, SHIELD_NOTE } from "../secrets.js";
 import type { ChatMessage, ContentPart } from "./llm.js";
 import { answered, peerHead } from "../session-notes-text.js";
@@ -109,7 +110,7 @@ export function buildContext(allEvents: SessionEvent[], opts: ContextOptions = {
             ins.body.fromSuggestion !== undefined
               ? `, adopting a suggestion from ${bySeq.get(ins.body.fromSuggestion)?.actor.name ?? "a teammate"}`
               : "";
-          const interrupt = ins.body.interrupt ? " (interrupting your previous step)" : "";
+          const interrupt = ins.body.interrupt ? ` (${ins.actor.kind === "human" ? CUT_NOTE : "interrupting your previous step"})` : "";
           const atts = ins.body.attachments ?? [];
           const body = ins.body.text || (atts.length ? "(See the attached files.)" : "");
           const h = ins.body.handoff;
@@ -168,6 +169,10 @@ export function buildContext(allEvents: SessionEvent[], opts: ContextOptions = {
       // Stop: the task under way was ended, and the agent is free. It doesn't pick it back up unless the next message says so.
       case "run.pause":
         note(`[session] ${ev.actor.name} stopped the task you were on. Don't carry it on unless you're asked to: what comes next is what to do now.`);
+        break;
+      // Send now: what was queued cut the step short, and comes right after this.
+      case "run.interrupt":
+        note(`[session] The message that comes next ${CUT_NOTE}.`);
         break;
       case "run.resume":
         note(`[session] ${ev.actor.name} paused you and has now resumed the run. Continue where you left off.`);

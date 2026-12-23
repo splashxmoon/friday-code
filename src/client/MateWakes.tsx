@@ -90,14 +90,15 @@ export default function MateWakes({ identity, lane }: { identity: Identity; lane
   const [note, setNote] = useState("");
   const [conns, setConns] = useState<ConnectionView[]>([]);
   const [slack, setSlack] = useState(false);
+  const [linear, setLinear] = useState(false);
   useEffect(() => {
     let live = true;
     void hostApi<{ servers: ConnectionView[] }>(identity, "/api/runner/connections")
       .then((r) => live && setConns(r.servers.filter((s) => s.enabled)))
       .catch(() => {});
     // The Slack agent hands "ask <name>" in Slack to the mate already (channels/slack-agent.ts): shown, not set here.
-    void api<{ slack?: { connected?: boolean } }>(identity, "/api/channels", { headers: { "x-friday-local": "1" } })
-      .then((r) => live && setSlack(!!r.slack?.connected))
+    void api<{ slack?: { connected?: boolean }; linear?: { connected?: boolean } }>(identity, "/api/channels", { headers: { "x-friday-local": "1" } })
+      .then((r) => live && (setSlack(!!r.slack?.connected), setLinear(!!r.linear?.connected)))
       .catch(() => {});
     return () => void (live = false);
   }, [identity]);
@@ -178,6 +179,7 @@ export default function MateWakes({ identity, lane }: { identity: Identity; lane
           start={editing}
           conns={conns}
           slack={slack}
+          linear={linear}
           isNew={!all.some((x) => x.id === editing.id)}
           onCancel={() => setEditing(null)}
           onSave={(c) => save(all.some((x) => x.id === c.id) ? all.map((x) => (x.id === c.id ? c : x)) : [...all, c]).then(() => setEditing(null))}
@@ -231,7 +233,7 @@ function Slot({ value, onChange, placeholder, label, wide, mono }: { value: stri
   return <Input className={`wk-slot${mono ? " wk-mono" : ""}`} style={{ width: `calc(${ch}ch + 26px)` }} value={value} placeholder={placeholder} aria-label={label} maxLength={500} onChange={(e) => onChange(e.target.value)} />;
 }
 
-function WakeEditor({ name, start, conns, slack, isNew, onCancel, onSave, onDelete, onLook }: { name: string; start: CheckIn; conns: ConnectionView[]; slack: boolean; isNew: boolean; onCancel: () => void; onSave: (c: CheckIn) => Promise<void>; onDelete: (c: CheckIn) => Promise<void>; onLook: (c: CheckIn) => void }) {
+function WakeEditor({ name, start, conns, slack, linear, isNew, onCancel, onSave, onDelete, onLook }: { name: string; start: CheckIn; conns: ConnectionView[]; slack: boolean; /** Linear connected here: without it a Linear wake can't look (crew-37). */ linear: boolean; isNew: boolean; onCancel: () => void; onSave: (c: CheckIn) => Promise<void>; onDelete: (c: CheckIn) => Promise<void>; onLook: (c: CheckIn) => void }) {
   const [d, setD] = useState<Draft>(() => draftOf(start, conns));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -258,9 +260,9 @@ function WakeEditor({ name, start, conns, slack, isNew, onCancel, onSave, onDele
   const emailers = conns.filter(canEmail);
   const calendars = conns.filter(canEvents);
   const kinds: PickerOption<Kind>[] = (Object.keys(KIND_LABEL) as Kind[]).map((k) => {
-    const none = (k === "email" && !emailers.length) || (k === "event" && !calendars.length) || (k === "app" && !conns.length) || (k === "slack" && !slack);
+    const none = (k === "email" && !emailers.length) || (k === "event" && !calendars.length) || (k === "app" && !conns.length) || (k === "slack" && !slack) || (k === "linear" && !linear);
     const mark = k === "email" ? "app:email" : k === "event" ? "app:event" : k === "app" ? "app" : GITHUB_KINDS.includes(k) ? "github" : k;
-    return { value: k, label: KIND_LABEL[k], mark: <WakeMark mark={mark} size={13} />, ...(none ? { disabled: true, hint: k === "email" ? "Connect Gmail first" : k === "event" ? "Connect a calendar first" : k === "slack" ? "Connect Slack first" : "Connect an app first" } : {}) };
+    return { value: k, label: KIND_LABEL[k], mark: <WakeMark mark={mark} size={13} />, ...(none ? { disabled: true, hint: k === "email" ? "Connect Gmail first" : k === "event" ? "Connect a calendar first" : k === "slack" ? "Connect Slack first" : k === "linear" ? "Connect Linear first" : "Connect an app first" } : {}) };
   });
   const pickKind = (k: Kind) => put({ kind: k, server: (k === "email" ? emailers[0] : k === "event" ? calendars[0] : k === "app" ? conns[0] : undefined)?.name ?? d.server, ...(k !== d.kind ? { match: "", tool: "" } : {}) });
   const serverPick = (list: ConnectionView[]) =>

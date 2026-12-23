@@ -231,13 +231,13 @@ export const APP_TOOLS: MeshToolDef[] = [
   {
     name: "start_session",
     description:
-      "Ask the person to open threads: new Friday sessions, on this computer or another machine or VM (runs_on), each with a task and its own copy of the repo, run by a coding tool. Use it for separate pieces of work that can go on alongside each other (not for a step of your own task): split a task into 2-4 threads that touch different files with `threads`, or one thread with title and task. Nothing opens at once: the person sees one card listing them and presses Start (or asks you to do it here). You're told which started, with their ids to read_session or message_session. When they're done, the person brings them together into one commit from the card. Work for another machine or VM always goes here, as a thread with runs_on: never start a coding tool there over ssh yourself.",
+      "Ask the person to open threads: new Friday sessions, on this computer or another machine or VM (runs_on), each with a task and its own copy of the repo, run by a coding tool. Use it for separate pieces of work that can go on alongside each other (not for a step of your own task): split a task into a thread for each separate part, touching different files, with `threads`, or one thread with title and task. Nothing opens at once: the person sees one card listing them and presses Start (or asks you to do it here). You're told which started, with their ids to read_session or message_session. When they're done, the person brings them together into one commit from the card. Work for another machine or VM always goes here, as a thread with runs_on: never start a coding tool there over ssh yourself.",
     inputSchema: obj(
       {
         threads: {
           type: "array",
           description:
-            "The threads, 1-4: each its title, its task as a complete instruction (what, where, what done looks like), and what it does in a few words for the card. Give a thread its own tool, model or account only when the person named one for it (\"Codex for the server\", \"Opus 5.5 for the UI\", \"on my work account\"): write it as they did and Friday finds it. Never pick one yourself; left out, a thread runs on yours.",
+            "The threads, all of them in this one call, however many separate parts there are: as many start at once as the computer has room for and the rest start by themselves as those end, so never hold some back. Each has its title, its task as a complete instruction (what, where, what done looks like), and what it does in a few words for the card. Give a thread its own tool, model or account only when the person named one for it (\"Codex for the server\", \"Opus 5.5 for the UI\", \"on my work account\"): write it as they did and Friday finds it. Never pick one yourself; left out, a thread runs on yours.",
           items: obj(
             {
               title: { type: "string" },
@@ -260,7 +260,7 @@ export const APP_TOOLS: MeshToolDef[] = [
         agreements: {
           type: "array",
           description:
-            "The shapes these threads share, agreed before they start (up to 6): a type, an endpoint, a prop two of them both build to. Each its title, its terms in a few exact lines, the files it covers (repo-relative, a folder ends in /), and between: the titles of the threads it binds, two at least. Shown on the card; agreed when the person presses Start.",
+            "The shapes these threads share, agreed before they start: a type, an endpoint, a prop two of them both build to. Each its title, its terms in a few exact lines, the files it covers (repo-relative, a folder ends in /), and between: the titles of the threads it binds, two at least. Shown on the card; agreed when the person presses Start.",
           items: obj(
             {
               title: { type: "string" },
@@ -284,13 +284,15 @@ export const APP_TOOLS: MeshToolDef[] = [
   {
     name: "manage_threads",
     description:
-      "The person's threads in this project: ones you opened and ones they already had. list: each one, where it stands, its branch, when it last moved, and whether the person is writing in it. check: one's latest work (what its agent last said, uncommitted files, last commits; full: true for its last message whole). rename: give one a clearer title (its branch follows while it still has Friday's name and isn't pushed). rename_branch: name a branch for what its work is (this thread's own with no thread, or another's); a branch you rename with git yourself shows in Friday when your turn ends too. hand_off: send one a note its agent acts on. stop: stop one's running turn. close: close one whose work is already in your branch (brought together, or it changed nothing); refused while it works or has work not in yours, so nothing is lost. bring_together: bring threads together as one commit on your branch now, committed by itself once merged, with no checks run by Friday (you check what lands): the threads named in threads (ids or titles), else every finished linked thread (Friday also does this by itself when the last linked thread finishes). settle: a conflict Friday asked you about while bringing threads together, by keep (one side or both) or the whole settled file as content. list also names the branch the finished linked threads are merged on as they finish.",
+      "The person's threads in this project: ones you opened and ones they already had. list: each one, where it stands, its branch, when it last moved, and whether the person is writing in it. check: one's latest work (what its agent last said, uncommitted files, last commits; full: true for its last message whole). wait: wait here for a linked thread to end (all: true for every one), 90 seconds unless wait_seconds says; better to end your turn, since Friday wakes you. rename: give one a clearer title (its branch follows while it still has Friday's name and isn't pushed). rename_branch: name a branch for what its work is (this thread's own with no thread, or another's); a branch you rename with git yourself shows in Friday when your turn ends too. hand_off: send one a note its agent acts on. stop: stop one's running turn. close: close one whose work is already in your branch (brought together, or it changed nothing); refused while it works or has work not in yours, so nothing is lost. bring_together: bring threads together as one commit on your branch now, committed by itself once merged, with no checks run by Friday (you check what lands): the threads named in threads (ids or titles), else every finished linked thread (Friday also does this by itself when the last linked thread finishes). settle: a conflict Friday asked you about while bringing threads together, by keep (one side or both) or the whole settled file as content. list also names the branch the finished linked threads are merged on as they finish.",
     inputSchema: obj(
       {
-        action: { type: "string", enum: ["list", "check", "rename", "rename_branch", "hand_off", "stop", "close", "bring_together", "settle"] },
+        action: { type: "string", enum: ["list", "check", "wait", "rename", "rename_branch", "hand_off", "stop", "close", "bring_together", "settle"] },
         thread: { type: "string", description: "Which thread: its id or title (check, rename, rename_branch, hand_off, stop, close). Leave out for this thread (rename_branch)." },
         branch: { type: "string", description: "The branch's new name, as git takes it: friday/limit-test-retry (rename_branch)." },
-        threads: { type: "array", items: { type: "string" }, description: "Which threads to bring together, by id or title (bring_together). Leave out for every finished linked thread." },
+        threads: { type: "array", items: { type: "string" }, description: "Which threads, by id or title (bring_together, wait). Leave out for every finished linked thread, or to wait on any of them." },
+        all: { type: "boolean", description: "Until every one has ended, not the first (wait)." },
+        wait_seconds: { type: "number", description: "How long to wait, 110 at most (wait)." },
         title: { type: "string", description: "Its new title (rename)." },
         note: { type: "string", description: "What its agent should do or know (hand_off)." },
         file: { type: "string", description: "The conflicted file, as Friday named it (settle)." },

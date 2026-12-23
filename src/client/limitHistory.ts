@@ -60,13 +60,13 @@ export const isWeekly = (w: Win) => w.minutes === 10_080 || w.label.startsWith("
  * What a window counts, when its tool has more than one of a length: "Opus" in "Weekly · Opus", "Gemini" in "5h · Gemini"; "" for
  * the tool's own. A five-hour or weekly window labelled only by what it counts ("Gemini models", as Antigravity readings kept from
  * before issue #30 say it, or Cursor's "Cursor models" week) is that group too: read only after a "·", Antigravity's two five-hour
- * windows both came out "5-hour" on its card.
+ * windows both came out "5-hour" on its card. Claude's own five-hour window, as an account's sign-in names it ("Session"), is the tool's own.
  */
 export function groupOf(w: Win): string {
   const label = w.label.trim();
   const of = label.includes("·")
     ? label.slice(label.indexOf("·") + 1).trim()
-    : (isFiveHour(w) || isWeekly(w)) && !/^(\d+\s*[hm]|weekly)$/i.test(label)
+    : (isFiveHour(w) || isWeekly(w)) && !/^(\d+\s*[hm]|\d+-hour|weekly|session)$/i.test(label)
       ? label.replace(/\s+models?$/i, "")
       : "";
   return of ? `${of[0]!.toUpperCase()}${of.slice(1)}` : "";
@@ -248,14 +248,16 @@ export function rightSize(tool: EngineTool, usd: number, weekly: Win | undefined
 // ── costs you corrected ─────────────────────────────────────────────────
 
 const COSTS = "mpa.planCosts";
-export function readCosts(): Partial<Record<EngineTool, number>> {
+/** By tool, and by `tool:account` for a tool's other accounts, which may be on another plan. */
+export type Costs = Partial<Record<EngineTool | `${EngineTool}:${string}`, number>>;
+export function readCosts(): Costs {
   try {
-    return JSON.parse(localStorage.getItem(COSTS) ?? "{}") as Partial<Record<EngineTool, number>>;
+    return JSON.parse(localStorage.getItem(COSTS) ?? "{}") as Costs;
   } catch {
     return {};
   }
 }
-export function saveCost(tool: EngineTool, usd: number | null): Partial<Record<EngineTool, number>> {
+export function saveCost(tool: keyof Costs, usd: number | null): Costs {
   const c = readCosts();
   if (usd === null || !Number.isFinite(usd) || usd < 0) delete c[tool];
   else c[tool] = Math.round(usd * 100) / 100;

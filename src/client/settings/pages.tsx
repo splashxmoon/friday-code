@@ -37,9 +37,6 @@ import { FreehandRow } from "./freehand-row.js";
 import { BesideRows } from "./beside-row.js";
 import { CoauthorRow } from "./coauthor-row.js";
 import { OneStepPrRow } from "./one-step-row.js";
-import { OwnModelsSection } from "../OwnModels.js";
-import { LocalModelsSection } from "../LocalModels.js";
-import { EditorSettings } from "../ide/VsCodeSettings.js";
 import { ChromeSettings } from "../ChromeSettings.js";
 import { ComputersSettings } from "../ComputersSettings.js";
 import { PoolSection, TailnetSection } from "../MachinePool.js";
@@ -48,7 +45,6 @@ import { WorkspacesSection } from "../SettingsWorkspaces.js";
 import "../workspace-sheet.css";
 import { ChannelsSection } from "../SettingsChannels.js";
 import { PhoneSettings } from "../PhoneSettings.js";
-import { DefaultModelsSection } from "./default-models.js";
 import { BackdropMoreRows, BackdropRow } from "../SettingsBackdrop.js";
 import { ProjectMemory } from "../ProjectMemory.js";
 import { ChecksSettings } from "./ChecksSettings.js";
@@ -80,6 +76,15 @@ export function SetHeading({ id, title, badge, children }: { id: string; title: 
 
 export function AppearancePage({ identity }: { identity: Identity }) {
   void identity;
+  // The line under Theme drawn again when a backdrop or colour theme comes or goes (settings-24: it showed only after a reload).
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    const again = () => redraw((n) => n + 1);
+    const seen = new MutationObserver(again);
+    seen.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    addEventListener("friday:theme", again);
+    return () => (seen.disconnect(), removeEventListener("friday:theme", again));
+  }, []);
   return (
     <>
       <SetSection id="look" title="Look">
@@ -189,36 +194,7 @@ export function KeyboardPage() {
 }
 
 export function ToolsPage({ identity }: { identity: Identity }) {
-  return (
-    <>
-      <CodingToolsSection identity={identity} />
-      {isLocal() && (
-        <div data-setting="editor">
-          <EditorSettings identity={identity} />
-        </div>
-      )}
-    </>
-  );
-}
-
-export function ModelsPage({ identity, workspace, models }: { identity: Identity; workspace: WorkspaceUsage | null; /** Friday's own models, on a plan with Friday's agent (the hosted edition). */ models?: ReactNode }) {
-  return (
-    <>
-      {/* The model each tool starts on (the 2026-12-09 audit's fix 14). */}
-      {isLocal() && <DefaultModelsSection identity={identity} />}
-      {models}
-      <SetHeading id="models" title="On this computer and your own keys">
-        {/* Models on this computer that Friday starts itself (Arun, 2026-12-04: "spin up local models within Friday"). */}
-        <LocalModelsSection identity={identity} />
-        <div data-setting="own-models">
-          <SettingsGroup className="set-own-models">
-            <OwnModelsSection identity={identity} workspace={workspace} />
-          </SettingsGroup>
-        </div>
-        {/* No Claude Mythos card here (Arun, 2026-12-06: "get rid of this"): Mythos still shows in the model menu when it's there. */}
-      </SetHeading>
-    </>
-  );
+  return <CodingToolsSection identity={identity} />;
 }
 
 export function SafetyPage({ identity }: { identity: Identity }) {
@@ -354,7 +330,7 @@ export function DataPage({ identity, onUsage }: { identity: Identity; onUsage: (
           <StorageSection identity={identity} />
         </SetHeading>
       )}
-      {/* Usage is a page of its own: this says it leaves Settings. */}
+      {/* Usage is on the Models page: this says it leaves Settings. */}
       <SetSection id="usage" title="Usage">
         <SetRow label="Limits, costs and tokens" setting="usage">
           <Button variant="outline" size="sm" onClick={onUsage}>

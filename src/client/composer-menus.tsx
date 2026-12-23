@@ -57,7 +57,9 @@ export function ModeMenu({ reach }: { reach: MenuReach }) {
   const [open, setOpen] = useState(false);
   const now = reach.rows.find((r) => r.id === reach.now);
   const queued = reach.queued !== undefined ? reach.rows.find((r) => r.id === reach.queued) : undefined;
-  const shown = queued ?? now;
+  // The mode the agent runs in now, until the pick waiting for this run takes over: the button said "Manual" while it still ran
+  // with Full access (the app pass, thread-15). The menu ticks the pick, "After this run".
+  const shown = now ?? queued;
   const free = !!reach.freehand?.on;
   // Why it can't change now, said in the menu (Arun, 2026-12-17, the Mode menu "flickering open and close": it was its native
   // tooltip, said over the open menu and shown again each time the button redrew; no native tooltips on menu buttons).
@@ -108,7 +110,7 @@ export function ModeMenu({ reach }: { reach: MenuReach }) {
           variant="ghost"
           size="md"
           className="kit-mode"
-          aria-label={`Mode: ${modeName(shown)}${queued ? ", after this run" : ""}${free ? ", Freehand" : ""}`}
+          aria-label={`Mode: ${modeName(shown)}${queued && queued !== now ? `, ${modeName(queued)} after this run` : ""}${free ? ", Freehand" : ""}`}
           icon={<Icon name={free ? "flask" : (MODE_ICON[(shown?.id ?? "full") as EngineMode] ?? "shield")} size={13} />}
           iconRight={<Icon name="chevronDown" size={12} />}
         >

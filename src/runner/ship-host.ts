@@ -70,6 +70,8 @@ export async function deploysOf(repo: string, sha: string): Promise<Deploy[]> {
 export async function revertShipped(p: { cwd: string; sha: string; toMain: boolean; title: string }): Promise<{ sha?: string; prUrl?: string; branch?: string }> {
   if (!SHA.test(p.sha)) throw new Error("Which commit?");
   const top = await topOf(p.cwd);
+  // A repository with no remote: what shipped was only ever committed here, so it is reverted here, on the branch it is on.
+  if (!(await git(top, ["remote", "get-url", "origin"]).then(() => true, () => false))) return { sha: await revertHere(top, p.sha) };
   const c = await copyOfDefault(top);
   try {
     await git(c.dir, ["fetch", "-q", "origin", p.sha]).catch(() => "");
@@ -90,6 +92,45 @@ export async function revertShipped(p: { cwd: string; sha: string; toMain: boole
     return { branch, ...(r.prUrl ? { prUrl: r.prUrl } : {}) };
   } finally {
     await c.done();
+  }
+}
+
+/**
+ * Undo with no remote (tough-3): the commit reverted on the branch that holds it, main first, else the branch the folder is on. A
+ * branch checked out in a folder is reverted in that folder, only when nothing there is uncommitted; one checked out nowhere is
+ * reverted in a copy of its own and moved to the revert. The new commit's sha back.
+ */
+export async function revertHere(top: string, sha: string): Promise<string> {
+  const has = (ref: string) => git(top, ["merge-base", "--is-ancestor", sha, ref]).then(() => true, () => false);
+  const def = await defaultBranch(top).catch(() => "");
+  const current = (await git(top, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "")).trim();
+  const branch = def && (await has(`refs/heads/${def}`)) ? def : current && (await has(`refs/heads/${current}`)) ? current : "";
+  if (!branch) throw new Error(`${sha.slice(0, 7)} isn't on ${def || "main"} or the branch the folder is on any more, so there's nothing here to undo.`);
+  const revert = async (dir: string) => {
+    const parents = (await git(dir, ["rev-list", "--parents", "-n", "1", sha])).trim().split(" ").length - 1;
+    try {
+      await git(dir, ["revert", "--no-edit", ...(parents > 1 ? ["-m", "1"] : []), sha], 60_000);
+    } catch (e) {
+      await git(dir, ["revert", "--abort"]).catch(() => "");
+      throw new Error(`It doesn't undo cleanly on ${branch} any more (something since changed the same lines): ${(e as Error).message}`);
+    }
+    return (await git(dir, ["rev-parse", "HEAD"])).trim();
+  };
+  const trees = (await git(top, ["worktree", "list", "--porcelain"])).split("\n\n");
+  const at = trees.find((t) => t.split("\n").includes(`branch refs/heads/${branch}`))?.match(/^worktree (.+)$/m)?.[1];
+  if (at) {
+    if ((await git(at, ["status", "--porcelain", "--untracked-files=no"])).trim()) throw new Error(`${at} has changes not committed on ${branch}: commit them or put them aside, then press Undo again.`);
+    return revert(at);
+  }
+  const old = (await git(top, ["rev-parse", `refs/heads/${branch}`])).trim();
+  const dir = await mkdtemp(path.join(tmpdir(), "friday-undo-"));
+  try {
+    await inWorktreeLine(top, () => git(top, ["worktree", "add", "-q", "--detach", dir, old], 120_000));
+    const now = await revert(dir);
+    await git(top, ["update-ref", `refs/heads/${branch}`, now, old]);
+    return now;
+  } finally {
+    await inWorktreeLine(top, () => git(top, ["worktree", "remove", "--force", dir])).catch(() => rm(dir, { recursive: true, force: true }));
   }
 }
 

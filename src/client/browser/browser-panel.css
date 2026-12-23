@@ -44,6 +44,10 @@
 /* Bars under the toolbar, only while a mode is on */
 .bp-under { height: 36px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--ink-2); white-space: nowrap; min-width: 0; background: var(--panel); }
 .bp-sp { flex: 1; }
+/* Compare at the panel's normal 380 px: the words give way, Done stays on screen (panels-22). */
+.bp-cbar .bp-cbar-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bp-cbar .bp-sp { min-width: 0; }
+.bp-cbar .bp-pick, .bp-cbar-done { flex: none; }
 .bp-dbar { justify-content: center; }
 .bp-dv { width: 1px; height: 16px; background: var(--border-strong); }
 .bp-pick { all: unset; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border-radius: var(--r-sm); cursor: pointer; color: var(--ink); font-size: 12px; }

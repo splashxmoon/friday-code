@@ -135,8 +135,10 @@ export function backNote(state: SessionState, events: SessionEvent[], lane: stri
  */
 export const CONTINUE_AFTER_LIMIT = "Continue where you left off. Retry with the same models you were using, including for subagents.";
 export const RESUME_NUDGE = `[session] The usage limit has reset. ${CONTINUE_AFTER_LIMIT}`;
+/** The same carry-on after the model's service failed rather than a limit (thread-9): no limit was hit, so none is said to have reset. */
+export const OUTAGE_NUDGE = "[session] Your model's service had a problem and your last turn stopped; it is being tried again now. Continue where you left off. Retry with the same models you were using, including for subagents.";
 /** The words it was sent before, still in older sessions' records: read as the same nudge. */
-const RESUME_NUDGES = new Set([RESUME_NUDGE, "[session] The usage limit has reset. Carry on with the task where you left off; don't start over."]);
+const RESUME_NUDGES = new Set([RESUME_NUDGE, OUTAGE_NUDGE, "[session] The usage limit has reset. Carry on with the task where you left off; don't start over."]);
 /** Whether a message is the carry-on sent when a usage limit lifted, now or as an older Friday said it. */
 export const isResumeNudge = (text: string): boolean => RESUME_NUDGES.has(text);
 

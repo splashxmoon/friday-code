@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ArtifactChange, ArtifactNote } from "../artifacts.js";
 import { Icon } from "./icons.js";
 import { ago, colourOf, homeMate, nameOf, Who, type KindProps } from "./work-kit.js";
+import { mateOn, mateStatus, useTeamNow } from "./Teammates.js";
 
 /**
  * Beside an open artifact (Arun, 2026-11-30: "add various QoL features and editing features", after affectUI's Comments Panel):
@@ -78,7 +79,7 @@ export function CommentsPanel({ a, mates, act, ask, quote, clearQuote, onClose }
       </div>
       <div className="art-side-list">
         {!list.length && <p className="art-side-empty">{tab === "all" ? "Notes, questions and edits on it show here. Select text to comment on it, or ask a mate with /edit." : tab === "questions" ? "No questions open." : "No edits yet."}</p>}
-        {list.map((x) => ("change" in x ? <ChangeItem key={x.change.id} c={x.change} /> : <NoteItem key={x.note.id} n={x.note} act={act} ask={ask} />))}
+        {list.map((x) => ("change" in x ? <ChangeItem key={x.change.id} c={x.change} /> : <NoteItem key={x.note.id} n={x.note} changes={a.changes} act={act} ask={ask} />))}
       </div>
       <form
         className="art-composer"
@@ -115,7 +116,7 @@ export function CommentsPanel({ a, mates, act, ask, quote, clearQuote, onClose }
         {(editing || mention) && mates.length > 0 && (
           <div className="art-composer-who">
             <span>{editing ? "Run edit with" : "Ask"}</span>
-            {mates.slice(0, 6).map((l) => (
+            {mates.map((l) => (
               <button key={l} type="button" className={`art-who-pick${target === l ? " on" : ""}`} onClick={() => setWho(l)} style={{ ["--who" as string]: colourOf(l) }} aria-pressed={target === l}>
                 <Who lane={l} size={16} />
                 {nameOf(l)}
@@ -147,7 +148,14 @@ function ChangeItem({ c }: { c: ArtifactChange }) {
   );
 }
 
-function NoteItem({ n, act, ask }: { n: ArtifactNote; act: KindProps["act"]; ask: KindProps["ask"] }) {
+function NoteItem({ n, changes, act, ask }: { n: ArtifactNote; changes: readonly ArtifactChange[]; act: KindProps["act"]; ask: KindProps["ask"] }) {
+  useTeamNow();
+  // An /edit asked of a mate: on it while it works, then whether it changed anything since (crew-38: "on it" stayed for good).
+  const to = n.kind === "edit" ? n.to : undefined;
+  const toMate = to ? mateOn(to.lane) : undefined;
+  const edited = to ? changes.some((c) => c.lane === to.lane && c.at >= n.at) : false;
+  // Just asked, before its run shows as started, it is on it too.
+  const onIt = !!toMate && (mateStatus(toMate).state === "working" || Date.now() - n.at < 20_000);
   const [reply, setReply] = useState("");
   const [open, setOpen] = useState(false);
   const mate = n.lane !== "you";
@@ -197,10 +205,10 @@ function NoteItem({ n, act, ask }: { n: ArtifactNote; act: KindProps["act"]; ask
         </form>
       ) : (
         <div className="art-item-acts">
-          {n.kind === "edit" && n.to && !(n.replies ?? []).length && (
-            <span className="art-running" style={{ ["--who" as string]: colourOf(n.to.lane) }}>
-              <Who lane={n.to.lane} size={14} />
-              {n.to.name} on it
+          {to && !(n.replies ?? []).length && (
+            <span className={onIt && !edited ? "art-running" : "art-done"} style={{ ["--who" as string]: colourOf(to.lane) }}>
+              <Who lane={to.lane} size={14} />
+              {edited ? `${to.name} edited it` : onIt ? `${to.name} on it` : `${to.name} didn't change it`}
             </span>
           )}
           <button type="button" className="btn small ghost" onClick={() => setOpen(true)}>

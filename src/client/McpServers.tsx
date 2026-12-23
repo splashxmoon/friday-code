@@ -129,10 +129,19 @@ function CustomServer({ identity, servers, open, onOpenChange: setOpen, onAdded 
   const [err, setErr] = useState("");
   /** Saved but off: it's under Connected now, so the sheet only closes; adding again would make a second. */
   const [saved, setSaved] = useState(false);
+  /** The server saved off by the last try: a corrected address replaces it rather than making a second (pages-12). */
+  const [savedId, setSavedId] = useState("");
   // Each time it opens, it starts empty.
   useEffect(() => {
-    if (open) setSaved(false), setPaste(false), setWhere("remote"), setName(""), setAddr(""), setKey(""), setEnvName(""), setErr("");
+    if (open) setSaved(false), setSavedId(""), setPaste(false), setWhere("remote"), setName(""), setAddr(""), setKey(""), setEnvName(""), setErr("");
   }, [open]);
+  /** A change after a failed test: the button is Test again, not Done. */
+  const edited = () => saved && setSaved(false);
+  /** Not kept after all: the one saved off goes, and the sheet closes. */
+  const dropSaved = async () => {
+    if (savedId) await call(identity, "connections.remove", { id: savedId }).then(onAdded, () => {});
+    setOpen(false);
+  };
   const remote = where === "remote";
   const add = async () => {
     if (!addr.trim() || busy) return;
@@ -154,10 +163,11 @@ function CustomServer({ identity, servers, open, onOpenChange: setOpen, onAdded 
       // A placeholder in what was given (an address with {API_KEY} in it) takes the key.
       const values = Object.fromEntries(d.needs.map((n) => [`${n.where}:${n.key}`, k]));
       if (d.needs.length && !k) throw new Error(`It asks for ${d.needs.map((n) => n.key).join(", ")}: give it as its key.`);
+      if (savedId) await call(identity, "connections.remove", { id: savedId }), setSavedId("");
       const a = await call<{ server: ConnectionView }>(identity, "connections.add", { draft, values });
       onAdded();
       if (a.server.status?.ok) setOpen(false);
-      else setSaved(true), setErr(`Saved, but it's off: ${a.server.status?.error ?? "it didn't answer."} It's under Connected to try again.`);
+      else setSaved(true), setSavedId(a.server.id), setErr(`Saved, but it's off: ${a.server.status?.error ?? "it didn't answer."} Correct it here and test again, or keep it under Connected.`);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -197,12 +207,12 @@ function CustomServer({ identity, servers, open, onOpenChange: setOpen, onAdded 
               </div>
               <label className="mdir-field">
                 <span>Name</span>
-                <input value={name} maxLength={40} placeholder={remote ? "acme" : "my-tools"} autoComplete="off" spellCheck={false} onChange={(e) => setName(e.target.value)} />
+                <input value={name} maxLength={40} placeholder={remote ? "acme" : "my-tools"} autoComplete="off" spellCheck={false} onChange={(e) => (setName(e.target.value), edited())} />
                 <small>How it's shown here and named to the tools. Left empty, it's named from {remote ? "the address" : "the command"}.</small>
               </label>
               <label className="mdir-field">
                 <span>{remote ? "Server URL" : "Command"}</span>
-                <input className="msv-mono" value={addr} autoFocus placeholder={remote ? "https://mcp.example.com/mcp" : "npx -y @acme/mcp-server"} autoComplete="off" spellCheck={false} onChange={(e) => setAddr(e.target.value)} />
+                <input className="msv-mono" value={addr} autoFocus placeholder={remote ? "https://mcp.example.com/mcp" : "npx -y @acme/mcp-server"} autoComplete="off" spellCheck={false} onChange={(e) => (setAddr(e.target.value), edited())} />
                 <small>{remote ? "The address where it takes MCP requests. An address ending in /sse is spoken to the older way." : "What starts it on this computer. Friday starts it once to check it answers."}</small>
               </label>
               {remote ? (
@@ -210,7 +220,7 @@ function CustomServer({ identity, servers, open, onOpenChange: setOpen, onAdded 
                   <span>
                     API key <em>optional</em>
                   </span>
-                  <input type="password" value={key} placeholder="Paste its key" autoComplete="off" onChange={(e) => setKey(e.target.value)} />
+                  <input type="password" value={key} placeholder="Paste its key" autoComplete="off" onChange={(e) => (setKey(e.target.value), edited())} />
                   <small>Sent as a Bearer token. Kept on this computer in a file only you can read, and never shown again.</small>
                 </label>
               ) : (
@@ -219,8 +229,8 @@ function CustomServer({ identity, servers, open, onOpenChange: setOpen, onAdded 
                     Key <em>optional</em>
                   </span>
                   <span className="msv-env">
-                    <input className="msv-mono" value={envName} placeholder="ACME_API_KEY" aria-label="Its variable" autoComplete="off" spellCheck={false} onChange={(e) => setEnvName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))} />
-                    <input type="password" value={key} placeholder="Its value" aria-label="Its value" autoComplete="off" onChange={(e) => setKey(e.target.value)} />
+                    <input className="msv-mono" value={envName} placeholder="ACME_API_KEY" aria-label="Its variable" autoComplete="off" spellCheck={false} onChange={(e) => (setEnvName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_")), edited())} />
+                    <input type="password" value={key} placeholder="Its value" aria-label="Its value" autoComplete="off" onChange={(e) => (setKey(e.target.value), edited())} />
                   </span>
                   <small>Given to it as this environment variable. Kept on this computer, and never shown again.</small>
                 </div>
@@ -236,8 +246,8 @@ function CustomServer({ identity, servers, open, onOpenChange: setOpen, onAdded 
                   Paste a config instead
                 </button>
                 <span className="msv-acts">
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)}>
-                    Cancel
+                  <Button type="button" variant="ghost" size="sm" onClick={() => void (savedId ? dropSaved() : setOpen(false))}>
+                    {savedId ? "Don't keep it" : "Cancel"}
                   </Button>
                   {saved ? (
                     <Button type="button" size="sm" onClick={() => setOpen(false)}>
@@ -245,7 +255,7 @@ function CustomServer({ identity, servers, open, onOpenChange: setOpen, onAdded 
                     </Button>
                   ) : (
                     <Button type="submit" size="sm" disabled={!addr.trim() || busy || (!remote && !!key.trim() && !envName.trim())}>
-                      {busy ? "Testing…" : "Add and test"}
+                      {busy ? "Testing…" : savedId ? "Test again" : "Add and test"}
                     </Button>
                   )}
                 </span>

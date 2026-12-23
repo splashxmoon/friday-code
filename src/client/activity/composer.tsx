@@ -14,7 +14,6 @@ import { Face, MentionBackdrop, RoomFolderCard, TeamRecipients, TeamWorking, Tea
 import { Icon } from "../icons.js";
 import type { TalkThread } from "../../talk.js";
 import { loadRecents } from "../storage.js";
-import { InTerminalNote } from "../Terminal.js";
 import { PromptInput, usePromptInputAttachments, PromptInputActionAddAttachments, PromptInputActionMenu, PromptInputActionMenuContent, PromptInputActionMenuItem, PromptInputActionMenuTrigger, PromptInputAttachment, PromptInputAttachments, PromptInputBody, PromptInputFooter, PromptInputHeader, type PromptInputMessage, PromptInputSubmit, PromptInputTextarea, PromptInputTools } from "@/components/ai-elements/prompt-input";
 import { type ReactNode, type RefObject, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { StateRing } from "../presence.js";
@@ -615,6 +614,9 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
         : running && waitsOnPerson(state, lane)
         ? // Waiting on an answer: the box answers it, not a redirect of work that has stopped to ask (2026-10-27 audit).
           `Answer ${name}, or tell ${they.it} something else…`
+        : running && state.terminals?.[lane]
+        ? // Its turn is in its own terminal, which takes nothing mid-turn (thread-terminal.tsx).
+          interrupt ? `Stop that and tell ${name}…` : `Tell ${name} what to do after this turn…`
         : running
         ? interrupt
           ? `Redirect ${name} now, cutting ${they.its} current step short…`
@@ -870,6 +872,8 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
   // "Send now" ends with the send, however it ends: an aside, nothing to run on, a crew hand-off or a key held back left it on before.
   const onSubmit = async (msg: PromptInputMessage) => {
     keepInterrupt.current = false;
+    // Said from the box itself, so its own chat (conversation.tsx) goes down to the message just sent (thread-7).
+    if (msg.text?.trim() || msg.files?.length) (document.activeElement ?? document.body).dispatchEvent(new CustomEvent("friday:own-send", { bubbles: true }));
     try {
       await submit(msg);
     } finally {
@@ -998,8 +1002,6 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
     // data-blank: nothing in the box (split-layout.css folds it to one line in a small pane), said here rather than by
     // `:has(textarea:placeholder-shown)` for the same reason.
     <div className={cn("composer", `mode-${mode === "claim" ? "drive" : mode}`, toPeople && "to-people", state.options.team && inView === ALL && "team-box")} data-blank={typed ? undefined : ""}>
-      {/* Out in a terminal (Terminal.tsx laneTerminal): what is sent waits, and this says so before it is typed, not after. */}
-      {state.terminals?.[lane] && <InTerminalNote sid={sid} invite={invite} lane={lane} tool={state.engines[lane]?.tool} mine={state.engines[lane]?.hostId === me.id} />}
       <AccountDefaultNote ctx={ctx} lane={lane} />
       {/* Back from parked (park.ts, spec 26 item 9): one quiet line and Carry on, for an hour after Resume. */}
       {lane === MAIN_LANE && !state.options.team && (
@@ -1164,6 +1166,7 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
             }}
           />
           <VoiceLive v={voice} />
+          <KeepAttachments draftKey={draftKey} />
         </PromptInputBody>
         <PromptInputFooter data-voice={voice.phase.kind !== "idle" ? "" : undefined}>
           {/* While voice has something to say (listening, its download, a line on what happened), it has the footer's left side. */}
@@ -1491,6 +1494,35 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
  * back), drawn by the kit's menu (composer-menus.tsx). Here because it needs the box's form, which holds the attachments: ⌘U and
  * Attach open its file picker.
  */
+/** Each box's unsent attachments, as files, while Friday is open: its words are kept in storage, and these went with a switch (thread-2). */
+const keptFiles = new Map<string, File[]>();
+
+/**
+ * The files in the box kept beside its words, so opening another thread and coming back finds both. Read as files while their
+ * addresses are alive (the box lets them go as it closes), and put back when the box opens empty.
+ */
+function KeepAttachments({ draftKey }: { draftKey: string }) {
+  const att = usePromptInputAttachments();
+  const back = useRef("");
+  useEffect(() => {
+    if (back.current === draftKey) return;
+    back.current = draftKey;
+    const had = keptFiles.get(draftKey);
+    if (had?.length && !att.files.length) att.add(had);
+  }, [draftKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (back.current !== draftKey) return;
+    const now = att.files;
+    if (!now.length) return void keptFiles.delete(draftKey);
+    let live = true;
+    void Promise.all(now.map((f) => fetch(f.url).then((r) => r.blob()).then((b) => new File([b], f.filename ?? "file", { type: f.mediaType ?? b.type }))))
+      .then((files) => live && keptFiles.set(draftKey, files))
+      .catch(() => {});
+    return () => void (live = false);
+  }, [att.files, draftKey]);
+  return null;
+}
+
 function PlusMenu({ items, sid, box, stashed }: { items: (attach: () => void) => KitItem[]; sid: string; box: RefObject<HTMLTextAreaElement | null>; stashed: number }) {
   const att = usePromptInputAttachments();
   const open = useRef(att.openFileDialog);

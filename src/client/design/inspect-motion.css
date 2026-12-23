@@ -1,0 +1,20 @@
+/* Motion in the right panel (inspect-motion.tsx, inspect-pace.tsx). */
+.dzi-moves .ui-tglc { --ui-tglc-gap: 6px; }
+.dzi-pace { overflow: clip; overflow-clip-margin: 6px; box-sizing: border-box; height: 112px; padding: 0 10px; border-radius: var(--r-sm); background: var(--card); box-shadow: 0 0 0 1px var(--border); }
+.dzi-pace__in { position: relative; height: 100%; }
+.dzi-pace svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.dzi-pace path { fill: none; stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.dzi-pace__edge { stroke: var(--border); stroke-dasharray: 2 3; }
+.dzi-pace__arm { stroke: color-mix(in srgb, var(--acc) 55%, transparent); }
+.dzi-pace .dzi-pace__line { stroke: var(--ink); stroke-width: 1.75px; stroke-linecap: round; stroke-linejoin: round; }
+.dzi-pace__grip { position: absolute; box-sizing: border-box; width: 12px; height: 12px; margin: -6px 0 0 -6px; padding: 0; border: 2px solid var(--acc); border-radius: 50%; background: var(--card); cursor: grab; touch-action: none; }
+.dzi-pace__grip::after { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
+.dzi-pace__grip:hover, .dzi-pace__grip:active { background: var(--acc); }
+.dzi-pace__grip:active { cursor: grabbing; }
+.dzi-pace__grip:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.dzi-pace__track { margin-top: 10px; padding: 0 10px; }
+.dzi-pace__track > span { display: block; position: relative; height: 2px; margin: 5px 0; border-radius: 1px; background: var(--border); }
+.dzi-pace__track > span > span { position: absolute; left: 0; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--acc); }
+.dzi-rule { width: 100%; height: 1px; margin: 3px 0; border: 0; background: var(--border); }
+.dzi-play { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+.dzi-play > :first-child, .dzi-play > :first-child > .ui-buttonc { flex: 1 1 0; }

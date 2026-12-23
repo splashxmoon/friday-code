@@ -280,7 +280,7 @@ export function LinearMark({ size = 16, className }: MarkProps) {
 }
 
 /**
- * The model servers' own marks, for Settings › Your models, where they were grey letter tiles (audit REST-25, Arun 2026-11-04):
+ * The model servers' own marks, for the Models page, where they were grey letter tiles (audit REST-25, Arun 2026-11-04):
  * Groq's orange "g", Mistral's pixel M in its sunset rows, Together's blue, Ollama's llama and LM Studio's purple. Drawn small and
  * plain, in each one's colours; Ollama's, black on white as it ships, takes the ink so it reads in both themes.
  */

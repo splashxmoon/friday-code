@@ -32,12 +32,13 @@ html.glass .board-page { --bd-well: color-mix(in srgb, var(--ink) 4%, transparen
 .board-page .bd-filter:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 
 /* ── Buttons, chips and counts are the kit's (Button, Badge, IconButton): 28 tall at radius 6, chips 18 at radius 5. A key on a
-   button shows only while its card has the keyboard: only then does the key answer it (as the thread's permission card). */
+   button shows only while its card has the keyboard: only then does the key answer it (as the thread's permission card). Its room is
+   there all the while: a press gives the card the keyboard, and keys coming in then moved Run it under the pointer that pressed Don't. */
 .board-page .bd-keyed kbd {
-  display: var(--bd-kbd, none); place-items: center; height: 18px; min-width: 18px; padding: 0 4px; border: 0; border-radius: 4px; background: var(--hover);
+  display: inline-grid; visibility: var(--bd-kbd, hidden); place-items: center; height: 18px; min-width: 18px; padding: 0 4px; border: 0; border-radius: 4px; background: var(--hover);
   color: var(--faint); font: 500 10px/18px var(--font); box-shadow: none;
 }
-.board-page .bd-need:focus-within { --bd-kbd: inline-grid; }
+.board-page .bd-need:focus-within { --bd-kbd: visible; }
 .board-page .bd-keyed .ui-buttonc__icon:has(kbd) { width: auto; height: auto; }
 .board-page .bd-keyed[data-variant="primary"] kbd { background: color-mix(in srgb, var(--on-accent) 16%, transparent); color: color-mix(in srgb, var(--on-accent) 72%, transparent); }
 .board-page .bd-empty { margin: 48px auto 0; }
@@ -92,6 +93,9 @@ html.glass .board-page { --bd-well: color-mix(in srgb, var(--ink) 4%, transparen
   background: transparent; color: var(--faint); cursor: pointer;
 }
 .board-page .bd-need-who .bd-need-when + .bd-need-dismiss, .board-page .bd-need-who .bd-need-where + .bd-need-dismiss { margin-left: auto; }
+/* At the end of the first line however the line wraps, as on the cards beside it (tough-15: it dropped onto a line of its own). */
+.board-page .bd-need-who:has(> .bd-need-dismiss) { position: relative; padding-right: 22px; }
+.board-page .bd-need-who > .bd-need-dismiss { position: absolute; top: -3px; right: 0; margin: 0 -6px 0 0; }
 .board-page .bd-need-dismiss:hover { background: var(--hover); color: var(--ink); }
 .board-page .bd-need-dismiss:focus-visible { outline: 2px solid var(--border-focus); }
 /* An open decision's choices: the dock's numbered rows (decision-dock.css .dkc-opt), each wrapping, the agent's pick tagged. */

@@ -8,7 +8,6 @@ import { openWorkflows } from "./team-workflow-view.js";
 import { choosePlace } from "./WorkMode.js";
 import { byState } from "./presence.js";
 import { isLocal } from "./edition.js";
-import { swapMode } from "./ide/mode.js";
 import "./palette.css";
 
 export interface Action {
@@ -124,7 +123,7 @@ export function baseActions(p: {
   newSession: () => void;
   goto: (
     where:
-      | "connections" | "agents" | "automations" | "people" | "board" | "review" | "needs" | "mcp" | "skills" | "usage" | "settings" | "release" | "deepdive" | "sessions-board" | "tickets",
+      | "connections" | "agents" | "automations" | "people" | "board" | "review" | "needs" | "mcp" | "skills" | "models" | "usage" | "settings" | "release" | "deepdive" | "design" | "new-design" | "sessions-board" | "tickets",
   ) => void;
   /** Home: the new-thread page, with the sidebar's Sessions. */
   home?: () => void;
@@ -168,9 +167,9 @@ export function baseActions(p: {
           { id: "mcp", label: "Plugins", hint: "Customize", icon: "sliders" as const, group: "Go to", run: () => p.goto("mcp") },
           { id: "skills", label: "Skills", hint: "Customize", icon: "sliders" as const, group: "Go to", run: () => p.goto("skills") },
           // On the rail and nowhere in ⌘K before (the 2026-12-09 audit's fix 11).
+          { id: "design", label: "Design", icon: "design" as const, group: "Go to", run: () => p.goto("design") },
+          { id: "new-design", label: "New design", icon: "design" as const, group: "Create", run: () => p.goto("new-design") },
           { id: "deepdive", label: "Deep Dive", hint: "Your repo's wiki and questions", icon: "puzzle" as const, group: "Go to", run: () => p.goto("deepdive") },
-          // The IDE, by name: ⌘E was its only way in from the keyboard.
-          { id: "ide", label: "Open the IDE", hint: shortcut("⌘E"), icon: "code" as const, group: "Go to", run: () => swapMode() },
           // Point at it (point-key.ts) for whoever hasn't learnt its key yet (Arun, 2026-12-02).
           { id: "point", label: "Point at it", hint: shortcut("⌥⇧"), icon: "navPoint" as const, group: "Session", run: () => void dispatchEvent(new Event("friday:point-at-it")) },
         ]
@@ -183,7 +182,10 @@ export function baseActions(p: {
     { id: "place-code", label: "Sessions", hint: "Your coding sessions", icon: "chat", group: "Go to", run: () => choosePlace("code") },
     { id: "place-team", label: "Crew", hint: "Your agents", icon: "users", group: "Go to", run: () => choosePlace("team") },
     ...(p.local ? [] : [{ id: "agents", label: "Saved agents", icon: "agent" as const, group: "Go to", run: () => p.goto("agents") }]),
-    { id: "usage", label: "Usage", icon: "usage", group: "Go to", run: () => p.goto("usage") },
+    { id: "models", label: "Models", hint: "Usage, this computer, API keys", icon: "cpu", group: "Go to", run: () => p.goto("models") },
+    // Its tabs by name, as they were found when each was a page or a Settings heading of its own.
+    { id: "usage", label: "Usage", hint: "Models", icon: "usage", group: "Go to", run: () => p.goto("usage") },
+    ...[["local-models", "Models on this computer"], ["own-models", "API keys"]].map(([tab, label]) => ({ id: tab!, label: label!, hint: "Models", icon: "cpu" as const, group: "Go to", run: () => dispatchEvent(new CustomEvent("friday:settings", { detail: { tab } })) })),
     ...(p.team === false
       ? []
       : [
@@ -192,10 +194,9 @@ export function baseActions(p: {
     { id: "settings", label: "Settings", icon: "settings", group: "Go to", run: () => p.goto("settings") },
     // Every Settings section by name, so "appearance" or "shortcuts" lands on its page without a second search.
     ...SECTIONS.map((s) => ({ id: `settings-${s.id}`, label: `Settings · ${s.label}`, icon: "settings" as const, group: "Go to", run: () => dispatchEvent(new CustomEvent("friday:settings", { detail: { tab: s.id } })) })),
-    // The waiting cards come last in the Tab order (after the page); this goes straight to the first one.
-    ...(typeof document !== "undefined" && document.querySelector(".sb-group-needs .dass-row")
-      ? [{ id: "waiting", label: "Go to what is waiting on you", icon: "hand" as const, group: "Go to", run: () => requestAnimationFrame(() => document.querySelector<HTMLElement>(".sb-group-needs .dass-row")?.focus()) }]
-      : []),
+    // Straight to the first thread waiting on you, opened: focusing its sidebar row did nothing to see, and nothing at all with the
+    // sidebar away (the app pass, start-11).
+    ...((w) => (w ? [{ id: "waiting", label: "Go to what is waiting on you", hint: w.alias || w.title, icon: "hand" as const, group: "Go to", run: () => p.open(w) }] : []))(p.recents.find((r) => p.stateOf?.(r.sid) === "needs")),
     { id: "sidebar", label: "Show or hide the sidebar", hint: shortcut("⌘B"), icon: "panel", group: "View", run: p.toggleSidebar },
     ...(p.look
       ? [

@@ -1,6 +1,7 @@
 import "./session-chat.css";
 import "./thread-polish.css";
 import "./session-polish.css";
+import "./quiet-chat.css";
 import { agentNameFor, laneNamesFrom } from "./agent-name.js";
 import { patchLines } from "./patchLines.js";
 import { group } from "./activity/fold.js";

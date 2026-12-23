@@ -16,6 +16,14 @@
  */
 import { spawn } from "node:child_process";
 
+// Typed by an agent inside a Friday thread, whose shell found this `friday` first: its own command, not another Friday to start
+// (runner/friday-cli.ts). `friday` alone, `mcp` and the flags are still this one's.
+if (process.env.FRIDAY_CLI && process.env.FRIDAY_MESH_FILE && process.argv[2] && (await import("../runner/friday-cli.js")).isVerb(process.argv[2])) {
+  const { dirname, join } = await import("node:path");
+  const child = spawn(process.env.FRIDAY_NODE || process.execPath, [join(dirname(process.env.FRIDAY_CLI), "..", "friday-cli.mjs"), ...process.argv.slice(2)], { stdio: "inherit", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } });
+  const code = await new Promise<number>((r) => (child.on("exit", (c) => r(c ?? 1)), child.on("error", () => r(3))));
+  process.exit(code);
+}
 // Not a Friday to start: the server an outside agent runs, which only talks to the Friday already running (outside-mcp.ts).
 if (process.argv[2] === "mcp") {
   await (await import("./outside-mcp.js")).serveOutsideMcp();

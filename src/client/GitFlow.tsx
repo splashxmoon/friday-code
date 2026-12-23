@@ -605,7 +605,9 @@ export function FlowRow(p: FlowProps & { onOpen: () => void; menu: (row: ReactNo
   const st = f.step;
   const busy = f.snap.busy;
   const press = () => {
-    if (!st) return p.onOpen();
+    // Nothing to do next (nothing to commit, all pushed): the row opens the changes, as it says, where go() did nothing (the app pass,
+    // panels-16).
+    if (!st || st.kind === "none") return p.onOpen();
     if (st.kind.startsWith("commit") || st.kind === "pr") {
       p.onOpen();
       openFlow(p.sid, st.kind === "pr" ? "pr" : "commit");

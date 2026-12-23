@@ -113,7 +113,7 @@ export function ThreadView({ thread, me, send, agent = "the agent", canSend = fa
  * later with the others) and Send (to the agent now). ⌘↵ sends when there is an agent to send to, else adds. Edit and Reply use it
  * with one button.
  */
-export function NoteDraft({ initial, where, agent, save, onSave, onCancel }: { initial: string; where: string; agent?: string; save?: string; onSave: (text: string, now: boolean) => void; onCancel: () => void }) {
+export function NoteDraft({ initial, where, agent, save, onSave, onCancel, onText }: { initial: string; where: string; agent?: string; save?: string; onSave: (text: string, now: boolean) => void; onCancel: () => void; /** Each change, for a note stretched to a range to keep what was typed. */ onText?: (text: string) => void }) {
   const [text, setText] = useState(initial);
   const ok = !!text.trim();
   const sends = !!agent && !save;
@@ -132,7 +132,10 @@ export function NoteDraft({ initial, where, agent, save, onSave, onCancel }: { i
         value={text}
         aria-label={save === "Reply" ? "Reply" : "Note"}
         placeholder={save === "Reply" ? "Reply" : "What should change here?"}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          onText?.(e.target.value);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ok) (e.preventDefault(), onSave(text, sends));
           if (e.key === "Escape") onCancel();

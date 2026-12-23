@@ -71,7 +71,15 @@ export function checksLine(done: number, total: number, state: PrView["checks"],
 export function commitSet(s: { staged: string[]; unstaged: string[]; untracked: string[]; conflicted: number }, agent: string[]): { kind: "staged" | "files" | "all" | null; paths: Set<string> } {
   const all = [...new Set([...s.staged, ...s.unstaged, ...s.untracked])];
   if (s.staged.length) return { kind: "staged", paths: new Set(s.staged) };
-  if (agent.length && !s.conflicted) return { kind: "files", paths: new Set(all.filter((p) => agent.some((a) => a === p || p.endsWith(`/${a}`)))) };
+  if (agent.length && !s.conflicted) {
+    // A set first: with thousands of files on both sides, a scan each was millions of comparisons on every render (tough-11).
+    const exact = new Set(agent);
+    const mine = (p: string) => {
+      for (let i = p.indexOf("/"); i >= 0; i = p.indexOf("/", i + 1)) if (exact.has(p.slice(i + 1))) return true;
+      return exact.has(p);
+    };
+    return { kind: "files", paths: new Set(all.filter(mine)) };
+  }
   if (all.length && !s.conflicted) return { kind: "all", paths: new Set(all) };
   return { kind: null, paths: new Set() };
 }

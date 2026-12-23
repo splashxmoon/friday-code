@@ -148,3 +148,8 @@ test("a repo's remote branches are read for real: ls-remote of a local bare repo
   assert.equal(r.default, "trunk");
   assert.deepEqual([...r.branches].sort(), ["feature/x", "main", "trunk"]);
 });
+
+test("cleanRoom refuses a folder that isn't there (crew-35)", () => {
+  assert.throws(() => cleanRoom({ project: { repo: "/no/such/folder/friday-test" } }, []), /isn't there/);
+  assert.equal(cleanRoom({ project: { repo: process.cwd() } }, []).project?.repo, process.cwd());
+});

@@ -17,6 +17,10 @@ import { parseAsks } from "./ask-parse.js";
  * by what a person would do next, which is the point of a board: not "what is happening" but "where do I look".
  */
 
+/** A merge of this lane's branch recorded after its last commit (folder.git merge, the session's own log). */
+const mergedAfter = (mine: readonly { seq: number; body: { type: string; action?: unknown } }[], seq: number) =>
+  mine.some((e) => e.seq > seq && e.body.type === "folder.git" && e.body.action === "merge");
+
 export type BoardColumn = "working" | "needs" | "review" | "ready" | "idle";
 
 /** One line about a whole session, for its row in the sessions list: its most pressing agent, and how many are running. */
@@ -201,7 +205,10 @@ export function boardCards(state: SessionState, events: SessionEvent[], meId: st
     // "Keep going: your plan still has 1 step open. Nobody asked you to stop…" as the task (2026-11-04 retest).
     const lastAsk = mine.findLast((e) => e.body.type === "instruction" && !e.body.approval && !e.body.keepGoing && !e.body.check && !e.body.text.startsWith("[session]"));
     const task = lastAsk && lastAsk.body.type === "instruction" ? clip(lastAsk.body.text, 140) : lane === MAIN_LANE && state.lastInstruction ? clip(state.lastInstruction.text, 140) : "";
-    const at = mine.length ? mine[mine.length - 1]!.ts : 0;
+    // When its work last moved (pages-5): not a tool attaching again as Friday opens, a diff read again, or a commit pressed on the
+    // card, each of which made every card "done just now" and reordered the board.
+    const worked = mine.findLast((e) => !NOT_WORK.has(e.body.type)) ?? mine.at(-1);
+    const at = worked?.ts ?? 0;
 
     const commit = mine.findLast((e) => e.body.type === "folder.committed" && !e.body.error);
     const commitBody = commit && commit.body.type === "folder.committed" ? commit.body : null;
@@ -300,6 +307,11 @@ export function boardCards(state: SessionState, events: SessionEvent[], meId: st
       column = "ready";
       status = "Changes ready";
       detail = `${files} file${files === 1 ? "" : "s"} to commit`;
+    } else if (commitBody && mergedAfter(mine, commit!.seq)) {
+      // Merged into main from Code Review or Details since that commit: shipped, not offered again (pages-7: the row came back
+      // as Ready to ship after a reload and Merge into main said main had it already).
+      column = "idle";
+      status = "Merged";
     } else if (commitBody) {
       column = "ready";
       status = commitBody.pushed ? "Pushed" : "Committed";
@@ -526,3 +538,6 @@ export function applyPrStatus(card: BoardCard, gh: PrStatus): BoardCard {
   else set("review", "Review pending", gh.checks === "passing" ? "Checks pass" : "", false);
   return next;
 }
+
+/** What happens to a lane without its work moving: what the board's time leaves out. */
+const NOT_WORK: ReadonlySet<string> = new Set(["engine.attached", "engine.detached", "engine.expected", "agent.diff", "folder.committed", "folder.switched", "lane.effort", "lane.othersFull", "account.switched", "session.updated"]);

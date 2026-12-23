@@ -12,9 +12,10 @@
 .repo-add:hover, .repo-add[aria-expanded="true"] { border-style: solid; background: color-mix(in srgb, var(--accent) 8%, transparent); }
 @media (prefers-reduced-motion: no-preference) { .repo-chip-x, .repo-add { transition: background-color .14s ease, color .14s ease; } }
 
-/* Under the new-thread box: the bar wraps to a second line rather than squeezing when there are several repos. */
-html .home .composer-below .cw-where { gap: 4px; }
-html .home .composer-below .cw-where > .repo-chip:first-of-type { margin-left: 4px; }
+/* Under the new-thread box: as the project's own pill beside it, without its menu. */
+html .home .composer-below :is(.repo-chip, .repo-more) { max-width: 150px; gap: 7px; padding: 0 0 0 8px; border: 0; background: none; color: var(--hm-t3); font: 400 13px/20px var(--font); }
+html .home .composer-below .repo-more { padding: 0 8px; }
+html .home .composer-below .repo-more:is(:hover, [aria-expanded="true"]) { background: var(--hm-fill); color: var(--ink); }
 .cw-repo-err { flex-basis: 100%; color: var(--danger, #c0392b); font-size: 12px; line-height: 16px; }
 
 /* Details › Repos. */
@@ -38,9 +39,3 @@ html .home .composer-below .cw-where > .repo-chip:first-of-type { margin-left: 4
 .repo-list-path { overflow: hidden; color: var(--text-muted); font: 11.5px/16px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .repo-list-add { display: flex; align-items: center; gap: 6px; height: 32px; margin-top: 4px; padding: 0 8px; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; background: none; color: var(--acc-text, var(--accent)); font: 500 13px/20px var(--font); cursor: pointer; }
 .repo-list-add:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
-/* In the bar, a long name is cut short; the full one is on hover and in the list. */
-html .home .composer-below .repo-chip { flex: none; max-width: 150px; }
-/* The folder and the branch keep their names; the other repo's chip gives way first. */
-html .home .composer-below .cw-where { min-width: 0; flex: 1 1 auto; }
-html .home .composer-below .cw-folder { flex: none; }
-html .home .composer-below .cw-where > .cw-branch { flex: 0 0 auto; }

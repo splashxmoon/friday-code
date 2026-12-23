@@ -92,6 +92,36 @@ test("merged only: the finished threads are kept on friday/<branch>-together, no
   assert.equal(togetherBranch("friday/thread-x"), "friday/thread-x-together");
 });
 
+// Merged on, not afresh (2026-12-22: forty threads finishing one by one were 820 merges): the last rehearsal's tip is built on while
+// the person's HEAD and the threads already in are as they were; anything else merges it all again.
+test("a newly finished thread is merged onto the last rehearsal; a changed thread or a moved branch merges it all again", async () => {
+  const { main, thread } = await repo();
+  const one = thread("one");
+  const two = thread("two");
+  await writeFile(path.join(one, "b.js"), "export const b = 2;\n");
+  await writeFile(path.join(two, "c.js"), "export const c = 3;\n");
+  assert.equal((await rehearse(main, [{ title: "One", cwd: one }], null)).ok, true);
+  const first = g(main, "rev-parse", "friday/main-together");
+  assert.equal((await rehearse(main, [{ title: "One", cwd: one }, { title: "Two", cwd: two }], null)).ok, true);
+  assert.equal(g(main, "rev-parse", "friday/main-together^1"), first, "Two merged onto the kept tip");
+  assert.deepEqual(g(main, "ls-tree", "--name-only", "friday/main-together").split("\n").sort(), ["a.js", "b.js", "c.js"]);
+  // Nothing new: nothing merged, the same tip.
+  const tip = g(main, "rev-parse", "friday/main-together");
+  assert.equal((await rehearse(main, [{ title: "One", cwd: one }, { title: "Two", cwd: two }], null)).ok, true);
+  assert.equal(g(main, "rev-parse", "friday/main-together"), tip);
+  // One changed since it was merged: all of it again, with the change.
+  await writeFile(path.join(one, "b.js"), "export const b = 22;\n");
+  assert.equal((await rehearse(main, [{ title: "One", cwd: one }, { title: "Two", cwd: two }], null)).ok, true);
+  assert.match(g(main, "show", "friday/main-together:b.js"), /b = 22/);
+  // The person's branch moved on: off the new HEAD.
+  await writeFile(path.join(main, "d.js"), "export const d = 4;\n");
+  g(main, "add", "-A");
+  g(main, "commit", "-qm", "d");
+  assert.equal((await rehearse(main, [{ title: "One", cwd: one }, { title: "Two", cwd: two }], null)).ok, true);
+  assert.equal(g(main, "merge-base", "HEAD", "friday/main-together"), g(main, "rev-parse", "HEAD"));
+  assert.match(g(main, "ls-tree", "--name-only", "friday/main-together"), /d\.js/);
+});
+
 // Closing a thread from its parent (manage_threads close) only once nothing would be lost.
 test("a thread's work is in only once merging it would change nothing; a squashed Bring together counts, test leftovers don't", async () => {
   const { main, thread } = await repo();

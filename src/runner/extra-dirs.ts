@@ -46,7 +46,7 @@ async function save(folder: string, dirs: string[]): Promise<void> {
  * is whatever was kept for it. One that isn't there is refused, rather than a tool told about a folder it can't open; the
  * folder itself, one inside it and one said twice are left out, since the tool has those already.
  */
-export async function startDirs(given: unknown, folder: string, resolve: (p: unknown) => string): Promise<string[]> {
+export async function startDirs(given: unknown, folder: string, resolve: (p: unknown) => string, o: { keep?: boolean } = {}): Promise<string[]> {
   if (!Array.isArray(given)) return savedDirs(folder);
   const dirs: string[] = [];
   for (const raw of given.slice(0, MAX_DIRS * 2)) {
@@ -59,6 +59,8 @@ export async function startDirs(given: unknown, folder: string, resolve: (p: unk
     dirs.push(d);
   }
   if (dirs.length > MAX_DIRS) throw new Error(`At most ${MAX_DIRS} other folders.`);
-  await save(folder, dirs).catch(() => {});
+  // Not kept for a crew mate's start (crew-14): its own folder and knowledge folders are its, and came back in every new thread
+  // started in the project.
+  if (o.keep !== false) await save(folder, dirs).catch(() => {});
   return dirs;
 }

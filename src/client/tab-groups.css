@@ -145,8 +145,6 @@
 .tg-path-text { display: flex; min-width: 0; white-space: nowrap; }
 .tg-path-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
 .tg-path-name { flex: none; }
-.tg-path .tg-open-code { flex: none; margin: 0 -8px 0 auto; width: 26px; height: 26px; border-radius: var(--r-md); color: var(--text-muted); }
-.tg-path .tg-open-code:hover { background: var(--hover); color: var(--ink); }
 .tg-file > :not(.tg-path) { flex: 1 1 auto; min-height: 0; }
 .tg-diff { overflow: auto; }
 .tg-diff > * { border-radius: 0; border-left: 0; border-right: 0; border-top: 0; }
@@ -281,6 +279,9 @@ html.desktop-mac[data-band="session"][data-tabs] #band-slot :is(button, a, [role
    filling its group's width and scrolling in it; the chrome it had over the chat (its place, width, frame, corners and shadow) let go. */
 .tg-pane[data-kind="card"] { overflow-y: auto; overscroll-behavior: contain; }
 .tg-pane[data-kind="card"] > .tc { position: static; z-index: auto; flex: none; width: auto; max-height: none; overflow: visible; border: 0; border-radius: 0; box-shadow: none; background: none; }
+/* Frosted and backdrops gave the card its own floating pane (style.css html.glass .tc), only as tall as its rows: a lighter block
+   ending half way down the panel (the app pass, thread-29, shell-12). In its tab it is the pane's one surface, to the bottom. */
+html.glass .tg-pane[data-kind="card"] > .tc { background: none !important; border-color: transparent !important; box-shadow: none !important; }
 /* Its group collapsed: out of sight, with the seam that led to it, the chat taking the room (tab-layout.ts collapse). */
 .tg-cell[data-hidden] { display: none !important; }
 

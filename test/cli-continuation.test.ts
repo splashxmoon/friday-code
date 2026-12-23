@@ -189,6 +189,7 @@ test("Codex: titled and counted by what was asked, not by what Codex or Friday p
     msg("developer", "<permissions instructions>sandboxed</permissions instructions>"),
     env,
     msg("user", "<recommended_plugins>Here is a list of plugins that are available</recommended_plugins>"),
+    msg("user", '<hook_prompt hook_run_id="stop:0:x">Your plan still has 1 open step.</hook_prompt>'),
     msg("user", `${SYSTEM_NOTE}\n\nArun: look for bugs in the cart`),
     msg("assistant", "Found one: the coupon is applied twice."),
   );

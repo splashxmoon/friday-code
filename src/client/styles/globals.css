@@ -126,7 +126,6 @@
      Tabbing to it shows it, by the rules below. */
   .dass-row-act { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .dass-row:hover .dass-row-act, .dass-row:focus-visible .dass-row-act, .dass-row:has(:focus-visible) .dass-row-act, .dass-row[data-menu="true"] .dass-row-act { @apply inline-flex; position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
-  .dass-row:hover .dass-row-time, .dass-row:focus-visible .dass-row-time, .dass-row:has(:focus-visible) .dass-row-time, .dass-row[data-menu="true"] .dass-row-time { @apply hidden; }
 
   /* State, before the name, as a dashed ring in its state's colour (Arun, 2026-10-19: "the dashed line circle, colour coded, no
      pulsing"): teal alive, amber waiting on you, red broken, ink done, faint grey quiet. Drawn as a mask, so a class that sets

@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
 import { shellEnv } from "./adapters.js";
+import { isScreenId, ScreenViews } from "./lane-screen.js";
 import { own, processTree, type Owned } from "./owned.js";
 
 /**
@@ -177,9 +178,16 @@ export class Terminals {
    */
   private opening = new Map<string, { owner: string; off: boolean; done: Promise<void> }>();
 
-  constructor(private send: (m: TermOut) => void) {}
+  /** Threads' coding tools in their own terminals (lane-screen.ts): this connection draws them, and never ends them. */
+  private screens: ScreenViews;
+
+  constructor(private send: (m: TermOut) => void) {
+    this.screens = new ScreenViews(send);
+  }
 
   handle(m: TermIn): void {
+    if (m.op === "drop") this.screens.drop(m.owner);
+    else if (isScreenId(m.id)) return this.screens.handle(m);
     if (m.op === "start") {
       const before = this.opening.get(m.id);
       const ticket = { owner: m.owner, off: false, done: Promise.resolve() };
@@ -208,6 +216,7 @@ export class Terminals {
   }
 
   stopAll(): void {
+    this.screens.drop();
     for (const o of this.opening.values()) o.off = true;
     for (const id of [...this.shells.keys()]) this.kill(id);
   }
@@ -227,6 +236,8 @@ export class Terminals {
   private async start(m: Extract<TermIn, { op: "start" }>, ticket: { off: boolean }): Promise<void> {
     const reply = (result: Extract<TermOut, { op: "started" }>["result"]) => this.send({ kind: "term", op: "started", owner: m.owner, req: m.req, result });
     if (!m.id) return reply({ ok: false, error: "That terminal has no id." });
+    // A thread's folder gone since (thread-11): refused with that, never opened in the home folder where its commands would land.
+    if (m.cwd && !usable(m.cwd)) return reply({ ok: false, error: `The folder ${m.cwd} is gone: it was moved or deleted.` });
     const cwd = usable(m.cwd ?? "") ?? homedir();
     const cols = Math.max(20, Number(m.cols) || 80);
     const rows = Math.max(5, Number(m.rows) || 24);

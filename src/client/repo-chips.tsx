@@ -5,6 +5,7 @@ import { repoLabel } from "./repo-label.js";
 import { Icon } from "./icons.js";
 import type { Identity } from "./storage.js";
 import { WorkspaceCard } from "./Workspace.js";
+import { RepoTile } from "./project-folders.js";
 import { placeCard, useDismiss } from "./ui.js";
 import "./repo-chips.css";
 
@@ -12,15 +13,15 @@ import "./repo-chips.css";
  * More than one repo, easy to see and easy to change (Arun, 2026-12-17: "make multiple repo so easy and better design for
  * accessibility and use"): each repo a thread works in is a chip of its own with a named remove button, and "Add repo" opens the
  * same search the first folder is picked with (recent repos, search, a GitHub link, or a path), never a bare path field. Used under
- * the new-thread box (FolderMenu.tsx) and in Details' Repos row (ThreadCard.tsx).
+ * the new-thread box (start-pills.tsx) and in Details' Repos row (ThreadCard.tsx).
  */
 
 /** One repo it also works in: its name, its path on hover, and a remove button that says which. */
-export function RepoChip({ path, onRemove, busy = false }: { path: string; onRemove?: () => void; busy?: boolean }) {
+export function RepoChip({ path, onRemove, busy = false, tile = false }: { path: string; onRemove?: () => void; busy?: boolean; /** Its own tile, as the project's pill beside it has. */ tile?: boolean }) {
   const name = repoLabel(path);
   return (
     <span className="repo-chip" title={`${path}\nOn the same branch as the thread`}>
-      <FolderGit2Icon className="repo-chip-ic" aria-hidden="true" />
+      {tile ? <RepoTile name={name} /> : <FolderGit2Icon className="repo-chip-ic" aria-hidden="true" />}
       <span className="repo-chip-name">{name}</span>
       {onRemove && (
         <button type="button" className="repo-chip-x" aria-label={`Remove ${name}`} title={`Stop working in ${name}`} disabled={busy} onClick={onRemove}>
@@ -77,24 +78,22 @@ export const INLINE_REPOS = 2;
  * "+N more": the repos past the first ones under the box, and a list of every one of them, each with its path and remove, and Add
  * repo at its foot. Arrow keys move through it, Escape closes it and gives the focus back.
  */
-export function MoreRepos({ identity, dirs, hidden, onRemove, onAdd }: { identity: Identity; /** Every other repo, in order. */ dirs: string[]; /** How many of them aren't shown as chips. */ hidden: number; onRemove: (d: string) => void; onAdd: (path: string) => Promise<boolean | void> | boolean | void }) {
+export function MoreRepos({ dirs, hidden, onRemove, onAdd }: { /** Every other repo, in order. */ dirs: string[]; /** How many of them aren't shown as chips. */ hidden: number; onRemove: (d: string) => void; onAdd: () => void }) {
   const btn = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [adding, setAdding] = useState(false);
   const close = () => (setOpen(false), btn.current?.focus());
   return (
     <>
       <button ref={btn} type="button" className="repo-more" aria-haspopup="dialog" aria-expanded={open} aria-label={`${hidden} more repo${hidden === 1 ? "" : "s"}, show all`} title={dirs.slice(-hidden).map(repoLabel).join(", ")} onClick={() => setOpen((v) => !v)}>
         +{hidden} more
       </button>
-      {open && <MoreList identity={identity} card={card} trigger={btn.current} dirs={dirs} onRemove={onRemove} onAdd={() => (setOpen(false), setAdding(true))} onClose={close} />}
-      {adding && <RepoSearch identity={identity} trigger={btn.current} onAdd={onAdd} onClose={() => (setAdding(false), btn.current?.focus())} />}
+      {open && <MoreList card={card} trigger={btn.current} dirs={dirs} onRemove={onRemove} onAdd={() => (setOpen(false), onAdd())} onClose={close} />}
     </>
   );
 }
 
-function MoreList({ card, trigger, dirs, onRemove, onAdd, onClose }: { identity: Identity; card: React.RefObject<HTMLDivElement | null>; trigger: HTMLElement | null; dirs: string[]; onRemove: (d: string) => void; onAdd: () => void; onClose: () => void }) {
+function MoreList({ card, trigger, dirs, onRemove, onAdd, onClose }: { card: React.RefObject<HTMLDivElement | null>; trigger: HTMLElement | null; dirs: string[]; onRemove: (d: string) => void; onAdd: () => void; onClose: () => void }) {
   useDismiss(card, onClose, trigger);
   const place = placeCard(trigger?.getBoundingClientRect(), 320, { want: 360, min: 160, prefer: "below" });
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {

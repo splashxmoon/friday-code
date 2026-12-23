@@ -294,9 +294,6 @@ export function pasteAttach(files: Attached[], onChange: (f: Attached[]) => void
  * which asked the same question twice: both of them answer "what is this run
  * about".
  */
-/** Asks the composer's attach button for its folder picker (Code.tsx's "Choose folder"). */
-export const PICK_FOLDER = "friday:pick-folder";
-
 export function AttachButton({
   files,
   onChange,
@@ -313,9 +310,6 @@ export function AttachButton({
   const folderPicker = useRef<HTMLInputElement>(null);
   const plus = useRef<HTMLSpanElement>(null);
   const [picking, setPicking] = useState<"sessions" | "repos" | null>(null);
-  // What opened the picker, when it wasn't the +: a "Choose one" link under the box hangs it from that link, not from the +, where
-  // it covered the link itself and the starters (QA, 2026-10-28; Arun: "TEST EVERYTHING… EVERY VISUAL").
-  const [from, setFrom] = useState<HTMLElement | null>(null);
 
   const take = (list: FileList | null) => attach(files, Array.from(list ?? []), onChange, onNote);
 
@@ -340,15 +334,7 @@ export function AttachButton({
       workspace!.onOpening?.(false);
     }
   };
-  const openWorkspace = (which: "sessions" | "repos", at: HTMLElement | null = null) => () => (workspace?.onNeedsMachine ? workspace.onNeedsMachine() : (setFrom(at), setPicking(which)));
-  // "Choose folder" under the box (Code.tsx) opens the same picker as the + menu's Folder, which nobody found behind the +.
-  const openRepos = useRef(openWorkspace);
-  openRepos.current = openWorkspace;
-  useEffect(() => {
-    const on = (e: Event) => openRepos.current("repos", ((e as CustomEvent<{ from?: HTMLElement }>).detail?.from as HTMLElement | undefined) ?? null)();
-    window.addEventListener(PICK_FOLDER, on);
-    return () => window.removeEventListener(PICK_FOLDER, on);
-  }, []);
+  const openWorkspace = (which: "sessions" | "repos") => () => (workspace?.onNeedsMachine ? workspace.onNeedsMachine() : setPicking(which));
 
   return (
     <>
@@ -425,8 +411,8 @@ export function AttachButton({
         <WorkspaceCard
           identity={workspace.identity}
           tool={workspace.tool}
-          trigger={from ?? plus.current}
-          prefer={from ? "below" : "above"}
+          trigger={plus.current}
+          prefer="above"
           resume={workspace.resume}
           only={picking}
           plain={!!workspace.plain}

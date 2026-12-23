@@ -1,0 +1,207 @@
+/* The Design page's right panel (Inspector.tsx and inspect-*.tsx). The controls are the kit's; here is where they sit, and the kit's
+   own variables set for a narrow, dense column: a value nobody set is quieter than one that is. */
+.dz-ins { container: dz-ins / inline-size; display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; height: 100%; font-size: 13px; line-height: 20px; color: var(--ink); }
+.dz-ins h2, .dz-ins h3, .dz-ins p, .dz-ins ul { margin: 0; padding: 0; }
+.dz-ins ul { list-style: none; }
+.dz-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ── Its name, its file and the tabs ── */
+.dz-ins-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; padding: 0 12px; }
+.dz-ins-head h2 { flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 13px; font-weight: 500; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.dz-ins-head > span { flex: none; font-size: 12px; color: var(--text-muted); }
+.dz-ins-head > :last-child:not(h2) { flex: 0 1 auto; min-width: 48px; text-align: end; }
+.dz-ins-head .ui-buttonc { --ui-btnc-muted: var(--text-muted); margin-inline-end: -8px; font-weight: 400; }
+.dz-ins-tabs { flex: none; padding: 0 12px 11px; }
+.dz-ins-body { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding-bottom: 24px; scrollbar-width: thin; }
+/* As wide with a scrollbar as without: the bar lies over the empty 12px at the edge, so nothing moves as it comes and goes. */
+.dz-ins-body > * { box-sizing: border-box; width: 100cqi; }
+.dz-ins-body > .dz-on-state { width: calc(100cqi - 24px); }
+
+/* ── Sections and rows ── */
+.dz-sec { padding: 11px 12px 12px; border-top: 1px solid var(--border); }
+.dz-sec-head { display: flex; align-items: center; justify-content: space-between; min-height: 18px; margin-bottom: 9px; }
+.dz-sec-head h3 { font-size: 12px; font-weight: 500; line-height: 18px; }
+.dz-sec-head > :not(h3) { margin: -3px -5px -3px 0; }
+/* Its name folds it: the arrow comes as the head is pointed at, and stays while it is folded. */
+.dz-fold { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 0 -4px; padding: 0 4px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; cursor: pointer; }
+.dz-fold > .dz-fold__mark { flex: none; color: var(--text-muted); opacity: 0; transition: transform 120ms ease, opacity 120ms ease; }
+.dz-sec-head:hover .dz-fold > .dz-fold__mark, .dz-fold:focus-visible > svg, .dz-sec[data-folded] .dz-fold > .dz-fold__mark { opacity: 1; }
+.dz-sec[data-folded] .dz-fold > .dz-fold__mark { transform: rotate(-90deg); }
+.dz-fold:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+@media (pointer: coarse) { .dz-fold > .dz-fold__mark { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .dz-fold > .dz-fold__mark { transition: none; } }
+.dz-sec:not(:has(> .dz-rows > :not([hidden]))) .dz-sec-head { margin-bottom: 0; }
+.dz-rows { display: flex; flex-direction: column; gap: 7px; }
+.dz-row { display: grid; grid-template-columns: 60px minmax(0, 1fr); align-items: start; column-gap: 8px; }
+.dz-row[data-wide] { grid-template-columns: minmax(0, 1fr); }
+.dz-lab { padding: 5px 0; overflow: hidden; font-size: 12px; line-height: 18px; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; user-select: none; -webkit-user-select: none; }
+.dz-ctl { display: flex; flex-direction: column; justify-content: center; min-width: 0; min-height: 28px; }
+.dz-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; min-width: 0; }
+.dz-field { min-width: 0; }
+.dz-note { font-size: 12px; line-height: 18px; color: var(--text-muted); text-wrap: pretty; }
+
+/* A label, or the mark in a field, that changes the number as it is dragged. */
+.dz-ins [data-scrub] { cursor: ew-resize; touch-action: pan-y; }
+.dz-ins .dz-lab[data-scrub]:hover, .dz-ins .dz-mark[data-scrub]:hover { color: var(--ink); }
+html.dz-scrubbing, html.dz-scrubbing * { cursor: ew-resize !important; user-select: none !important; -webkit-user-select: none !important; }
+/* The board is a frame of its own: without this it takes the pointer as the drag passes over it. */
+html.dz-scrubbing iframe { pointer-events: none; }
+
+/* ── Fields ── */
+.dz-ins .ui-tfc { --ui-tfc-shadow: 0 0 0 1px var(--border); }
+.dz-ins .ui-nmic { --ui-nmic-shadow: 0 0 0 1px var(--border); }
+.dz-ins .ui-tac { --ui-tac-shadow: 0 0 0 1px var(--border); }
+.dz-ins .ui-selc { --ui-selc-shadow: 0 0 0 1px var(--border); }
+/* The focus ring of a button in a field, which the kit's affix would cut off. */
+.dz-ins .ui-tfc__affix:has(button) { overflow: visible; }
+/* On a dark page the picked one has to be lighter than the tray, not the same card. */
+html.dark .dz-ins .ui-segc { --ui-segc-track: var(--card); --ui-segc-card: color-mix(in srgb, var(--ink) 8%, var(--card)); --ui-segc-card-shadow: none; }
+html.dark .dz-ins .dz-marks { --ui-tglc-track: var(--card); --ui-tglc-card: color-mix(in srgb, var(--ink) 8%, var(--card)); --ui-tglc-card-shadow: none; }
+.dz-ins .dz-quiet { --ui-tfc-ink: var(--text-muted); --ui-nmic-ink: var(--text-muted); }
+.dz-ins :is(.ui-tfc, .ui-nmic) input { font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
+/* Under a finger the kit's own larger letters stay: a phone zooms the page in to anything smaller. */
+@media (pointer: fine) {
+  .dz-ins :is(.ui-tfc, .ui-nmic) input { font-size: 12.5px; }
+}
+.dz-mark { display: grid; place-items: center; min-width: 12px; height: 26px; margin-inline-start: -2px; padding-inline: 2px 6px; font-size: 12px; color: var(--text-muted); user-select: none; -webkit-user-select: none; }
+.dz-glyph { display: grid; place-items: center; height: 100%; }
+.dz-aside { display: block; overflow: hidden; font-size: 12px; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The arrow of a field's menu shows as the field is pointed at or the Tab key gets to it; a finger always sees it. */
+.dz-more { display: block; width: 0; height: 24px; margin-inline-end: -5px; overflow: hidden; opacity: 0; }
+.dz-field:hover .dz-more, .dz-more:focus-within, .dz-more[data-open] { width: 20px; opacity: 1; overflow: visible; }
+.dz-named { display: block; margin-inline-end: -5px; }
+.dz-ins .dz-named .ui-buttonc { --ui-btnc-muted: var(--text-muted); max-width: 100%; font-weight: 400; }
+
+.dzi-unit { padding-inline-end: 1px; }
+.dzi-unit:has(+ .dz-more:not([data-open])) { padding-inline-end: 6px; }
+.dz-field:hover .dzi-unit:has(+ .dz-more) { padding-inline-end: 0; }
+
+/* ── Lists: fills, shadows, filters. The handle stands between the label and what the row holds; it and the buttons come as the row is pointed at ── */
+.dzi-stack { display: flex; flex-direction: column; gap: 7px; }
+.dzi-item { position: relative; }
+.dzi-stack[data-moving] .dzi-item { transition: transform 120ms ease; }
+.dzi-stack[data-moving] .dzi-item[data-held] { z-index: 1; transition: none; }
+.dzi-grip { position: absolute; inset: 2px auto auto 55px; width: 12px; opacity: 0; cursor: grab; touch-action: none; }
+.dzi-grip .ui-icbc { width: 12px; min-width: 0; height: 24px; padding: 0; color: var(--text-muted); cursor: inherit; }
+.dzi-item:hover .dzi-grip, .dzi-grip:focus-within, .dzi-item[data-held] .dzi-grip { opacity: 1; }
+.dzi-stack[data-moving], .dzi-stack[data-moving] * { cursor: grabbing; }
+.dzi-held { display: flex; flex-direction: row; align-items: center; min-width: 0; }
+.dzi-main { flex: 1 1 0; min-width: 0; }
+.dzi-act { flex: none; width: 0; overflow: hidden; opacity: 0; }
+.dzi-act:first-of-type { margin-inline-start: 0; }
+.dzi-item:hover .dzi-act, .dzi-item:focus-within .dzi-act, .dzi-act[data-on] { width: 24px; opacity: 1; overflow: visible; }
+.dzi-item[data-off] :is(.dzi-main, .dz-lab) { opacity: .5; }
+/* A row that opens a card: it stands among the fields and looks like one. */
+.dzi-open { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: var(--card); box-shadow: 0 0 0 1px var(--border); font: inherit; font-size: 12.5px; color: var(--ink); text-align: start; cursor: pointer; }
+.dzi-open:hover { background: var(--hover); }
+.dzi-open:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.dzi-open > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dzi-open .dz-swatch { flex: none; }
+.dzi-open[data-quiet] { color: var(--text-muted); }
+.dzi-tiny { object-fit: cover; }
+
+/* ── Other styles, by their CSS names ── */
+.dzi-other { display: grid; grid-template-columns: 96px minmax(0, 1fr) 24px; align-items: center; gap: 0 6px; margin-inline-end: -6px; }
+.dzi-other > span { overflow: hidden; font-size: 12px; line-height: 18px; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; }
+
+.dzi-dropper { width: 100%; margin-top: 8px; }
+
+/* ── Fonts, each in itself ── */
+.dzi-fonts { display: flex; flex-direction: column; gap: 8px; }
+.dzi-fonts__list { max-height: 320px; margin-inline: -6px; overflow-y: auto; overscroll-behavior: contain; }
+.dzi-fonts__head { padding: 8px 8px 4px; font-size: 11px; line-height: 16px; color: var(--text-muted); }
+.dzi-fonts__one { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: var(--r-sm); color: var(--ink); cursor: pointer; content-visibility: auto; contain-intrinsic-height: 30px; }
+.dzi-fonts__one[data-on] { background: var(--hover); }
+.dzi-fonts__one > span:first-child { flex: 1; min-width: 0; overflow: hidden; font-size: 14px; line-height: 28px; text-overflow: ellipsis; white-space: nowrap; }
+.dzi-fonts__one > svg { flex: none; color: var(--acc); }
+.dzi-fonts__none { margin: 0; padding: 10px 8px; font-size: 12.5px; color: var(--text-muted); }
+.dzi-note { margin: 0; padding: 5px 1px 1px; font-size: 11.5px; line-height: 16px; color: var(--text-muted); }
+.dzi-styled { display: flex; align-items: center; gap: 6px; }
+.dzi-styled > :first-child { flex: 1; }
+.dzi-tall { max-height: min(560px, 70vh); margin: -4px; padding: 4px; overflow-y: auto; overscroll-behavior: contain; }
+.dzi-features { display: flex; flex-direction: column; gap: 1px; margin-top: 3px; padding-top: 8px; border-top: 1px solid var(--border); }
+.dzi-features label { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; font-size: 12px; color: var(--ink); cursor: pointer; }
+
+/* A side's colour gets the room, its width a number's. */
+.dzi-side { grid-template-columns: minmax(0, 1fr) 62px; }
+.dzi-side .dz-aside { display: none; }
+
+/* ── A gradient's bar ── */
+.dzi-bar { position: relative; height: 24px; margin: 2px 7px 5px; border-radius: var(--r-sm); background: var(--dz-fill), repeating-conic-gradient(rgb(127 127 127 / .38) 0 25%, transparent 0 50%) 0 0 / 8px 8px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); cursor: copy; touch-action: none; }
+.dzi-stop { position: absolute; top: 50%; box-sizing: border-box; width: 14px; height: 28px; border: 2px solid #fff; border-radius: 5px; background: linear-gradient(var(--dz-paint), var(--dz-paint)), repeating-conic-gradient(#bbb 0 25%, #fff 0 50%) 0 0 / 6px 6px; box-shadow: 0 0 0 1px rgb(0 0 0 / .35), 0 1px 3px rgb(0 0 0 / .3); translate: -50% -50%; cursor: ew-resize; }
+.dzi-stop[data-on] { z-index: 1; box-shadow: 0 0 0 2px var(--acc); }
+.dzi-stop:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 3px; }
+
+/* ── Choices ── */
+.dz-choice { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dz-choice > :first-child { flex: 1 1 0; min-width: 0; }
+.dz-pad-at { display: block; flex: none; }
+
+/* ── Colour ── */
+.dz-swatch { display: block; box-sizing: border-box; width: 14px; height: 14px; border-radius: 4px; background: linear-gradient(var(--dz-paint, transparent), var(--dz-paint, transparent)), repeating-conic-gradient(rgb(127 127 127 / .38) 0 25%, transparent 0 50%) 0 0 / 8px 8px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); }
+.dz-swatch[data-none] { background: linear-gradient(to top right, transparent calc(50% - .7px), var(--text-muted) calc(50% - .7px) calc(50% + .7px), transparent calc(50% + .7px)); }
+/* A dark swatch on the dark card, and a light one on the light, keep an edge. */
+.dz-picker.ui-clpc.ui-clpc--inline { --ui-clpc-hairline: color-mix(in srgb, var(--ink) 30%, transparent); }
+.dz-swatch[data-fill] { background: var(--dz-fill), repeating-conic-gradient(rgb(127 127 127 / .38) 0 25%, transparent 0 50%) 0 0 / 8px 8px; }
+.dz-chip { display: block; margin-inline: -5px 2px; }
+.dz-said { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink-2); }
+.dz-strip { flex: none; width: 40px; height: 16px; border-radius: 4px; background: var(--dz-paint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); }
+.dz-picture { display: flex; align-items: center; gap: 8px; }
+.dz-thumb { flex: none; width: 28px; height: 28px; border-radius: var(--r-sm); object-fit: cover; box-shadow: 0 0 0 1px var(--border); background: var(--hover); }
+
+/* ── Effects: the kit's toggle group, its height and hairline set so each holds a picture and a word ── */
+.dz-fxs { container-type: inline-size; margin-inline: -3px; }
+.dz-fxs .ui-tglc[data-size] { --ui-tglc-h: 60px; --ui-tglc-px: 0px; --ui-tglc-gap: 0px; --ui-tglc-line: transparent; --ui-tglc-fill: transparent; --ui-tglc-wash: transparent; --ui-tglc-r: 7px; }
+.dz-fx { display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; width: round(down, 25cqi, 1px); padding: 0 3px; font-size: 11px; font-weight: 400; line-height: 16px; text-align: center; }
+.dz-fx-art { box-sizing: border-box; width: 100%; height: 40px; border: 1px solid transparent; border-radius: 7px; box-shadow: 0 0 0 0 var(--acc); }
+.dz-fx-art[data-kind="dither"] { image-rendering: pixelated; }
+.dz-fxs [aria-pressed="true"] .dz-fx-art { padding: 2px; border: 2px solid var(--acc); }
+
+/* ── States ── */
+.dz-states { container-type: inline-size; padding: 0 12px 12px; }
+.dz-states .ui-tglc[data-size] { --ui-tglc-h: 34px; --ui-tglc-px: 10px; --ui-tglc-gap: 2px; --ui-tglc-line: transparent; --ui-tglc-fill: var(--acc-soft); --ui-tglc-wash: var(--hover); }
+.dz-state { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: calc(100cqi - 20px); font-weight: 400; }
+.dz-state > :first-child { flex: none; color: var(--ink); }
+.dz-state > :last-child { min-width: 0; overflow: hidden; font-size: 12px; color: var(--text-muted); text-overflow: ellipsis; }
+.dz-states [aria-pressed="true"] .dz-state > :first-child { color: var(--acc-text); font-weight: 500; }
+.dz-changes { display: flex; flex-direction: column; gap: 1px; margin-bottom: 3px; }
+.dz-ins .dz-changes li { display: grid; grid-template-columns: 84px minmax(0, 1fr) 24px; align-items: center; min-height: 26px; font-size: 12.5px; }
+.dz-changes li > :first-child { color: var(--text-muted); }
+.dz-changes li > :nth-child(2) { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.dz-changes li > :nth-child(2) > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dz-changes .dz-swatch { flex: none; }
+.dz-on-state { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 12px 11px; padding: 4px 4px 4px 10px; border-radius: var(--r-md); background: var(--acc-soft); font-size: 12px; line-height: 18px; color: var(--ink-2); }
+.dz-on-state b { font-weight: 500; color: var(--acc-text); }
+
+/* ── Code, a frame, several, nothing ── */
+.dz-code { display: flex; flex-direction: column; gap: 10px; padding: 0 12px; }
+.dz-long { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dz-arrange { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 0; margin-inline: -5px; }
+.dz-ins .dz-arrange [aria-disabled="true"] { opacity: .4; cursor: default; }
+.dz-frames { display: flex; flex-direction: column; gap: 1px; margin-inline: -8px; }
+.dz-frames li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.dz-frames li > :first-child { min-width: 0; font-weight: 400; --ui-btnc-muted: var(--ink); }
+.dz-frames li > span:last-child { flex: none; padding-inline-end: 8px; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.dz-project { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.dz-folder { display: flex; align-items: center; gap: 8px; min-width: 0; border-radius: var(--r-sm); }
+.dz-folder:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.dz-folder svg { flex: none; color: var(--text-muted); }
+.dz-folder span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dz-swatches { display: flex; flex-wrap: wrap; gap: 2px; margin-inline: -5px; }
+.dz-swatches .dz-swatch { width: 16px; height: 16px; }
+
+/* A finger needs more room, and has no hover to find the arrows with. */
+@media (pointer: coarse) {
+  .dz-more { width: 24px; opacity: 1; overflow: visible; }
+  .dz-lab { padding-block: 8px; }
+  .dz-ctl { min-height: 34px; }
+  .dz-mark { height: 32px; padding-inline: 5px; }
+  .dzi-grip { opacity: 1; }
+  .dzi-act { width: 28px; opacity: 1; overflow: visible; }
+  .dzi-open { height: 34px; }
+}
+
+/* Too narrow for two fields side by side: each gets a line. */
+@container dz-ins (max-width: 214px) {
+  .dz-pair { grid-template-columns: minmax(0, 1fr); }
+}

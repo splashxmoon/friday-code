@@ -84,7 +84,6 @@ test("Friday on this computer answers only what carries this install's key", asy
   assert.equal((await fetch(`${friday.url}/api/info`)).status, 200);
   const outside = await fetch(`${friday.url}/api/outside/call`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer nope" }, body: "{}" });
   assert.equal(outside.status, 401, "an outside agent still needs its own token");
-  assert.equal((await fetch(`${friday.url}/api/vscode/tasks`, { headers: { "x-friday-vscode": "guess" } })).status, 401, "Code's extension still needs the token it was started with");
 
   // A browser without it is shown how to get in, and nothing else.
   const page = await fetch(friday.url + "/");
@@ -184,7 +183,6 @@ test("only routes with a credential of their own, or nothing private, answer wit
     ["DELETE", "/api/local/backdrops/f/abc/x.png"],
     ["POST", "/chunks/app.js"],
     ["GET", "/api/outside/call"],
-    ["GET", "/api/vscode/tasks"],
     ["GET", "/api/runner/file.png"],
   ] as const)
     assert.ok(!keylessRoute(m, p, q()), `${m} ${p}`);
@@ -216,45 +214,4 @@ test("the cookie lets in only Friday's own page: a request a page on another por
   assert.ok(!hasKey(req({ cookie, "sec-fetch-site": "same-site", "sec-fetch-mode": "cors" }), key, 4321), "a page on another loopback port");
   assert.ok(!hasKey(req({ cookie, "sec-fetch-site": "same-site", "sec-fetch-mode": "no-cors" }), key, 4321), "an image or form from it");
   assert.ok(hasKey(req({ [KEY_HEADER]: key, "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors" }), key, 4321), "the header is a program's own");
-});
-
-/**
- * VS Code's token opens Code's own routes only (security audit 2026-12-13, P1-1): the gate read the raw address while the
- * routes read the cleaned one, so `/api/vscode/../sessions` or `/api/vscode/%2e%2e/term` passed the check and landed outside.
- */
-test("VS Code's token reaches only /api/vscode/, whatever dots the address carries", async (t) => {
-  const { setVscodeTokenForTest } = await import("../src/runner/vscode.js");
-  const home = await mkdtemp(path.join(tmpdir(), "friday-vscode-scope-"));
-  const friday = await startLocal({ home, port: 0 });
-  const token = "t".repeat(48);
-  setVscodeTokenForTest(token);
-  t.after(async () => {
-    setVscodeTokenForTest(null);
-    await friday.close();
-    await rm(home, { recursive: true, force: true });
-  });
-  const { port } = new URL(friday.url);
-  /** A request sent with its path exactly as written: fetch and ws would clean the dots before sending. */
-  const raw = (p: string, headers: Record<string, string> = {}) =>
-    new Promise<number>((resolve, reject) => {
-      const req = http.request({ host: "127.0.0.1", port, path: p, method: "GET", headers: { "x-friday-vscode": token, ...headers } }, (r) => (r.resume(), resolve(r.statusCode ?? 0)));
-      req.on("upgrade", (_r, socket) => (socket.destroy(), resolve(101)));
-      req.on("error", (e: NodeJS.ErrnoException) => (e.code === "ECONNRESET" || /hang up/.test(e.message) ? resolve(0) : reject(e)));
-      req.end();
-    });
-  const upgrade = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
-
-  assert.notEqual(await raw("/api/vscode/asks"), 401, "its own route still answers the token");
-  for (const p of ["/api/vscode/../sessions", "/api/vscode/../me", "/api/vscode/%2e%2e/me", "/api/vscode/%2E%2E/sessions", "/api/vscode\\..\\me", "/api/vscode/./../../api/me"]) {
-    assert.equal(await raw(p), 401, `${p} with only VS Code's token`);
-  }
-  for (const p of ["/api/vscode/../../term?machine=here", "/api/vscode/%2e%2e/%2e%2e/term?machine=here", "/api/vscode/../../ws"]) {
-    assert.notEqual(await raw(p, upgrade), 101, `${p} is not a shell for VS Code's token`);
-  }
-});
-
-test("vscodeRoute reads the address as the router does", async () => {
-  const { vscodeRoute } = await import("../src/local/local-key.js");
-  for (const ok of ["/api/vscode/asks", "/api/vscode/tasks?x=1", "/api/vscode/review?path=a/../b"]) assert.equal(vscodeRoute(ok), true, ok);
-  for (const no of ["/api/vscode/../me", "/api/vscode/%2e%2e/term", "/api/vscode/.%2E/me", "/api/vscode\\..\\me", "/api/vscode/./asks", "/api/vscodex/asks", "/api/me", "/api/vscode"]) assert.equal(vscodeRoute(no), false, no);
 });

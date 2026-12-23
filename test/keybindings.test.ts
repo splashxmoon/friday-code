@@ -10,7 +10,7 @@ const ev = (e: Ev) => ({ key: e.key, code: e.code, metaKey: !!e.metaKey, ctrlKey
 const MAC = "MacIntel";
 const WIN = "Win32";
 /** A context where nothing is focused, in the open-source edition. */
-const base = { isMac: true, isLocal: true, isDesktop: true, inSession: true, inCode: false, composerFocus: false, terminalFocus: false, editorFocus: false, editableFocus: false, sidePanelOpen: false, sessionRunning: false, modalOpen: false };
+const base = { isMac: true, isLocal: true, isDesktop: true, inSession: true, composerFocus: false, terminalFocus: false, editorFocus: false, editableFocus: false, sidePanelOpen: false, sessionRunning: false, modalOpen: false };
 const defaults = effectiveRules([]);
 const act = (e: Ev, platform = MAC, ctx: Partial<typeof base> = {}, rules = defaults) => resolveAction(ev(e), { ...base, isMac: platform === MAC, ...ctx }, rules, platform);
 
@@ -34,8 +34,8 @@ test("the table keeps the keys the app had before it", () => {
     ["thread.new", { key: "n", metaKey: true }, "thread.new"],
     ["home.open", { key: "h", metaKey: true, shiftKey: true }, "home.open"],
     ["session.nextWaiting", { key: "u", metaKey: true, shiftKey: true }, "session.nextWaiting"],
-    ["mode.swap", { key: "e", metaKey: true }, "mode.swap"],
-    ["ide.openFolder", { key: "o", metaKey: true }, "ide.openFolder", { inCode: true }],
+    ["nav.back", { key: "[", code: "BracketLeft", metaKey: true }, "nav.back"],
+    ["nav.forward", { key: "]", code: "BracketRight", metaKey: true }, "nav.forward"],
     ["session.recent", { key: "Tab", ctrlKey: true }, "session.recent"],
     ["session.recent", { key: "Tab", ctrlKey: true, shiftKey: true }, "session.recent"],
     ["session.goto.3", { key: "¡", code: "Digit3", metaKey: true, altKey: true }, "session.goto.3"],
@@ -168,4 +168,24 @@ test("a rule that says what the table says is not kept as a change", () => {
   assert.deepEqual(keepChanges(own), []);
   assert.equal(keepChanges(own.slice(0, 1)).length, 1);
   assert.equal(keepChanges([{ command: "thread.new", key: "mod+k" }]).length, 1);
+});
+
+test("a search of key names finds the shortcuts with those keys (settings-28)", async () => {
+  const { keyQuery, shortcutTokens } = await import("../src/client/keybindings/edit.js");
+  assert.deepEqual(keyQuery("cmd k"), ["cmd", "k"]);
+  assert.deepEqual(keyQuery("⌘⇧P"), ["⌘", "⇧", "p"]);
+  assert.deepEqual(keyQuery("ctrl+shift+p"), ["ctrl", "shift", "p"]);
+  assert.equal(keyQuery("new thread"), null);
+  assert.equal(keyQuery("k"), null);
+  const mac = shortcutTokens("mod+k", true);
+  assert.ok(["cmd", "command", "⌘", "k"].every((w) => mac.has(w)));
+  const pc = shortcutTokens("mod+shift+p", false);
+  assert.ok(["ctrl", "control", "shift", "p"].every((w) => pc.has(w)));
+  assert.ok(!pc.has("cmd"));
+});
+
+test("a when clause reads back in plain words (start-28)", async () => {
+  const { whenWords, parseWhen: parse } = await import("../src/client/keybindings/when.js");
+  assert.equal(whenWords(parse("composerFocus && !terminalFocus")!), "Typing a message, and not in the terminal");
+  assert.equal(whenWords(parse("isMac")!), "On a Mac");
 });

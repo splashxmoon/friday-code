@@ -37,8 +37,9 @@ export const ACTIONS: ActionDef[] = [
   a("session.nextWaiting", k("mod+shift+u")),
   a("session.recent", k("ctrl+tab"), k("ctrl+shift+tab")),
   a("sidebar.toggle", k("mod+b"), k("mod+shift+b")),
-  a("mode.swap", k("mod+e", "isLocal")),
-  a("ide.openFolder", k("mod+o", "isLocal && inCode")),
+  // Back and Forward through the pages, as a browser's history. Not in a terminal (Ctrl+[ is Escape there) or a code editor (outdent).
+  a("nav.back", k("mod+[", "!terminalFocus && !editorFocus")),
+  a("nav.forward", k("mod+]", "!terminalFocus && !editorFocus")),
   ...nine((n) => a(`session.goto.${n}`, k(`mod+alt+${n}`))),
   a("chat.find", k("mod+f")),
   a("doc.toggle", k("mod+.")),

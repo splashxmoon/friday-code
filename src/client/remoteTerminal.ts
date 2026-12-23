@@ -1,4 +1,4 @@
-import { currentMachine, linkToken } from "./local.js";
+import { currentMachine } from "./local.js";
 
 /**
  * Terminals in a browser: the same shape as the desktop app's (window.fridayDesktop.terminal), carried over one
@@ -70,6 +70,7 @@ function socket(machine: string): Conn {
     }
     if (here) {
       if (hereConn?.ws === ws) hereConn = null;
+      for (const f of screenDrops) f();
       return;
     }
     // Only the connection in use: one closed because another machine was picked is not a drop.
@@ -131,21 +132,13 @@ export function terminalApi(): TermApi | undefined {
 }
 
 /**
- * Where a coding agent's own screen opens (the terminal view, Terminal.tsx LaneTui): on the computer the agent runs on, by the
- * name its runner gave (EngineInfo.machine), whatever machine the Terminal panel has picked. One of your always-on or
- * browser-connected machines when it is one of those; otherwise this computer's, in the desktop app (the asking app's own link
- * is never on the list, AlwaysOn.tsx).
+ * A thread's coding tool in its own terminal (ThreadTerminal.tsx): in Friday's own process (runner/lane-screen.ts), so always over
+ * its own connection, the desktop app's shells being another process's.
  */
-export async function laneTerminalApi(machine?: string): Promise<TermApi | undefined> {
-  if (typeof window === "undefined") return undefined;
-  const here = window.fridayDesktop?.terminal ?? terminalApi();
-  if (!machine) return here;
-  // Another of your computers, by its id, in the open-source edition (EngineInfo.computer): its screen is there.
-  if (/^[0-9a-f]{16}$/.test(machine)) return remote(machine);
-  const token = linkToken();
-  const r = (await fetch("/api/machines", { credentials: "same-origin", headers: token ? { "x-friday-link": token } : {} })
-    .then((x) => x.json())
-    .catch(() => null)) as { machines?: { id: string; connected: boolean; machine?: { name?: string } }[] } | null;
-  const there = r?.machines?.find((m) => m.connected && m.machine?.name === machine);
-  return there ? remote(there.id) : here;
+export const screenApi = (): TermApi => remote("here");
+const screenDrops = new Set<() => void>();
+/** That connection went (sleep, Friday restarting): attach to the terminal again. */
+export function onScreenDrop(fn: () => void): () => void {
+  screenDrops.add(fn);
+  return () => void screenDrops.delete(fn);
 }

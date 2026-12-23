@@ -146,7 +146,9 @@
 .wf-own button { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-muted); cursor: pointer; }
 .wf-own button:hover { background: var(--hover); color: var(--ink); }
 
-.wf-error { position: absolute; top: 12px; left: 50%; z-index: 8; display: flex; align-items: center; gap: 8px; max-width: min(560px, calc(100% - 32px)); margin: 0; padding: 8px 8px 8px 12px; transform: translateX(-50%); border: 1px solid color-mix(in srgb, var(--red) 35%, var(--border)); border-radius: var(--r-lg); background: var(--panel); color: var(--red); font-size: 13px; box-shadow: 0 4px 16px rgb(0 0 0 / .1); }
+.wf-error { position: absolute; top: 12px; left: 50%; z-index: 40; display: flex; align-items: center; gap: 8px; max-width: min(560px, calc(100% - 32px)); margin: 0; padding: 8px 8px 8px 12px; transform: translateX(-50%); border: 1px solid color-mix(in srgb, var(--red) 35%, var(--border)); border-radius: var(--r-lg); background: var(--panel); color: var(--red); font-size: 13px; box-shadow: 0 4px 16px rgb(0 0 0 / .1); }
+/* With the side panel open, in the free space left of it, not under it (pages-17). */
+.wf-canvas-wrap:has(.wf-inspector) .wf-error { left: calc((100% - 340px) / 2); max-width: min(560px, calc(100% - 372px)); }
 .wf-error button { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-muted); cursor: pointer; }
 .wf-error button:hover { background: var(--hover); color: var(--ink); }
 .wf-live { position: absolute; top: 12px; left: 14px; z-index: 7; display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md, 8px); background: var(--card); color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; box-shadow: var(--shadow-pop); }

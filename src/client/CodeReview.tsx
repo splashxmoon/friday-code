@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { taskTitle } from "./task-title.js";
 import { AutopilotButton, PilotTimeline, pilotWords, useAutopilot } from "./autopilot-ui.js";
 import type { PilotPrRecord } from "../autopilot.js";
 import type { BoardCard } from "../board.js";
@@ -12,7 +13,6 @@ import { EngineMark } from "./BrandMarks.js";
 import { FileIcon } from "./fileIcons.js";
 import { GitHubConnect, machineError, useGithub } from "./GitHubConnect.js";
 import { isLocal } from "./edition.js";
-import { reviewInIde } from "./ide/pr-review.js";
 import { Icon } from "./icons.js";
 import { RELEASES, connectThisComputer, hostApi, useMachine } from "./local.js";
 import { openOutside } from "./openOutside.js";
@@ -23,7 +23,7 @@ import type { PrCommit, PrFile } from "../runner/pr-actions.js";
 import { loadRecents, type Identity, type RecentSession } from "./storage.js";
 import { PrProof } from "./PrProof.js";
 import { ConfirmDialog, SkeletonRows, agoWords, isTyping, relTime, type Confirmation } from "./ui.js";
-import { CheckIcon, ChevronDownIcon, EllipsisIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitMergeIcon, GitPullRequestIcon, RefreshCwIcon, SearchIcon, ShieldIcon, TriangleAlertIcon, UserIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, EllipsisIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, GitCommitIcon, GitMergeIcon, GitPullRequestIcon, RefreshCwIcon, SearchIcon, ShieldIcon, TriangleAlertIcon, UserIcon, XIcon } from "lucide-react";
 import { TabRing, useNow } from "./presence.js";
 import { askCard } from "./card-ask.js";
 import { cn } from "@/lib/utils";
@@ -625,7 +625,9 @@ function NoGitHub({ identity, recents, gh, onOpen, onConnected }: { identity: Id
   const merge = async (c: BoardCard) => {
     setSaid("");
     const invite = inviteOf(c.sid);
-    if (c.files > 0 || !invite) return void onOpen?.(c.sid, invite);
+    // Not committed yet: the session's commit dialog, opened for it (pages-8: the button said Merge into main and only opened it).
+    if (c.files > 0) return askCard(c.sid, c.lane, "commit"), void onOpen?.(c.sid, invite);
+    if (!invite) return void onOpen?.(c.sid, invite);
     setMerging(c.id);
     try {
       await api(identity, `/api/sessions/${encodeURIComponent(c.sid)}/merge?invite=${encodeURIComponent(invite)}`, { method: "POST", body: JSON.stringify({ lane: c.lane }) });
@@ -702,12 +704,12 @@ function NoGitHub({ identity, recents, gh, onOpen, onConnected }: { identity: Id
                     {c.tool ? <EngineMark tool={c.tool} size={14} /> : <GitBranchIcon className="size-3.5 text-[var(--text-muted)]" />}
                   </span>
                   <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-[13px] leading-5 font-medium text-[var(--ink)]" title={c.task || c.title}>
-                      {c.task || c.title}
+                    <span className="truncate text-[13px] leading-5 font-medium text-[var(--ink)]" title={taskTitle(c.task, c.title)}>
+                      {taskTitle(c.task, c.title)}
                     </span>
                     {/* Its session (when the task isn't already its name), its branch, its size and when it finished, a dot between each. */}
                     <span className="rv-ready-meta flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12px] leading-4 text-[var(--text-muted)]">
-                      {c.task && c.title !== c.task && <span className="max-w-[220px] truncate">{c.title}</span>}
+                      {taskTitle(c.task, c.title) !== c.title && <span className="max-w-[220px] truncate">{c.title}</span>}
                       {c.branch && (
                         <span className="inline-flex max-w-[200px] items-center gap-1 truncate font-mono text-[12px]">
                           <GitBranchIcon className="size-3 shrink-0" />
@@ -745,6 +747,10 @@ function NoGitHub({ identity, recents, gh, onOpen, onConnected }: { identity: Id
                         <span className="inline-flex items-center gap-1 text-[13px] text-[var(--text-muted)]" role="status">
                           <CheckIcon className="size-3.5 text-[var(--green)]" /> Merged into {r?.base ?? "main"}
                         </span>
+                      ) : r && !r.remote && c.files > 0 ? (
+                        <KitButton icon={<GitCommitIcon />} title="Not committed yet: opens its commit, in the session. Merge into main comes after." onClick={() => void merge(c)}>
+                          Commit
+                        </KitButton>
                       ) : r && !r.remote ? (
                         <KitButton icon={<GitMergeIcon />} title="No remote to push to: merged here, the folder staying on its branch" disabled={merging === c.id} onClick={() => void merge(c)}>
                           {merging === c.id ? "Merging…" : `Merge into ${r.base}`}
@@ -1007,19 +1013,6 @@ function Pane({ pr, kind, ctx, cmd, risk }: { pr: PullRequest; kind: Kind; ctx: 
   // Of those, what the rest of the page doesn't say already: its size is beside the title, its checks in the card.
   const looks = risks.filter((r) => !/check|conflict|\b(lines|files)\b/i.test(r));
   const quiet = (p: Promise<unknown>) => void p.catch(() => {});
-  // Review in the IDE (Arun, 2026-11-19, wave 3): somebody else's pull request, checked out beside your own folder and read in Code.
-  const [inIde, setInIde] = useState(false);
-  const reviewHere = async () => {
-    setInIde(true);
-    setNote(null);
-    try {
-      await reviewInIde(ctx.identity, pr, ctx.tools[0]);
-    } catch (e) {
-      setNote({ text: machineError(e), bad: true });
-    } finally {
-      setInIde(false);
-    }
-  };
 
   const act = async (action: string, extra: Record<string, unknown> = {}) => {
     setBusy(action);
@@ -1140,13 +1133,6 @@ function Pane({ pr, kind, ctx, cmd, risk }: { pr: PullRequest; kind: Kind; ctx: 
                 <ExternalLinkIcon />
               </Button>
             </Tip>
-            {others && !merged && isLocal() && (
-              <Tip label="Their branch checked out on the side, its diff and comments in the IDE, and an agent's first pass">
-                <KitButton variant="secondary" disabled={inIde} onClick={() => void reviewHere()}>
-                  {inIde ? "Opening…" : "Review in the IDE"}
-                </KitButton>
-              </Tip>
-            )}
             {!merged && (
               <KitButton variant="secondary" onClick={() => ctx.onWork(`${pr.url} `)}>
                 Open in a session

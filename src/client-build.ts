@@ -64,6 +64,53 @@ const cssModules: Plugin = {
 };
 
 /**
+ * The Design page's icons, each a copy of its own. lucide-react is one list of them all, and esbuild puts everything a list names
+ * in the chunk that first reads the list: the first load reads it, so Design's 49 icons were 2.4 KB brotli of the first load
+ * though the page itself waits to be opened (2026-12-22). An icon the app shows as well is in twice, some 100 bytes each, and
+ * only once Design is opened. What isn't an icon, a type among them, still comes from the list.
+ */
+const designIcons: Plugin = {
+  name: "design-icons",
+  setup(build) {
+    let files: Promise<Map<string, string>> | undefined;
+    const read = async (resolveDir: string) => {
+      const { readFile } = await import("node:fs/promises");
+      const list = await build.resolve("lucide-react", { kind: "import-statement", resolveDir });
+      const at = new Map<string, string>();
+      if (list.errors.length) return at;
+      for (const m of (await readFile(list.path, "utf8")).matchAll(/export \{([^}]*)\} from ['"](\.\/icons\/[^'"]+)['"]/g))
+        for (const n of m[1]!.matchAll(/default as (\w+)/g)) at.set(n[1]!, path.join(path.dirname(list.path), m[2]!));
+      return at;
+    };
+    build.onLoad({ filter: /[\\/]src[\\/]client[\\/]design[\\/][^\\/]+\.tsx$/ }, async (args) => {
+      const { readFile } = await import("node:fs/promises");
+      const src = await readFile(args.path, "utf8");
+      if (!src.includes('from "lucide-react"')) return undefined;
+      const at = await (files ??= read(path.dirname(args.path)));
+      const contents = src.replace(/^import \{([^}]*)\} from "lucide-react";?/gm, (all: string, names: string) => {
+        const own: string[] = [];
+        const rest: string[] = [];
+        for (const name of names.split(",").map((n) => n.trim()).filter(Boolean)) {
+          const [, from = "", to = from] = /^(\w+)(?:\s+as\s+(\w+))?$/.exec(name) ?? [];
+          const file = at.get(from);
+          if (file) own.push(`import ${to} from ${JSON.stringify(`design-icon:${file}`)};`);
+          else rest.push(name);
+        }
+        if (rest.length) own.push(`import { ${rest.join(", ")} } from "lucide-react";`);
+        // As many lines as it was, so what the maps say of the rest of the file stays true.
+        return own.join(" ") + "\n".repeat(all.split("\n").length - 1);
+      });
+      return { contents, loader: "tsx", resolveDir: path.dirname(args.path) };
+    });
+    build.onResolve({ filter: /^design-icon:/ }, (args) => ({ path: args.path.slice(12), namespace: "design-icon", sideEffects: false }));
+    build.onLoad({ filter: /.*/, namespace: "design-icon" }, async (args) => {
+      const { readFile } = await import("node:fs/promises");
+      return { contents: await readFile(args.path, "utf8"), loader: "js", resolveDir: path.dirname(args.path) };
+    });
+  },
+};
+
+/**
  * A lazy chunk's own stylesheet (chunks/*.css) is never loaded: esbuild writes one per chunk that imports CSS, but the page only
  * links app.css, which already has every one of those rules (bench/chunk-css.mts: 124 files, 27 MB, no rule app.css lacks).
  * Dropped from the output, so the dev server doesn't hold them and the desktop app doesn't ship them.
@@ -86,7 +133,7 @@ const noChunkCss: Plugin = {
 
 export function clientBuildOptions(outdir: string, write: boolean): BuildOptions {
   return {
-    plugins: [clientAlias, cssModules, noChunkCss],
+    plugins: [clientAlias, designIcons, cssModules, noChunkCss],
     // replay.js: a recording or watch link's page on its own, a fraction of app.js and its chunks (src/fast-load.ts, shellRoute).
     // The open-source edition (FRIDAY_EDITION=local, src/local/main.ts) is the app alone, from its own entry.
     entryPoints:

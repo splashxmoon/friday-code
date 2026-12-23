@@ -177,6 +177,8 @@ export interface AutomationRun {
   preflight?: PreflightResult;
   /** Its session's check verdict, once one landed (verdict.ts phase), read from the session's own records. */
   verdict?: { phase: "checking" | "verified" | "unproven" | "failed" | "needs"; word: string };
+  /** Its session waits on a person now ("It wants your OK to go on", "It asked you a question"): put on the page's view only, from the session. */
+  needs?: string;
   /** A workflow's run (more than one step, auto-flows.ts): each step as it stands, what you're asked, what it came to. */
   flow?: Pick<WorkflowRun, "steps" | "stage" | "asking" | "result" | "tries" | "carry">;
 }

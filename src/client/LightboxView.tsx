@@ -22,8 +22,9 @@ type View = { s: number; x: number; y: number };
  * and the keyboard goes back to the thumbnail it was opened from.
  *
  * Several (a step's screenshots): ← and → go between them, and it says which of how many (Arun, 2026-11-18). It opens fitted to
- * the window; double-click, pinch, ⌘/Ctrl + scroll, + and − zoom in about the pointer, up to eight times; zoomed in, it is dragged
- * (or scrolled) about; 0 fits it again and 1 shows it at its own size (Arun, 2026-12-15: "give it native controls too like copying
+ * the window; a click, a mouse wheel, pinch, ⌘/Ctrl + scroll, + and − zoom in about the pointer, up to eight times, and a click on
+ * a zoomed picture fits it again (Arun, 2026-12-22: "image click zoom doesnt work... with mouse"); zoomed in, it is dragged (or
+ * scrolled on a trackpad) about; 0 fits it again and 1 shows it at its own size (Arun, 2026-12-15: "give it native controls too like copying
  * the image and such"). The bar along the top has what the chat's thumbnails have: Copy image, Save as…, Show in Finder, and the
  * rest. It sits on a checkerboard, so a drawing with no background of its own shows on the dark page. Always an `<img>`: an SVG
  * is drawn as a picture, never put in the page as markup, so nothing in it runs.
@@ -153,16 +154,16 @@ export default function LightboxView({ src, alt, path: onePath, onClose, items, 
     return () => window.removeEventListener("keydown", key, true);
   }, []);
 
-  // ⌘/Ctrl + scroll, and a trackpad's pinch (which the browser sends as a scroll with Ctrl held), zoom about the pointer; a plain
-  // scroll moves a zoomed picture about. Not passive, so the page behind doesn't zoom or scroll with it.
+  // A mouse wheel, ⌘/Ctrl + scroll, and a trackpad's pinch (which the browser sends as a scroll with Ctrl held), zoom about the
+  // pointer; a trackpad's two-finger scroll moves a zoomed picture about. Not passive, so the page behind doesn't zoom or scroll.
   const wheel = useRef<(e: WheelEvent) => void>(() => {});
   wheel.current = (e: WheelEvent) => {
     if (video || !nat) return;
     e.preventDefault();
-    if (e.ctrlKey || e.metaKey) {
-      const p = fromMiddle(e);
-      zoomTo(view.s * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025) * (e.ctrlKey && !e.metaKey ? 4 : 1)), p.x, p.y);
-    } else if (zoomed) setZoom((z) => z && clamp({ ...z, x: z.x - e.deltaX, y: z.y - e.deltaY }));
+    const p = fromMiddle(e);
+    if (e.ctrlKey || e.metaKey) zoomTo(view.s * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025) * (e.ctrlKey && !e.metaKey ? 4 : 1)), p.x, p.y);
+    else if (mouseWheel(e)) zoomTo(view.s * (e.deltaY < 0 ? 1.25 : 1 / 1.25), p.x, p.y);
+    else if (zoomed) setZoom((z) => z && clamp({ ...z, x: z.x - e.deltaX, y: z.y - e.deltaY }));
   };
   useEffect(() => {
     const el = stage.current;
@@ -176,11 +177,13 @@ export default function LightboxView({ src, alt, path: onePath, onClose, items, 
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ d: number; s: number } | null>(null);
   const moved = useRef(false);
+  const from = useRef({ x: 0, y: 0 });
   const down = (e: React.PointerEvent) => {
     if (e.button !== 0 || video) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    moved.current = false;
+    if (pointers.current.size === 1) (moved.current = false), (from.current = { x: e.clientX, y: e.clientY });
+    else moved.current = true;
     if (pointers.current.size === 2) {
       const [a, b] = [...pointers.current.values()] as [{ x: number; y: number }, { x: number; y: number }];
       pinch.current = { d: Math.hypot(a.x - b.x, a.y - b.y), s: view.s };
@@ -191,7 +194,8 @@ export default function LightboxView({ src, alt, path: onePath, onClose, items, 
     if (!was) return;
     const now = { x: e.clientX, y: e.clientY };
     pointers.current.set(e.pointerId, now);
-    if (Math.abs(now.x - was.x) + Math.abs(now.y - was.y) > 1) moved.current = true;
+    // A click's small wobble still counts as a click.
+    if (Math.abs(now.x - from.current.x) + Math.abs(now.y - from.current.y) > 4) moved.current = true;
     if (pointers.current.size === 2 && pinch.current) {
       const [a, b] = [...pointers.current.values()] as [{ x: number; y: number }, { x: number; y: number }];
       const mid = fromMiddle({ clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 });
@@ -295,9 +299,10 @@ export default function LightboxView({ src, alt, path: onePath, onClose, items, 
             style={nat ? { width: nat.w, height: nat.h, transform: `translate(-50%, -50%) translate(${view.x}px, ${view.y}px) scale(${view.s})` } : undefined}
             onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth || 800, h: e.currentTarget.naturalHeight || 600 })}
             onError={() => setBad(true)}
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => {
+            onClick={(e) => {
               e.stopPropagation();
+              // A press that dragged the picture about, or the second finger of a pinch, isn't a click.
+              if (moved.current || e.detail > 1) return;
               if (zoomed) return setZoom(null);
               const p = fromMiddle(e);
               zoomTo(fit < 1 ? 1 : Math.min(MOST, fit * 2), p.x, p.y);
@@ -323,4 +328,16 @@ export default function LightboxView({ src, alt, path: onePath, onClose, items, 
     </div>,
     document.body,
   );
+}
+
+/**
+ * A mouse's wheel, not a trackpad's two fingers. Chromium and WebKit give a trackpad's scroll a legacy `wheelDeltaY` of −3 × its
+ * `deltaY`; a wheel's is another (−1.2 ×, and macOS speeds it up), or comes as lines (Firefox).
+ */
+export function mouseWheel(e: Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode"> & { wheelDeltaY?: number }): boolean {
+  if (!e.deltaY || e.deltaX) return false;
+  if (e.deltaMode === 1) return true;
+  const old = e.wheelDeltaY;
+  if (typeof old !== "number" || !old) return false;
+  return Math.abs(old + 3 * e.deltaY) > 1;
 }

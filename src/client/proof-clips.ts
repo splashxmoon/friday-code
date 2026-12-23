@@ -32,7 +32,7 @@ export interface ProofClips {
   record: import("../proof-offer.js").RecordMode;
 }
 
-/** Off until turned on (Arun, 2026-11-25: "make the proofs off by default"), and only ever in the IDE's chats. */
+/** Off until turned on (Arun, 2026-11-25: "make the proofs off by default"). */
 export const PROOF_CLIPS_DEFAULT: ProofClips = { on: false, auto: false, before: false, phone: false, pr: true, verify: false, review: "off", walks: true, walkPhone: true, record: "offer" };
 
 let current: ProofClips | null = null;
@@ -86,8 +86,6 @@ export interface SessionClips {
   mode: ClipMode;
   settings: ClipMode;
   own: boolean;
-  /** One of the IDE's own chats: proof is only ever here; anywhere else it's off and not offered. */
-  ide?: boolean;
   /** Proof applies in this session: every coding session, not Crew or Work (spec 22). */
   here?: boolean;
 }

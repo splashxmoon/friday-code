@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { older, versionIn, wayOf } from "../src/runner/tool-updates.js";
+import { latestOf, older, versionIn, wayOf } from "../src/runner/tool-updates.js";
 
 // Arun, 2026-11-17: "make sure Friday is able to detect outdated CLI things we are driving these agents from and auto update them".
 test("a tool's version, out of what its --version says", () => {
@@ -26,4 +26,17 @@ test("how it was installed, from where its command really lives", () => {
   assert.deepEqual(wayOf("opencode", "/usr/local/Cellar/opencode/1.2.3/bin/opencode", "darwin"), { kind: "brew", name: "opencode", cask: false, brew: "/usr/local/bin/brew" });
   assert.deepEqual(wayOf("claude", "/Users/a/.local/share/claude/versions/2.1.307", "darwin"), { kind: "self", argv: ["update"] });
   assert.deepEqual(wayOf("cursor", "/Users/a/.local/bin/cursor-agent", "darwin"), { kind: "manual" });
+});
+
+// Pi's package was renamed: its old one ended at 0.73.1. Asked about the new one's newest, an old Pi would be "behind" for good, and
+// updated again and again to what it already is.
+test("the newest is asked of the package a tool is installed as, not the one Friday would install today", async (t) => {
+  const was = globalThis.fetch;
+  t.after(() => void (globalThis.fetch = was));
+  const newest: Record<string, string> = { "@mariozechner/pi-coding-agent": "0.73.1", "@earendil-works/pi-coding-agent": "1.11.0" };
+  globalThis.fetch = (async (url: string) => new Response(JSON.stringify({ version: newest[decodeURIComponent(url.split("/").at(-2)!)] }))) as never;
+  const asked = (at: string) => latestOf("pi", wayOf("pi", at, "darwin"));
+  assert.equal(await asked("/opt/homebrew/lib/node_modules/@mariozechner/pi-coding-agent/dist/cli.js"), "0.73.1");
+  assert.equal(await asked("/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"), "1.11.0");
+  assert.equal(await asked("/opt/homebrew/Cellar/pi/1.10.0/bin/pi"), "1.11.0");
 });

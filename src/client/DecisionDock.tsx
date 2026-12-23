@@ -6,6 +6,7 @@ import type { Ask } from "../ask-parse.js";
 import type { SessionEvent } from "../types.js";
 import { MAIN_LANE } from "../types.js";
 import { TextArea } from "./components/affect/text-area.js";
+import { forgetAnswers, useKept } from "./kept-answers.js";
 import { FOCUS_EVENT, useMountDock, useNow, waited } from "./decision-dock-store.js";
 import "./decision-dock.css";
 
@@ -27,7 +28,7 @@ import "./decision-dock.css";
  */
 
 /** merge: a clash waiting while threads are brought together; peer: another thread's message held for someone who can steer (Arun, 2026-12-16). */
-export type DockKind = "approval" | "question" | "ask" | "peer";
+export type DockKind = "approval" | "question" | "ask" | "peer" | "stopped";
 export interface DockItem {
   key: string;
   kind: DockKind;
@@ -54,10 +55,31 @@ export function dockItems(state: SessionState, meId: string, lane?: string | nul
     }
     const asked = state.asks[l];
     if (asked?.questions.length && runOf(state, l).status !== "running" && steersLane(state, meId, l)) add("ask", l, asked.seq, asked.questions[0]!.question);
+    else if (!ask && !state.openQuestions[l] && steersLane(state, meId, l)) {
+      const st = stoppedOf(state, l);
+      if (st) add("stopped", l, st.seq, st.text);
+    }
   }
   // Another thread's message held for someone who can steer this agent.
   for (const h of state.peersHeld ?? []) if (canDriveLane(state, meId, h.lane) || driverOf(state, h.lane)?.id === meId) add("peer", h.lane, h.seq, `${h.fromName} wrote from “${h.fromTitle}”`);
   return out.sort((x, y) => x.seq - y.seq);
+}
+
+/**
+ * Stopped where you are the one to carry it on, as needs-you.ts lists it for Details and the sidebar (the app pass, thread-12: Needs
+ * you, with nothing over the box to answer): its plan short at the end of a turn, or stopped after three no's in a row.
+ */
+export function stoppedOf(state: SessionState, lane: string): { seq: number; text: string; go: string; label: string } | null {
+  const run = runOf(state, lane);
+  if (run.status === "running") return null;
+  const plan = state.planDone?.[lane];
+  const ended = state.finished?.[lane];
+  if (plan && plan.done < plan.of && ended !== undefined && state.stopped?.[lane] === undefined && run.status !== "error" && run.status !== "paused")
+    return { seq: ended, text: `Stopped at ${plan.done} of ${plan.of} of its plan`, go: "Carry on with the plan.", label: "Carry on" };
+  const refused = state.refusedStop?.[lane];
+  if (refused && state.stopped?.[lane] === refused.seq)
+    return { seq: refused.seq, text: `Stopped after you said no three times in a row${refused.item ? `. Last: ${refused.item.length > 80 ? `${refused.item.slice(0, 79)}…` : refused.item}` : ""}`, go: "Carry on with the rest of the task, without what I said no to.", label: "Carry on without it" };
+  return null;
 }
 
 export function DecisionDock({
@@ -120,11 +142,14 @@ export function DecisionDock({
       }
     };
     look();
-    box.addEventListener("input", look);
+    // Heard on the document, after the box has kept the letter: heard on the way there, the first one typed as something else was
+    // waiting to be drawn was lost (HeroMascot.tsx join, 2026-12-22).
+    const typed = (e: Event) => void (box.contains(e.target as Node) && look());
+    document.addEventListener("input", typed);
     box.addEventListener("focusin", look);
     // The box empties as it sends, without an input event.
     const t = setInterval(look, 700);
-    return () => (box.removeEventListener("input", look), box.removeEventListener("focusin", look), clearInterval(t));
+    return () => (document.removeEventListener("input", typed), box.removeEventListener("focusin", look), clearInterval(t));
   }, []);
   const fresh = laterOn ? items.some((i) => !laterOn.includes(i.key)) : false;
   const folded = (typing && !opened) || (!!laterOn && !fresh);
@@ -206,7 +231,7 @@ export function DecisionDock({
   const held = current.kind === "peer" ? state.peersHeld?.find((h) => h.seq === current.seq) : undefined;
   const mine = held ? { name: held.fromName, mark: <span className="dkd-dot" aria-hidden="true" /> } : who(current.lane);
   const age = waited(now - tsOf(current.seq));
-  const asks = held ? `wrote to ${who(held.lane).name}` : current.kind === "approval" && !state.approvals[current.lane]?.questions?.length ? "asks to go ahead" : "asks";
+  const asks = held ? `wrote to ${who(held.lane).name}` : current.kind === "stopped" ? "stopped" : current.kind === "approval" && !state.approvals[current.lane]?.questions?.length ? "asks to go ahead" : "asks";
   let card: ReactNode = null;
   if (current.kind === "approval") card = render.approval(current.seq);
   else if (current.kind === "question") {
@@ -215,6 +240,9 @@ export function DecisionDock({
   } else if (current.kind === "ask") {
     const a = state.asks[current.lane];
     card = a ? render.ask(current.lane, a.seq, a.questions) : null;
+  } else if (current.kind === "stopped") {
+    const st = stoppedOf(state, current.lane);
+    if (st) card = <DecisionRows key={current.key} id={current.seq} keep={`stopped:${sid}:${current.key}`} question={st.text} more={[]} options={[{ label: st.label, send: st.go }]} recommended={st.label} onAnswer={(t) => send(current.lane, t)} />;
   } else if (current.kind === "peer") {
     const ev = events.find((e) => e.seq === current.seq);
     const run = (cmd: { type: string; [k: string]: unknown }) => (act ? act(cmd) : Promise.resolve({ ok: false, error: "That can't be done from here." }));
@@ -278,10 +306,10 @@ function Chevron({ dir }: { dir: "prev" | "next" }) {
  * ↑/↓ between them, Enter or its number answers, ↓ from the last into the field), the recommended one first and tagged; and the
  * row for your own words, which sends on Enter (Shift+Enter for a new line). Pressed, it says what went while it goes.
  */
-export function DecisionRows({ question, more, recommend, options, recommended, onAnswer, own = true }: { id: number; question: string; more: string[]; recommend?: string | undefined; options: { label: string; send: string; detail?: string }[]; recommended?: string | undefined; onAnswer: (text: string) => Promise<boolean>; /** The last row for your own words (not for a clash's sides or a yes/no). */ own?: boolean }) {
+export function DecisionRows({ question, more, recommend, options, recommended, onAnswer, own = true, keep }: { id: number; /** Keeps the words typed under this key while Friday runs (kept-answers.ts). */ keep?: string; question: string; more: string[]; recommend?: string | undefined; options: { label: string; send: string; detail?: string }[]; recommended?: string | undefined; onAnswer: (text: string) => Promise<boolean>; /** The last row for your own words (not for a clash's sides or a yes/no). */ own?: boolean }) {
   const qid = useId();
   const [sent, setSent] = useState<{ text: string; state: "sending" | "sent" } | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useKept(keep && `${keep}:words`, () => "");
   const shown = recommended && options.some((o) => o.label === recommended) ? [options.find((o) => o.label === recommended)!, ...options.filter((o) => o.label !== recommended)] : options;
   const [sel, setSel] = useState(0);
   const list = useRef<HTMLDivElement>(null);
@@ -290,7 +318,7 @@ export function DecisionRows({ question, more, recommend, options, recommended, 
     const t = text.trim();
     if (!t || sent) return;
     setSent({ text: label, state: "sending" });
-    void onAnswer(t).then((ok) => setSent(ok ? { text: label, state: "sent" } : null));
+    void onAnswer(t).then((ok) => (setSent(ok ? { text: label, state: "sent" } : null), ok && keep && forgetAnswers(keep)));
   };
   const go = (i: number) => {
     setSel(i);

@@ -1,6 +1,6 @@
 /**
  * What one of Friday's own messages to a coding tool was, as the one quiet line the chat shows for it (client/activity/notices.tsx
- * SystemAsk, Tui.tsx), with its full text a press away. Every Friday message that wasn't one of a few named kinds read "Friday asked
+ * SystemAsk), with its full text a press away. Every Friday message that wasn't one of a few named kinds read "Friday asked
  * the agent to carry on": a failed check, a steer off a loop, a retry after an error and a real carry-on all looked alike, and all
  * read as Friday pushing finished work on (session engine audit, 2026-12-14). Pure, for the page and the server alike.
  */

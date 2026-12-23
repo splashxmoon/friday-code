@@ -31,6 +31,25 @@ export interface DiffFile {
   removed: number;
 }
 
+/** A path as git writes it in a diff: C-quoted ("a/\303\251.txt") when it holds a quote, a backslash or, by default, any non-ASCII. */
+export function unquotePath(p: string): string {
+  if (!p.startsWith('"') || !p.endsWith('"')) return p;
+  const bytes: number[] = [];
+  const s = p.slice(1, -1);
+  const esc: Record<string, number> = { n: 10, t: 9, r: 13, '"': 34, "\\": 92, a: 7, b: 8, f: 12, v: 11 };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (c !== "\\") {
+      for (const b of new TextEncoder().encode(c)) bytes.push(b);
+      continue;
+    }
+    const o = /^[0-7]{3}/.exec(s.slice(i + 1));
+    if (o) (bytes.push(parseInt(o[0], 8)), (i += 3));
+    else (bytes.push(esc[s[i + 1]!] ?? s.charCodeAt(i + 1)), (i += 1));
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
 /** `git diff -U0` read into files and their added lines. */
 export function parseDiff(diff: string): DiffFile[] {
   const out: DiffFile[] = [];
@@ -46,9 +65,9 @@ export function parseDiff(diff: string): DiffFile[] {
     if (!cur) continue;
     if (line.startsWith("new file mode")) cur.status = "added";
     else if (line.startsWith("deleted file mode")) cur.status = "deleted";
-    else if (line.startsWith("rename to ")) (cur.status = "renamed"), (cur.path = line.slice(10));
+    else if (line.startsWith("rename to ")) (cur.status = "renamed"), (cur.path = unquotePath(line.slice(10)));
     else if (line.startsWith("+++ ")) {
-      const p = line.slice(4);
+      const p = unquotePath(line.slice(4).replace(/\t$/, ""));
       if (p.startsWith("b/")) cur.path = p.slice(2);
     } else if (line.startsWith("--- ")) continue;
     else if (line.startsWith("@@")) n = Number(/\+(\d+)/.exec(line)?.[1] ?? 0);

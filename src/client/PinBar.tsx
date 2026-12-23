@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { driverOf, type SessionState } from "../session/projection.js";
+import { driverOf, pinsOf, type SessionState } from "../session/projection.js";
 import type { Member } from "../types.js";
 import { Icon } from "./icons.js";
 import { useDismiss } from "./ui.js";
@@ -17,13 +17,14 @@ import type { Send } from "./useSession.js";
  */
 export function PinBar({ state, me, sid, invite, send, lane, open, onClose }: { state: SessionState; me: Member; sid: string; invite: string; send: Send; lane: string; open: boolean; onClose: () => void }) {
   const may = me.role === "owner" || driverOf(state, lane)?.id === me.id;
-  if (!state.pins.length && !open) return null;
+  const pins = pinsOf(state, lane);
+  if (!pins.length && !open) return null;
   return (
     <div className="pinbar">
       <span className="pinbar-label">
         <Icon name="link" size={12} /> Pinned
       </span>
-      {state.pins.map((p) => (
+      {pins.map((p) => (
         <span key={p} className="pin-chip" title={p}>
           <span className="pin-name">{p}</span>
           {may && (
@@ -33,7 +34,7 @@ export function PinBar({ state, me, sid, invite, send, lane, open, onClose }: { 
           )}
         </span>
       ))}
-      {open && may && <PinPicker sid={sid} invite={invite} pinned={state.pins} onPin={(p) => void send({ type: "pin.add", path: p })} onClose={onClose} />}
+      {open && may && <PinPicker sid={sid} invite={invite} pinned={pins} onPin={(p) => void send({ type: "pin.add", path: p })} onClose={onClose} />}
     </div>
   );
 }

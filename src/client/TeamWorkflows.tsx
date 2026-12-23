@@ -707,6 +707,12 @@ export function Builder({
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
+  // Changing the workflow takes the last error away: it was about the workflow as it stood (pages-17: it stayed once fixed).
+  const errorFor = useRef(d);
+  useEffect(() => {
+    if (error && errorFor.current !== d) setError("");
+    errorFor.current = d;
+  }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
   // The templates closed on load, a new workflow's too: opened from the button in the head (Arun, 2026-11-03: "have the template
   // side panel thing in the workflow page be closed by default on load").
   // The panel down the left (workflow-side.tsx, Arun 2026-12-18: "Build A but also offer manual control too"): Describe, Add or
@@ -937,7 +943,8 @@ export function Builder({
   // What leaving would lose, asked the same way by the Back arrow and by every other way out: the sidebar, a toast, the palette,
   // the browser's Back, Code or Work, closing the window (leave-guard.ts; QA, 2026-10-28: only the arrow asked, and a new
   // workflow went without a word).
-  const unsaved = owner ? false : id ? dirty : !!(d.steps.length || d.name.trim());
+  // A new one: lost only when something was put in, not the draft it opened with (pages-26: an untouched new automation warned).
+  const unsaved = owner ? false : id ? dirty : !sameDraft(d, saved) && !!(d.steps.length || d.name.trim());
   const askLeave = (go: () => void) =>
     id
       ? ask({ title: "Leave without saving?", body: `Your changes to this ${kit?.noun ?? "workflow"} are lost.`, action: "Leave", onConfirm: go })
@@ -2890,7 +2897,13 @@ function TriggerForm({ identity, d, names, hookUrl, set }: { identity: Identity;
               size="sm"
               fullWidth
               value={sched.every}
-              onChange={(v) => setSched({ every: v, ...(v === "weekly" && !sched.days.length ? { days: WEEKDAYS } : {}) })}
+              // Hourly runs 24 times a day: a limit under that rises to it, or it stopped partway through the day (pages-28).
+              onChange={(v) =>
+                set({
+                  trigger: { kind: "schedule", schedule: { ...sched, every: v, ...(v === "weekly" && !sched.days.length ? { days: WEEKDAYS } : {}) } },
+                  ...(v === "hourly" && d.limits.perDay < 24 ? { limits: { ...d.limits, perDay: 24 } } : {}),
+                })
+              }
               options={[
                 { value: "hourly", label: "Hourly" },
                 { value: "daily", label: "Daily" },

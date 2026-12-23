@@ -17,8 +17,8 @@
 /* On Home: beside the folder pill, after a hair. */
 html .home .composer-below .p-hint { margin-left: 8px; }
 @media (max-width: 560px) { html .home .composer-below .p-hint-why { display: none; } }
-/* How it works here, in the folder menu (FolderMenu.tsx; spec 26 item 3): what the repo's own commands and conventions are. */
-.fmenu-way { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 24px; padding: 0 8px; font-size: 12px; }
-.fmenu-way > span:first-child { color: var(--text-muted); }
-.fmenu-way > span:last-child { overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
-.fmenu-way .mono { font: 11.5px/16px var(--mono); }
+/* How it works here, in a project's card in the picker (start-pickers.tsx; spec 26 item 3): what the repo's own commands and conventions are. */
+.repo-way { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 24px; padding: 0 8px; font-size: 12px; }
+.repo-way > span:first-child { color: var(--text-muted); }
+.repo-way > span:last-child { overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
+.repo-way .mono { font: 11.5px/16px var(--mono); }

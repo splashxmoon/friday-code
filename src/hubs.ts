@@ -11,7 +11,7 @@ import type { SessionStore } from "./session/store.js";
 import { FRIDAY } from "./shepherd.js";
 import { landedNote, STRAY_HEAD, strayFiles, strayNote } from "./agentic.js";
 import { SESSION_LANES } from "./types.js";
-import { cleanSplit, MAX_SPLIT, type SplitThread } from "./thread-split.js";
+import { ASK_MAX, cleanSplit, type SplitThread } from "./thread-split.js";
 import { exitOf } from "./baseline.js";
 import { ENGINE_NAMES, MAIN_LANE, type EngineTool, type HubTask, type RepoCall, type RouteTier, type SessionEvent } from "./types.js";
 
@@ -33,7 +33,8 @@ import { ENGINE_NAMES, MAIN_LANE, type EngineTool, type HubTask, type RepoCall, 
  * answer comes back as a result, never as an instruction to anyone.
  */
 
-export const MAX_TASKS = 6;
+/** Every part of a plan is kept, up to what one turn may ask for (it was six, the rest dropped; Arun, 2026-12-22). */
+export const MAX_TASKS = ASK_MAX;
 
 /** How close to the best tool's odds another's count as the same for a part: then the parts spread between them. */
 const PART_ODDS = 0.05;
@@ -77,7 +78,7 @@ export function hubWidth(plan: Plan, lanesNow: number, tools: ToolOption[]): num
 export const PLAN_SYSTEM = `You plan a piece of software work for several coding agents to do at once, each in its own copy of the repository. Answer with only JSON: {"tasks": [{"id": "t1", "title": "...", "instruction": "...", "files": ["path/one.ts"], "dependsOn": [], "tier": "light" | "standard" | "heavy", "check": "npm test -- cart"}]}.
 
 Rules:
-- Two to six tasks. Each is something one agent finishes in one sitting without asking anyone.
+- As many tasks as the work has separate parts, two at least; never pad it, never squeeze two parts into one. Each is something one agent finishes in one sitting without asking anyone.
 - Split by files, not by phase: the files a task owns, no other task touches. Name paths exactly as the tree shows them; a task may add new files under a folder it names.
 - A task that needs another's result says so in dependsOn; the rest run at once. Prefer no dependencies.
 - "instruction": what to do, in full, as if to an engineer who has not read this conversation; say what the other tasks are doing where it matters.
@@ -110,7 +111,7 @@ export function parseHubPlan(raw: string): HubTask[] {
     ids.add(id);
     const tier = TIERS.includes(it.tier as RouteTier) ? (it.tier as RouteTier) : "standard";
     const check = str(it.check, 300);
-    out.push({ id, title, instruction, files: list(it.files, 40, 300), dependsOn: list(it.dependsOn, 6, 12), tier, ...(check ? { check } : {}) });
+    out.push({ id, title, instruction, files: list(it.files, 40, 300), dependsOn: list(it.dependsOn, MAX_TASKS, 12), tier, ...(check ? { check } : {}) });
   }
   // Only tasks that are there can be waited on; a task that waits on itself waits on nothing.
   for (const t of out) t.dependsOn = t.dependsOn.filter((d) => d !== t.id && ids.has(d));
@@ -191,24 +192,11 @@ export type HubResult = { ok: true; id: string; /** Proposed as linked threads (
 
 /**
  * A hub's parts as a split's linked threads: each part's title, its instruction as the task, what it waits on by title, the files it
- * owns. More parts than a split takes (MAX_SPLIT) fold into the last one, so no part of the plan is lost.
+ * owns. However many parts, each its own thread.
  */
 export function hubToSplit(tasks: readonly HubTask[]): SplitThread[] {
   const titleOf = new Map(tasks.map((t) => [t.id, t.title]));
-  const all = tasks.map((t) => ({ title: t.title, task: t.check ? `${t.instruction}\n\nDone when this passes: ${t.check}` : t.instruction, does: "", after: t.dependsOn.map((d) => titleOf.get(d)!).filter(Boolean), owns: t.files }));
-  if (all.length <= MAX_SPLIT) return all;
-  const keep = all.slice(0, MAX_SPLIT - 1);
-  const rest = all.slice(MAX_SPLIT - 1);
-  const restTitles = new Set(rest.map((t) => t.title));
-  keep.push({
-    title: rest[0]!.title,
-    task: rest.map((t) => `${t.title}: ${t.task}`).join("\n\n"),
-    does: rest.map((t) => t.title).join(", "),
-    after: [...new Set(rest.flatMap((t) => t.after).filter((a) => !restTitles.has(a)))],
-    owns: [...new Set(rest.flatMap((t) => t.owns))],
-  });
-  for (const t of keep) t.after = t.after.map((a) => (restTitles.has(a) ? rest[0]!.title : a)).filter((a) => a !== t.title);
-  return keep;
+  return tasks.map((t) => ({ title: t.title, task: t.check ? `${t.instruction}\n\nDone when this passes: ${t.check}` : t.instruction, does: "", after: t.dependsOn.map((d) => titleOf.get(d)!).filter(Boolean), owns: t.files }));
 }
 
 /** Which of a tool's models the router may pick per turn: the lane runs on Auto, so each task's turn is routed, and a miss goes up. */
@@ -238,7 +226,7 @@ export class Hubs {
   }
 
   /** Plan the work: a card for the session's owner to approve. `only`: every task on that tool (a Captain's set in its settings). */
-  async plan(sid: string, goal: string, by: { id: string; name: string }, o: { only?: EngineTool; /** The person's message it splits (spec 25 item 3). */ from?: number; /** Fewer parts than this is no plan: nothing is put on the card. */ atLeast?: number } = {}): Promise<HubResult> {
+  async plan(sid: string, goal: string, by: { id: string; name: string }, o: { only?: EngineTool; /** The person's message it splits (spec 25 item 3). */ from?: number; /** Fewer parts than this is no plan: nothing is put on the card. */ atLeast?: number; /** Asked after the planner answers, before anything is written: false drops the plan (a chat that turned out to be Code's). */ go?: Promise<boolean> } = {}): Promise<HubResult> {
     const text = goal.trim().slice(0, 4000);
     if (text.length < 8) return { ok: false, error: "Say what the hub should do." };
     const state = await this.deps.store.state(sid);
@@ -259,6 +247,7 @@ export class Hubs {
     } catch (e) {
       return { ok: false, error: `The plan couldn't be made: ${(e as Error).message}` };
     }
+    if (o.go && !(await o.go)) return { ok: false, error: "Not split here." };
     const parsed = parseHubPlan(answer);
     if (!parsed.length) return { ok: false, error: "The planner didn't answer with tasks. Say the work in more detail and try again." };
     if (o.atLeast && parsed.length < o.atLeast) return { ok: false, error: "The work is one piece: it runs as one task." };

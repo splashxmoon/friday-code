@@ -5,7 +5,7 @@ import { ggufInfo, gpuLimit, kvPerToken, presetFile, presetWith, readGguf, sizeO
 import { isLocalUrl, ownModelById, serverOrigin, setOwnContext, windowOf, type OwnModel } from "./own-models.js";
 
 /**
- * Settings › Your models › Context (HANDOFF-local-models-2026-11-28, phase 3; the mock's section 2): what a local model's window
+ * Models › Context (HANDOFF-local-models-2026-11-28, phase 3; the mock's section 2): what a local model's window
  * is, what each size would cost in memory on this computer, the person's choices for it, and changing it.
  *
  * Changing the window:

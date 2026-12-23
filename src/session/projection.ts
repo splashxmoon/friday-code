@@ -206,7 +206,7 @@ export interface SessionState {
   /** Each lane whose conversation a person deleted (lane.cleared), by that event's seq: what came before it is gone from view. */
   cleared?: Record<string, number>;
   /** Agents to wake when what they wait on happens (wake.set), until it does (wake.fired) or they're called off. */
-  wakes?: Record<string, { id: string; lane: string; on: { lane?: string; task?: string; at?: number; person?: true }; then: string; seq: number; auto?: true }>;
+  wakes?: Record<string, { id: string; lane: string; on: { lane?: string; task?: string; thread?: string; at?: number; person?: true; threads?: { threads: string[]; told: Record<string, number> } }; then: string; seq: number; auto?: true; wait?: true }>;
   /** Files each lane's agent said it is about to change (files.held) and hasn't let go: until it releases them or its run ends. */
   holds?: Record<string, { paths: string[]; why?: string; seq: number }>;
   laneDrivers: Record<string, { id: string; name: string } | null>;
@@ -247,7 +247,7 @@ export interface SessionState {
    * What a group of linked threads put to the person (spec 31 phase 3, group-run.ts): a thread that failed its checks past its retries,
    * one quiet or stuck, the budget's pause. By escalation id, until answered (group.answered).
    */
-  groupAsks?: Record<string, { seq: number; kind: "failed" | "stuck" | "budget"; title: string; what: string; sid?: string }>;
+  groupAsks?: Record<string, { seq: number; kind: "failed" | "stuck" | "budget" | "clash"; title: string; what: string; sid?: string; /** For a stall, why: which two answers fit (groups.ts stallActs). */ why?: "asked" | "stopped" | "silent" | "slow" }>;
   /**
    * The linked threads this thread planned that haven't started yet (a split's waiting tasks, by title): the sidebar counts them with
    * the started ones and lists them as quiet queued rows (spec 31 phase 3: one count rule everywhere).
@@ -339,6 +339,8 @@ export interface SessionState {
   planReviews: Record<string, Record<string, PlanReview>>;
   /** Files and folders pinned as context, in the order they were pinned. */
   pins: string[];
+  /** In the crew's session, where each mate's chat is a lane of one session: each lane's own pins (crew-12). See pinsOf. */
+  lanePins?: Record<string, string[]>;
   /** The pull request Friday is seeing through to merge, on which agent, since when; null when it isn't. */
   shepherd: { prUrl: string; lane: string; by: string; since: number } | null;
   /** The pull request the session's last commit opened or pushed to, and whether the session saw it merge (a shepherded one). */
@@ -365,7 +367,7 @@ export interface SessionState {
    */
   handed?: Record<string, Handed>;
   /** Lanes set to carry on by themselves at a time (a usage limit resetting), and who set it. Off once anyone writes to the lane. */
-  resumes: Record<string, { at: number; by: string; byName: string; seq: number }>;
+  resumes: Record<string, { at: number; by: string; byName: string; seq: number; why?: "outage" }>;
   /**
    * The effort level pinned for each lane's coding tool (`lane.effort`); a lane absent is on Auto. Kept here rather than on its
    * engine, which every attach replaces whole: a reconnect would have wiped it. May be missing from a state cached before it.
@@ -676,6 +678,9 @@ function noteUpload(s: SessionState, atts?: { name: string }[]): void {
   const top = folder[0]!.name.split("/")[0]!;
   s.upload = { files: (s.upload?.files ?? 0) + folder.length, name: s.upload?.name ?? top };
 }
+
+/** The pins a lane works with: its own in the crew's session (one lane a mate), the session's everywhere else (crew-12). */
+export const pinsOf = (s: SessionState, lane: string): string[] => (s.options.team ? (s.lanePins?.[lane] ?? []) : s.pins);
 
 export function initialState(id: string): SessionState {
   return {
@@ -1143,10 +1148,14 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       else s.laneDrivers[lane] = null;
       break;
     case "pin.added":
-      if (!s.pins.includes(b.path)) s.pins.push(b.path);
+      // A mate's pin is its own chat's, not every mate's (crew-12).
+      if (s.options.team) {
+        if (!(s.lanePins?.[lane] ?? []).includes(b.path)) s.lanePins = { ...s.lanePins, [lane]: [...(s.lanePins?.[lane] ?? []), b.path] };
+      } else if (!s.pins.includes(b.path)) s.pins.push(b.path);
       break;
     case "pin.removed":
-      s.pins = s.pins.filter((p) => p !== b.path);
+      if (s.options.team) s.lanePins = { ...s.lanePins, [lane]: (s.lanePins?.[lane] ?? []).filter((p) => p !== b.path) };
+      else s.pins = s.pins.filter((p) => p !== b.path);
       break;
     case "plan.approved":
       s.planApproved[lane] = ev.seq;
@@ -1180,7 +1189,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       }
       break;
     case "resume.scheduled":
-      s.resumes[lane] = { at: b.at, by: ev.actor.id, byName: ev.actor.name, seq: ev.seq };
+      s.resumes[lane] = { at: b.at, by: ev.actor.id, byName: ev.actor.name, seq: ev.seq, ...(b.why ? { why: b.why } : {}) };
       break;
     case "resume.cancelled":
       delete s.resumes[lane];
@@ -1271,8 +1280,11 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
         if (i >= 0) s.groupPlanned = s.groupPlanned.filter((_, j) => j !== i);
       }
       break;
+    case "task.handed":
+      (s.handedOn ??= {})[b.lane] = ev.seq;
+      break;
     case "group.escalated":
-      (s.groupAsks ??= {})[b.id] = { seq: ev.seq, kind: b.kind, title: b.title, what: b.what, ...(b.sid ? { sid: b.sid } : {}) };
+      (s.groupAsks ??= {})[b.id] = { seq: ev.seq, kind: b.kind, title: b.title, what: b.what, ...(b.sid ? { sid: b.sid } : {}), ...(b.why ? { why: b.why } : {}) };
       break;
     case "group.answered":
       if (s.groupAsks) delete s.groupAsks[b.id];
@@ -1388,7 +1400,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       break;
     }
     case "wake.set":
-      (s.wakes ??= {})[b.id] = { id: b.id, lane, on: b.on, then: b.then, seq: ev.seq, ...(b.auto ? { auto: true } : {}) };
+      (s.wakes ??= {})[b.id] = { id: b.id, lane, on: b.on, then: b.then, seq: ev.seq, ...(b.auto ? { auto: true } : {}), ...(b.wait ? { wait: true } : {}) };
       break;
     case "wake.fired":
     case "wake.cancelled":
@@ -1456,6 +1468,8 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       if (s.othersFull && s.engines[lane]?.hostId !== b.engine.hostId) delete s.othersFull[lane];
       // Another tool on the lane: the plan the one before stopped short of isn't this one's to carry on.
       if (s.engines[lane]?.tool && s.engines[lane]!.tool !== b.engine.tool && s.planDone?.[lane]) delete s.planDone[lane];
+      // A terminal the runner before it had open: this one says if it still is (engine/lane-terminal.ts).
+      if (s.terminals) delete s.terminals[lane];
       const repo = s.engines[lane]?.repo;
       s.engines[lane] = { ...(repo ? { repo } : {}), ...b.engine, online: true, sinceSeq: ev.seq };
       // Its agent is here (on the computer it was sent to, or this one after all): no step of getting it there to say any more.
@@ -1528,6 +1542,10 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       break;
     case "ship":
       s.ship = b.ship;
+      break;
+    // Its branch merged into main from Details, not from the Ship card: the card says so too, rather than offer it still.
+    case "folder.git":
+      if (b.action === "merge" && s.ship?.phase === "committed" && s.ship.base && s.ship.branch && b.note?.includes(s.ship.branch)) s.ship = { ...s.ship, phase: "merged", at: ev.ts, merged: { at: ev.ts, by: ev.actor.name } };
       break;
     // Committing lands everything, so nobody is mid-edit on anything any
     // more. Restoring puts the folder back, which does the same.
@@ -1786,6 +1804,8 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       }
       break;
     case "run.interrupt":
+      // What the tool was asking about goes with the step cut short, as with the box's own Send now (`interrupt` above).
+      if (s.approvals[lane]?.live) delete s.approvals[lane];
       break;
     case "tool.result": {
       const out = s.inFlight?.[lane];

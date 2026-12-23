@@ -10,7 +10,7 @@ import { startLocal } from "../src/local/start.js";
 
 /**
  * Your own models in the open-source edition (Arun, 2026-10-26: "for open source let people also run their own models and stuff
- * too like we have for production"): a key, or a model on this computer, added in Settings › Your models, and Friday Code runs
+ * too like we have for production"): a key, or a model on this computer, added on the Models page, and Friday Code runs
  * on it. Friday's own models stay out, so a session on anything else waits for a coding tool as before.
  */
 

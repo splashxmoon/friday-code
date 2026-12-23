@@ -65,15 +65,29 @@ html .home .composer-below {
   position: relative; width: min(656px, 100%); box-sizing: border-box; min-height: 52px; margin: -16px auto 0; padding: 16px 8px 0 6px; gap: 8px;
   border: 0; border-radius: 0 0 var(--r-xl) var(--r-xl); background: var(--hm-shell); box-shadow: var(--hm-ring);
 }
-/* New folder and Sandbox look the same: one colour, font and size (Arun, 2026-12-04: "make the new folder stuff the same color and
-   font and size as the sandbox text"). */
-html .home .composer-below :is(.cw-drop, .where-pill) { height: 28px; padding: 0 8px 0 7px; gap: 7px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--hm-t3); font: 400 13px/20px var(--font); white-space: nowrap; }
-html .home .composer-below :is(.cw-drop, .where-pill):is(:hover, [aria-expanded="true"]) { background: var(--hm-fill); color: var(--ink); }
-html .home .composer-below .cw-drop > svg:first-child, html .home .composer-below .where-pill .menu-pill-mark svg { width: 16px; height: 16px; color: var(--hm-t3); }
-html .home .composer-below .cw-drop > svg:first-child { color: var(--acc); }
-html .home .composer-below .composer-below-note { font-size: 12px; line-height: 16px; color: var(--hm-t3); }
+/* The project, the branch and Sandbox look the same: one colour, font and size (Arun, 2026-12-04), 28 tall, no borders and no divider
+   between them (Arun, 2026-12-22: "more cleaner and simpler"). */
+html .home .composer-below :is(.cw-drop, .where-pill) { height: 28px; padding: 0 6px 0 8px; gap: 7px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--hm-t3); font: 400 13px/20px var(--font); white-space: nowrap; }
+html .home .composer-below :is(.cw-drop:not(.fixed), .where-pill, .cw-plus):is(:hover, [aria-expanded="true"]) { background: var(--hm-fill); color: var(--ink); }
+html .home .composer-below .cw-drop > svg:first-child, html .home .composer-below .where-pill .menu-pill-mark svg { flex: none; color: var(--hm-t3); }
+html .home .composer-below .where-pill .menu-pill-mark svg { width: 16px; height: 16px; }
+html .home .composer-below .cw-drop > .menu-pill-caret { flex: none; margin-left: -3px; color: var(--hm-t4); }
+html .home .composer-below .cw-drop[aria-expanded="true"] > .menu-pill-caret { transform: rotate(180deg); color: var(--hm-t3); }
+html .home .composer-below .cw-drop.fixed { cursor: default; }
+html .home .composer-below :is(.cw-drop, .repo-chip) > .sb-tile { flex: none; width: 16px; height: 16px; border-radius: 4px; font-size: 10px; }
+html .home .composer-below .cw-where { display: flex; flex: 1 1 auto; align-items: center; gap: 2px; min-width: 0; }
+/* A long project name gives way first, to its ellipsis, so New branch never runs over Sandbox (the app pass, start-20). */
+html .home .composer-below .cw-folder { flex: 0 1 auto; min-width: 64px; max-width: 200px; }
+html .home .composer-below .cw-branch { flex: 0 1 auto; min-width: 0; max-width: none; }
+/* When space runs out only the names shorten, never the words between them. */
+.cw-say { display: inline-flex; min-width: 0; white-space: pre; }
+.cw-say b { min-width: 24px; max-width: 168px; overflow: hidden; font-weight: 400; text-overflow: ellipsis; }
+.cw-plus { display: grid; flex: none; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--hm-t3); cursor: pointer; }
+.cw-plus:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+/* Said only when something would surprise: changes in the folder that stay behind. */
+.cw-under { width: min(656px, 100%); box-sizing: border-box; margin: 8px auto 0; padding: 0 14px; color: var(--text-muted); font: 400 12px/18px var(--font); }
 /* A narrow window: Work in keeps its icon (its label says which), so the folder and branch keep their names rather than "paym…". */
-@media (max-width: 480px) { html .home .composer-below .sandbox-pill > span { display: none; } }
+@media (max-width: 480px) { html .home .composer-below .sandbox-pill > :is(span:not(.menu-pill-mark), .menu-pill-caret) { display: none; } }
 
 /* The coding tools in the corner, as Running now's trigger reads: 28 tall at radius 6, the count 12/500 T1, the words 12/400 T2,
    a 12px chevron that turns. Text, not a card (DIRECTION.md §9.5, Arun 2026-10-29: "text where there were pills"). */
@@ -109,17 +123,6 @@ html .wsp .wsp-branch { height: 18px; padding: 0 6px; border-radius: var(--r-sm)
 html .wsp .wsp-foot { height: 40px; gap: 6px; padding: 0 12px 0 6px; color: color-mix(in srgb, var(--ink) 48%, transparent); font-size: 12px; line-height: 16px; }
 html .wsp .wsp-foot-btn { height: 28px; gap: 6px; padding: 0 10px 0 8px; border-radius: var(--r-sm); color: color-mix(in srgb, var(--ink) 72%, transparent); font: 500 12px/16px var(--font); transition: background-color .14s ease, color .14s ease; }
 html .wsp .wsp-foot-btn:is(:hover, [aria-pressed="true"]) { background: var(--aui-subtle, var(--hover)); color: var(--ink); }
-
-/* The branch on its own pill beside the folder's (Arun, 2026-12-08: "add a seperate selector for the branch"): a hairline between
-   them, the branch's name in the second ink and cut short, a new one in the accent. */
-html .home .composer-below .cw-where { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
-html .home .composer-below .cw-branch { min-width: 0; color: var(--hm-t2, var(--ink-2)); }
-html .home .composer-below .cw-where > .cw-branch { position: relative; margin: 0 0 0 9px; }
-html .home .composer-below .cw-where > .cw-branch::before { content: ""; position: absolute; top: 7px; left: -6px; width: 1px; height: 14px; background: var(--border-strong); pointer-events: none; }
-html .home .composer-below .cw-branch > svg:first-of-type { width: 14px; height: 14px; color: var(--hm-t3); }
-html .home .composer-below .cw-branch.new > svg:first-of-type { color: var(--acc-text); }
-html .home .composer-below .cw-branch-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12.5px/20px var(--mono); }
-html .home .composer-below .cw-branch-name.word { font: 500 13px/20px var(--font); }
 
 @media (max-width: 480px) {
   html .home { padding: 32px 12px 48px; }

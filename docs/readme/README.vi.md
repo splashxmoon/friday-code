@@ -52,7 +52,7 @@ Khi một agent hết lượt dùng, agent khác sẽ nhận task của nó, kè
 <td width="50%" valign="top"><sub><b>Chúng chia việc.</b> Mọi task, ai đang giữ và đang ở bước nào, trên cùng một bảng.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="../../docs/assets/site/review.png" alt="Friday IDE: bản tự review của checkout.ts, lỗi đã sửa hiện thành ghi chú ở dòng 12 và thẻ review: ba lỗi đã sửa, một việc dành cho bạn" /></td>
+<td width="50%"><img src="../../docs/assets/site/review.png" alt="Bản tự review của checkout.ts, lỗi đã sửa hiện thành ghi chú ở dòng 12 và thẻ review: ba lỗi đã sửa, một việc dành cho bạn" /></td>
 <td width="50%"><img src="../../docs/assets/site/own-copy.png" alt="Thêm Kilo vào repo storefront trên worktree và branch riêng của nó" /></td>
 </tr>
 <tr>
@@ -60,14 +60,6 @@ Khi một agent hết lượt dùng, agent khác sẽ nhận task của nó, kè
 <td width="50%" valign="top"><sub><b>Mỗi agent một bản sao.</b> Mỗi agent có worktree và branch riêng, nên không ai ghi đè lên ai.</sub></td>
 </tr>
 </table>
-
-### Friday IDE
-
-Trình soạn thảo, terminal và extension của bạn, với chat của mọi agent ngay bên cạnh. Sửa tại chỗ với ⌘K, cho hai hoặc ba công cụ lập trình chạy đua trên cùng một yêu cầu rồi giữ kết quả tốt nhất, và nhận một lượt tự review trước khi mở pull request.
-
-<p align="center">
-  <img src="../../docs/assets/site/ide.png" alt="Friday IDE: checkout.ts mở trong trình soạn thảo, và ba công cụ lập trình chạy đua trên một yêu cầu trong chat bên cạnh, mỗi công cụ có nút Compare và Keep" width="960" />
-</p>
 
 ## Bắt đầu trong năm phút
 
@@ -178,7 +170,7 @@ Giữ các đồng đội AI trên máy bạn, mỗi người có tên, vai trò
 | **Amp** | `npm install -g @ampcode/cli` | `amp login` |
 | **Muse Code** | **Windows** `irm https://dev.meta.ai/install.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://dev.meta.ai/install.sh \| sh` | `muse login` |
 | **Qwen Code** | `npm install -g @qwen-code/qwen-code` | chạy `qwen` một lần và đăng nhập |
-| **Pi** | `npm install -g @mariozechner/pi-coding-agent` | chạy `pi` một lần và gõ `/login` (hoặc đặt API key của một nhà cung cấp) |
+| **Pi** | `npm install -g @earendil-works/pi-coding-agent` | chạy `pi` một lần và gõ `/login` (hoặc đặt API key của một nhà cung cấp) |
 | **Goose** | **Windows** `irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh \| bash` | chạy `goose configure` và chọn một nhà cung cấp |
 | **Auggie** | `npm install -g @augmentcode/auggie` | `auggie auth login` |
 | **Aider** | **Windows** `powershell -ExecutionPolicy ByPass -c "irm https://aider.chat/install.ps1 \| iex"` <br> **Mac/Linux** `curl -LsSf https://aider.chat/install.sh \| sh` | đặt API key của một nhà cung cấp (ví dụ `ANTHROPIC_API_KEY`) |

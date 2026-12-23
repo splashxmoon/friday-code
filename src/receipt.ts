@@ -210,11 +210,31 @@ const ASKED = /^(That command needs a person's approval first|Still waiting for 
  * that didn't answer), because nothing ran and that is not a success. It is not a failure either: a run that stopped to
  * ask before `npm test` has neither passed nor failed its tests. Every command that ran answers with a transcript that
  * starts "$ ", or, from a machine on an older Friday that stopped it at its limit, "Timed out after". run_background and
- * show_preview go through the same question, and their answers while it is open are the gate's own words.
+ * show_preview go through the same question, and their answers while it is open are the gate's own words. One cut short by a
+ * person's message (Send now) neither passed nor failed.
  */
-export function commandFailed(r: { name: string; output: string; isError: boolean }): boolean | null {
+export function commandFailed(r: { name: string; output: string; isError: boolean; cut?: boolean }): boolean | null {
+  if (r.cut) return null;
   if (/^(run_command|run_background|show_preview)$/.test(r.name) && ASKED.test(r.output)) return null;
   return r.name === "run_command" && !/^(?:\$ |Timed out after)/.test(r.output) ? null : r.isError;
+}
+
+/**
+ * Whether a failed command's tests failed (thread-19): a line like `npm test && ./restart.sh` whose tests passed and whose later part
+ * failed exits non-zero, which read as "Tests failed". When the test part isn't last and the output's summary says they passed with
+ * none failing, the tests passed; the command still failed, which commandFailed says.
+ */
+export function testFailed(r: { name: string; output: string; isError: boolean; cut?: boolean }): boolean | null {
+  const f = commandFailed(r);
+  if (!f) return f;
+  const [first = "", ...rest] = r.output.split("\n");
+  const parts = first.replace(/^\$ /, "").split(/\s*(?:&&|;|\|\|)\s*/).filter(Boolean);
+  const at = parts.findIndex((p) => TEST_CMD.test(p));
+  if (at < 0 || at === parts.length - 1) return true;
+  const out = rest.join("\n");
+  const passed = /\b\d+ (?:passed|passing)\b|\bpass(?:ed)?:?\s+[1-9]\d*\b|^(?:ℹ |# )pass [1-9]\d*/im.test(out);
+  const failing = /\b[1-9]\d* (?:failed|failing|failures?|errors?)\b|\bfail(?:ed|ures?)?:?\s+[1-9]\d*\b|^(?:ℹ |# )fail [1-9]\d*/im.test(out);
+  return !(passed && !failing);
 }
 
 export const TEST_FILE = /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py)$|(^|\/)test_[^/]+\.py$|Tests?\.(java|kt|cs)$/i;
@@ -243,6 +263,8 @@ export interface ReceiptCommand {
   command: string;
   ok: boolean;
   test: boolean;
+  /** A test command that failed though its tests passed, a later part of the line having failed (testFailed). */
+  testsOk?: true;
 }
 
 export interface ReceiptFlag {
@@ -266,9 +288,13 @@ export function receiptOf(input: {
   calls: Call[];
   /** True if that call errored, false if it worked, null if it has no result yet. */
   failed: (callId: string) => boolean | null;
+  /** Whether the call's tests failed, when it can be told apart from the command failing (testFailed). */
+  testFailed?: (callId: string) => boolean | null;
   files: DiffFile[];
   /** What the agent finally said, for checking its claims against the commands. */
   answer?: string;
+  /** Friday's own run of the tests after the turn (Check it, proof.tests by "friday"), when the agent ran none (thread-18). */
+  checked?: "pass" | "fail";
 }): Receipt {
   // Every attempt is kept, so a failure that was then fixed reads as both.
   const commands: ReceiptCommand[] = [];
@@ -282,14 +308,15 @@ export function receiptOf(input: {
     }
     const f = input.failed(c.id);
     if (!command || f === null) continue;
-    commands.push({ command, ok: !f, test: TEST_CMD.test(command) });
+    const test = TEST_CMD.test(command);
+    commands.push({ command, ok: !f, test, ...(f && test && input.testFailed?.(c.id) === false ? { testsOk: true as const } : {}) });
   }
 
   // One command however it was piped: `npm test 2>&1 | tail -40` failing, then `npm test` passing, is tests that pass now.
   const lastByCommand = new Map<string, boolean>();
-  for (const c of commands) if (c.test) lastByCommand.set(keyOf(c.command), c.ok);
+  for (const c of commands) if (c.test) lastByCommand.set(keyOf(c.command), c.ok || !!c.testsOk);
   const latest = [...lastByCommand.values()];
-  const tests = !latest.length ? "none" : latest.includes(false) ? "fail" : "pass";
+  const tests = !latest.length ? (input.checked ?? "none") : latest.includes(false) ? "fail" : "pass";
 
   const flags: ReceiptFlag[] = [];
   for (const f of input.files) {

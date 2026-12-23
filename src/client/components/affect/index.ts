@@ -16,6 +16,8 @@ export { Checkbox } from "./checkbox";
 export type { CheckboxProps } from "./checkbox";
 export { CodeBlock } from "./code-block";
 export type { CodeBlockProps } from "./code-block";
+export { ColorPicker, ColorPickerPanel } from "./color-picker";
+export type { ColorPreset, ColorPickerProps, ColorPickerPanelProps } from "./color-picker";
 export { CommentThread, AssistantMark } from "./comment-thread";
 export type { ThreadAuthor, ThreadMessage, CommentThreadProps } from "./comment-thread";
 export { ContextMenu } from "./context-menu";
@@ -52,6 +54,8 @@ export { ProfileMenu, SettingsIcon, LanguageIcon, DocsIcon, AppsIcon, LogoutIcon
 export type { ProfileMenuItem, ProfileSetup, ProfileMenuProps } from "./profile-menu";
 export { ProgressTracker } from "./progress-tracker";
 export type { ProgressStep, ProgressTrackerProps } from "./progress-tracker";
+export { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./resizable";
+export type { ResizableHandleProps, ResizablePanelProps, ResizablePanelGroupProps } from "./resizable";
 export { ScrollArea } from "./scroll-area";
 export type { ScrollAreaProps } from "./scroll-area";
 export { SegmentedControl } from "./segmented-control";

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { open, readdir, readlink, realpath, stat } from "node:fs/promises";
+import { open, readFile, readdir, readlink, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -11,6 +11,9 @@ import path from "node:path";
  * blobs), LM Studio's models folder and llama.cpp's own download cache. Each file's header is read for what it is (name,
  * architecture, parameters, quantisation, trained context) without loading the model: a few megabytes from the front of the file.
  * A model split in parts is one row, its size all of them together; a vision projector (mmproj) belongs to the model beside it.
+ *
+ * On a Mac with Apple silicon, MLX models too (Arun, 2026-12-22: "adding support for MLX LM for Mac too"): a folder of safetensors
+ * with its config.json, made for MLX (mlx-community's, or quantised by mlx_lm.convert), run by mlx_lm.server (local-launch.ts).
  */
 
 export interface ModelFile {
@@ -36,7 +39,12 @@ export interface ModelFile {
   mmproj?: string;
   /** For the memory estimate: KV cache bytes per token at f16, when the header says enough. */
   kvPerToken?: number;
+  /** An MLX model: `path` is its folder, run by mlx_lm.server. Unset: a GGUF file, run by llama-server. */
+  format?: "mlx";
 }
+
+/** Whether MLX runs here: a Mac with Apple silicon. FRIDAY_MLX=1 says so for a test anywhere, 0 turns it off. */
+export const mlxHere = (env: NodeJS.ProcessEnv = process.env) => (env.FRIDAY_MLX ? env.FRIDAY_MLX === "1" : process.platform === "darwin" && process.arch === "arm64");
 
 /** The places to look, each with what it is. FRIDAY_MODEL_DIRS (path-list) adds more, and is what the tests point at. */
 export function modelDirs(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home = os.homedir()): { dir: string; source: string }[] {
@@ -195,13 +203,16 @@ const MAX_DEPTH = 6;
 const facts = new Map<string, { key: string; f: ReturnType<typeof ggufFacts> }>();
 
 /** Every model file in the places given (modelDirs), newest first. */
-export async function findModelFiles(dirs = modelDirs()): Promise<ModelFile[]> {
+export async function findModelFiles(dirs = modelDirs(), mlx = mlxHere()): Promise<ModelFile[]> {
   type Hit = { path: string; real: string; bytes: number; mtime: number; source: string; base: string };
   const hits: Hit[] = [];
+  const folders: MlxFolder[] = [];
   const seen = new Set<string>();
   const walk = async (dir: string, depth: number, source: string, base: string) => {
     if (depth > MAX_DEPTH || hits.length >= MAX_FILES * 2) return;
     const ents = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    // A folder holding a config.json and safetensors: maybe an MLX model, looked at below.
+    if (mlx && ents.some((e) => e.name === "config.json") && ents.some((e) => /\.safetensors$/i.test(e.name))) folders.push({ dir, source, base, names: ents.map((e) => e.name) });
     for (const e of ents) {
       const p = path.join(dir, e.name);
       if (e.isDirectory()) {
@@ -257,10 +268,91 @@ export async function findModelFiles(dirs = modelDirs()): Promise<ModelFile[]> {
       mtime: h.mtime,
     });
   }
+  out.push(...(await mlxModels(folders)));
   return out
     .sort((a, b) => b.mtime - a.mtime)
     .slice(0, MAX_FILES)
     .map(({ mtime: _m, ...m }) => m);
+}
+
+type MlxFolder = { dir: string; source: string; base: string; names: string[] };
+
+/**
+ * What an MLX model's config.json says, for its row: bits, architecture, trained context, and its KV cache per token (MLX keeps it
+ * at f16). A model with vision keeps the language model's numbers under text_config.
+ */
+export function mlxFacts(config: Record<string, unknown>, name: string): Pick<ModelFile, "quant" | "params" | "arch" | "trained" | "kvPerToken"> {
+  const text = (config.text_config && typeof config.text_config === "object" ? config.text_config : {}) as Record<string, unknown>;
+  const num = (k: string) => {
+    const v = config[k] ?? text[k];
+    return typeof v === "number" && v > 0 ? v : undefined;
+  };
+  const q = (config.quantization ?? config.quantization_config) as { bits?: unknown } | undefined;
+  const bits = typeof q?.bits === "number" ? q.bits : undefined;
+  const dtype = typeof config.torch_dtype === "string" ? config.torch_dtype : typeof config.dtype === "string" ? config.dtype : "";
+  const named = /(?:^|[-_.])(\d{1,2})-?bit(?:[-_.]|$)/i.exec(name)?.[1];
+  const quant = bits ? `${bits}-bit` : named ? `${named}-bit` : /bfloat16/i.test(dtype) ? "BF16" : /float16/i.test(dtype) ? "F16" : undefined;
+  const arch = typeof config.model_type === "string" ? config.model_type : typeof text.model_type === "string" ? (text.model_type as string) : undefined;
+  const trained = num("max_position_embeddings");
+  const layers = num("num_hidden_layers") ?? 0;
+  const heads = num("num_attention_heads") ?? 0;
+  const kvHeads = num("num_key_value_heads") ?? heads;
+  const headDim = num("head_dim") ?? (heads ? Math.round((num("hidden_size") ?? 0) / heads) : 0);
+  const kvPerToken = layers && kvHeads && headDim ? layers * kvHeads * headDim * 2 * 2 : undefined;
+  const params = paramsFromName(name);
+  return { ...(quant ? { quant } : {}), ...(params ? { params } : {}), ...(arch ? { arch } : {}), ...(trained ? { trained } : {}), ...(kvPerToken ? { kvPerToken } : {}) };
+}
+
+/** Whether a folder's model is one for MLX: quantised by mlx_lm (its config's "quantization"), from mlx-community, or named so. */
+export const isMlxModel = (config: Record<string, unknown>, where: string) => !!config.quantization || /(^|[\\/])(models--)?mlx-community([\\/]|--)/i.test(where) || /(^|[-_.\\/])mlx([-_.\\/]|$)/i.test(where);
+
+/** The model's own folder: for a Hugging Face download, models--org--repo (its snapshots and blobs inside), else the folder. */
+export const mlxRoot = (dir: string) => /^(.*[\\/]models--[^\\/]+)[\\/]snapshots[\\/][^\\/]+$/.exec(dir)?.[1] ?? dir;
+
+/** The folders found that are whole MLX models, one row each (a Hugging Face repo's newest snapshot). */
+async function mlxModels(folders: MlxFolder[]): Promise<(ModelFile & { mtime: number })[]> {
+  const byRoot = new Map<string, ModelFile & { mtime: number }>();
+  for (const f of folders) {
+    const config = await readFile(path.join(f.dir, "config.json"), "utf8").then((t) => JSON.parse(t) as Record<string, unknown>, () => null);
+    if (!config || typeof config !== "object") continue;
+    const repo = hfRepoOf(path.join(f.dir, "config.json"));
+    if (!isMlxModel(config, repo ?? f.dir)) continue;
+    // Every weight file there, links into blobs included: one missing is a download not finished.
+    const wanted = new Set(f.names.filter((n) => /\.safetensors$/i.test(n)));
+    const index = await readFile(path.join(f.dir, "model.safetensors.index.json"), "utf8").then((t) => JSON.parse(t) as { weight_map?: Record<string, string> }, () => null);
+    for (const w of Object.values(index?.weight_map ?? {})) wanted.add(w);
+    let bytes = 0;
+    let mtime = 0;
+    let whole = true;
+    for (const w of wanted) {
+      const st = await stat(path.join(f.dir, w)).catch(() => null);
+      if (!st?.isFile()) {
+        whole = false;
+        break;
+      }
+      bytes += st.size;
+      mtime = Math.max(mtime, st.mtimeMs);
+    }
+    if (!whole || !bytes) continue;
+    const root = mlxRoot(f.dir);
+    const had = byRoot.get(root);
+    if (had && had.mtime >= mtime) continue;
+    const name = repo ? repo.split("/").pop()! : path.basename(f.dir);
+    const rel = path.relative(f.base, f.dir).split(path.sep).filter(Boolean);
+    byRoot.set(root, {
+      id: fileId(`mlx:${await realpath(root).catch(() => root)}`),
+      path: f.dir,
+      name,
+      from: repo ?? (rel.length > 1 ? rel.slice(0, -1).join("/") : f.source === "models" ? "~/models" : f.source),
+      source: repo ? "huggingface" : f.source,
+      bytes,
+      parts: wanted.size,
+      ...mlxFacts(config, name),
+      format: "mlx",
+      mtime,
+    });
+  }
+  return [...byRoot.values()];
 }
 
 /** A file's every part (a split model's others beside it), for removing it. */

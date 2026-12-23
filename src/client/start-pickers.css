@@ -1,0 +1,58 @@
+/* The new thread box's two pickers (start-pickers.tsx): one card and one kind of row for both (Arun, 2026-12-22: "design this better and
+   more cleaner and simpler"). Everything starts 14 in, straight under the mark on the pill that opened it. */
+.pk { position: fixed; z-index: 100; display: flex; flex-direction: column; overflow: hidden; border-radius: var(--r-lg); background: var(--card); box-shadow: var(--aui-shadow-popover, var(--shadow-pop)); color: var(--ink); font: 400 13px/20px var(--font); text-align: left; }
+.pk-find { flex: none; display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 14px 0 16px; border-bottom: 1px solid var(--border); }
+.pk-find > svg { flex: none; color: var(--text-muted); }
+.pk-back { display: grid; flex: none; place-items: center; width: 24px; height: 24px; margin: 0 -4px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); cursor: pointer; }
+.pk-back:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
+.pk-in { position: relative; flex: 1; min-width: 0; height: 100%; }
+html .pk-in input { position: relative; width: 100%; height: 100%; padding: 0; border: 0; outline: 0; background: none; box-shadow: none; color: var(--ink); font: 400 13px/20px var(--font); caret-color: var(--acc-text); }
+html .pk-in input::placeholder { color: color-mix(in srgb, var(--ink) 62%, transparent); opacity: 1; }
+.pk-ghost { position: absolute; inset: 0; display: flex; align-items: center; overflow: hidden; color: color-mix(in srgb, var(--ink) 48%, transparent); white-space: pre; pointer-events: none; }
+.pk-ghost i { visibility: hidden; font-style: normal; }
+.pk-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px; scrollbar-width: none; }
+.pk-list::-webkit-scrollbar { display: none; }
+.pk-h { display: flex; align-items: center; min-height: 16px; margin: 0; padding: 12px 8px 4px; color: var(--text-muted); font: 500 12px/16px var(--font); }
+.pk-sec:first-child > .pk-h { padding-top: 6px; }
+.pk-h > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-act { flex: none; margin: -4px -4px -4px auto; padding: 4px 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-2); font: 400 12px/16px var(--font); white-space: nowrap; cursor: pointer; }
+.pk-act:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
+.pk-item { position: relative; }
+.pk-row { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; margin: 0; padding: 0 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.pk-row[aria-current] { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.pk-row:disabled { cursor: default; }
+.pk-row :is(.sb-tile, .pk-ic) { flex: none; width: 20px; height: 20px; border-radius: 5px; font-size: 11.5px; }
+.pk-row .pk-ic { display: grid; place-items: center; color: var(--text-muted); }
+/* Not on this computer yet: the same tile, still empty. It takes its colour when it arrives. */
+.pk-row .hollow .sb-tile { background: none !important; box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--text-muted); }
+.pk-row .hollow { display: contents; }
+.pk-lead { flex: 1 1 0; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.pk-n { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-n mark, .pk-f mark { background: none; color: inherit; font-weight: 600; }
+/* The branch beside its thread's name gives way first, all of it: at 100 to 1 the name still lost the pixel that cut it. */
+.pk-f { flex: none; color: var(--text-muted); font: 400 12px/20px var(--font); white-space: nowrap; }
+.pk-f.beside { flex: 0 1000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pk-f .stm { margin-right: 5px; vertical-align: -1px; }
+.pk-row > .pk-ck { flex: none; color: var(--ink); }
+.pk-item.goes > .pk-row { padding-right: 40px; }
+.pk-go { position: absolute; top: 3px; right: 3px; display: grid; place-items: center; width: 28px; height: calc(100% - 6px); padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); cursor: pointer; }
+.pk-go:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
+.pk-none { margin: 0; padding: 7px 8px; color: var(--text-muted); overflow-wrap: anywhere; }
+.pk-none.err { color: var(--danger); }
+.pk-gh { padding: 6px 8px; }
+/* A new name is not one of the branches above it: a little air, no line. */
+.pk-sec + .pk-sec.make { margin-top: 8px; }
+.pk-foot { flex: none; display: flex; align-items: center; height: 44px; padding: 0 6px; border-top: 1px solid var(--border); }
+.pk-foot button { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-2); font: 400 13px/20px var(--font); white-space: nowrap; cursor: pointer; }
+.pk-foot button:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
+.pk-foot button svg { width: 15px; height: 15px; color: var(--text-muted); }
+.pk-foot button + button { margin-left: 4px; }
+/* Its first mark and word stand under the tiles and the names. */
+.pk-foot button:first-child { gap: 11.5px; padding-left: 10.5px; }
+.pk :is(.pk-foot button, .pk-act, .pk-back, .pk-go):focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+/* A project's own card, beside its row: where it is, and how the repo works (FolderWays.tsx). */
+.pk-tip { width: 280px; padding: 10px 4px; border-radius: var(--r-lg); }
+.pk-tip-path { margin: 0; padding: 0 8px; color: var(--text-muted); font: 400 12px/16px var(--font); overflow-wrap: anywhere; }
+.pk-tip .repo-way-head { margin: 0; padding: 10px 8px 4px; color: var(--ink); font: 500 12px/16px var(--font); }
+@media (max-width: 480px) { .pk-row { height: 40px; } .pk-foot { justify-content: space-between; } html .pk-foot button { gap: 5px; margin: 0; padding: 0 5px; } html .pk-foot button:first-child { gap: 8px; padding-left: 9px; } }
+@media (prefers-reduced-motion: no-preference) { .pk-foot button, .pk-act, .pk-back, .pk-go { transition: background-color .14s ease, color .14s ease; } }

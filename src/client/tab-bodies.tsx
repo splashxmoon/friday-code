@@ -3,13 +3,13 @@ import type { SessionState } from "../session/projection.js";
 import { driverOf } from "../session/projection.js";
 import type { DiffFile, Member, SessionEvent } from "../types.js";
 import { MAIN_LANE } from "../types.js";
+import { draftOf, keepDraft } from "./file-drafts.js";
 import type { Send } from "./useSession.js";
 import type { Identity } from "./storage.js";
 import type { Tab, TabKind } from "./tab-layout.js";
 import type { TabKit } from "./Workbench.js";
 import { SkeletonLines } from "./ui.js";
 import { isLocal } from "./edition.js";
-import { openInCode } from "./ide/mode.js";
 import { Icon } from "./icons.js";
 import { panelAgents, panelProof } from "./browser/panel-agents.js";
 
@@ -71,13 +71,6 @@ function PathHead({ path, code }: { path: string; /** The file in Code at this l
         {cut > 0 && <span className="tg-path-dir">{path.slice(0, cut + 1)}</span>}
         <span className="tg-path-name">{path.slice(cut + 1)}</span>
       </span>
-      {/* This file, in Code, at the line it was opened at (Tree.tsx; Arun, 2026-11-19: "ensure code and agent platform can be
-          interconnected and streamlined for easy passing of work"). */}
-      {code && isLocal() && (
-        <button type="button" className="icon-btn tiny tg-open-code" title="Open in Code" aria-label="Open in Code" onClick={() => openInCode(path, code.line)}>
-          <Icon name="code" size={14} />
-        </button>
-      )}
     </div>
   );
 }
@@ -168,8 +161,8 @@ function BrowserBody({ tab, ctx, cwd, asNote }: { tab: Tab; ctx: BodyCtx; cwd: s
  * type and edit in the file view too"). Its unsaved text is held here, for as long as the tab is drawn.
  */
 function EditableFile({ FileView, ...p }: { FileView: BodyCtx["kit"]["FileView"] } & Omit<ComponentProps<BodyCtx["kit"]["FileView"]>, "draft" | "onDraft">) {
-  const [draft, setDraft] = useState<string | undefined>(undefined);
-  return <FileView {...p} {...(draft !== undefined ? { draft } : {})} onDraft={setDraft} />;
+  const [draft, setDraft] = useState(() => draftOf(p.sid, p.path, p.lane));
+  return <FileView {...p} {...(draft !== undefined ? { draft } : {})} onDraft={(d) => (keepDraft(p.sid, p.path, d, p.lane), setDraft(d))} />;
 }
 
 export default function TabBody({ tab, ctx }: { tab: Tab; ctx: BodyCtx }) {

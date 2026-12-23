@@ -84,8 +84,6 @@ export const severalAgents = (state: SessionState) => !state.options.team && Obj
 // The dock itself waits for its own chunk: a session link draws without it (test/client-bundle.test.ts).
 export const DecisionDock = lazy(() => import("../DecisionDock.js").then((m) => ({ default: m.DecisionDock })));
 
-// A race started from Code (ide/race-column.tsx): loaded when one is on screen.
-export const RaceColumn = lazy(() => import("../ide/race-column.js").then((m) => ({ default: m.RaceColumn })));
 
 // The card a session ends on once its pull request has merged (MergedCard.tsx): loaded when one has.
 export const MergedCard = lazy(() => import("../MergedCard.js").then((m) => ({ default: m.MergedCard })));

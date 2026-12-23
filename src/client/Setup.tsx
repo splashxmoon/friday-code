@@ -308,6 +308,15 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [open]);
+  // The film over: the keyboard goes to the welcome's own button. Its autoFocus ran while the film covered it, and the keys typed after
+  // went into Home's box behind the welcome (the app pass, start-3).
+  useEffect(() => {
+    if (intro || !open) return;
+    const at = document.activeElement;
+    const box = document.querySelector<HTMLElement>(".setup-overlay");
+    if (!box || (at && at !== document.body && box.contains(at))) return;
+    box.querySelector<HTMLElement>(".wn-got")?.focus({ preventScroll: true });
+  }, [intro, open]);
   // Played over everything, open or not yet: the welcome usually opens under it a few seconds in.
   const introEl = intro ? <FirstLaunch onHandOff={() => setIntro("reveal")} onDone={() => setIntro(null)} /> : null;
   if (!open) return introEl;
@@ -320,8 +329,8 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
     if (!t) return;
     // Kept as the home box's draft too (Code.tsx DRAFT), for a box drawn again as the welcome closes; the event fills one already up.
     try {
-      const was = sessionStorage.getItem("mpa.draft.home") ?? "";
-      sessionStorage.setItem("mpa.draft.home", was.trim() && !was.includes(t) ? `${was.trimEnd()}\n\n${t}` : t);
+      const was = localStorage.getItem("mpa.draft.home") ?? "";
+      localStorage.setItem("mpa.draft.home", was.trim() && !was.includes(t) ? `${was.trimEnd()}\n\n${t}` : t);
     } catch {}
     setTimeout(() => window.dispatchEvent(new CustomEvent("friday:box-text", { detail: t })), 0);
   };

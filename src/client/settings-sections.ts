@@ -38,7 +38,6 @@ export const SECTIONS: SectionDef[] = [
   { id: "voice", label: "Voice", group: "You", icon: "mic", keywords: "voice microphone speech dictation whisper language", local: true },
   { id: "keyboard", label: "Keyboard", group: "You", icon: "keyboard", keywords: "shortcuts keyboard keys hotkeys" },
   { id: "tools", label: "Coding tools", group: "Agents", icon: "code", keywords: "coding tools claude code codex cursor accounts install update editor ide" },
-  { id: "models", label: "Models", group: "Agents", icon: "box", keywords: "models default model own api key local ollama llama byok openai" },
   { id: "beside", label: "Beside you", group: "Agents", icon: "eye", keywords: "beside you notice failed commands stack traces editor selections quiet hours pause", local: true, desktop: true },
   { id: "checks", label: "Checks & review", group: "Agents", icon: "check", keywords: "checks verify review second proof clips record pull request", local: true },
   { id: "memory", label: "Memory", group: "Agents", icon: "memory", keywords: "memory lessons learned brain" },
@@ -49,6 +48,8 @@ export const SECTIONS: SectionDef[] = [
   { id: "data", label: "Storage & data", group: "This computer", icon: "folder", keywords: "storage disk clean up trash privacy anonymous usage limits costs tokens backup export import reset" },
   { id: "about", label: "About", group: "About", icon: "help", keywords: "version update release notes what's new health diagnostics log help feedback setup star github" },
 ];
+/** Not a page of Settings any more, though its settings are found by Settings' search: each opens its tab (models/tabs.ts). */
+export const MODELS_PAGE = { id: "models", label: "Models" };
 export const GROUPS: Group[] = ["You", "Agents", "Connect", "This computer", "Workspace", "About"];
 
 /**
@@ -78,7 +79,6 @@ const ALIASES: Record<string, string> = {
   shortcuts: "keyboard",
   "coding-tools": "tools",
   editor: "tools",
-  "own-models": "models",
   agents: "safety",
   permissions: "safety",
   experimental: "safety",
@@ -114,7 +114,6 @@ export const ANCHORS: Record<string, string> = {
   backdrop: "backdrop",
   "coding-tools": "on-this-computer",
   editor: "editor",
-  "own-models": "models",
   proof: "proof-clips",
   "proof-clips": "proof-clips",
   computer: "this-computer",

@@ -1,7 +1,10 @@
 // Tokens by kind and what they come to at a model's list price, for the spend audit (spend.ts) and the Cost Waterfall
 // (cost-fall.ts). Apart from spend.ts so the waterfall's chunk doesn't reach what the audit reads by (run-why.ts), which the session
 // screen loads inside a bigger chunk: a lazy chunk that imports one module of a bigger chunk splits it (test/client-bundle.test.ts).
+import { plainModel } from "./plain-model.js";
 import { PRICES } from "./types.js";
+
+export { plainModel };
 
 export interface Tokens {
   /** Read fresh, not from a cache. */
@@ -84,15 +87,6 @@ const GEMINI_LATER: [from: number, models: Record<string, [number, number, numbe
   [Date.UTC(2027, 0, 1), { "gemini-3.8-flash": [1.5, 7.5, 0.15], "gemini-3.6-flash": [1.5, 7.5, 0.15] }],
 ];
 
-/** A model id as its tool reports it, plain: no date ("-20251101"), no context tag ("[1m]"), no provider ("anthropic/"). */
-export const plainModel = (id: string) =>
-  id
-    .trim()
-    .toLowerCase()
-    .replace(/^[a-z-]+\//, "")
-    .replace(/\[[^\]]*\]$/, "")
-    .replace(/-\d{8}$/, "");
-
 /** The longest key of `table` the id is or starts with ("claude-opus-4-8-thinking" is claude-opus-4-8's). */
 function lookup<T>(table: Record<string, T>, id: string): T | null {
   if (table[id]) return table[id]!;
@@ -102,12 +96,23 @@ function lookup<T>(table: Record<string, T>, id: string): T | null {
   return key ? table[key]! : null;
 }
 
+/**
+ * What a cache read costs against fresh input, by model, as platform.claude.com/docs/en/about-claude/pricing gives it on 2026-12-22: a
+ * tenth until Opus 5.5 and Sonnet 5.5 (a twentieth) and Fable 5.1 and 5.2 (a fortieth). Nearly all of a
+ * long session is read back from the cache, so this is most of what it costs.
+ */
+const claudeRead = (id: string): number => (/^(claude-(fable|mythos)-5-[12]|fable|mythos)\b/.test(id) ? 0.025 : /^(claude-(opus|sonnet)-5-[56]|opus|sonnet)\b/.test(id) ? 0.05 : 0.1);
+/** Kept an hour rather than five minutes, a cache write costs twice fresh input instead of 1.25 times it. */
+export const claudeHourWrite = (p: Price): number => p.in * 2;
+/** Claude Haiku 5.5 costs five times as much for a request whose whole prompt, cache included, is over this many tokens. */
+export const HAIKU_LONG = 100_000;
+
 /** The list price of the model a turn ran on, or null when Friday doesn't know one. */
 export function priceFor(tool: string | undefined, model: string | undefined, at?: number): Price | null {
   if (!model) return null;
   const id = plainModel(model);
   const claude = lookup(PRICES, id);
-  if (claude && (tool === "claude" || id.startsWith("claude") || ["opus", "sonnet", "haiku", "fable"].includes(id))) return { in: claude[0], out: claude[1], read: claude[0] / 10, write: claude[0] * 1.25 };
+  if (claude && (tool === "claude" || id.startsWith("claude") || ["opus", "sonnet", "haiku", "fable"].includes(id))) return { in: claude[0], out: claude[1], read: +(claude[0] * claudeRead(id)).toFixed(6), write: claude[0] * 1.25 };
   const openai = lookup(OPENAI, id);
   if (openai) return { in: openai[0], out: openai[1], read: openai[2], write: openai[0] };
   // "gemini-3.1-pro-preview" is gemini-3.1-pro's; a later price applies from its date.

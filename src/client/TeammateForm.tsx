@@ -7,7 +7,7 @@ import { EFFORT_LEVELS, ENGINE_MODEL_INFO, ENGINE_TOOLS, type EngineEffort, type
 import { canRoute } from "./RouteWhy.js";
 import { isLocal } from "./edition.js";
 import type { MateTool, TeammateView } from "../teammates.js";
-import { type CheckIn } from "../teammate-checkins.js";
+import { describeCheckIn, type CheckIn } from "../teammate-checkins.js";
 import { api } from "./api.js";
 import { hostApi, installedOn } from "./local.js";
 import { MCP_CATALOG } from "./mcp-catalog.js";
@@ -61,6 +61,9 @@ export function TeammateForm({ identity, editing, onClose = () => {}, inline, on
   /** The name a role template last filled in: the next template may change it, a typed one it leaves. */
   const templateName = useRef<string | null>(null);
   const [role, setRole] = useState(editing?.role ?? "");
+  /** The job the person typed before a Suggestion replaced it, to bring back (crew-33); and the last template's own words. */
+  const [typedRole, setTypedRole] = useState<string | null>(null);
+  const templateRole = useRef<string | null>(null);
   const [tool, setTool] = useState<MateTool>(editing?.tool ?? (tools.includes("claude") ? "claude" : tools[0]!));
   // Smart routing unless picked otherwise (routing.ts): each message on the model most likely to get it right for the least.
   const [model, setModel] = useState(editing ? (editing.model ?? "") : tool !== "friday" && canRoute(tool) ? "auto" : "");
@@ -179,7 +182,7 @@ export function TeammateForm({ identity, editing, onClose = () => {}, inline, on
     const noDay = checkins.findIndex((c) => c.every === "weekly" && !c.days.length);
     if (noDay >= 0) return showCheckErr(noDay, "Pick at least one day for this weekly check-in.");
     if (tool === "friday" && !model) {
-      setErr("Set up a model of your own first, in Settings › Your models, then pick it under Runs on.");
+      setErr("Set up a model of your own first, on the Models page, then pick it under Runs on.");
       return;
     }
     setBusy(true);
@@ -231,6 +234,8 @@ export function TeammateForm({ identity, editing, onClose = () => {}, inline, on
   // 2026-10-28: the critique's "role templates in the New teammate dialog").
   const useTemplate = (k: keyof typeof ROLES) => {
     const r = ROLES[k];
+    if (role.trim() && role !== templateRole.current) setTypedRole(role);
+    templateRole.current = r.role;
     setRole(r.role);
     setMode(r.mode);
     setCheckins(r.checkin ? [{ id: `c${Date.now().toString(36)}`, text: r.checkin, every: r.every ?? "weekdays", at: "09:00", days: r.days ?? [], tz: zone }] : []);
@@ -370,8 +375,9 @@ export function TeammateForm({ identity, editing, onClose = () => {}, inline, on
             <button key={k} type="button" role="radio" aria-checked={mode === k} tabIndex={mode === k ? 0 : -1} className="tm-access-opt" data-mode={k} onClick={() => (setMode(k), setSaved(false))} onKeyDown={(e) => accessKey(e, k)}>
               <span className="tm-access-icon" aria-hidden="true">{k === "plan" ? <EyeIcon /> : k === "edits" ? <HandIcon /> : <ZapIcon />}</span>
               <span className="tm-access-text">
-                <span className="tm-access-name">{ACCESS[k].label}</span>
-                <span className="tm-access-blurb">{ACCESS[k].blurb}</span>
+                {/* Its top level as the Profile names it: Auto unless Full access was turned on there (crew-20: one value everywhere). */}
+                <span className="tm-access-name">{k === "full" && editing?.access !== "full" ? "Auto" : ACCESS[k].label}</span>
+                <span className="tm-access-blurb">{k === "full" && editing?.access !== "full" ? "Changes files and runs commands without asking. Full access, on its Profile, goes further." : ACCESS[k].blurb}</span>
               </span>
               <span className="tm-access-radio" aria-hidden="true" />
             </button>
@@ -581,6 +587,23 @@ export function TeammateForm({ identity, editing, onClose = () => {}, inline, on
         <label className="nag-field nag-job">
           <span>What do you want done?</span>
           <Textarea autoFocus value={role} maxLength={4000} rows={3} placeholder="e.g. Every morning, sum up new GitHub issues" onChange={(e) => setRole(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && (e.preventDefault(), e.currentTarget.form?.requestSubmit())} />
+          {/* A Suggestion's routine is said, with a way to leave it off: it was added without a word (crew-34). */}
+          {!editing && checkins.length > 0 && (
+            <span className="tm-undo" role="status">
+              It also runs {describeCheckIn(checkins[0]!)}: {checkins[0]!.text}{" "}
+              <button type="button" className="tm-undo-btn" onClick={() => setCheckins([])}>
+                Leave that off
+              </button>
+            </span>
+          )}
+          {typedRole !== null && role === templateRole.current && (
+            <span className="tm-undo" role="status">
+              The suggestion took the place of your words.{" "}
+              <button type="button" className="tm-undo-btn" onClick={() => (setRole(typedRole), (templateRole.current = null), setTypedRole(null))}>
+                Undo
+              </button>
+            </span>
+          )}
         </label>
         {(planApps.length > 0 || whereNow) && (
           <p className="nag-plan" role="status">

@@ -132,7 +132,10 @@ export function plainError(raw: string | undefined | null): string {
   if (planLimitHit(e)) return "out of usage";
   if (limitHit(e)) return "too many requests, try again in a minute";
   if (signedOut(e)) return "not signed in on its computer";
-  if (/cannot find module|MODULE_NOT_FOUND|\bspawn\s+\S+\s+(?:ENOENT|EACCES)\b|command not found|didn't start|failed to start/i.test(e)) return "its tool didn't start";
+  // The runner's own words for a folder moved or deleted under the thread (runner.ts folderGone).
+  if (/^The folder .+ is gone\b|^\S.* isn't a folder any more\b|\bno folder at\b/i.test(e)) return "its folder is gone";
+  // The error can come twice, glued ("…claude ENOENTspawn …"): no word boundary after the code.
+  if (/cannot find module|MODULE_NOT_FOUND|\bspawn\s+\S+\s+(?:ENOENT|EACCES)|command not found|didn't start|failed to start/i.test(e)) return "its tool didn't start";
   if (/\btests? (?:failed|failing)\b|\b\d+ failing\b|\bfailed tests?\b/i.test(e)) return "tests failed";
   if (/^Out of room:/.test(e)) return "it ran out of room in its window";
   if (/context (?:length|window)|too many tokens|prompt is too long|maximum context/i.test(e)) return "the conversation got too long for its model";
@@ -144,7 +147,8 @@ export function plainError(raw: string | undefined | null): string {
   if (one && !raw_ && e.length <= 90) return e.replace(/\.$/, "").replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
   if (/timed? ?out|ETIMEDOUT|deadline exceeded/i.test(e)) return "it timed out";
   if (/\bkilled\b|SIGKILL|SIGTERM|terminated|exited with code (?:137|143)|out of memory/i.test(e)) return "its tool was shut down before it finished";
-  if (/\b5\d\d\b|overloaded|internal server error|service unavailable|bad gateway/i.test(e)) return "its model's service had a problem";
+  // A status, not digits in a path ("/tmp/501/…") or an id.
+  if (/(?<![\w/.\\-])5\d\d(?![\w/.\\-])|overloaded|internal server error|service unavailable|bad gateway/i.test(e)) return "its model's service had a problem";
   if (/ECONNRESET|ECONNREFUSED|ENOTFOUND|socket hang up|network|fetch failed|disconnected|connection (?:closed|lost|dropped)/i.test(e)) return "it lost its connection";
   return "something went wrong";
 }

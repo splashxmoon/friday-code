@@ -52,7 +52,7 @@
 <td width="50%" valign="top"><sub><b>它们会分工。</b>每个任务、谁在负责、进展如何，都在一个看板上。</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="../../docs/assets/site/review.png" alt="Friday IDE：checkout.ts 的自我审查，修复的 bug 作为批注标在第 12 行，审查卡片显示：已修复三处，一处留给你" /></td>
+<td width="50%"><img src="../../docs/assets/site/review.png" alt="checkout.ts 的自我审查，修复的 bug 作为批注标在第 12 行，审查卡片显示：已修复三处，一处留给你" /></td>
 <td width="50%"><img src="../../docs/assets/site/own-copy.png" alt="把 Kilo 加入 storefront 仓库，使用它自己的 worktree 和分支" /></td>
 </tr>
 <tr>
@@ -60,14 +60,6 @@
 <td width="50%" valign="top"><sub><b>各用各的副本。</b>每个智能体都有自己的 worktree 和分支，谁也不会覆盖谁。</sub></td>
 </tr>
 </table>
-
-### Friday IDE
-
-你的编辑器、终端和扩展，旁边是每个智能体的聊天。用 ⌘K 原地编辑，让两三个编程工具同时处理一个请求并保留最好的结果，在提交 pull request 之前先做一次自我审查。
-
-<p align="center">
-  <img src="../../docs/assets/site/ide.png" alt="Friday IDE：编辑器中打开了 checkout.ts，旁边的聊天里三个编程工具在同时处理一个请求，每个都带有 Compare 和 Keep" width="960" />
-</p>
 
 ## 五分钟上手
 
@@ -178,7 +170,7 @@ Friday 采用 MIT 许可证，没有账号，也没有自己的模型，只监�
 | **Amp** | `npm install -g @ampcode/cli` | `amp login` |
 | **Muse Code** | **Windows** `irm https://dev.meta.ai/install.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://dev.meta.ai/install.sh \| sh` | `muse login` |
 | **Qwen Code** | `npm install -g @qwen-code/qwen-code` | 运行一次 `qwen` 并登录 |
-| **Pi** | `npm install -g @mariozechner/pi-coding-agent` | 运行一次 `pi` 并输入 `/login`（或设置某个提供商的 API 密钥） |
+| **Pi** | `npm install -g @earendil-works/pi-coding-agent` | 运行一次 `pi` 并输入 `/login`（或设置某个提供商的 API 密钥） |
 | **Goose** | **Windows** `irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh \| bash` | 运行 `goose configure` 并选择一个提供商 |
 | **Auggie** | `npm install -g @augmentcode/auggie` | `auggie auth login` |
 | **Aider** | **Windows** `powershell -ExecutionPolicy ByPass -c "irm https://aider.chat/install.ps1 \| iex"` <br> **Mac/Linux** `curl -LsSf https://aider.chat/install.sh \| sh` | 设置某个提供商的 API 密钥（例如 `ANTHROPIC_API_KEY`） |

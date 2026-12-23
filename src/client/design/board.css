@@ -1,0 +1,69 @@
+/* The board: its frame, the tool bar over its foot, and what shows while there is nothing to draw. What is drawn over the design
+   itself is in the frame (board-script.ts). */
+.dz-board { --dz-line: color-mix(in srgb, var(--acc-text) 60%, var(--acc)); --dz-dot: color-mix(in srgb, var(--ink) 10%, transparent); position: relative; flex: 1 1 auto; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; font-family: var(--font-ui, inherit); }
+.dz-board__frame { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: transparent; color-scheme: light; }
+html.dark .dz-board__frame { color-scheme: dark; }
+/* Until it is there, and when it never came, the browser's own page would show in its place. */
+.dz-board__frame[data-off] { visibility: hidden; }
+.dz-mid:has(.dz-board[data-rulers]) > .dz-floats { top: 30px; inset-inline-start: 30px; }
+.dz-board__spot { position: absolute; top: 0; left: 0; width: 0; height: 0; }
+.dz-board__said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.dz-board__over { position: absolute; inset: 0; display: grid; place-items: center; padding: 64px 20px 84px; pointer-events: none; }
+.dz-board__over .ui-estc { max-width: 380px; }
+.dz-board__over button { pointer-events: auto; }
+/* Not worth showing for the moment it usually takes. */
+.dz-board__wait { animation: dz-board-late .2s .4s both; }
+@keyframes dz-board-late { from { opacity: 0; } }
+
+/* ── The tool bar ── */
+.dz-board__foot { position: absolute; inset-inline: 8px; bottom: 18px; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.dz-board__adding { display: flex; align-items: center; gap: 7px; margin: 0; padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card); color: var(--text-muted); font-size: 12px; line-height: 18px; }
+.dz-bar { --aui-primary: var(--acc); --aui-on-primary: #fff; --ui-icbc-solid-hover: var(--acc); display: flex; align-items: center; gap: 4px; box-sizing: border-box; max-width: 100%; padding: 5px; border: 1px solid var(--border-strong); border-radius: 13px; background: var(--card); box-shadow: 0 6px 20px rgb(0 0 0 / .1), 0 1px 3px rgb(0 0 0 / .06); pointer-events: auto; }
+html.dark .dz-bar { box-shadow: 0 8px 24px rgb(0 0 0 / .4); }
+html.glass :is(.dz-bar, .dz-board__adding) { border-color: var(--glass-edge); background: var(--glass-float); -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); }
+.dz-bar .ui-icbc { border-radius: 8px; }
+.dz-bar__line.ui-sepc { height: 18px; margin-inline: 3px; }
+.dz-bar__at { display: inline-flex; }
+.dz-bar__zoom span span { display: block; min-width: 34px; font-size: 12px; font-weight: 400; text-align: center; font-variant-numeric: tabular-nums; }
+/* The menu takes the focus as it opens, which draws a ring round all of it when a key was the last thing pressed; its rows light instead. */
+.dz-board__menu [role="menu"]:focus-visible { outline: none; box-shadow: none; }
+.dz-bar__one { font-size: 10px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.dz-fxpop__all { container-type: inline-size; margin: 2px -4px 0; }
+.dz-fxpop__all .ui-tglc[data-size] { --ui-tglc-h: 66px; --ui-tglc-px: 0px; --ui-tglc-gap: 0px; --ui-tglc-line: transparent; --ui-tglc-fill: transparent; --ui-tglc-wash: transparent; --ui-tglc-r: 8px; }
+.dz-fxpop__one { display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; width: 25cqi; padding: 0 4px; font-size: 12px; font-weight: 400; line-height: 16px; text-align: center; }
+.dz-fxpop__art { box-sizing: border-box; width: 100%; height: 46px; border: 1px solid transparent; border-radius: 7px; }
+.dz-fxpop__art[data-kind="dither"] { image-rendering: pixelated; }
+.dz-fxpop__all [aria-pressed="true"] .dz-fxpop__art { padding: 2px; border: 2px solid var(--acc); }
+/* The shortcut list: groups in two columns where there is room, each row what it does and its keys. */
+/* The rows move under the heading, and "All shortcuts" stays where it is. Never taller than the room over the tools: a popover that is
+   has its height worked out again at each scroll, its own too, and loses the end of what was scrolled, which is where the button was. */
+.dz-keys.ui-popc { display: flex; flex-direction: column; max-height: calc(100vh - 88px); overflow: hidden; }
+.dz-keys__all { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; columns: 2 200px; column-gap: 28px; }
+.dz-keys__group { break-inside: avoid; padding-bottom: 12px; }
+.dz-keys__title { margin: 0 0 4px; color: var(--text-muted); font-size: 12px; font-weight: 500; line-height: 18px; }
+.dz-keys__list { margin: 0; padding: 0; list-style: none; }
+.dz-keys__row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 26px; font-size: 13px; line-height: 18px; }
+.dz-keys__does { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dz-keys__keys { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--text-muted); }
+.dz-keys__to { font-size: 12px; }
+.dz-keys__foot { flex: none; display: flex; justify-content: flex-end; margin: 0 -6px -6px; }
+
+.dz-board[data-tight] .dz-bar { gap: 0; padding: 4px; }
+.dz-board[data-tight] .dz-bar__line { display: none; }
+/* Space held is the hand too. */
+.dz-board[data-tight="most"] .dz-bar .ui-icbc[aria-label="Hand"] { display: none; }
+.dz-board[data-tight="most"] .dz-bar .ui-icbc { width: 25px; }
+.dz-board[data-tight="most"] .dz-bar__zoom { padding-inline: 5px !important; }
+
+/* A phone's thumb, and a bar that must not run off either side. */
+@media (pointer: coarse) {
+  .dz-bar { gap: 2px; overflow-x: auto; scrollbar-width: none; }
+}
+
+/* ── A note ── */
+.dz-board__note { position: absolute; width: 0; height: 0; }
+.dz-board__pin { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 1.5px solid #fff; border-radius: 4px; background: var(--acc); box-shadow: 0 2px 6px rgb(0 0 0 / .3); pointer-events: none; }
+.dz-board__noterow { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+.dz-board__by { flex: 1; min-width: 0; overflow: hidden; color: var(--text-muted); font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.dz-board__link { display: flex; align-items: flex-start; gap: 6px; }
+.dz-board__link > :first-child { flex: 1; min-width: 0; }

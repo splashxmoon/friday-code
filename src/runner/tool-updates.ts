@@ -118,8 +118,9 @@ export function wayOf(tool: EngineTool, real: string, platform = process.platfor
 
 const howWords = (w: UpdateWay) => (w.kind === "npm" ? "npm" : w.kind === "brew" ? "Homebrew" : w.kind === "self" ? "its own updater" : "");
 
-async function latestOf(tool: EngineTool): Promise<string | null> {
-  const pkg = NPM_PACKAGE[tool];
+/** The newest of the package it is installed as, which an update puts in: Pi's was renamed, and its old one ended where it was. */
+export async function latestOf(tool: EngineTool, way: UpdateWay): Promise<string | null> {
+  const pkg = way.kind === "npm" ? way.pkg : NPM_PACKAGE[tool];
   if (!pkg) return null;
   try {
     const r = await fetch(`https://registry.npmjs.org/${pkg.replace("/", "%2F")}/latest`, { signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } });
@@ -145,7 +146,8 @@ export async function checkUpdates(): Promise<ToolUpdate[]> {
     ENGINE_TOOLS.filter((t) => NPM_PACKAGE[t]).map(async (tool) => {
       const bin = await findBin(tool).catch(() => null);
       if (!bin) return;
-      const [version, latest, way] = await Promise.all([installedVersion(bin), latestOf(tool), wayFor(tool, bin)]);
+      const way = await wayFor(tool, bin);
+      const [version, latest] = await Promise.all([installedVersion(bin), latestOf(tool, way)]);
       const was = k.tools[tool];
       k.tools[tool] = { version, latest: latest ?? was?.latest ?? null, checkedAt: Date.now(), ...(was?.last ? { last: was.last } : {}) };
       const best = latest ?? was?.latest ?? null;
@@ -166,7 +168,7 @@ export async function updateTool(tool: EngineTool): Promise<ToolUpdate> {
   if (way.kind === "manual") throw new Error(`${ENGINE_NAMES[tool]} wasn't installed in a way Friday can update. Its install line updates it.`);
   const k = await load();
   const from = await installedVersion(bin);
-  const target = (await latestOf(tool)) ?? "latest";
+  const target = (await latestOf(tool, way)) ?? "latest";
   updating.add(tool);
   try {
     const r =

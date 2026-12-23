@@ -65,6 +65,8 @@ test("item 3: a heavy task splits by itself only under Full access, is offered o
   assert.equal(splitWay({ ...base, mode: "full", team: true }), null);
   assert.equal(splitWay({ ...base, mode: "full", captain: true }), null);
   assert.equal(splitWay({ ...base, mode: "full", hub: "running" }), null);
+  assert.equal(splitWay({ ...base, mode: "full", automation: true }), null, "an automation's run: its agent does the task");
+  assert.equal(splitWay({ ...base, mode: "edits", automation: true }), null);
   assert.equal(splitWay({ ...base, mode: "full", lane: "l2" }), null);
   assert.equal(splitWay({ ...base, mode: "full", heavy: false }), null);
 });

@@ -1,6 +1,9 @@
 // What `npm test` (scripts/test.mjs) and `npm run e2e` (e2e/run.ts) share: the environment a test runs in, and a run that can't
 // outlive its time limit or leave a process behind.
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 /**
  * The environment as a plain terminal has it. Run from inside Friday (an agent's terminal, a coding thread), the shell carries the
@@ -23,7 +26,26 @@ export function testEnv(from = process.env) {
   // A person's message mid-turn waits a few seconds in the queue before it is steered in (engine/hub.ts steerHoldMs), for Edit and
   // Take back: the tests of steering are timed without it. steer-hold.test.ts tests the hold itself.
   env.FRIDAY_STEER_HOLD_MS = "0";
+  // The coding tools' own Stop hook (runner/stop-hook.ts): the stand-ins here keep no hooks, and are started once more to ask their version.
+  // test/hook-rig.ts turns it on, with a stand-in that does.
+  env.FRIDAY_NO_STOP_HOOK = "1";
+  // A kept Claude Code is given its MCP servers just after it starts (runner/spawn-cli.ts serversAside): most stand-ins read them off
+  // the command line. warm-servers.test.ts turns this off, with a stand-in that takes them as the real one does.
+  env.FRIDAY_MCP_BY_FLAG = "1";
   return env;
+}
+
+/**
+ * A home folder of the run's own, so nothing a test starts writes in the person's (2026-12-22: a test's Friday had written over the
+ * real ~/.agents/skills/friday-backdrop/SKILL.md; src/own-home.ts is that fix, and this is so the next one can't reach it either).
+ * With a git name, for a test that commits without giving one. Gone as the run ends.
+ */
+export function ownHome(env) {
+  const home = mkdtempSync(path.join(tmpdir(), "friday-test-home-"));
+  writeFileSync(path.join(home, ".gitconfig"), "[user]\n\tname = Test\n\temail = test@example.com\n");
+  env.HOME = home;
+  env.USERPROFILE = home;
+  return () => rmSync(home, { recursive: true, force: true, maxRetries: 3 });
 }
 
 /**

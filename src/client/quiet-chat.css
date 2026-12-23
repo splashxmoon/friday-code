@@ -1,0 +1,165 @@
+/* A coding thread's chat, the quiet way (quiet-turn.ts; Arun, 2026-12-22: "improve the overall coding chat responses and keep it clean
+   and nicer kinda like t3, cursor, paradev etc, I don't want too much bs going on"). Only in a thread one agent works in
+   (.quiet-feed); its turns done are .rsp-quiet, one at work .rsp-quiet-live. The working state is as it was, look and place ("just
+   keep the working design thing we have right now"): only the words in it already sit where the finished answer's will. */
+
+.quiet-feed {
+  /* Where the words start: in line with the message box's own, 6px in from the feed's column. */
+  --quiet-in: 6px;
+  /* From there to the replies' own column, past the mark (style.css .rsp's 24px and 12px). */
+  --quiet-gutter: 36px;
+  /* The words, what a name in them is set in, and the room after a paragraph and a list. */
+  --quiet-type: 14.5px; --quiet-lead: 1.62; --quiet-mono: 13px; --quiet-p: 12px; --quiet-list: 0 0 14px; --quiet-li: 5px 0; --quiet-ind: 19px;
+  /* What it says between its steps while it works: as tall as it was. */
+  --quiet-live-lead: 22px; --quiet-live-p: 7.7px;
+  /* The person's message, two pixels taller than the card it was, taken back round it: nothing under it moves. */
+  --quiet-say: 9px 15px; --quiet-say-out: -1px;
+}
+/* Beside the code (agent-panel.css .ia-chat): the same rules in that column's own sizes; its replies already start at its edge. */
+.ia-chat .quiet-feed {
+  --quiet-in: 0px; --quiet-gutter: 0px;
+  --quiet-type: 13px; --quiet-lead: 1.6; --quiet-mono: 12px; --quiet-p: .6em; --quiet-list: .2em 0 .6em; --quiet-li: .12em 0; --quiet-ind: 1.2em;
+  --quiet-live-lead: 1.6; --quiet-live-p: .6em; --quiet-say: 7px 11px; --quiet-say-out: 0px;
+}
+
+/* ── The person's message: a soft fill, no ring, round all the way (session-polish.css has the card it was). */
+.session-view .quiet-feed .group.is-user:not(.human-other) .msg-bubble {
+  margin-block: var(--quiet-say-out); margin-right: var(--quiet-in);
+  padding: var(--quiet-say) !important; border-radius: 16px !important; background: var(--card-2) !important; box-shadow: none;
+}
+
+/* The turn's first line 30px under the message, over the room the message's own hover row keeps (its buttons sit right between them). */
+.quiet-feed > .feed-item:has(> .is-user:not(.human-other)) + .feed-item:has(> .rsp-quiet) { margin-top: -24px; padding-top: 0; }
+/* A turn the feed keeps in two pieces (a split's card lands in the middle of it): its line and its answer as close as in one. */
+.quiet-feed > .feed-item:has(> .rsp-quiet > .rsp-main > .rl:only-child) + .feed-item:has(> .rsp-quiet) { margin-top: -22px; }
+
+/* ── The words. One column, its left edge the agent's name over a turn at work (Arun, 2026-12-22: "the chat responses need to be lined
+   up with the "Claude Code" text first"), at the drawing's 14.5px; a finished turn, with no name over it, keeps that edge, so a turn
+   that ends moves no word sideways and breaks no line anew (activity/settle.tsx). */
+.rsp:is(.rsp-quiet, .rsp-quiet-live) { display: block; margin: 0 var(--quiet-in) 0 var(--quiet-gutter); }
+.rsp-quiet-live > .rsp-main > :is(.rsp-say, [data-ui-message]) { width: auto; }
+/* The working line and its tools in the same column: the step's pixel mark starts where the words do, not 10px in (its kit head's
+   8px padding and the mark's own 2px). */
+.quiet-feed .rsp-quiet-live .rl .rl-think .ui-thinkc__head { margin-left: -10px; }
+
+/* ── Its steps at work: one count, the last three under it, each a plain row (Paradev's shape, picked on the mockup of 2026-12-22). */
+.quiet-feed .rl-stretch .rl-tools { max-width: none; }
+.quiet-feed .rl-stretch .rl-tools > .ui-tclc-group__head { gap: 5px; min-height: 24px; margin-left: 0; padding: 0; border-radius: 4px; background: none; color: var(--ink-3); font: 400 13px/20px var(--font); }
+.quiet-feed .rl-stretch .rl-tools > .ui-tclc-group__head:hover { background: none; color: var(--ink); }
+.quiet-feed .rl-stretch .rl-tools > .ui-tclc-group__head .ui-tclc__chevron { order: 0; }
+/* No time on a count: a sum of its steps isn't how long it took, and the live line has the clock. */
+.quiet-feed .rl-stretch .rl-tools > .ui-tclc-group__head .ui-tclc-group__time { display: none; }
+.quiet-feed .rl-stretch .rl-wait { height: 24px; padding: 0; }
+.rl-recents { display: grid; margin-left: 2px; padding-left: 12px; border-left: 1px solid var(--border); }
+.rl-recents[data-alone] { margin-left: 0; padding-left: 0; border-left: 0; }
+.rl-recent { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; height: 26px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--ink-3); font: 400 13px/20px var(--font); text-align: left; cursor: pointer; animation: rl-recent-in 180ms ease-out; }
+.rl-recent:hover, .rl-recent[data-state="running"] { color: var(--ink-2); }
+.rl-recent:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.rl-recent-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rl-recent :is(.rl-recent-n, .rl-clock) { flex: none; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rl-recent[data-state="failed"] .rl-recent-n { color: var(--red); }
+@keyframes rl-recent-in { from { opacity: 0; transform: translateY(4px); } }
+.rl-needs { display: flex; align-items: center; gap: 9px; min-height: 28px; color: var(--amber); font: 500 13px/20px var(--font); }
+.rl-needs > i { width: 8px; height: 8px; margin: 0 3px; border-radius: 50%; background: currentColor; }
+.rl-needs.is-theirs { color: var(--ink-3); }
+@media (prefers-reduced-motion: reduce) { .rl-recent { animation: none; } }
+
+/* What it says between steps, arriving whole, grows into its place and the working line under it glides down (run-block.tsx sayGrows):
+   its height from nothing, the column's 8px gap with it (style.css .rsp-main), and its words faded in. */
+.rsp-quiet-live > .rsp-main > .rsp-say[data-grow] { interpolate-size: allow-keywords; animation: quiet-say-in 320ms cubic-bezier(.22, 1, .36, 1); }
+@keyframes quiet-say-in {
+  from { height: 0; margin-bottom: -8px; opacity: 0; overflow: clip; }
+  60% { opacity: 1; }
+  to { height: auto; margin-bottom: 0; opacity: 1; overflow: clip; }
+}
+@media (prefers-reduced-motion: reduce) { .rsp-quiet-live > .rsp-main > .rsp-say[data-grow] { animation: none; } }
+.session-view .quiet-feed .rsp :is(.rsp-answer, .rsp-say) { font-size: var(--quiet-type); line-height: var(--quiet-lead); letter-spacing: 0; }
+.session-view .quiet-feed .rsp :is(.rsp-answer, .rsp-say) :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: none; }
+.session-view .quiet-feed .rsp :is(.rsp-answer, .rsp-say) p { margin-bottom: var(--quiet-p); }
+.session-view .quiet-feed .rsp :is(.rsp-answer, .rsp-say) p:last-child { margin-bottom: 0; }
+/* Between its steps it keeps the height it had, so the working line under it stands where it did. */
+.session-view .quiet-feed .rsp-quiet-live .rsp-say { line-height: var(--quiet-live-lead); }
+.session-view .quiet-feed .rsp-quiet-live .rsp-say p:not(:last-child) { margin-bottom: var(--quiet-live-p); }
+.session-view .quiet-feed .rsp :is(.rsp-answer, .rsp-say) :is(ul, ol):not(.steps, .checks):not(.rfp-card *, .stk-card *) { margin: var(--quiet-list); padding-left: var(--quiet-ind); }
+.session-view .quiet-feed .rsp :is(.rsp-answer, .rsp-say) :is(ul, ol):not(.steps, .checks):not(.rfp-card *, .stk-card *) > li { margin: var(--quiet-li); padding-left: 0; }
+.session-view .quiet-feed .rsp :is(.rsp-answer, .rsp-say) li::marker { color: var(--ink-4); }
+.session-view .quiet-feed .rsp :is(.rsp-answer, .rsp-say) :is(strong, b, .font-semibold) { font-weight: 600; }
+
+/* A file, a folder, a command or a commit named in the words: a link in the words' own line, no box and no icon round it. */
+.session-view .quiet-feed .rsp :is(.rsp-answer, .rsp-say) .file-chip {
+  display: inline; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--acc-text); vertical-align: baseline; line-height: inherit; text-decoration: none;
+}
+.session-view .quiet-feed .rsp :is(.rsp-answer, .rsp-say) .file-chip :is(svg, .file-icon) { display: none; }
+.session-view .quiet-feed .rsp :is(.rsp-answer, .rsp-say) .file-chip code { font-family: var(--mono); font-size: var(--quiet-mono); font-weight: 500; line-height: inherit; color: inherit; }
+.session-view .quiet-feed .rsp :is(.rsp-answer, .rsp-say) .file-chip:hover { background: none; color: var(--acc-text); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--acc-text) 45%, transparent); text-underline-offset: 3px; }
+
+/* "Warning:", "Success means…": the words, their label in bold, and nothing round them. */
+.session-view .quiet-feed .rsp .callout { margin: 0 0 var(--quiet-p); padding: 0; border-radius: 0; background: none; }
+.session-view .quiet-feed .rsp .callout::before { content: none; }
+
+/* ── "Worked for 48s", over the answer: all that came before it opens there (run-line.tsx Worked). */
+.rsp-quiet .rl .rl-tools.rl-worked { max-width: none; }
+.rsp-quiet .rl .rl-tools.rl-worked > .ui-tclc-group__head { gap: 5px; min-height: 20px; margin-left: 0; padding: 0; border-radius: 4px; background: none; color: var(--ink-3); font: 400 13px/20px var(--font); }
+.rsp-quiet .rl .rl-tools.rl-worked > .ui-tclc-group__head:hover { background: none; color: var(--ink); }
+.rsp-quiet .rl .rl-tools.rl-worked > .ui-tclc-group__head .ui-tclc__chevron { order: 0; }
+.rsp-quiet .rl .rl-wait { height: 20px; padding: 0; }
+.rl-tail { display: inline-flex; gap: 6px; margin-left: -2px; }
+.rl-tail-fail { color: var(--red); }
+.rl-tail > .rsp-status { font-size: inherit; }
+/* Opened by the settling itself, under what is being read: there at once, not unfolding. */
+.rl-worked.rl-held > .ui-tclc__body { transition: none; }
+.rl-part:empty { display: none; }
+.rsp-alone { margin: 0; color: var(--ink-3); font-size: 13px; line-height: 20px; }
+
+/* ── Under the answer. */
+.rsp-quiet > .rsp-main > .rl { margin-bottom: 6px; }
+.rsp-quiet .rsp-failed { display: flex; margin-top: 4px; }
+.session-view .rsp-quiet .rsp-failed > .rsp-text-btn { height: 20px; min-height: 0; padding: 0; border-radius: 4px; font: 400 13px/20px var(--font); }
+
+/* Copy, Rewind and "…": a line of their own that is always there, and seen when the turn is pointed at or focused. */
+.rsp-quiet .rsp-quiet-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-height: 28px; margin: 0 0 0 -7px; }
+.rsp-quiet-acts :is(.qa-btn, .ui-mac__btn) { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-3); cursor: pointer; }
+.rsp-quiet-acts :is(.qa-btn, .ui-mac__btn):is(:hover, .on) { background: var(--hover); color: var(--ink); }
+.rsp-quiet-acts :is(.qa-btn, .ui-mac__btn):focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.rsp-quiet-acts :is(.qa-btn, .ui-mac__item) { opacity: 0; transition: opacity 120ms ease; }
+.rsp-quiet:is(:hover, :focus-within) .rsp-quiet-acts :is(.qa-btn, .ui-mac__item), .rsp-quiet-acts[data-open] :is(.qa-btn, .ui-mac__item) { opacity: 1; }
+/* Your own thumb stays in sight, first in the line; the other is in the menu. */
+.rsp-quiet-acts[data-vote] .ui-mac__item:is([data-action="up"], [data-action="down"]) { order: -1; opacity: 1; }
+.rsp-quiet-acts[data-vote="up"] .ui-mac__item[data-action="down"], .rsp-quiet-acts[data-vote="down"] .ui-mac__item[data-action="up"] { display: none; }
+.rsp-quiet-acts .ui-mac__btn[aria-pressed="true"]:not(:hover) { background: none; box-shadow: none; }
+/* Under a finger: the kit's own size there, the reserved line as tall. */
+@media (pointer: coarse) { .rsp-quiet .rsp-quiet-acts { min-height: 36px; margin-left: -11px; } .rsp-quiet-acts :is(.qa-btn, .ui-mac__btn) { width: 36px; height: 36px; } }
+/* Nothing to hover with: the newest turn's menu is there from the start; an older one's comes with a press on it. */
+@media (hover: none) {
+  .rsp-quiet-acts[data-newest] .qa-more { opacity: 1; }
+  /* The press that shows them is not a press on the one under the finger. */
+  .rsp-quiet:not(:hover, :focus-within) .rsp-quiet-acts:not([data-open]) :is(.qa-btn:not(.qa-more), .ui-mac__item), .rsp-quiet:not(:hover, :focus-within) .rsp-quiet-acts:not([data-newest], [data-open]) .qa-more { pointer-events: none; }
+}
+
+/* What it changed, one row: "2 files +24 −6 … Review  Ship". */
+.rsp-quiet .turn-card { max-width: none; margin: 4px 0 0; border: 1px solid var(--line-strong); border-radius: 12px !important; background: var(--surface) !important; }
+.ia-chat .rsp-quiet .turn-card { margin-top: 10px; }
+/* One line round it: the inner card's own is the tray's (style.css .change-set). */
+.rsp-quiet .turn-card > .change-set { border: 0 !important; border-radius: 0 !important; background: none !important; }
+.session-view .rsp-quiet .turn-card .change-card.is-quiet > .cc-head { flex-wrap: nowrap; gap: 4px; min-height: 42px; padding: 0 5px 0 13px; border-top: 0; background: none; }
+.session-view .rsp-quiet .turn-card .is-quiet > .cc-head > .cc-toggle { flex: 1 1 auto; align-self: stretch; gap: 10px; margin: 0; padding: 0; border-radius: 6px; background: none; }
+.session-view .rsp-quiet .turn-card .is-quiet > .cc-head > .cc-toggle > b { font-weight: 400; }
+.rsp-quiet .turn-card .is-quiet > .cc-head > .cc-toggle > :is(.diff-add, .diff-del) { font: 400 12.5px/20px var(--mono); }
+.rsp-quiet .turn-card .is-quiet > .cc-head > .cc-toggle > .diff-add + .diff-del { margin-left: -4px; }
+.rsp-quiet .turn-card .is-quiet > .cc-head :is(.cc-sp, .cc-toggle > b > .cc-long) { display: none; }
+/* With no arrow and no Open in Code in the line, the counts have the room a narrow card (style.css, 340px) had none for. */
+@container change-card (min-width: 280px) { .rsp-quiet .turn-card .is-quiet > .cc-head > .cc-toggle > :is(.diff-add, .diff-del) { display: inline; } }
+/* Its arrow, after the count, is there when it is pointed at, focused or open. */
+.rsp-quiet .turn-card .is-quiet > .cc-head .cc-fold { order: 9; margin: 0; opacity: 0; transition: opacity 120ms ease, transform var(--dass-fast, .15s); }
+.rsp-quiet .turn-card .is-quiet > .cc-head > .cc-toggle:is(:hover, :focus-visible) .cc-fold, .rsp-quiet .turn-card .is-quiet:not(.folded) > .cc-head .cc-fold { opacity: 1; }
+.session-view .rsp-quiet .turn-card .is-quiet > .cc-head .cc-btn { height: 30px; padding: 0 12px; border-radius: 8px; font: 500 13px/20px var(--font); }
+.session-view .rsp-quiet .turn-card .is-quiet > .cc-head .cc-btn.line { background: none; box-shadow: none; color: var(--ink-2); }
+.session-view .rsp-quiet .turn-card .is-quiet > .cc-head .cc-btn.line:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.session-view .rsp-quiet .turn-card .is-quiet > .cc-head .cc-split { border-radius: 8px; }
+.session-view .rsp-quiet .turn-card .is-quiet > .cc-head .cc-split > .cc-btn:first-child { padding-right: 9px; border-radius: 8px 0 0 8px; }
+.session-view .rsp-quiet .turn-card .is-quiet > .cc-head .cc-split > .cc-split-more { width: 24px; padding: 0; border-radius: 0 8px 8px 0; }
+
+@media (prefers-reduced-motion: reduce) { .rsp-quiet-acts :is(.qa-btn, .ui-mac__item) { transition: none; } }
+
+/* Seeing an html or svg block drawn is a button beside its Copy, not one adrift in the middle of the head. */
+.session-view .quiet-feed .ans-code-head .ans-code-draw { margin-left: auto; margin-right: -6px; }

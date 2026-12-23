@@ -3,6 +3,7 @@ import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { PREFLIGHT_SCRIPT_MS, scriptResult, type PreflightResult } from "../preflight.js";
+import { fridayHome } from "../own-home.js";
 
 /**
  * A script preflight, run on this computer in the project (preflight.ts): written to a file and run by the platform's shell (sh,
@@ -12,7 +13,7 @@ import { PREFLIGHT_SCRIPT_MS, scriptResult, type PreflightResult } from "../pref
  */
 
 /** Where an automation's preflight keeps its state between runs: ~/.friday/preflight/<id>.state (FRIDAY_HOME honoured). */
-export const preflightStatePath = (id: string): string => path.join(process.env.FRIDAY_HOME || path.join(homedir(), ".friday"), "preflight", `${id.replace(/[^\w-]/g, "_").slice(0, 60) || "x"}.state`);
+export const preflightStatePath = (id: string): string => path.join(fridayHome(), "preflight", `${id.replace(/[^\w-]/g, "_").slice(0, 60) || "x"}.state`);
 
 export interface ScriptRun {
   script: string;

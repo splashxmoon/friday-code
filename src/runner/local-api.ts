@@ -5,6 +5,7 @@ import { computerAllow, computerStatus, setComputerUse } from "./computer.js";
 import { accountEmail, readLimits } from "./limits.js";
 import { findApp, forgetLoginStatus, loginStatusQuick } from "./adapters.js";
 import { isUnknown, orElse, probeTool } from "./tool-probe.js";
+import { openCodeVersion } from "./tool-version.js";
 import { mkdir, mkdtemp, open, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
@@ -17,12 +18,13 @@ import { appStarted, clearBrowserCaches, clearCaches, diskSpace, dropShots, empt
 import { randomUUID } from "node:crypto";
 import { worktreeRoot } from "./git.js";
 import { dirsInCopies, originalOf, originalsOf } from "./dir-copies.js";
-import { addWorktree, branchHere, branchesOf, dropBranch, dropSpares, dropWorktree, markMadeHere, fetchBranch, laneUsed, parkedLane, primeSpares, relinkDeps, remoteBranchesOf, repoInfo, ghWho, repoGet, repoItems, repoWatch, restoreLane, startRepo, worktreeState } from "./git.js";
+import { addWorktree, branchHere, dropBranch, dropSpares, dropWorktree, markMadeHere, fetchBranch, laneUsed, parkedLane, primeSpares, relinkDeps, repoInfo, ghWho, repoGet, repoItems, repoWatch, restoreLane, startRepo, worktreeState } from "./git.js";
+import { awayFrom, dirStart, isCopy, mainCheckout, needsCopy, planStart, readBegin, type StartPlan } from "./start-plan.js";
 import { listCliSessions } from "./imports.js";
 import { installFromRegistry, registryRows } from "./acp-registry.js";
 import { acpSignInState, callbackFromElsewhere, cancelAcpSignIn, forgetProof, settleSignIn, startAcpSignIn } from "./acp-signin.js";
 import { grouped, listModels, openConversation } from "./model-lists.js";
-import { holdAwake, knownModels, knownModelsAt, rememberModels, Runner, stayAttached, toolBusy } from "./runner.js";
+import { holdAwake, knownModels, knownModelsAt, rememberModels, Runner, stayAttached, toolBusy, type FirstTurn, type RunnerOptions } from "./runner.js";
 import { autoUpdates, checkUpdates, setAutoUpdates, updateTool } from "./tool-updates.js";
 import { builtInKeys } from "./builtin-apps.js";
 import { addConnection, claudeCodeServers, fillDraft, nameFrom, parseConnection, readStore, removeConnection, retestConnection, setClaudeCodeShared, startSignin, updateConnection, viewOf, type Draft } from "./connections.js";
@@ -33,7 +35,6 @@ import { shipGh, type ShipGh } from "./ship-gh.js";
 import { appCall, appScreen } from "./mcp-apps.js";
 import { findWork, shownFile, workKind, workType } from "../work-files.js";
 import { installSkill } from "./tool-commands.js";
-import { ideOp } from "./ide-ops.js";
 import { stackOp } from "./stack-pr.js";
 import { releaseOp } from "./release.js";
 import { copyIn, duplicateSkill, readLibrary, readSkill, readSkillAt, readSkillFile, removeAt, removeSkill, saveSkill, writeFolders } from "./skill-library.js";
@@ -53,21 +54,20 @@ import type { WorkspaceInfo } from "../workspace-model.js";
 import { gitStatus, hasWinget, installCommand } from "./git-setup.js";
 import { cancelLogin, finishLogin, loginProgress, openInTerminal, pendingLogins, shellLine, startLogin } from "./terminal.js";
 import { accountDir, accountEnv, addAccount, afterRemoving, DEFAULT_ACCOUNT, getAccount, hasAccounts, isOut, listAccounts, preferredAccount, removeAccount, renameAccount, sameLoginAs, setPreferredAccount, type AccountTool } from "./accounts.js";
-import { browse, cloneRepo, defaultCloneRoot, describe, findByName, parseRepo, ghBin, githubRepos, issues, pullRequests, recentReposCached, teamPullRequests } from "./workspace.js";
+import { browse, cloneRepo, defaultCloneRoot, describe, findByName, parseRepo, ghBin, githubRepos, issues, projectsCached, pullRequests, recentReposCached, teamPullRequests } from "./workspace.js";
 import { githubCancel, githubConnect, githubDisconnect, githubStatus } from "./github.js";
 import { gitlabConnect, gitlabDisconnect, gitlabHosts, gitlabStatus } from "./gitlab-auth.js";
-import { prOpen } from "./pr-ide.js";
 import { githubItem, localRepo, prAct, prDetail, prFiles, prReview, type DraftComment, type PrAction } from "./pr-actions.js";
 import { prCheckLog, prPanel } from "./pr-panel.js";
 import { changeLabel } from "../forge/remote.js";
 import { savedDirs, startDirs } from "./extra-dirs.js";
 import { readRepo } from "./repo-read.js";
-import { stopVscode, vscodeCancel, vscodeCommand, vscodeInstall, vscodeMarketplace, vscodeOpen, vscodeRemove, vscodeSetMarketplace, vscodeStart, vscodeStatus, vscodeTheme } from "./vscode.js";
 import { changedSince, citedLines, codeGraph, lineCounts, readForPage, surveyRepo } from "./dive.js";
+import { scanDesign } from "./design-scan.js";
 import { ownContext, ownContextSave } from "./own-context.js";
 import { installLlama, listLocal, logOf, refreshFiles, removeLocal, revealLocal, runningLocal, saveStartOptions, setDefault as setLocalDefault, startLocal, startOptions, stopLocal, useLocal } from "./local-launch.js";
 import { hfCancel, hfDiscard, hfDismiss, hfDownload, hfFiles, hfSearch, recommended } from "./hf.js";
-import { addOwnModels, detectLocal, discoverModels, listOwnModels, ownComplete, ownVision, ownWindow, removeOwnModel, saveOwnModel, testOwnModel } from "./own-models.js";
+import { addOwnModels, detectLocal, discoverModels, listOwnModels, ownComplete, ownVision, ownWindow, removeOwnModel, removeOwnServer, replaceOwnKey, saveOwnModel, switchOwnModel, testOwnModel } from "./own-models.js";
 import { sandboxStateDir } from "./sandbox.js";
 import { mythosAccess } from "./mythos.js";
 import { buildImage, clearIdle, clearSandbox, docker, dockerState, loginHere, loginState, removeOldImages, sandboxOf, saveSetupFrom, shellIn, stopAll, saveToken, saveVar, sandboxStatus, setResources, setupView, signIns, signInInside, startDocker, stopDocker, stopSandbox, variables } from "./sandbox-manage.js";
@@ -119,6 +119,8 @@ export interface HostContext {
   log?: (line: string) => void;
   /** Word back to whoever asked, before the answer: the agent builder's text as the CLI writes it. */
   progress?: (value: unknown) => void;
+  /** What a new thread's first turn will be told, for one made ready while its message is typed ("ready"). */
+  first?: FirstTurn & { /** Neither sent nor let go since it was asked for. */ wanted: () => boolean };
   /** The asker stopped waiting (a run's Stop): a call that can end early does, an own model's request among them. */
   signal?: AbortSignal;
 }
@@ -129,10 +131,14 @@ export const HOST_METHODS = [
   "move.pack",
   "move.unpack",
   "folders",
+  // A new folder for a project typed by a name that isn't there yet (start-pickers.tsx, "Create").
+  "folder.new",
   "browse",
   // A folder's files, for "#" in the new-session box before there is a session to ask (audit CODE-9).
   "tree",
   "describe",
+  "freshen",
+  "start.away",
   "find",
   "github",
   "prs",
@@ -144,7 +150,6 @@ export const HOST_METHODS = [
   // The Pull request panel's reads beyond the route (pr-panel.ts): the commit it is at, review threads, required checks, and a check's log.
   "pr.panel",
   "pr.log",
-  "pr.ide",
   "pr.review",
   // A pull request's files with their diffs, for Code Review's guided tour and its Changes tab.
   "pr.files",
@@ -192,6 +197,9 @@ export const HOST_METHODS = [
   "models.own.save",
   "models.own.addMany",
   "models.own.remove",
+  "models.own.switch",
+  "models.own.key",
+  "models.own.removeServer",
   "models.own.test",
   "models.own.discover",
   "models.own.detect",
@@ -202,6 +210,8 @@ export const HOST_METHODS = [
   "models.own.context.save",
   // Local models Friday starts itself (local-launch.ts), and getting one from Hugging Face (hf.ts).
   "models.local.list",
+  // What every account of the coding tools here has used, from the tools' own logs (all-usage.ts).
+  "usage.all",
   "models.local.running",
   "models.local.start",
   "models.local.stop",
@@ -278,6 +288,9 @@ export const HOST_METHODS = [
   "repo.pack",
   "repo.seed",
   "start",
+  // A new thread made ready while its first message is typed, and let go again when it isn't sent.
+  "ready",
+  "ready.drop",
   "stop",
   // The folders beside its own that a running agent may work in, changed from the chat.
   "dirs",
@@ -332,6 +345,8 @@ export const HOST_METHODS = [
   "plate",
   // Who usually changes some files, from git history and CODEOWNERS (ramp-up.ts, spec 26 item 11): Deep Dive's "Who to ask".
   "ramp.who",
+  // The Design page: a project's own colours, sizes and components (runner/design-scan.ts), for its board and what a tool is told.
+  "design.scan",
   // A session's environment on this computer (environment.ts): what is kept for a folder, and its setup run now.
   "env.save",
   "env.setup",
@@ -355,17 +370,6 @@ export const HOST_METHODS = [
   "usage",
   // A picture, video or sound shown in a hosted session's chat, read a piece at a time (app.ts mediaFromComputer).
   "workFile",
-  // Real VS Code in Code mode, an optional download (vscode.ts).
-  "vscode.status",
-  "vscode.install",
-  "vscode.cancel",
-  "vscode.start",
-  "vscode.stop",
-  "vscode.remove",
-  "vscode.open",
-  "vscode.theme",
-  "vscode.command",
-  "vscode.marketplace",
 ] as const;
 export type HostMethod = (typeof HOST_METHODS)[number];
 
@@ -379,6 +383,12 @@ const paths = (v: unknown): Set<string> | null => (Array.isArray(v) ? new Set(v.
 /** The folders this computer's agents work in now: never touched by a clean-up. */
 // Its own folder and the copies of other repos it works in (dir-copies.ts): none put away while it runs.
 const working = (ctx: HostContext): Set<string> => new Set([...ctx.runners.values()].flatMap((r) => [r.opts.cwd, ...(r.opts.dirs ?? [])].map((d) => path.resolve(d))));
+/** Whether `from` is a folder of the same repository as `cwd`: a linked thread's parent in a copy of its own. */
+async function sameRepo(from: unknown, cwd: string): Promise<boolean> {
+  if (typeof from !== "string" || !path.isAbsolute(from)) return false;
+  const [a, b] = await Promise.all([repoInfo(from).catch(() => null), repoInfo(cwd)]);
+  return !!a && !!b && a.root !== b.root && a.home === b.home;
+}
 /** A clean-up's folders as the app sends them (storage.tidy, freeAll, lowDisk): with the folders commands run in here among those in use. */
 const tidyArgs = (params: Record<string, unknown>, ctx: HostContext) => ({
   inUse: new Set([...working(ctx), ...runningDirs().map((d) => path.resolve(d))]),
@@ -532,6 +542,38 @@ async function accountRows(tool: AccountTool, bin: string, always = false): Prom
 /** When each tool's kept model list was last looked at again (see `models`): at most once in ten minutes. */
 const lookedAgain = new Map<string, number>();
 
+/**
+ * The one thread made ready while its first message is typed (Runner.ready), and what was picked for it. In memory only: sent, its
+ * start takes it (`takeReady`); not sent, it is stopped after a while, or as something else is picked. One at a time, since each is a
+ * coding tool with its MCP servers.
+ */
+let readied: { sid: string; picks: string; runner: Runner; going: Promise<void>; timer?: ReturnType<typeof setTimeout> } | null = null;
+/** The latest ask to make one ready: what an earlier one was still working out when it came is let go. */
+let readyAsk = 0;
+/** How long a thread made ready waits to be sent since the last key typed. */
+const READY_MS = 3 * 60_000;
+const readyPicks = (o: { tool?: string; cwd: string; mode?: string; handMode?: string; model?: string; account?: string }) => JSON.stringify([o.tool ?? "", path.resolve(o.cwd), o.mode ?? "full", o.handMode ?? o.mode ?? "full", o.model ?? "", o.account ?? ""]);
+export function dropReady(sid?: string): void {
+  if (!readied || (sid && readied.sid !== sid)) return;
+  clearTimeout(readied.timer);
+  const r = readied.runner;
+  readied = null;
+  r.stop();
+}
+/** The runner made ready for this very thread, when it starts as it was made ready: the same tool, folder, mode, model and account, and nothing more. */
+function takeReady(o: RunnerOptions): Runner | null {
+  const r = readied;
+  if (!r || r.sid !== o.session) return null;
+  const plain = !o.copyOf && !o.workspace && !o.sandbox && !o.resumeId && !o.lane && !o.newLane && !o.dirs?.length && !o.share && !o.reattach && !o.bin && !o.keepAs;
+  if (!plain || r.runner.stopped || r.picks !== readyPicks(o)) {
+    dropReady(r.sid);
+    return null;
+  }
+  clearTimeout(r.timer);
+  readied = null;
+  return r.runner.sentAs(o);
+}
+
 /** Quiet starts (`ifOffline`) under way, by `${sid}|${lane}`: a second one waits for the first rather than starting its own. */
 const quietStarts = new Map<string, Promise<unknown>>();
 
@@ -555,17 +597,15 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
   const at = (p: unknown) => path.resolve(str(p, 600).replace(/^~(?=$|[\\/])/, home) || home);
   const isDir = (p: string) => stat(p).then((s) => s.isDirectory(), () => false);
 
-  // Code, the built-in IDE (src/ide-contract.ts): its files, search and source control, all by `ide.<name>` (ide-ops.ts).
-  // A parked lane's folder made again when someone looks into it (its files, Code, its rules or environment), never made as a
+  // A parked lane's folder made again when someone looks into it (its files, its rules or environment), never made as a
   // plain folder in its place, which would stand in the way of bringing it back (git.ts parkLane).
   const wake = async (p: unknown) => {
     if (typeof p !== "string" || !p.trim()) return;
     const d = at(p);
     if (!(await isDir(d)) && (await parkedLane(d))) await restoreLane(d);
   };
-  if (method.startsWith("ide.") || method === "tree" || method === "rules.read" || method === "rules.write" || method.startsWith("actions.") || method.startsWith("env.")) await wake(params.root ?? params.path ?? params.cwd);
-  if (method.startsWith("ide.")) return ideOp(method, params);
-  // Stacked pull requests (src/stack-plan.ts): the card's preview and "Make the stack", and the IDE's Stack view (stack-pr.ts).
+  if (method === "tree" || method === "rules.read" || method === "rules.write" || method.startsWith("actions.") || method.startsWith("env.")) await wake(params.root ?? params.path ?? params.cwd);
+  // Stacked pull requests (src/stack-plan.ts): the card's preview and "Make the stack" (stack-pr.ts).
   if (method.startsWith("stack.")) return stackOp(method, params);
   // Release (release-gates.ts): a release checklist as gates.
   if (method.startsWith("release.")) return releaseOp(method, params);
@@ -594,6 +634,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
           ]);
           // Installed, but it can't run here (Kilo's ACP on Windows): said on its row rather than found out from a turn.
           const unavailable = bin ? await orElse(() => ADAPTERS[t].unavailable?.(), undefined) : undefined;
+          const toolVersion = bin && t === "opencode" ? await orElse(() => openCodeVersion(bin), null) : null;
           return {
             tool: t,
             name: ENGINE_NAMES[t],
@@ -603,6 +644,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
             source: bin ? (isClaudeAppBundled(bin) ? "claude-app" : "cli") : null,
             ...(app ? { app: true } : {}),
             ...(unavailable ? { unavailable } : {}),
+            ...(toolVersion ? { toolVersion } : {}),
             // Who its own sign-in is (Arun, 2026-12-02: "display the account email as well in the usage limits and accounts"), for a
             // tool with one account too: two accounts list theirs in `accounts`.
             ...(bin && hasAccounts(t) && loggedIn !== false ? await orElse(() => accountEmail(t as Parameters<typeof accountEmail>[0], null).then((e) => (e ? { email: e } : {})), {}) : {}),
@@ -617,7 +659,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     case "machine.facts":
       return (await import("./machine-facts.js")).machineFacts(ctx.runners.size);
     case "folders":
-      return { home, cloneRoot: defaultCloneRoot(), recent: await recentReposCached() };
+      return { home, cloneRoot: defaultCloneRoot(), recent: await recentReposCached(), projects: await projectsCached() };
     // A new folder for a project you made, so its Captain has somewhere to work: ~/Friday/Projects/<its name>, as a session started
     // with no folder gets (Arun, 2026-12-05: "Build it", projects + Captains mock, "Make a new one").
     case "folder.new":
@@ -657,17 +699,35 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       // The folders kept for it (`dirs`), for the picker that offers them again.
       // Its branches (`branches`), for the new-session page's pick of which one to work on: this checkout's, and origin's as
       // last fetched. Nothing is fetched, so it is quick and never asks for a password.
-      const [folder, repo, dirs, branches, remote] = await Promise.all([
+      // Every one of them, each with when it was last used and whether it is merged, and what a new thread would start from
+      // (start-plan.ts): the newest fifty of each were listed, and an older one couldn't be found by typing its name (2026-12-22).
+      const plan = params.branches ? await import("./start-plan.js") : null;
+      const [described, repo, dirs, branchList, start] = await Promise.all([
         describe(p),
         params.dirty ? repoInfo(p) : null,
         params.dirs ? savedDirs(p) : null,
-        params.branches ? branchesOf(p).catch(() => null) : null,
-        params.branches ? remoteBranchesOf(p) : null,
+        plan ? plan.startBranches(p).catch(() => null) : null,
+        plan ? plan.startFacts(p).catch(() => null) : null,
       ]);
-      const branchList = branches ? [...branches.branches.map((b) => ({ name: b.name, ...(b.elsewhere ? { elsewhere: b.elsewhere } : {}) })), ...(remote ?? []).map((name) => ({ name, remote: true as const }))] : null;
+      // A folder inside a repository is that repository, worked in at that folder: said not to be one, a thread worked straight on
+      // main there with no word of it.
+      const folder = start && !described.isRepo ? { ...described, isRepo: true, ...(start.current ? { branch: start.current } : {}) } : described;
       // `canAside`: a start can put the agent in a copy on another branch (start's `aside`), so the page offers that rather than
       // turning a folder with uncommitted work away. A runner without it says nothing, and the page asks for a commit as before.
-      return { folder: { ...folder, ...(repo ? { dirty: repo.dirty, canAside: true } : {}), ...(dirs ? { dirs } : {}), ...(branchList ? { branches: branchList } : {}) } };
+      return { folder: { ...folder, ...(repo ? { dirty: repo.dirty, canAside: true } : {}), ...(dirs ? { dirs } : {}), ...(branchList ? { branches: branchList } : {}), ...(start ? { start } : {}) } };
+    }
+    // Origin asked for its main (or one branch) once somebody starts typing a message, so the start needn't wait for it: no tags, no
+    // prompt, and an answer either way.
+    // A start picked in the new thread box, for another of your computers: the branch to take from origin there, or the commit to send.
+    case "start.away": {
+      const begin = readBegin(params.begin, gitRefOk);
+      return begin ? awayFrom(at(params.cwd), begin) : {};
+    }
+    case "freshen": {
+      const plan = await import("./start-plan.js");
+      const p = at(params.path);
+      const ok = await plan.freshen(p, gitRefOk(str(params.branch, 200)) ? str(params.branch, 200) : "").catch(() => false);
+      return { ok, start: await plan.startFacts(p).catch(() => null) };
     }
     case "find":
       return { matches: await findByName(str(params.name, 200)) };
@@ -709,9 +769,6 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       return prFiles({ url: str(params.url, 300) });
     case "pr.detail":
       return prDetail({ url: str(params.url, 300) });
-    // Review in the IDE (pr-ide.ts): the pull request's head in a copy of its own, for Code to open.
-    case "pr.ide":
-      return prOpen({ url: str(params.url, 300), folder: str(params.folder, 600), tool: str(params.tool, 20), title: str(params.title, 300) });
     case "pr.review":
       return prReview({ url: str(params.url, 300), tool: str(params.tool, 20), model: str(params.model, 60) || undefined });
     case "github.status":
@@ -867,6 +924,12 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       return ownVision({ id: str(params.id, 20) });
     case "models.own.remove":
       return removeOwnModel({ id: str(params.id, 20) });
+    case "models.own.switch":
+      return switchOwnModel({ id: str(params.id, 20), on: params.on === true });
+    case "models.own.key":
+      return replaceOwnKey({ id: str(params.id, 20), apiKey: str(params.apiKey, 500) });
+    case "models.own.removeServer":
+      return removeOwnServer({ id: str(params.id, 20) });
     case "models.own.test":
       return testOwnModel({ id: str(params.id, 20) });
     case "models.own.discover":
@@ -874,6 +937,8 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     case "models.own.detect":
       return detectLocal();
     // Local models Friday starts itself (local-launch.ts): only files in the places it looks, on this computer's own address.
+    case "usage.all":
+      return (await import("./all-usage.js")).allUsage();
     case "models.local.list":
       return listLocal({ fresh: params.fresh === true });
     case "models.local.running":
@@ -897,7 +962,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     case "models.local.remove":
       return removeLocal({ id: str(params.id, 300) });
     case "models.local.engine.install":
-      return installLlama();
+      return installLlama({ engine: params.engine === "mlx" ? "mlx" : "llama" });
     case "models.local.hf.search":
       return hfSearch({ q: str(params.q, 100) });
     case "models.local.hf.files":
@@ -1291,7 +1356,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       // A turn end's save (work-save.ts) of a folder just as it was last saved: not packed and sent again.
       const un = params.unless && typeof params.unless === "object" ? (params.unless as Record<string, unknown>) : null;
       if (un && str(un.head, 64) && str(un.tree, 64) && (await sameWork(cwd, { head: str(un.head, 64), tree: str(un.tree, 64), branch: str(un.branch, 200) }).catch(() => false))) return { same: true };
-      const [work, talk] = await Promise.all([packWork(cwd), params.session && params.lane && tool ? packConversation({ session: str(params.session, 64), lane: str(params.lane, 40), tool, cwd: str(params.cwd, 600) }).catch((e: Error) => ({ carried: null, why: e.message })) : Promise.resolve({ carried: null, why: "" })]);
+      const [work, talk] = await Promise.all([packWork(cwd, /^[0-9a-f]{40,64}$/.test(str(params.at, 64)) ? str(params.at, 64) : undefined), params.session && params.lane && tool ? packConversation({ session: str(params.session, 64), lane: str(params.lane, 40), tool, cwd: str(params.cwd, 600) }).catch((e: Error) => ({ carried: null, why: e.message })) : Promise.resolve({ carried: null, why: "" })]);
       return { ...work, ...(talk.carried ? { conversation: talk.carried } : {}), ...(talk.why ? { conversationWhy: talk.why } : {}) };
     }
     case "move.unpack": {
@@ -1316,6 +1381,58 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       if (!b) throw new Error("Nothing was sent to make the repo from.");
       return { folder: await seedRepo({ bundle: b, head: str(params.head, 64), branch: str(params.branch, 200), remote: str(params.remote, 400), name: str(params.name, 100) }, parent ? at(parent) : undefined) };
     }
+    case "ready": {
+      // The new thread box, being typed in: what its thread will need is made ready now (Runner.ready). Only for a folder of this
+      // computer's worked in as it is; anything else (a sandbox, an own copy, a conversation carried on) starts as it is sent.
+      const tool = str(params.tool, 20) as EngineTool;
+      const sid = str(params.sid, 64);
+      const cwd = str(params.cwd, 600) ? at(params.cwd) : "";
+      const mine = ++readyAsk;
+      if (!ctx.first || !sid || !ENGINE_TOOLS.includes(tool) || !cwd || !(await isDir(cwd))) return { ready: false };
+      const picks = {
+        tool,
+        cwd,
+        mode: (["plan", "edits", "full"].includes(String(params.mode)) ? params.mode : "full") as EngineMode,
+        ...(["plan", "edits", "full"].includes(String(params.handMode)) ? { handMode: params.handMode as EngineMode } : {}),
+        model: str(params.model, 60) || undefined,
+        ...(hasAccounts(tool) && str(params.account, 40) ? { account: str(params.account, 40) } : {}),
+      };
+      // It will be given a copy of its own as it starts (changes in the folder, another thread at work there): the copy is made
+      // ready instead of a tool in this folder, which it could not use.
+      const from = params.begin ? readBegin(params.begin, gitRefOk) : null;
+      if (from?.kind === "new" && (await repoInfo(cwd).catch(() => null))) {
+        const busy = (dir: string) => [...ctx.runners.values()].some((r) => r.inTurn && path.resolve(r.opts.cwd).startsWith(path.resolve(dir)));
+        const seen = params.begin as { working?: unknown; open?: unknown };
+        const copy = await needsCopy(cwd, from.from ?? "", { working: seen.working === true, open: seen.open === true, busy }).catch(() => true);
+        if (mine !== readyAsk) return { ready: false };
+        if (copy) {
+          dropReady();
+          void primeSpares(cwd);
+          return { ready: false, copy: true };
+        }
+      }
+      if (mine !== readyAsk || !ctx.first.wanted()) return { ready: false };
+      const again = () => {
+        clearTimeout(readied!.timer);
+        readied!.timer = setTimeout(() => dropReady(sid), READY_MS);
+        readied!.timer.unref?.();
+      };
+      if (readied?.sid === sid && readied.picks === readyPicks(picks) && !readied.runner.stopped) {
+        again();
+        await readied.runner.ready({ ...ctx.first, ...(str(params.effort, 20) ? { effort: str(params.effort, 20) } : {}) });
+        return { ready: true };
+      }
+      dropReady();
+      const runner = new Runner({ server: ctx.serverUrl, session: sid, invite: "", userId: ctx.user.id, name: ctx.user.name, ...picks, log: ctx.log ? (l) => ctx.log!(`[${sid}] ${l}`) : undefined });
+      const going = runner.ready({ ...ctx.first, ...(str(params.effort, 20) ? { effort: str(params.effort, 20) } : {}) });
+      readied = { sid, picks: readyPicks(picks), runner, going };
+      again();
+      // A tool not signed in or not found is Send's to say, in the thread's own words.
+      return going.then(() => ({ ready: true }), () => (dropReady(sid), { ready: false }));
+    }
+    case "ready.drop":
+      dropReady(str(params.sid, 64) || undefined);
+      return { ok: true };
     case "start": {
       // A lane brought back by itself (the page's quiet reconnect, `ifOffline`) that this computer already has attached, or on its
       // way back (stayAttached keeps it here while it waits to retry): left as it is. Started again, it took the lane from the
@@ -1386,7 +1503,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       // Another thread's copies of its other repos (a linked thread started with its parent's): the repos they were copied from,
       // so this one gets copies of its own below. Not for one sharing the parent's own folder, which works in the parent's copies.
       if (Array.isArray(params.dirs) && params.share !== true) params.dirs = await originalsOf(params.dirs.filter((d): d is string => typeof d === "string").map((d) => at(d)));
-      const dirs = await startDirs(params.dirs, copyOf || cwd, at);
+      const dirs = await startDirs(params.dirs, copyOf || cwd, at, { keep: params.keepDirs !== false });
       // Sent here from another of your computers with its unpushed work as a bundle (spec 32 phase 5): unpacked into a workspace of
       // its own in this computer's clone, on a branch named for the thread. Nothing had to be pushed.
       const sent = params.bundle && typeof params.bundle === "object" ? (params.bundle as Record<string, unknown>) : null;
@@ -1398,6 +1515,42 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         workspace = workspaceAt(u.path);
         delete params.worktree;
       }
+      // What the person chose in the new thread box, worked out beside git (start-plan.ts): the commit it starts from, and whether the
+      // folder moves, stays with a copy made, or is another one that has the branch already. In place of the branch params an older
+      // page sends, which came beside it for an older runner.
+      let plan: StartPlan | null = null;
+      /** Where the branch starts in each of its other repos, and those left where they stand. */
+      const dirsAt: Record<string, { at: string; base: string }> = {};
+      const dirsStay: string[] = [];
+      const begin = noFolder || sent ? null : readBegin(params.begin, gitRefOk);
+      if (begin && (await repoInfo(cwd))) {
+        const seen = params.begin as { working?: unknown; open?: unknown };
+        const elsewhere = [...ctx.runners.values()].filter((r) => r.opts.session !== sid);
+        const inside = (dir: string, f: string) => path.resolve(f) === path.resolve(dir) || path.resolve(f).startsWith(path.resolve(dir) + path.sep);
+        const busy = (dir: string) => elsewhere.some((r) => r.inTurn && [r.opts.cwd, ...(r.opts.dirs ?? [])].some((d) => inside(dir, d)));
+        const open = (dir: string) => elsewhere.some((r) => [r.opts.cwd, ...(r.opts.dirs ?? [])].some((d) => inside(dir, d)));
+        plan = await planStart(cwd, begin, { copy: !!params.worktree, others: { working: seen.working === true, open: seen.open === true || open(cwd), busy } });
+        // Its other repos by the same rules, each from its own main. One that can't move takes a new thread into copies of them all.
+        if (plan.branch)
+          for (const dir of dirs) {
+            const d = await dirStart(dir, plan.branch, { open: open(dir), busy }).catch(() => null);
+            if (!d) continue;
+            if (d.at) dirsAt[dir] = { at: d.at, base: d.base };
+            if (d.moves) continue;
+            if (begin.kind === "new") plan.copy = true;
+            else dirsStay.push(dir);
+          }
+        for (const k of ["branch", "branchFrom", "followBranch", "aside", "worktree", "carry"]) delete params[k];
+        if (plan.copy) Object.assign(params, { worktree: "lane", aside: { branch: plan.branch, ...(plan.at ? { base: plan.base, at: plan.at } : {}) } });
+        else {
+          cwd = plan.cwd;
+          // Another thread's copy, idle now: known for one, so its work can still be brought back to the repository.
+          if (!copyOf && isCopy(cwd)) copyOf = await mainCheckout(cwd);
+          if (plan.branch) Object.assign(params, { branch: plan.branch });
+        }
+      }
+      /** A branch the plan made here, taken back when the start fails: origin still has it. */
+      const unplan = async () => void (plan?.made && (await dropBranch(copyOf || cwd, plan.made)));
       if (params.worktree) {
         // A folder never put in git is made a repository first, on this computer only (startRepo): a copy is a git worktree.
         if (!(await repoInfo(cwd))) await startRepo(cwd, { name: ctx.user.name });
@@ -1412,7 +1565,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
           return name;
         };
         const aside = params.aside && typeof params.aside === "object" ? (params.aside as Record<string, unknown>) : null;
-        const on = aside && ref(aside.branch, 108) ? { branch: ref(aside.branch, 108), ...(ref(aside.base, 108) ? { base: ref(aside.base, 108) } : {}) } : undefined;
+        const on = aside && ref(aside.branch, 200) ? { branch: ref(aside.branch, 200), ...(ref(aside.base, 200) ? { base: ref(aside.base, 200) } : {}), ...(/^[0-9a-f]{40,64}$/.test(str(aside.at, 64)) ? { at: str(aside.at, 64) } : {}) } : undefined;
         // The folder is on that very branch already (your own pull request, still checked out): git gives a branch to one folder
         // only, so no copy can be made on it and the start is in the folder itself, as Home's own pull request start is. "On your
         // plate" failed there on every press with "Couldn't make a separate copy" (the 2026-12-10 sweep).
@@ -1429,7 +1582,8 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
           if (on?.base && (await branchHere(cwd, on.branch))) on.branch = `${on.branch}-${randomUUID().slice(0, 4)}`;
           // Spec 32: every copy is a workspace, made by one function and named for the thread's title (runner/workspaces.ts).
           const sb = params.sandbox && typeof params.sandbox === "object" ? { network: (params.sandbox as { network?: unknown }).network !== false } : undefined;
-          const { made: w, ws } = await makeWorkspace({ cwd, name: params.worktree === "lane" ? str(params.newLane, 40) || str(params.copyName, 40) || "agent" : str(params.newLane, 40) || undefined, ...(str(params.title, 120) && !GENERIC_TITLE.test(str(params.title, 120).trim()) ? { title: str(params.title, 120) } : params.worktree !== "lane" && str(params.newLane, 40) ? { title: str(params.newLane, 40) } : {}), carry: params.carry === true, ...(on ? { on } : {}), ...(sb ? { boxed: sb } : {}), ...(str(params.forMachine, 60) ? { kind: "machine" as const, machine: str(params.forMachine, 60) } : {}) }).catch((e: Error) => {
+          const { made: w, ws } = await makeWorkspace({ cwd, name: params.worktree === "lane" ? str(params.newLane, 40) || str(params.copyName, 40) || "agent" : str(params.newLane, 40) || undefined, ...(str(params.title, 120) && !GENERIC_TITLE.test(str(params.title, 120).trim()) ? { title: str(params.title, 120) } : params.worktree !== "lane" && str(params.newLane, 40) ? { title: str(params.newLane, 40) } : {}), carry: params.carry === true, ...(on ? { on } : {}), ...(!on && (await sameRepo(params.from, cwd)) ? { from: at(params.from) } : {}), ...(sb ? { boxed: sb } : {}), ...(str(params.forMachine, 60) ? { kind: "machine" as const, machine: str(params.forMachine, 60) } : {}) }).catch(async (e: Error) => {
+            await unplan();
             throw new Error(on ? `Couldn't make the worktree on ${on.branch}: ${e.message}` : `Couldn't make the worktree: ${e.message}`);
           });
           workspace = ws;
@@ -1446,9 +1600,9 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       // so a start that fails there leaves none behind.
       const laneDirs =
         copyOf && dirs.length
-          ? await dirsInCopies(cwd, dirs, raceBranch || ((await repoInfo(cwd).catch(() => null))?.branch ?? ""), { carry: params.carry === true, local: process.env.FRIDAY_EDITION === "local", log: (l) => console.log(`[runner] ${l}`) })
+          ? await dirsInCopies(cwd, dirs, raceBranch || ((await repoInfo(cwd).catch(() => null))?.branch ?? ""), { carry: params.carry === true, local: process.env.FRIDAY_EDITION === "local", at: dirsAt, log: (l) => console.log(`[runner] ${l}`) })
           : dirs;
-      const runner = new Runner({
+      const how: RunnerOptions = {
         server: ctx.serverUrl,
         session: sid,
         invite: str(params.invite, 400),
@@ -1487,9 +1641,10 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         ...(typeof params.keepTurnMs === "number" && params.keepTurnMs > 0 ? { keepTurnMs: Math.min(12 * 3_600_000, Math.round(params.keepTurnMs)) } : {}),
                 lane: str(params.lane, 40) || undefined,
         newLane: str(params.newLane, 40) || undefined,
-        branch: raceBranch || str(params.branch, 100) || undefined,
+        branch: raceBranch || str(params.branch, 200) || undefined,
         // Where a branch that has to be made starts: the one picked on the new-session page (runner.ts branchFrom).
         ...(!raceBranch && str(params.branch, 100) && gitRefOk(str(params.branchFrom, 108)) ? { branchFrom: str(params.branchFrom, 108) } : {}),
+        ...(plan && !plan.copy ? { ...(plan.at ? { branchFrom: plan.at, branchBase: plan.base } : {}), ...(plan.catchUp ? { catchUp: plan.catchUp } : {}), dirsAt, dirsStay } : {}),
         ...(!raceBranch && (str(params.followBranch, 100) || followHere) ? { followBranch: str(params.followBranch, 100) || followHere } : {}),
         // One of that CLI's own models, if the person picked one.
         model: str(params.model, 60) || undefined,
@@ -1509,11 +1664,13 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         bin: str(params.bin, 600) || undefined,
         ...(str(params.keepAs, 40) ? { keepAs: str(params.keepAs, 40) } : {}), // a teammate's conversation, kept by who it is
         log: ctx.log ? (l) => ctx.log!(`[${sid}] ${l}`) : undefined,
-      });
+      };
+      const runner = takeReady(how) ?? new Runner(how);
       await runner.start().catch(async (e) => {
         if (made) await dropWorktree(cwd);
         // And the branch this start cut for it, which holds nothing yet: left behind, it was in the way of the next try.
         if (made && cut) await dropBranch(cut.root, cut.branch);
+        await unplan();
         // And the project folder made for it with nothing put in it: each failed try left another (<name>, <name>-2, …) (the
         // 2026-12-10 sweep). To the trash, and only when it holds nothing of anyone's (storage.ts retireProject).
         if (freshProject) await retireProject(freshProject, working(ctx), null).catch(() => false);
@@ -1534,7 +1691,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         if (!ctx.runners.size) void dropSpares();
         // The agent removed, or its session deleted (4004): what was made on this computer for it goes too (Arun, 2026-10-25:
         // "make sure deleting sessions and stuff clears up storage on the machine too").
-        if (end.code === 4004) void clearAfter(sid, cwd, { copy: !!made || !!copyOf, scratch, project: !!project && !made }, working(ctx));
+        if (end.code === 4004) void clearAfter(sid, cwd, { copy: (!!made || !!copyOf) && !working(ctx).has(path.resolve(cwd)), scratch, project: !!project && !made }, working(ctx));
       });
       // A spare copy of the folder, made in the background now the lane is there, for whoever brings a second tool to it.
       if (!params.worktree && !scratch) void primeSpares(cwd);
@@ -1548,6 +1705,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         lane: runner.lane,
         laneName: runner.laneName,
         ...(raceBranch ? { cwd, branch: raceBranch } : {}),
+        ...(plan ? { cwd, branch: raceBranch || plan.branch, ...(plan.said ? { said: plan.said } : {}) } : {}),
         ...(params.work === true ? { cwd } : {}), // where a Work session's teammate joins it (client/WorkMode.tsx)
         // Whether it is on the session's branch as pushed, so the person is told what came along rather than what was hoped.
         ...(runner.opts.followBranch ? { followed: runner.followed } : {}),
@@ -1603,7 +1761,9 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         const cwd = str(params.cwd, 600) ? at(params.cwd) : undefined;
         if (cwd && !(await isDir(cwd))) throw new Error(`There's no folder at ${cwd}.`);
         const timeoutMs = Math.min(Math.max(Number(params.timeoutMs) || 0, 0), 15 * 60_000) || undefined;
-        return await askCli({ tool, system: str(params.system, 40_000), prompt: str(params.prompt, 120_000), ...(str(params.model, 60) ? { model: str(params.model, 60) } : {}), ...(cwd ? { cwd } : {}), ...(timeoutMs ? { timeoutMs } : {}), ...(params.lean === true ? { lean: true } : {}) }, onText);
+        // One of the tool's accounts here (the Design page's picker), never a folder of the caller's choosing.
+        const account = await accountParam(tool, params.account);
+        return await askCli({ tool, system: str(params.system, 40_000), prompt: str(params.prompt, 120_000), ...(str(params.model, 60) ? { model: str(params.model, 60) } : {}), ...(cwd ? { cwd } : {}), ...(timeoutMs ? { timeoutMs } : {}), ...(params.lean === true ? { lean: true } : {}), ...(account ? { account } : {}), ...(Array.isArray(params.pictures) && params.pictures.length ? { pictures: params.pictures.filter((p): p is string => typeof p === "string") } : {}) }, onText, ctx.signal, ctx.progress && ((d) => (flush(), ctx.progress?.({ does: d }))));
       } finally {
         flush();
       }
@@ -1639,6 +1799,14 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       if (!(await isDir(p))) throw new Error(`There's no folder at ${p}.`);
       const start = Math.max(1, Math.floor(Number(params.start) || 1));
       return await citedLines(p, str(params.file, 400), start, Math.max(start, Math.floor(Number(params.end) || start)));
+    }
+    // The Design page (designs.ts): what a project already has to design with, its tokens and components.
+    case "design.scan": {
+      const p = at(params.path);
+      // Not the home folder (what no path at all means here) nor a whole disk: on a Mac, only looking there asks the person for each folder.
+      if (p === home || p === path.parse(p).root) throw new Error("Pick the project's own folder.");
+      if (!(await isDir(p))) throw new Error(`There's no folder at ${p}.`);
+      return { scan: await scanDesign(p) };
     }
     case "usage":
       return readLimits();
@@ -1793,7 +1961,8 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       const before = await diskSpace();
       const r = await freePackages({ inUse: new Set([...working(ctx), ...runningDirs().map((d) => path.resolve(d))]) });
       const after = await diskSpace();
-      return { ...r, freed: before && after ? Math.max(0, after.free - before.free) : 0 };
+      // Nothing removed is nothing freed: the disk's own change is noise then, and read as "Freed 256 KB" (settings-6).
+      return { ...r, freed: !r.copies ? 0 : before && after ? Math.max(after.free - before.free, 0) || r.bytes : r.bytes };
     }
     case "storage.clearCaches": {
       const before = await diskSpace();
@@ -1972,31 +2141,6 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       const command = str(params.command, 4000);
       if (!command) throw new Error("Say which command.");
       return { stopped: await r.stopCommand(command) };
-    }
-    case "vscode.status":
-      return vscodeStatus({ sizes: params.sizes === true, root: typeof params.root === "string" ? params.root : undefined });
-    case "vscode.install":
-      return vscodeInstall();
-    case "vscode.cancel":
-      return vscodeCancel();
-    case "vscode.start":
-      // No folder: VS Code's own empty window (Code opens there; a folder is chosen in it, or from the menus).
-      return vscodeStart(typeof params.root === "string" && params.root.trim() ? at(params.root) : "", ctx.serverUrl);
-    case "vscode.stop":
-      return stopVscode();
-    case "vscode.remove":
-      return vscodeRemove(params.all === true);
-    case "vscode.theme":
-      return vscodeTheme(params.dark === true);
-    case "vscode.command":
-      return vscodeCommand(str(params.name, 40), typeof params.root === "string" ? params.root : undefined, params.review, typeof params.arg === "string" ? params.arg : undefined);
-    case "vscode.marketplace":
-      if (params.reset === true) return vscodeSetMarketplace(null);
-      if (params.serviceUrl !== undefined || params.itemUrl !== undefined) return vscodeSetMarketplace({ serviceUrl: params.serviceUrl, itemUrl: params.itemUrl });
-      return vscodeMarketplace();
-    case "vscode.open": {
-      const line = typeof params.line === "number" ? params.line : undefined;
-      return vscodeOpen(str(params.path, 1000), line, typeof params.root === "string" ? params.root : undefined, typeof params.end === "number" ? params.end : undefined, params.side === true);
     }
     case "stop": {
       const key = `${str(params.sid, 64)}|${str(params.lane, 40) || "main"}`;

@@ -21,6 +21,7 @@ import { Nearby } from "./nearby.js";
 import { Hosts } from "./hosts.js";
 import { keepWhatsNew } from "./whats-new-keep.js";
 import { endTools } from "../runner/spawn-cli.js";
+import { fridayHome, personHome, useFridayHome } from "../own-home.js";
 
 /**
  * Starting Friday on this computer, for the command (main.ts) and the desktop app (desktop.ts) alike.
@@ -266,6 +267,7 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
   process.env.FRIDAY_EDITION = "local";
   const home = path.resolve(o.home || process.env.FRIDAY_HOME || path.join(os.homedir(), ".friday"));
   const running = await runningOn(home);
+  if (!running) useFridayHome(home); // Everything in this process that writes for Friday, or for the person's other programs, asks own-home.ts where.
   if (running) return { url: running.url, pid: running.pid, home, key: keptKey(home), already: true, close: async () => {} };
   // One Friday per folder, first thing, before anything in it is read or written (two once wrote over each other's work).
   mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -290,7 +292,9 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
   // What's new after an update (whats-new-keep.ts): the release this data first ran under, kept once; data already here (its key
   // was) ran an earlier one.
   const whatsNew = path.join(home, "whats-new.json");
-  keepWhatsNew(whatsNew, fridayVersion(), kept.length >= 16);
+  // The desktop app's own version first (start-8): the packaged app has no package.json beside it, so this read "" there, the first
+  // version was never kept, and What's new opened for someone who had just installed Friday.
+  keepWhatsNew(whatsNew, o.version || fridayVersion(), kept.length >= 16);
 
   // Agents outside Friday reach it through a script beside the data, with a token only this person can read (outside-mcp.ts).
   const outside = { token: outsideToken(home), shim: writeOutsideShim(home) };
@@ -307,7 +311,7 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
   const port = await freePort(o.port ?? Number(process.env.PORT ?? 4321));
   const url = `http://127.0.0.1:${port}`;
   // Your phone (phone.ts): its own listener, off until turned on in Settings, handing what it may ask to this server.
-  const version = fridayVersion();
+  const version = o.version || fridayVersion();
   // Friday's own Tailscale's address too, when no installed one gives this computer one (tailnet-builtin.ts): a link names it, and the
   // helper hands what comes to it to the listener on 127.0.0.1.
   const own = () => builtinAddresses().filter((a) => !reachable().some((r) => r.address === a));
@@ -349,7 +353,7 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
       whatsNew, // What's new after an update (whats-new-keep.ts).
       // Friday for Chrome's extension, put where a person can see it for Load unpacked (chrome-link.ts visibleExtensionFolder), and kept
       // up to date where an earlier Friday put it, in its own hidden folder.
-      chrome: visibleExtensionFolder(os.homedir()),
+      chrome: visibleExtensionFolder(personHome(home)),
       chromeOld: path.join(home, "chrome-extension"),
       // The coding tools on this computer kept up to date, a while after it starts and every six hours (tool-updates.ts).
       toolUpdates: true,
@@ -403,6 +407,7 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
     close: () =>
       (closed ??= (async () => {
         rmSync(runningFile, { force: true });
+        if (fridayHome() === home) useFridayHome(null);
         keyServer(url, "");
         await phone.stop().catch(() => {});
         stopBuiltin();

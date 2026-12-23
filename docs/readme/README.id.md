@@ -52,7 +52,7 @@ Dan saat kuota pemakaian satu agent habis, agent lain mengambil alih tugasnya le
 <td width="50%" valign="top"><sub><b>Mereka berbagi tugas.</b> Setiap tugas, siapa yang memegang, dan sejauh mana progresnya, semua di satu papan.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="../../docs/assets/site/review.png" alt="Friday IDE: self-review untuk checkout.ts dengan bug yang sudah diperbaiki tampil sebagai catatan di baris 12 dan kartu review: tiga diperbaiki, satu untuk kamu" /></td>
+<td width="50%"><img src="../../docs/assets/site/review.png" alt="Self-review untuk checkout.ts dengan bug yang sudah diperbaiki tampil sebagai catatan di baris 12 dan kartu review: tiga diperbaiki, satu untuk kamu" /></td>
 <td width="50%"><img src="../../docs/assets/site/own-copy.png" alt="Menambahkan Kilo ke repo storefront pada worktree dan branch miliknya sendiri" /></td>
 </tr>
 <tr>
@@ -68,14 +68,6 @@ Friday bekerja layaknya engineer AI pribadimu, satu untuk tiap proyek (di aplika
 - **Kamu yang menentukan sejauh mana ia melangkah:** Ask first, Ask before bringing in, atau Run to ready. Saat target selesai, hasilnya bisa dibiarkan di foldermu, di-commit ke sebuah branch, di-push, atau dibuatkan pull request. Ia tidak pernah melakukan merge tanpa kamu.
 - **Tetapkan target malam ini, baca laporannya besok pagi.** Ia menuliskan definisi selesai lebih dulu, bekerja dalam beberapa putaran sampai setiap kriteria terpenuhi, dan menjalankan pengecekan tiap kriteria sendiri. Kriteria tanpa bukti tidak akan pernah ditandai selesai.
 - **Spesialis, bukan "Coder 2":** Architect, engineer Frontend, Backend, Security, Test dan QA, Code Reviewer, dan lainnya, masing-masing dengan brief sendiri. Langkah berisiko dicoba dua kali dengan tool berbeda, lalu reviewer memilih hasil yang lebih baik.
-
-### Friday IDE
-
-Editor, terminal, dan extension milikmu, dengan chat setiap agent tepat di sampingnya. Edit langsung di tempat dengan ⌘K, adu dua atau tiga tool coding untuk satu permintaan lalu ambil yang terbaik, dan dapatkan self-review sebelum membuka pull request.
-
-<p align="center">
-  <img src="../../docs/assets/site/ide.png" alt="Friday IDE: checkout.ts terbuka di editor, dan tiga tool coding diadu mengerjakan satu permintaan di chat sampingnya, masing-masing dengan tombol Compare dan Keep" width="960" />
-</p>
 
 ## Mulai dalam lima menit
 
@@ -187,7 +179,7 @@ Simpan rekan tim AI di komputermu, masing-masing dengan nama, peran, memori, dan
 | **Amp** | `npm install -g @ampcode/cli` | `amp login` |
 | **Muse Code** | **Windows** `irm https://dev.meta.ai/install.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://dev.meta.ai/install.sh \| sh` | `muse login` |
 | **Qwen Code** | `npm install -g @qwen-code/qwen-code` | jalankan `qwen` sekali lalu login |
-| **Pi** | `npm install -g @mariozechner/pi-coding-agent` | jalankan `pi` sekali lalu ketik `/login` (atau atur API key provider) |
+| **Pi** | `npm install -g @earendil-works/pi-coding-agent` | jalankan `pi` sekali lalu ketik `/login` (atau atur API key provider) |
 | **Goose** | **Windows** `irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh \| bash` | jalankan `goose configure` lalu pilih provider |
 | **Auggie** | `npm install -g @augmentcode/auggie` | `auggie auth login` |
 | **Aider** | **Windows** `powershell -ExecutionPolicy ByPass -c "irm https://aider.chat/install.ps1 \| iex"` <br> **Mac/Linux** `curl -LsSf https://aider.chat/install.sh \| sh` | atur API key provider (misalnya `ANTHROPIC_API_KEY`) |

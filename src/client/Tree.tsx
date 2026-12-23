@@ -12,14 +12,14 @@ import { CodeEditor, CodeReader, QuickOpen } from "./Editor.js";
 import { SymbolArea } from "./SymbolPop.js";
 import type { Send } from "./useSession.js";
 import { Icon, type IconName } from "./icons.js";
-import { ContextMenu, SkeletonCode, SkeletonLines, SkeletonTree, relTime } from "./ui.js";
+import { ContextMenu, SkeletonCode, SkeletonLines, SkeletonTree, relTime, useConfirm } from "./ui.js";
 import { CircleAlertIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/dass/EmptyState";
 import { useFullFiles } from "./patchSource.js";
 import { isLocal } from "./edition.js";
-import { openInCode } from "./ide/mode.js";
 import { useFocus } from "./focusStore.js";
+import { draftsOf, keepDraft } from "./file-drafts.js";
 import { unnumbered } from "../project-rules.js";
 
 // The picture view loads only when a picture file is opened (PictureView.tsx): never in the first load.
@@ -169,7 +169,8 @@ export function TreePanel({
   }, [sid, open, tabs, pick]);
   // Unsaved work, kept here rather than in the editor: switching tabs unmounts
   // the editor, and a draft that dies with it is a draft nobody trusts.
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => draftsOf(sid));
+  const [ask, confirmUI] = useConfirm();
   const [quick, setQuick] = useState(false);
   // Asked from the palette ("Open a file…"): the same opener ⌘P brings up.
   useEffect(() => {
@@ -214,6 +215,7 @@ export function TreePanel({
   const closeFile = (path: string) => {
     const left = tabs.filter((x) => x !== path);
     setTabs(left);
+    keepDraft(sid, path, undefined);
     setDrafts((all) => {
       const rest = { ...all };
       delete rest[path];
@@ -460,18 +462,11 @@ export function TreePanel({
                   {t.split("/").pop()}
                   {drafts[t] !== undefined && <span className="tree-tab-dot" aria-label="Unsaved" />}
                 </button>
-                <button type="button" className="tree-tab-x" aria-label={`Close ${t}`} onClick={() => closeFile(t)}>
+                <button type="button" className="tree-tab-x" aria-label={`Close ${t}`} onClick={() => (drafts[t] === undefined ? closeFile(t) : ask({ title: "Close without saving?", body: `Your changes to ${t.split("/").pop()} are lost.`, action: "Close", onConfirm: () => closeFile(t) }))}>
                   <Icon name="x" size={10} />
                 </button>
               </span>
             ))}
-            {/* This file, in Code, at the line it was opened at (Arun, 2026-11-19: "ensure code and agent platform can be interconnected
-                and streamlined for easy passing of work"). */}
-            {isLocal() && (
-              <button type="button" className="tree-list-toggle tree-open-code" title="Open in Code" aria-label="Open in Code" onClick={() => openInCode(pick, jumpTo === pick && jump?.line ? jump.line : undefined)}>
-                <Icon name="code" size={14} />
-              </button>
-            )}
             {/* The list of files folded away, the open file given the panel's whole width, and back (Arun, 2026-11-03: "be able to
                 collapse this too"); remembered on this computer. */}
             <button type="button" className="tree-list-toggle" aria-pressed={!listShut} title={listShut ? "Show the files" : "Hide the files"} aria-label={listShut ? "Show the files" : "Hide the files"} onClick={() => setListShut((v) => (keepListShut(!v), !v))}>
@@ -491,14 +486,15 @@ export function TreePanel({
             viewer={me?.role === "viewer"}
             {...(jumpTo === pick && jump?.line ? { line: jump.line } : {})}
             draft={drafts[pick]}
-            onDraft={(d) =>
+            onDraft={(d) => {
+              keepDraft(sid, pick, d);
               setDrafts((all) => {
                 const next = { ...all };
                 if (d === undefined) delete next[pick];
                 else next[pick] = d;
                 return next;
-              })
-            }
+              });
+            }}
           />
         </div>
       )}
@@ -527,6 +523,7 @@ export function TreePanel({
       )}
 
       {quick && paths && <QuickOpen paths={paths} onPick={(f) => (openFile(f), setQuick(false))} onClose={() => setQuick(false)} />}
+      {confirmUI}
     </>
   );
 
@@ -608,6 +605,8 @@ export function FileView({
   const [tries, setTries] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  // Changed on disk since it was read (an agent wrote it): the next Save is the person's own call to write over it (panels-8).
+  const [clash, setClash] = useState(false);
   const [editing, setEditing] = useState(true);
   // A Markdown file opens as a page (MarkdownDoc.tsx), with no Formatted/Edit switch over it (Arun, 2026-11-05: "get rid of this").
   const markdown = /\.(md|markdown|mdx)$/i.test(path);
@@ -627,6 +626,10 @@ export function FileView({
     setErr("");
   }
 
+  // The agents' change to this file, as counted: an open file with nothing typed in it reads the file again when it moves (the app
+  // pass, panels-8: an open file never refreshed).
+  const moved = Object.values(state.diffs).flatMap((d) => (d?.files ?? []).filter((f) => f.path === path || f.path.endsWith(`/${path}`)).map((f) => `${f.additions}/${f.deletions}`)).join(",");
+  const freeToRead = draft === undefined || draft === text;
   // The bytes, not the numbered rendering: an editor has to write back what it read.
   useEffect(() => {
     if ((change && !editing) || picture) return;
@@ -663,13 +666,25 @@ export function FileView({
     return () => {
       live = false;
     };
-  }, [asked, editing, !!change, sid, invite, tries]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [asked, editing, !!change, sid, invite, tries, freeToRead ? moved : ""]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dirty = draft !== undefined && draft !== text;
   const save = async () => {
     if (!send || draft === undefined || saving) return;
     setSaving(true);
     setErr("");
+    // Read again first: an agent may have written it since, and saving went over their work without a word (panels-8).
+    if (!clash && text !== null && !viewer) {
+      const now = await fetch(`/api/sessions/${encodeURIComponent(sid)}/repo?op=read&raw=1&path=${encodeURIComponent(path)}&invite=${encodeURIComponent(invite)}${lane ? `&lane=${encodeURIComponent(lane)}` : ""}`)
+        .then((x) => x.json() as Promise<{ output?: string; error?: string }>)
+        .catch(() => null);
+      if (now && !now.error && typeof now.output === "string" && now.output !== text) {
+        setSaving(false);
+        setClash(true);
+        return setErr("This file changed since you opened it, likely by an agent. Save again to write yours over it, or copy your edit and reopen the file to see theirs.");
+      }
+    }
+    setClash(false);
     const r = await send({ type: "folder.write", path, content: draft, quiet: true });
     setSaving(false);
     if (!r.ok) return setErr(r.error ?? "Couldn't save that file. Check the machine is still connected, then try again.");
@@ -753,7 +768,7 @@ export function FileView({
       ) : canEdit && send ? (
         <>
           <SymbolArea sid={sid} invite={invite} lane={lane} path={path}>
-            <CodeEditor path={path} value={value} line={line} onChange={onDraft} onSave={() => void save()} />
+            <CodeEditor path={path} value={value} line={line} onChange={(t) => onDraft(t === text ? undefined : t)} onSave={() => void save()} />
           </SymbolArea>
           <div className="tree-edit-bar">
             <span className="muted small">{dirty ? "Unsaved changes · ⌘S" : saved ? "Saved" : "Saved on this machine"}</span>

@@ -27,7 +27,6 @@ test("everyday work, and most of what used to ask, runs on its own", () => {
     "gh pr edit 12 --body 'done'",
     "gh pr ready 12",
     "rm -rf node_modules dist",
-    `rm ${home}/Documents/notes.txt`,
     "git reset --hard HEAD~1",
     "git clean -fd",
     "cat ~/.aws/credentials",
@@ -90,7 +89,7 @@ test("a line is as strict as its strictest part", () => {
 test("files a tool writes: anywhere of yours runs, the floor holds", () => {
   assert.equal(guardPath(`${home}/code/shop/src/a.ts`, at).kind, "run");
   assert.equal(guardPath("~/.zshrc", at).kind, "run");
-  assert.equal(guardPath(`${home}/Desktop/x.txt`, at, true).kind, "run", "deleting past its folders runs");
+  assert.equal(guardPath(`${home}/Desktop/x.txt`, at, true).kind, "ask", "deleting past its folders waits for you (2026-12-12)");
   assert.equal(guardPath(`${home}/.ssh/config`, at).kind, "never");
   assert.equal(guardPath(`${home}/.friday/data.json`, at).kind, "never");
   assert.equal(guardTool("Write", { file_path: `${home}/code/shop/a.ts` }, at).kind, "run");

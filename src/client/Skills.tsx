@@ -210,8 +210,13 @@ export function SkillsPage({ identity, onUse, onTab }: { identity: Identity; /**
 
   // Keys: / searches, N starts a new skill, ↑ and ↓ go through the list, Escape closes the one open.
   useEffect(() => {
+    // Whether a menu was open as the key came, read before the menu takes it and closes: its Escape is the menu's own (pages-22).
+    let menuWasOpen = false;
+    // Not the page's own lists of skills, listboxes too and always there: with one skill in them, no key here did anything.
+    const before = () => void (menuWasOpen = !!document.querySelector("[role=menu], [role=listbox]:not(.skl-rows)"));
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || creating || importing || document.querySelector("[role=dialog]")) return;
+      if (menuWasOpen || (e.key === "Escape" && e.defaultPrevented)) return;
       if (typing(e.target)) {
         if (e.key === "Escape" && e.target === search.current) (search.current?.blur(), setQ(""));
         if (e.key === "ArrowDown" && e.target === search.current && items[0]) (e.preventDefault(), pick(items[0], false), listRef.current?.querySelector<HTMLElement>(".skl-row")?.focus());
@@ -233,8 +238,9 @@ export function SkillsPage({ identity, onUse, onTab }: { identity: Identity; /**
         requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(keyOf(next))}"]`)?.focus());
       }
     };
+    addEventListener("keydown", before, true);
     addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
+    return () => (removeEventListener("keydown", before, true), removeEventListener("keydown", onKey));
   });
 
   const filter = (id: View, label: string, n: number | null, icon: ReactNode) => (
@@ -818,7 +824,11 @@ function SkillEditor({ identity, folder, initial, submit, onCancel, onSaved }: {
   }, [body, mode]);
   const add = (text: string) => {
     const t = area.current;
-    const at = t && mode === "write" ? t.selectionEnd : body.length;
+    // After the section the caret is in, not inside it: + Steps left the caret after "1. ", and the next section split the list
+    // there (pages-11).
+    const caretAt = t && mode === "write" ? t.selectionEnd : body.length;
+    const nextHead = body.indexOf("\n## ", caretAt);
+    const at = nextHead >= 0 ? nextHead : body.length;
     const before = body.slice(0, at).replace(/\n*$/, "");
     const piece = before ? text : text.replace(/^\n/, "");
     const next = `${before}${before ? "\n" : ""}${piece}${body.slice(at)}`;

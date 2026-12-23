@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { childEnv, isClaudeAppBundled } from "../src/runner/adapters.js";
 import { parseRepo } from "../src/runner/repo.js";
-import { browse, cloneRepo, findByName, recentRepos, recentReposCached } from "../src/runner/workspace.js";
+import { browse, cloneRepo, findByName, projectsCached, recentRepos, recentReposCached } from "../src/runner/workspace.js";
 
 let home = "";
 const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd, stdio: "ignore" });
@@ -62,6 +62,40 @@ test("the scan gives up on time rather than making someone wait, and the cache a
   const second = await recentReposCached(home);
   assert.ok(Date.now() - t1 < 50, "the second is served from cache");
   assert.deepEqual(second.map((f) => f.path), first.map((f) => f.path));
+});
+
+test("projects: one row a repository, its worktrees and clones in it, two of one name apart, and every one found (Arun, 2026-12-22)", async () => {
+  const at = await mkdtemp(path.join(tmpdir(), "friday-projects-"));
+  const g = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...a], { cwd, stdio: "pipe" });
+  try {
+    const make = async (rel: string, origin?: string) => {
+      const dir = path.join(at, ...rel.split("/"));
+      await mkdir(dir, { recursive: true });
+      g(dir, "init", "-q", "-b", "main");
+      g(dir, "commit", "-q", "--allow-empty", "-m", "one");
+      if (origin) g(dir, "remote", "add", "origin", origin);
+      return dir;
+    };
+    const shop = await make("code/shop", "https://github.com/acme/shop.git");
+    g(shop, "worktree", "add", "-q", "-b", "next", path.join(at, "code", "shop-next"));
+    const ssh = await make("work/shop-again", "git@github.com:acme/shop.git");
+    await make("code/web", "https://github.com/acme/web.git");
+    await make("work/web", "https://github.com/other/web.git");
+    for (let i = 0; i < 40; i++) await make(`projects/p${i}`);
+    // Worked in last: the clone over ssh, then the worktree of the other.
+    await writeFile(path.join(ssh, "a.txt"), "a\n");
+    g(ssh, "add", "-A");
+    await utimes(path.join(ssh, ".git", "index"), 2e9, 2e9);
+    const all = await projectsCached(at);
+    assert.equal(all.length, 43, "shop once, two webs, and forty more");
+    assert.deepEqual([all[0]!.name, await realpath(all[0]!.path)], ["shop-again", await realpath(ssh)], "named for the clone used last");
+    assert.equal(all.filter((f) => f.name === "web").length, 2);
+    assert.ok(!all.some((f) => f.name === "shop-next"), "never a worktree's name");
+    assert.ok(all.some((f) => f.name === "p39"), "past twenty-four");
+    assert.equal((await recentReposCached(at)).length, 24, "the other lists are as long as they were");
+  } finally {
+    await rm(at, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
 });
 
 test("a dropped folder is found by name, since a browser only knows the name", async () => {

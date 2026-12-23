@@ -51,7 +51,7 @@ Und wenn einem Agent das Kontingent ausgeht, übernimmt ein anderer seine Aufgab
 <td width="50%" valign="top"><sub><b>Sie teilen die Arbeit auf.</b> Jede Aufgabe, wer sie hat und wie weit sie ist, auf einem Board.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="../../docs/assets/site/review.png" alt="Friday IDE: ein Selbst-Review von checkout.ts mit dem behobenen Bug als Notiz in Zeile 12 und der Review-Karte: drei behoben, einer für dich" /></td>
+<td width="50%"><img src="../../docs/assets/site/review.png" alt="Ein Selbst-Review von checkout.ts mit dem behobenen Bug als Notiz in Zeile 12 und der Review-Karte: drei behoben, einer für dich" /></td>
 <td width="50%"><img src="../../docs/assets/site/own-copy.png" alt="Kilo wird dem Shop-Repo hinzugefügt, auf einem eigenen Worktree und Branch" /></td>
 </tr>
 <tr>
@@ -59,14 +59,6 @@ Und wenn einem Agent das Kontingent ausgeht, übernimmt ein anderer seine Aufgab
 <td width="50%" valign="top"><sub><b>Jeder in seiner eigenen Kopie.</b> Jeder Agent bekommt einen eigenen Worktree und Branch, damit keiner die Arbeit eines anderen überschreibt.</sub></td>
 </tr>
 </table>
-
-### Friday IDE
-
-Dein Editor, dein Terminal und deine Extensions, mit dem Chat jedes Agents direkt daneben. Bearbeite direkt mit ⌘K, lass zwei oder drei Coding-Tools um dieselbe Anfrage antreten und behalte das beste Ergebnis, und hol dir ein Selbst-Review vor dem Pull Request.
-
-<p align="center">
-  <img src="../../docs/assets/site/ide.png" alt="Friday IDE: checkout.ts im Editor geöffnet, daneben im Chat drei Coding-Tools, die um dieselbe Anfrage antreten, jedes mit Compare und Keep" width="960" />
-</p>
 
 ## In fünf Minuten startklar
 
@@ -177,7 +169,7 @@ Halte KI-Teammitglieder auf deinem Rechner, jedes mit Namen, Rolle, Gedächtnis 
 | **Amp** | `npm install -g @ampcode/cli` | `amp login` |
 | **Muse Code** | **Windows** `irm https://dev.meta.ai/install.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://dev.meta.ai/install.sh \| sh` | `muse login` |
 | **Qwen Code** | `npm install -g @qwen-code/qwen-code` | `qwen` einmal starten und anmelden |
-| **Pi** | `npm install -g @mariozechner/pi-coding-agent` | `pi` einmal starten und `/login` eingeben (oder den API-Key eines Anbieters setzen) |
+| **Pi** | `npm install -g @earendil-works/pi-coding-agent` | `pi` einmal starten und `/login` eingeben (oder den API-Key eines Anbieters setzen) |
 | **Goose** | **Windows** `irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh \| bash` | `goose configure` starten und einen Anbieter wählen |
 | **Auggie** | `npm install -g @augmentcode/auggie` | `auggie auth login` |
 | **Aider** | **Windows** `powershell -ExecutionPolicy ByPass -c "irm https://aider.chat/install.ps1 \| iex"` <br> **Mac/Linux** `curl -LsSf https://aider.chat/install.sh \| sh` | den API-Key eines Anbieters setzen (z. B. `ANTHROPIC_API_KEY`) |

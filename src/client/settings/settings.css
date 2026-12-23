@@ -19,7 +19,8 @@ html[data-band="page"] .set-page .set-shell { padding-top: 16px; }
 .set-page .set-nav {
   position: sticky; top: calc(var(--set-top, 28px) - 3px); align-self: start; display: flex; flex-direction: column; gap: 12px;
   /* Short of the window by the app's own bar over the page too: a list as tall as the window moved as the page scrolled. */
-  max-height: calc(100vh - var(--set-top, 28px) - 40px); overflow-y: auto; scrollbar-width: none; padding: 3px 3px 24px; margin: -3px -3px 0; /* 3px of room for the search box's focus ring, which the scroll area would clip */
+  max-height: calc(100vh / var(--ui-zoom, 1) - var(--set-top, 28px) - 40px); /* --ui-zoom: at a larger text size 100vh is taller than the window */
+  overflow-y: auto; scrollbar-width: none; padding: 3px 3px 24px; margin: -3px -3px 0; /* 3px of room for the search box's focus ring, which the scroll area would clip */
 }
 html[data-band="page"] .set-page { --set-top: 16px; }
 .set-page .set-nav::-webkit-scrollbar { display: none; }
@@ -163,6 +164,8 @@ html[data-band="page"] .set-page { --set-top: 16px; }
 .set-page .set-gh2 .gh-mark { width: 32px; height: 32px; }
 
 /* Dialogs opened from a row (shortcuts, backdrops, Chrome): the settings look inside them too. */
+/* The ACP registry's list (MachineBadge.tsx) no wider than its card: its longest description set the width, Add out of reach. */
+.set-page .mb-acp { min-width: 0; }
 .set-dialog-body { padding: 0 !important; height: auto !important; overflow: visible !important; }
 
 /* Selects in rows keep a steady width. */

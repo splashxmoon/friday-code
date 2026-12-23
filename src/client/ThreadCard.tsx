@@ -23,7 +23,7 @@ import { ContextMenu, MenuButton, type MenuItem } from "./ui.js";
 import { shortTokens } from "../tool-usage.js";
 import { useNow } from "./presence.js";
 import { useProofClips } from "./proof-clips.js";
-import { BranchButton } from "./Branches.js";
+import { BranchButton, useNotRepo } from "./Branches.js";
 import { GitMenu } from "./github-menu.js";
 import { FlowRow, useFlow } from "./GitFlow.js";
 import { checkNeed } from "../check-need.js";
@@ -46,7 +46,6 @@ import type { Identity } from "./storage.js";
 import type { Send } from "./useSession.js";
 import type { HubAgent } from "../agents-hub.js";
 import { isLocal } from "./edition.js";
-import { ideCanOpen, openInCode } from "./ide/mode.js";
 import { api } from "./api.js";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { fileUrl } from "./api.js";
@@ -298,12 +297,6 @@ function Place({ state, me, sid, invite, identity, onOpen }: { state: SessionSta
             {folder && <span className="tc-dim"> · {folder}</span>}
           </span>
         </button>
-        {/* The folder in Friday's own IDE, a press from the thread (Arun, 2026-12-10: "add a button here or something to open IDE as well"). */}
-        {cwd && isLocal() && ideCanOpen() && (
-          <button type="button" className="tc-end-btn" aria-label={`Open ${folder} in the IDE`} title="Open in the IDE" onClick={() => openInCode(undefined, undefined, { folder: cwd })}>
-            <Icon name="code" size={14} />
-          </button>
-        )}
         {files && cwd && (
           <button type="button" className="tc-end-btn" aria-label={`Show ${folder} in ${files.label}`} title={`Show it in ${files.label}`} onClick={() => go(files)}>
             <Icon name="folderOpen" size={14} />
@@ -368,6 +361,8 @@ function Origin({ sid }: { sid: string }) {
 function Git({ state, events, me, sid, invite, send, onOpen }: { state: SessionState; events: SessionEvent[]; me: Member; sid: string; invite: string; send: Send; onOpen: (tab: "files") => void }) {
   const lane = mainLane(state);
   const engine = state.engines[lane];
+  // A folder without git: no commit, push or pull request row, which could never work there (thread-13, panels-15).
+  const noGit = useNotRepo(sid, invite, lane);
   if (!engine?.cwd) return null;
   // Its worktree removed (spec 32): the Workspace row says so and its sheet names the branch kept; nothing here to commit or switch.
   if (engine.workspace ? engine.workspace.state === "gone" : state.workspaceGone && engine.cwd === state.workspaceGone.path) return null;
@@ -380,11 +375,11 @@ function Git({ state, events, me, sid, invite, send, onOpen }: { state: SessionS
       </div>
       {/* The same next step as the Changes tab's button (Arun, 2026-12-05, item 2: "the thread card's 'Commit, push & PR' row
           shows the same next step"); the git menu it opened stays a right-click on it. */}
-      <FlowRow state={state} events={events} sid={sid} invite={invite} send={send} me={me} onOpen={() => onOpen("files")} menu={(row) => (
+      {!noGit && <FlowRow state={state} events={events} sid={sid} invite={invite} send={send} me={me} onOpen={() => onOpen("files")} menu={(row) => (
         <GitMenu state={state} sid={sid} invite={invite} send={send} below>
           {row}
         </GitMenu>
-      )} />
+      )} />}
       <ChangesRow state={state} events={events} me={me} sid={sid} invite={invite} send={send} onOpen={onOpen} />
       <IntakeRow state={state} events={events} me={me} sid={sid} invite={invite} send={send} />
     </div>

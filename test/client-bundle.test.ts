@@ -180,7 +180,9 @@ for (const edition of ["hosted", "local"] as const) {
     // Down to 476 on Dec 19 2026 (475.4 local, 474.4 hosted, from 480.7): Captains removed (Arun, 2026-12-19: "remove captains as well
     // everything with it"): the rail place, the sidebar strips, the watcher and the Captain parts of Needs you.
     // Merged the same day: 477 (476.4 local, 475.6 hosted), the Captains' drop under the orchestration controls' rise.
-    const FIRST = 477;
+    // To 480 on Dec 22 2026 (479.4 local, 478.2 hosted): Design on the rail, its route, its ⌘K lines and its glyph, +0.5. The page
+    // itself, its board and its icons (client-build.ts designIcons) load when it opens. Local already stood at 478.8 before it.
+    const FIRST = 480;
     assert.ok(kb < FIRST, `The first screen downloads ${kb.toFixed(1)} KB brotli of app.js and its static imports, ${(kb - FIRST).toFixed(1)} KB over its ${FIRST} KB budget: something now loads with the app that could wait. Load it lazily (lazy-answer.tsx, React.lazy) or say why above and raise the budget. Its biggest modules as built: ${first.biggest}.`);
     // A session link waits on the session screen too: CodeMirror (~150 KB packed) loads with the first file opened, not here
     // (mirror-editor.tsx). Nov 4 2026, merged with build/e2e-hardening: 890 KB hosted (1,048 KB before; Oct 22: 710 KB).
@@ -334,7 +336,12 @@ for (const edition of ["hosted", "local"] as const) {
     // (friday:link-thread), with the orchestration controls' computer list.
     // Down to 1049 the same day (1048.4 local, 1047.5 hosted, from 1053.1): Captains removed, as above.
     // Merged the same day: 1050 (1049.4 local, 1048.8 hosted).
-    const SESSION = 1050;
+    // To 1055 on Dec 22 2026 (1054.2 local, 1053.2 hosted): the same, and the kit's Tree View (tree-view.tsx) holding several rows
+    // picked, a row being renamed and the names Design's layers need, +0.9. Local already stood at 1052.7 before it.
+    // To 1057 on Dec 22 2026 (1055.7 local, +3.0): a coding thread's quieter chat (Arun: "keep it clean and nicer kinda like t3"): its
+    // "Worked for" line and fold, the settling and the turn's "…" menu are drawn by run-block.tsx itself; the hover row they open from
+    // loads beside the screen (activity/quiet-actions.tsx). It stood at 1052.7 before that, over the 1050 set here.
+    const SESSION = 1057;
     assert.ok(session.kb < SESSION, `A session link downloads ${session.kb.toFixed(1)} KB brotli before it can draw, ${(session.kb - SESSION).toFixed(1)} KB over its ${SESSION} KB budget: something now loads with the session screen that could wait for the card or panel that shows it. Its biggest modules as built: ${session.biggest}.`);
   });
 }

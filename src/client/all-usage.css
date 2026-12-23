@@ -1,0 +1,76 @@
+/* Stats on the new thread page (AllUsageCard.tsx): the button over the box, then its window: the total, a day-by-day line and who
+   used it. */
+
+/* The button: a light in the graph's three colours goes round its edge, over a soft glow of them that breathes. Only transform and
+   opacity move, so it costs nothing while the page is looked at. Clear of the mascot, whose head is over the box's right end. */
+.st-btn { position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: center; gap: 7px; height: 28px; margin: 0 104px 0 auto; padding: 0 12px 0 10px; border: 0; border-radius: 999px; background: none; color: var(--ink); font: 500 13px/20px var(--font); cursor: default; transition: transform .16s cubic-bezier(.22, 1, .36, 1); }
+.st-btn::before { content: ""; position: absolute; z-index: -2; inset: -2px; border-radius: inherit; background: linear-gradient(100deg, #d97757, var(--acc) 52%, #8f6be0); filter: blur(8px); opacity: .3; animation: st-breathe 2.6s ease-in-out infinite alternate; }
+.st-btn::after { content: ""; position: absolute; z-index: -1; inset: 1.5px; border-radius: inherit; background: var(--card); transition: background-color .16s ease; }
+.st-ring { position: absolute; z-index: -1; inset: 0; overflow: hidden; border-radius: inherit; background: var(--border-strong); }
+.st-ring::before { content: ""; position: absolute; top: 50%; left: 50%; width: 130%; aspect-ratio: 1; background: conic-gradient(transparent 0 12%, #d97757 26%, var(--acc) 42%, #8f6be0 56%, transparent 72%); transform: translate(-50%, -50%); animation: st-round 3.6s linear infinite; }
+.st-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+.st-bar { width: 3px; border-radius: 1.5px; background: var(--alu-c); transform-origin: bottom; animation: st-hop 4.8s ease-in-out infinite; }
+.st-bar:nth-child(1) { height: 7px; }
+.st-bar:nth-child(2) { height: 12px; animation-delay: .12s; }
+.st-bar:nth-child(3) { height: 9px; animation-delay: .24s; }
+.st-btn:hover { transform: translateY(-1px); }
+.st-btn:hover::before { opacity: .75; animation: none; }
+.st-btn:hover::after { background: color-mix(in srgb, var(--acc) 7%, var(--card)); }
+.st-btn:hover .st-bar { animation-name: st-dance; animation-duration: .7s; }
+.st-btn:active { transform: scale(.97); }
+.st-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 3px; }
+@keyframes st-round { from { transform: translate(-50%, -50%) rotate(0); } to { transform: translate(-50%, -50%) rotate(1turn); } }
+@keyframes st-breathe { from { opacity: .22; } to { opacity: .5; } }
+@keyframes st-hop { 0%, 80%, 100% { transform: scaleY(1); } 86% { transform: scaleY(.45); } 93% { transform: scaleY(1.15); } }
+@keyframes st-dance { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(.4); } }
+@media (max-width: 420px) { .st-btn { margin-right: 96px; } }
+html.reduce-motion :is(.st-btn, .st-btn::before, .st-ring::before, .st-bar) { animation: none; transition: none; }
+@media (prefers-reduced-motion: reduce) { .st-btn, .st-btn::before, .st-ring::before, .st-bar { animation: none !important; transition: none; } }
+
+/* The window: its head stays, the rest scrolls when there isn't the height for it. */
+[data-slot="dialog-content"].alu { display: flex; flex-direction: column; gap: 0; max-width: min(720px, calc(100% - 2rem)); max-height: min(780px, calc(100dvh - 48px)); padding: 0; overflow: hidden; border-radius: 14px; background: var(--card); color: var(--ink); font-variant-numeric: tabular-nums; }
+.alu-top[data-slot="dialog-header"] { display: flex; flex: none; flex-flow: row wrap; align-items: center; gap: 8px; min-height: 28px; padding: 12px 50px 10px 20px; text-align: left; }
+.alu-t[data-slot="dialog-title"] { font-size: 14px; font-weight: 600; line-height: 28px; }
+.alu-grow { flex: 1; }
+.alu-body { min-height: 0; padding: 2px 20px 20px; overflow: hidden auto; }
+.alu-count { margin: 0; padding: 4px 20px 24px; color: var(--text-muted); font-size: 13px; }
+.alu-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-top: 4px; }
+.alu-big { font-size: 28px; font-weight: 600; line-height: 34px; letter-spacing: -.02em; }
+.alu-q, .alu-note { color: var(--text-muted); font-size: 12.5px; }
+.alu-note { margin: 8px 0 0; }
+/* A colour for each coding tool, on its line and its rows: its mark and name are beside it, so the colour never says it alone. */
+:is(.alu, .st-bars) [data-tool] { --alu-c: var(--text-muted); }
+:is(.alu, .st-bars) [data-tool="claude"] { --alu-c: #d97757; }
+:is(.alu, .st-bars) [data-tool="codex"] { --alu-c: var(--acc); }
+:is(.alu, .st-bars) [data-tool="opencode"] { --alu-c: #8f6be0; }
+.alu-chart figcaption { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 4px 18px; margin-bottom: 8px; color: var(--ink-2); font-size: 12.5px; line-height: 18px; }
+.alu-chart figcaption > span { display: inline-flex; align-items: center; gap: 6px; }
+.alu-chart figcaption i, .alu-tip-row i { flex: none; width: 10px; height: 3px; border-radius: 2px; background: var(--alu-c); }
+.alu-chart figcaption svg { flex: none; }
+.alu-chart figcaption b { color: var(--ink); font-weight: 500; }
+.alu-chart { display: grid; grid-template: auto 168px auto / auto minmax(0, 1fr); gap: 6px 10px; min-width: 0; margin: 14px 0 0; color: var(--text-muted); font-size: 11.5px; line-height: 14px; }
+.alu-y { display: flex; flex-direction: column; justify-content: space-between; margin: -7px 0; text-align: right; }
+.alu-x { display: flex; grid-column: 2; justify-content: space-between; }
+.alu-plot { position: relative; border-radius: 4px; touch-action: pan-y; }
+.alu-plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.alu-grid { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.alu-line { fill: none; stroke: var(--alu-c); stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.alu-rule { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border-strong); pointer-events: none; }
+.alu-dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--alu-c); box-shadow: 0 0 0 2px var(--card); pointer-events: none; }
+.alu-tip { position: absolute; z-index: 1; bottom: calc(100% + 6px); display: grid; gap: 3px; padding: 5px 9px; border-radius: 7px; background: var(--ch-pop, var(--card)); box-shadow: 0 0 0 1px var(--border-strong), 0 4px 14px rgb(0 0 0 / .12); color: var(--text-muted); font-size: 12px; line-height: 16px; white-space: nowrap; pointer-events: none; }
+.alu-tip-row { display: flex; align-items: center; gap: 6px; color: var(--ink-2); }
+.alu-tip b { margin-left: auto; padding-left: 10px; color: var(--ink); font-weight: 500; }
+.alu-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 16px 0 14px; }
+.alu-facts dt { color: var(--text-muted); font-size: 12px; }
+.alu-facts dd { margin: 2px 0 0; font-size: 14px; font-weight: 500; }
+.alu-rows { margin: 8px 0 0; padding: 0; list-style: none; }
+.alu-rows li { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; }
+.alu-rows svg { flex: none; }
+.alu-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alu-bar { flex: 0 1 34%; height: 4px; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.alu-bar i { display: block; height: 100%; border-radius: 2px; background: var(--alu-c, var(--acc)); }
+.alu-n { flex: none; min-width: 62px; text-align: right; }
+.alu-more { margin: 4px 0 0 -4px; padding: 2px 4px; border: 0; border-radius: 5px; background: none; color: var(--text-muted); font: inherit; font-size: 12px; cursor: default; }
+.alu-more:hover { color: var(--ink); }
+.alu :is(.alu-more, .alu-plot):focus-visible { outline: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc) 35%, transparent); }
+@media (max-width: 520px) { .alu-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .alu-bar { flex-basis: 22%; } }

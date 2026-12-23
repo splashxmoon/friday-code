@@ -1,98 +1,17 @@
-import type { ReactNode } from "react";
 import { ENGINE_NAMES, type EngineTool } from "../types.js";
 import { EngineMark } from "./BrandMarks.js";
 import { accountViews, inUseAccount, RailRing, type AccountView } from "./gauge.js";
 import type { Identity } from "./storage.js";
 import { useToolLimits } from "./toolLimits.js";
-import { UmLimits, type UmLevel } from "@/components/affect-pro/usage-meter";
 
 /**
  * A coding tool's accounts, each with who it is, how much of its week and its 5 hours is used, and where it stands (Arun, 2026-11-17:
  * "adding support for multiple coding tool accounts and show their emails like click to reveal", design 1 of the mockups, then
- * "i need a mockup for in the usage page as well"): in the card over a rail ring (AccountGlance) and on the Usage page, where each
- * has its ring and its menu too (UsageAccounts).
+ * "i need a mockup for in the usage page as well"): in the card over a rail ring. The Models page's Limits table has them all, with
+ * their menus (models/limits-table.tsx).
  */
 
 const band = (used: number) => (used >= 90 ? "red" : used >= 70 ? "orange" : "green");
-
-/** One window as a bar: its name, the bar in its band, how much is used and when it starts over. */
-function Bar({ name, row }: { name: string; row: AccountView["five"] }) {
-  if (!row) return null;
-  const used = row.used;
-  return (
-    <div className="acg-bar">
-      <span className="acg-bar-name">{name}</span>
-      <span className="acg-bar-track" aria-hidden="true">
-        {used !== null && <i className={band(used)} style={{ width: `${Math.max(2, used)}%` }} />}
-      </span>
-      <span className="acg-bar-said">
-        <span>{row.text ?? (used === null ? "—" : `${Math.round(used)}% used`)}</span>
-        {row.resets && <span className="acg-bar-reset">{row.resets.replace(/^Resets in /, "in ")}</span>}
-      </span>
-    </div>
-  );
-}
-
-/**
- * On the Usage page, an account's windows as the tool cards' limit tiles (Arun, 2026-12-18: "Restyle Accounts"): each window's
- * name, its used share in its band, when it starts over, and a thin bar, so an account reads like the cards over it.
- */
-function Tiles({ v }: { v: AccountView }) {
-  const lvl = (u: number): UmLevel => (u >= 90 ? "hot" : u >= 70 ? "warm" : "ok");
-  const rows = [
-    ["Week", v.week],
-    ["5 hours", v.five],
-    ...v.more.map((r) => [r.label.replace(/^(?:\S+ · )?Weekly · (.+)$/, "$1 week"), r] as const),
-  ] as const;
-  return (
-    <UmLimits
-      items={rows.flatMap(([label, r]) =>
-        r && r.used !== null ? [{ key: label, label, value: r.used, level: lvl(r.used), ...(r.resets ? { when: r.resets.replace(/^Resets in /, "in ") } : {}), text: r.text ?? `${Math.round(r.used)}% used${r.resets ? `. ${r.resets}` : ""}` }] : [],
-      )}
-    />
-  );
-}
-
-/** "Resets in 2h 05m" → "2h", for the ring's middle when a used-up 5 hours says when it's back. */
-
-export function AccountRow({ tool, v, inUse, page = false, end, act, below }: { tool: EngineTool; v: AccountView & { /** Something to know that isn't a limit (the same login as another): amber, never out of usage. */ warn?: string }; inUse: boolean; page?: boolean; end?: ReactNode; /** Under its name and email: a press of its own (Use for new sessions), kept out of the bars' way. */ act?: ReactNode; /** Across the row under its bars: its confirm, rename or error, in the row it is about. */ below?: ReactNode }) {
-  const five = v.off ? null : v.out ? 100 : (v.five?.used ?? null);
-  return (
-    <li className={`acg-acct${page ? " page" : ""}`} aria-label={`${v.label} account`}>
-      {page && (five !== null || v.week?.used != null ? <RailRing tool={tool} outer={five ?? v.week!.used!} inner={five !== null ? (v.week?.used ?? null) : null} /> : <span className="acg-ring-none" aria-hidden="true" />)}
-      <div className="acg-who">
-        <div className="acg-top">
-          {/* The one new sessions use: a green dot before its name (Arun, 2026-11-17: "instead of the in use tag … a green dot"). */}
-          {inUse && <span className="acg-dot" title="New sessions use this account" aria-label="In use" role="img" />}
-          <b>{v.label}</b>
-          {/* Its plan and where it stands, at the right of its name (Arun, 2026-11-17: "move the tags over to the right side"). */}
-          <span className="acg-tags">
-            {v.plan && <span className="acg-tag">{v.plan}</span>}
-            {v.out && <span className={`acg-tag out${v.off ? " off" : ""}`}>{v.out}</span>}
-            {v.warn && <span className="acg-tag warn">{v.warn}</span>}
-          </span>
-        </div>
-        {/* Its email as it is ("get rid of the hidden thing… and its logic for the emails too"). */}
-        {v.email && <span className="acg-mail" title={v.email}>{v.email}</span>}
-        {act}
-      </div>
-      <div className="acg-bars">
-        {page ? (
-          !v.off && <Tiles v={v} />
-        ) : (
-          <>
-            <Bar name="Weekly" row={v.week} />
-            <Bar name="5-hour" row={v.five} />
-          </>
-        )}
-        {!v.week && !v.five && !v.out && <span className="acg-none">No reading yet: its limits show after its next turn.</span>}
-        {v.off && <span className="acg-none">Its limits show once it's signed in.</span>}
-      </div>
-      {end}
-      {below && <div className="acg-below">{below}</div>}
-    </li>
-  );
-}
 
 /**
  * One account in the card over a rail ring (Arun, 2026-12-20: "BUILD B but proirtize the 5 hour"): its ring as the rail draws it,

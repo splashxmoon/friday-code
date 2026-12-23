@@ -9,7 +9,6 @@ import { type DiffFile, ENGINE_NAMES, type EngineTool, MAIN_LANE, type SessionEv
 import { EngineMark } from "../AgentSwitch.js";
 import { GoAheadText } from "../RefactorPlanCard.js";
 import { HandoffCard } from "../Response.js";
-import { IdeChatContext } from "../ide/mode.js";
 import { Message, MessageContent } from "@/components/ai-elements/message";
 import { type ProgressStatus, type ProgressStep } from "@/components/agents/agent-progress";
 import { QueuedActions } from "../TeamControls.js";
@@ -29,7 +28,7 @@ import { isLocal } from "../edition.js";
 import { isSetAside, rewindImpact } from "../../rewind.js";
 import { isStepGo } from "../../teammate-goals.js";
 import { loadRecents } from "../storage.js";
-import { prefillComposer } from "../RunReview.js";
+import { folderGone, prefillComposer } from "../RunReview.js";
 import { queuedFor, selectedText, splitQuote, splitQuotes } from "../team-room.js";
 import { shortcut } from "../Shortcuts.js";
 import { splitSeen } from "../../seen-tag.js";
@@ -38,6 +37,7 @@ import { Ctx, Ev } from "./fold.js";
 import { AttachmentList, OpenSession, Stamp } from "./notices.js";
 import { QueuedFoot, queuedText } from "./plan-queue.js";
 import { useDocked } from "../decision-dock-store.js";
+import { fixAskLine } from "../../check-state.js";
 
 /**
  * A message between sessions: one that arrived for an agent here, one this session's agent sent, or one waiting here for
@@ -378,8 +378,6 @@ export function seenNames(seq: number, said: string, copies: { lane: string; seq
 export function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggestion">; ctx: Ctx }) {
   const { me, state, delivered, send } = ctx;
   const [ask, confirmUI] = useConfirm();
-  // In Code's column, a rewind is the column's (ide/rewind-column.tsx): its confirm says which files go back and which are unsaved.
-  const inColumn = useContext(IdeChatContext) !== null;
   const b = ev.body;
   // Before any early return, as a hook must be; what it offers is what this message allows when it opens (can, below).
   const can = useRef<() => MessageActions>(() => ({}));
@@ -387,7 +385,9 @@ export function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggesti
   // A long message (a pasted log, a spec) shows its first lines, the rest a press away, as a teammate's bubble does (2026-10-27
   // audit: a 2,000-character wall stood in the chat whole).
   const [whole, setWhole] = useState(false);
-  const long = isLongMessage(b.text);
+  // Friday's Fix it words, sent in your name: one short line, the full ask (its output in fences) a press away (thread-20).
+  const fixLine = b.type === "instruction" ? fixAskLine(b.text) : null;
+  const long = !!fixLine || isLongMessage(b.text);
   let receipt = true;
   if (state.options.team) receipt = false;
   let sentTo = "";
@@ -409,7 +409,7 @@ export function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggesti
   // A check-in asked of a teammate (teammates.ts) is a line, not a message from the person.
   if (state.options.team && b.type === "instruction" && isCheckIn(b.text)) return <CheckInLine text={b.text} lane={ev.lane ?? MAIN_LANE} stamp={<Stamp ev={ev} />} />;
   if (state.options.team && b.type === "instruction" && b.text.startsWith("[Friday] ")) return <FridayLine text={b.text} lane={ev.lane ?? MAIN_LANE} stamp={<Stamp ev={ev} />} />;
-  let shown: ReactNode = b.text;
+  let shown: ReactNode = fixLine && !whole ? fixLine : b.text;
   // A refactor plan's "Go ahead" (RefactorPlanCard): said as the short line the person pressed, the full instruction a press away.
   if (b.type === "instruction" && isGoAhead(b.text)) shown = <GoAheadText text={b.text} />;
   // The person's go on a goal step (teammate-goals.ts stepGoText): the step in a line, as they pressed it.
@@ -479,8 +479,9 @@ export function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggesti
   const tools = [...new Set(Object.values(state.engines).flatMap((e) => (e.tool ? [ENGINE_NAMES[e.tool]] : [])))];
   const fork = () =>
     ask({
-      title: "Fork a new session from here?",
-      body: `A new session of your own starts with this conversation up to this message${tools.length ? `, and ${tools.join(" and ")} ${tools.length === 1 ? "joins" : "join"} it in the same folder` : ""}. This one stays as it is.`,
+      // The fork works in a copy of its own, on its own branch, and the app calls it a thread (the app pass, panels-30).
+      title: "Fork a new thread from here?",
+      body: `A new thread of your own starts with this conversation up to this message${tools.length ? `, and ${tools.join(" and ")} ${tools.length === 1 ? "joins" : "join"} it in its own copy of the folder, on a branch of its own` : ""}. This one stays as it is.`,
       action: "Fork",
       // Nothing is lost by a fork: a fork's mark and an ordinary button, not a trash can and a red one (Arun, 2026-10-28: "iron
       // everything and ensure we are good").
@@ -499,16 +500,9 @@ export function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggesti
   // there it is the files only, said so, and the log keeps everything after (Claude Code, Zed and Factory restore code alone too).
   const checkpoint = b.type === "instruction" && !b.text.startsWith("[session]") ? ctx.checkpoints.get(ev.seq) : undefined;
   const anyRunning = state.run.status === "running" || Object.values(state.laneRuns).some((r) => r.status === "running");
-  const mayRewind = !!checkpoint && (me.role === "owner" || driving) && !anyRunning && !isSetAside(ctx.rewinds, ev.seq, said);
+  const mayRewind = !!checkpoint && (me.role === "owner" || driving) && !anyRunning && !isSetAside(ctx.rewinds, ev.seq, said) && !folderGone(state, said);
   const tool = state.engines[said]?.tool;
   const rewind = () => {
-    if (inColumn) {
-      // `onDone` puts the message back in the box its own way (a quote as a chip) once the files are back.
-      const asked = { sid: ctx.sid, seq: ev.seq, handled: false, onDone: () => b.type === "instruction" && sendAgain(ctx, b.text) };
-      window.dispatchEvent(new CustomEvent("friday:rewind-to", { detail: asked }));
-      // The column's own ran it; if it hasn't drawn yet, the confirm below does the same.
-      if (asked.handled) return;
-    }
     if (tool)
       return ask({
         title: "Put the files back to before this message?",
@@ -545,12 +539,12 @@ export function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggesti
     if (status === "queued" && !state.options.team && queueHolds(state, said)) {
       footer = <QueuedFoot ctx={ctx} ev={ev as Ev<"instruction">} lane={said} mine={mine} />;
     } else if (stepWait) {
-      footer = <SendNowRow send={send} notify={ctx.notify} lane={said} cut={stepWait.cut} handed={!!stepWait.handed} blocked={sendNowBlocked(state, said, me.id)} mine={mine} shortcut={SEND_NOW_KEYS} />;
+      footer = <SendNowRow send={send} lane={said} cut={stepWait.cut} blocked={sendNowBlocked(state, said, me.id)} mine={mine} shortcut={SEND_NOW_KEYS} />;
     } else footer = (
       <div className={cn("delivery", status, mine && "justify-end")}>
         {status === "queued" && (
           <>
-            <span className="pulse-dot" /> {queuedText ?? (state.engines[said]?.tool && !state.engines[said]!.online ? `Queued until ${ENGINE_NAMES[state.engines[said]!.tool!]} reconnects` : "Queued for the agent's next step")}
+            <span className="pulse-dot" /> {queuedText ?? (state.engines[said]?.tool && !state.engines[said]!.online ? `Queued until ${ENGINE_NAMES[state.engines[said]!.tool!]} reconnects` : state.terminals?.[said] ? "Queued until its turn in the terminal ends" : "Queued for the agent's next step")}
             {/* Still waiting, in a team chat: change it or take it back before it is read (Arun, 2026-10-28: the critique's "queued messages get Edit and Cancel"). */}
             {state.options.team && mine && <QueuedActions seqs={(copies ?? [{ lane: said, seq: ev.seq }]).filter((c) => stillPending(state, c.lane, delivered).includes(c.seq))} send={send} onEdit={() => sendAgain(ctx, b.text)} />}
           </>
@@ -892,8 +886,6 @@ export function useMessageMenu(text: string, actions: () => MessageActions = () 
 /** Copy what was said, from under the message it belongs to. */
 export function CopyMessage({ text, mine, fork, rewind }: { text: string; mine: boolean; fork?: () => void; rewind?: () => void }) {
   const [done, setDone] = useState(false);
-  // In Code's column the rewind says what it is, in words, on hover (Arun, 2026-11-19, wave 4: a quiet "Rewind to here").
-  const inColumn = useContext(IdeChatContext) !== null;
   return (
     <div className={cn("msg-actions", mine && "mine")}>
       <button
@@ -919,9 +911,8 @@ export function CopyMessage({ text, mine, fork, rewind }: { text: string; mine: 
         </button>
       )}
       {rewind && (
-        <button type="button" className={`icon-btn tiny msg-copy${inColumn ? " msg-rewind" : ""}`} title="Rewind to before this message" aria-label={inColumn ? "Rewind to here, before this message" : "Rewind to before this message"} onClick={rewind}>
-          <Icon name={inColumn ? "rewindTo" : "rewind"} size={14} />
-          {inColumn && <span>Rewind to here</span>}
+        <button type="button" className="icon-btn tiny msg-copy" title="Rewind to before this message" aria-label="Rewind to before this message" onClick={rewind}>
+          <Icon name="rewind" size={14} />
         </button>
       )}
     </div>

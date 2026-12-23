@@ -52,7 +52,7 @@
 <td width="50%" valign="top"><sub><b>Они делят работу.</b> Все задачи, кто за что взялся и на каком всё этапе, на одной доске.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="../../docs/assets/site/review.png" alt="Friday IDE: самопроверка checkout.ts, исправленный баг в виде заметки на строке 12 и карточка ревью: три исправлено, одно для вас" /></td>
+<td width="50%"><img src="../../docs/assets/site/review.png" alt="Самопроверка checkout.ts, исправленный баг в виде заметки на строке 12 и карточка ревью: три исправлено, одно для вас" /></td>
 <td width="50%"><img src="../../docs/assets/site/own-copy.png" alt="Kilo добавляется в репозиторий storefront в собственном worktree и ветке" /></td>
 </tr>
 <tr>
@@ -60,14 +60,6 @@
 <td width="50%" valign="top"><sub><b>У каждого своя копия.</b> Каждый агент получает свой worktree и ветку, так что никто ничего не перезаписывает.</sub></td>
 </tr>
 </table>
-
-### Friday IDE
-
-Ваш редактор, терминал и расширения, а рядом чат каждого агента. Правьте на месте через ⌘K, устраивайте гонку двух или трёх инструментов на одном запросе и оставляйте лучший результат, получайте самопроверку перед pull request.
-
-<p align="center">
-  <img src="../../docs/assets/site/ide.png" alt="Friday IDE: checkout.ts открыт в редакторе, а в чате рядом три инструмента соревнуются на одном запросе, у каждого кнопки Compare и Keep" width="960" />
-</p>
 
 ## Начало работы за пять минут
 
@@ -178,7 +170,7 @@ Friday распространяется по лицензии MIT, не треб
 | **Amp** | `npm install -g @ampcode/cli` | `amp login` |
 | **Muse Code** | **Windows** `irm https://dev.meta.ai/install.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://dev.meta.ai/install.sh \| sh` | `muse login` |
 | **Qwen Code** | `npm install -g @qwen-code/qwen-code` | запустите `qwen` один раз и войдите |
-| **Pi** | `npm install -g @mariozechner/pi-coding-agent` | запустите `pi` один раз и введите `/login` (или задайте API-ключ провайдера) |
+| **Pi** | `npm install -g @earendil-works/pi-coding-agent` | запустите `pi` один раз и введите `/login` (или задайте API-ключ провайдера) |
 | **Goose** | **Windows** `irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh \| bash` | запустите `goose configure` и выберите провайдера |
 | **Auggie** | `npm install -g @augmentcode/auggie` | `auggie auth login` |
 | **Aider** | **Windows** `powershell -ExecutionPolicy ByPass -c "irm https://aider.chat/install.ps1 \| iex"` <br> **Mac/Linux** `curl -LsSf https://aider.chat/install.sh \| sh` | задайте API-ключ провайдера (например, `ANTHROPIC_API_KEY`) |

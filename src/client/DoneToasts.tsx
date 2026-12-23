@@ -181,7 +181,7 @@ export function DoneToasts({ activeSid }: { activeSid: string | null }) {
       const c = corner.current?.getBoundingClientRect();
       // A chat of any kind counts too, its column, its side panel or Code's column beside the IDE (the e2e sweep, 2026-12-07: it sat on
       // a commit line in Code's column and on the foot of a session's Thread panel).
-      const under = [...document.querySelectorAll<HTMLElement>(".bench-body, .bench-stack, .tg-group:not(:first-child), [role='dialog'], .session-view, .ide-agent, [data-slot='session.feed']")].some((el) => {
+      const under = [...document.querySelectorAll<HTMLElement>(".bench-body, .bench-stack, .tg-group:not(:first-child), [role='dialog'], .session-view, [data-slot='session.feed']")].some((el) => {
         const r = el.getBoundingClientRect();
         return r.width > 0 && !!c && r.right > innerWidth - 380 && r.bottom > innerHeight - 260;
       });

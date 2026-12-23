@@ -1,0 +1,23 @@
+/* Chat or Terminal, and the tool's own terminal in the chat's place (thread-terminal.tsx, ThreadTerminal.tsx). */
+.tt-bar { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex: none; min-height: 40px; padding: 6px 24px 2px; }
+.tt-say { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; color: var(--text-muted); font: 400 13px/1.35 var(--font); }
+.tt-say > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-chat { display: contents; }
+.tt-chat[hidden] { display: none; }
+.tt { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--bg); }
+/* Its room as a margin, not padding: the fit reads the host's height whole. */
+.tt-host { flex: 1; min-width: 0; min-height: 0; margin: 6px 12px 10px 24px; }
+.tt-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; flex: 1; padding: 0 24px 40px; text-align: center; color: var(--text-muted); font: 400 14px/1.45 var(--font); }
+.tt-wait p { max-width: 420px; margin: 0; }
+.tt-acts { display: flex; align-items: center; gap: 12px; }
+/* Over the terminal while it has nothing on it yet (ThreadTerminal.tsx Screen). */
+.tt-blank { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 0 24px 40px; text-align: center; color: var(--text-muted); font: 400 14px/1.45 var(--font); background: var(--bg); }
+.tt-blank p { max-width: 420px; margin: 0; }
+.tt-host[data-scrollable="0"] .xterm .xterm-scrollable-element > .scrollbar { display: none !important; }
+.tt-host .xterm .xterm-scrollable-element > .scrollbar > .slider { width: 6px !important; left: 2px !important; border-radius: 3px; background: color-mix(in srgb, var(--ink) 22%, transparent) !important; }
+/* The Details card docked beside the chat (thread-card.css): the terminal keeps clear of it as the chat does. */
+.sv-main.tc-docked > :is(.tt-bar, .tt) { padding-right: calc(var(--tc-side) + 324px); }
+@media (max-width: 640px) {
+  .tt-bar { padding-inline: 12px; }
+  .tt-host { margin-inline: 12px 6px; }
+}

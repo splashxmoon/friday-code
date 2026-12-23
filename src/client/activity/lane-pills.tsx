@@ -14,7 +14,6 @@ import { WORK_MODE_BLURB } from "../WorkMode.js";
 import { commandFailed } from "../../receipt.js";
 import { defaultLabel } from "../../model-label.js";
 import { freehandOf } from "../../freehand-of.js";
-import { friday } from "../Terminal.js";
 import { hostApi, useMachine } from "../local.js";
 import { isLocal } from "../edition.js";
 import { isOwnModel } from "../../own-model-id.js";
@@ -238,7 +237,7 @@ export function ReachPill({ ctx, lane }: { ctx: Ctx; lane: string }) {
         ...REACH.map((r) => {
           // A mode this tool can't be held to (Amp's Manual and Plan, Aider's and Crush's Manual): said beside it and not offered,
           // rather than picked and then every turn refused (Arun, 2026-11-27: "fix uneven across tools").
-          const cannot = modeRefusal(engine.tool, r.id);
+          const cannot = modeRefusal(engine.tool, r.id, engine.toolVersion);
           if (cannot) return isLocal() ? { label: r.label, icon: MODE_ICON[r.id], title: cannot, disabled: true, onSelect: () => {} } : { label: r.label, sub: cannot, disabled: true, onSelect: () => {} };
           let sub = r.id === "edits" && (engine.tool === "codex" || engine.tool === "cursor") ? "Asks before any turn that changes something." : r.hint;
           // In Work, what each means for pieces, not files and commands (QA, 2026-10-28; the home page already said it so).
@@ -593,7 +592,7 @@ export function useLaneChipReach(ctx: Ctx, lane: string): MenuReach | null {
   const now = modeOf(engine);
   return {
     rows: REACH.map((r) => {
-      const cannot = modeRefusal(engine.tool, r.id);
+      const cannot = modeRefusal(engine.tool, r.id, engine.toolVersion);
       return { id: r.id, label: r.id === "full" ? "Full" : r.label, title: r.hint, ...(cannot ? { disabled: cannot } : {}) };
     }),
     now,
@@ -613,14 +612,12 @@ export function effortItems({ state, me, lane, send, notify }: EffortProps): Men
   const levels = effortLevelsOf(engine);
   if (!engine || !levels.length) return null;
   const now = state.efforts?.[lane] ?? null;
-  const running = runOf(state, lane).status === "running";
   // Extra and Max are paid for by whoever's subscription runs the tool.
   const plan = engine.hostId === me.id ? "your" : `${engine.hostName.split(/\s+/)[0]}'s`;
   const set = async (effort: EngineEffort | null) => {
     if (effort === now) return;
     const r = await send({ type: "lane.effort", lane, effort });
     if (!r.ok) notify(r.error ?? "Couldn't change the effort.");
-    else if (running) notify("Effort applies after the current turn");
   };
   return [
     { heading: "Effort, for everyone here" },
@@ -646,7 +643,6 @@ export function effortChoice(props: EffortProps): EffortChoice | null {
   if (!engine || !levels.length || !canDriveLane(state, me.id, lane)) return null;
   const now = state.efforts?.[lane] ?? null;
   const items = effortItems(props) ?? [];
-  const running = runOf(state, lane).status === "running";
   return {
     now,
     // Built from the menu's own rows, so the two never disagree on what is locked and why.
@@ -658,7 +654,6 @@ export function effortChoice(props: EffortProps): EffortChoice | null {
       if (effort === now) return;
       const r = await send({ type: "lane.effort", lane, effort });
       if (!r.ok) notify(r.error ?? "Couldn't change the effort.");
-      else if (running) notify("Effort applies after the current turn");
     },
     onLocked: notify,
   };

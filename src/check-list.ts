@@ -105,7 +105,28 @@ export function sessionChecks(events: readonly SessionEvent[], nameOf: (lane: st
     const lane = e.lane ?? MAIN_LANE;
     // A check cut short reads as stopped (verdict-read.ts settled), never as Checking for good.
     if (e.body.type === "proof.verdict") latest.set(`${lane}:${e.body.run}`, { v: settled(e.body, e.ts, now), at: e.ts, lane });
-    else if (e.body.type === "proof.accepted") accepted.set(`${lane}:${e.body.run}`, { by: e.actor.name, at: e.ts });
+    // Check it under an answer writes the tests Friday ran, with no verdict (panels-17): a row of its own, read as one, so the
+    // Check tab doesn't say "No checks yet" after it ran. A verdict on the same run, now or later, takes its place.
+    else if (e.body.type === "proof.tests" && e.body.by === "friday" && e.body.runs.length && !latest.get(`${lane}:${e.body.run}`)?.v.checks.length) {
+      const runs = e.body.runs;
+      const ok = runs.every((r) => r.ok);
+      const v: VerdictBody = {
+        type: "proof.verdict",
+        run: e.body.run,
+        root: e.body.run,
+        try: 1,
+        phase: ok ? "verified" : "failed",
+        ...(ok ? {} : { why: "Its tests failed when Friday ran them." }),
+        claims: 0,
+        stages: [],
+        checks: runs.map((r) => ({ kind: "tests" as const, command: r.command, by: "friday" as const, ok: r.ok, ran: true, tail: r.tail, ...(r.passed !== undefined ? { passed: r.passed } : {}), ...(r.failed !== undefined ? { failed: r.failed } : {}), ...(r.skipped !== undefined ? { skipped: r.skipped } : {}), ...(r.failing?.length ? { failing: r.failing } : {}) })),
+        files: [],
+        notChecked: [],
+        where: "",
+        started: e.ts,
+      };
+      latest.set(`${lane}:${e.body.run}`, { v, at: e.ts, lane });
+    } else if (e.body.type === "proof.accepted") accepted.set(`${lane}:${e.body.run}`, { by: e.actor.name, at: e.ts });
   }
   const rows: CheckRow[] = [];
   for (const [key, { v, at, lane }] of latest) {

@@ -23,22 +23,22 @@ export interface WhatsNewNotes {
 }
 
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
-export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed" | "linked" | "fastchecks" | "prpanel" | "workin" | "composer" | "repos" | "messages" | "away" | "commitpr" | "setup" | "runson" | "placesteps" | "agree" | "usage" | "calm" | "talk" | "ask" | "states" | "quicktabs" | "branch" | "storage" | "reach" | "cleanup" | "accounts" | "wholetabs";
+export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed" | "linked" | "fastchecks" | "prpanel" | "workin" | "composer" | "repos" | "messages" | "away" | "commitpr" | "setup" | "runson" | "placesteps" | "agree" | "usage" | "calm" | "talk" | "ask" | "states" | "quicktabs" | "branch" | "storage" | "reach" | "cleanup" | "accounts" | "wholetabs" | "design" | "models" | "finish" | "sendnow" | "projects";
 
-// 0.4.23: Friday's own disk use kept in check, and linked threads that reach the others (HQ release-covers/0.4.23).
+// 0.4.24: the Design page, the Models page, and turns that finish the work (HQ release-covers/0.4.24).
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.23",
-  title: "Less disk. More talk.",
-  summary: "Friday cleans up after itself, and linked threads can message any of your others.",
+  version: "0.4.24",
+  title: "Design it. Build it.",
+  summary: "A canvas your coding tools draw on, one page for your models, and turns that finish the work.",
   bento: {
-    headline: "Less disk. More talk.",
-    also: ["Free idle packages in one tap", "Cleans up when the disk is low", "Each account's usage shown", "Trash size limit you can set"],
+    headline: "Design it. Build it.",
+    also: ["Stats for every account", "Finished turns fold to the answer", "More than four linked threads", "A full panel of design controls"],
     tiles: [
-      { art: "storage", title: "Disk kept in check", line: "Settings, Storage shows what Friday uses. One button frees it." },
-      { art: "reach", title: "Linked threads reach out", line: "To any of your other threads." },
-      { art: "cleanup", title: "Cleans up by itself", line: "At start, and every six hours." },
-      { art: "accounts", title: "An account per thread", line: "Picked on the split card." },
-      { art: "wholetabs", title: "Thread tabs, whole", line: "The close button always in reach." },
+      { art: "design", title: "Design with your coding tools", line: "Ask in the chat or draw by hand, then use it in a thread." },
+      { art: "models", title: "Your models, on one page", line: "Limits, use, keys and local models." },
+      { art: "finish", title: "Turns finish the work", line: "In six coding tools." },
+      { art: "sendnow", title: "Send now means now", line: "Cuts the step short, in every tool." },
+      { art: "projects", title: "A calmer sidebar", line: "By project, two lines a thread." },
     ],
   },
 };

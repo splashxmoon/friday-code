@@ -16,7 +16,6 @@
  *   picture in an answer from wherever it is once the person asks to see it (client/LiveBlock.tsx holds it until then).
  * - `frame-src https: http:`: in a browser the Preview and the Work browser frame whatever address the person types (the
  *   desktop apps use a webview, which this doesn't govern).
- * - `form-action` and loopback: the built-in editor signs in by a form posted to code-server on 127.0.0.1.
  */
 import { createHash } from "node:crypto";
 
@@ -53,7 +52,7 @@ export function appCsp(html: string, o: { host?: string; preview?: string } = {}
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",
-    "form-action 'self' http://127.0.0.1:* http://localhost:*",
+    "form-action 'self'",
     "frame-ancestors 'self'",
   ].join("; ");
 }

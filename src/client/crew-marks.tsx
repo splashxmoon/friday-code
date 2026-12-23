@@ -18,10 +18,10 @@ export function agentWord(name: string, tool?: EngineTool | null): string {
 const MARKS_MAX = 4;
 
 /** One agent's mark: its coding tool's, or Friday's agent's own face. */
-export function CrewMark({ x }: { x: { tool?: EngineTool | undefined; face?: number | undefined } }) {
-  if (x.tool) return <EngineMark tool={x.tool} size={12} />;
+export function CrewMark({ x, size = 12 }: { x: { tool?: EngineTool | undefined; face?: number | undefined }; size?: number }) {
+  if (x.tool) return <EngineMark tool={x.tool} size={size} />;
   const face = FACES[x.face ?? 0] ?? FACES[0]!;
-  return <Mascot kind={face.kind} hue={face.hue} size={12} still className="agent-face" />;
+  return <Mascot kind={face.kind} hue={face.hue} size={size} still className="agent-face" />;
 }
 
 /**
@@ -29,16 +29,16 @@ export function CrewMark({ x }: { x: { tool?: EngineTool | undefined; face?: num
  * make the icons small but visible"), five at most and "+N" for the rest. `names` are each agent's as the row says it, for its tip;
  * `label` says in words what the marks show.
  */
-export function CrewTools({ agents, names, label, className = "" }: { agents: { key: string; tool?: EngineTool | undefined; face?: number | undefined }[]; names: string[]; label: string; className?: string }) {
+export function CrewTools({ agents, names, label, className = "", size }: { size?: number; agents: { key: string; tool?: EngineTool | undefined; face?: number | undefined }[]; names: string[]; label: string; className?: string }) {
   return (
     <span className={`sb-crew-tools${className ? ` ${className}` : ""}`} role="img" aria-label={label}>
       {agents.slice(0, MARKS_MAX).map((x, i) => (
         <span key={x.key} title={names[i]}>
-          <CrewMark x={x} />
+          <CrewMark x={x} {...(size ? { size } : {})} />
         </span>
       ))}
       {agents.length > MARKS_MAX && <span className="sb-crew-more">+{agents.length - MARKS_MAX}</span>}
-      {/* The narrowest sidebar shows the first two and how many more (sidebar-cards.css .sb-crew-rest), so the line keeps its room. */}
+      {/* A sidebar row short of room shows the first two and how many more (sidebar-fit.ts, sidebar-cards.css [data-fit~="tools"]). */}
       {agents.length > 2 && <span className="sb-crew-rest" aria-hidden="true">+{agents.length - 2}</span>}
     </span>
   );

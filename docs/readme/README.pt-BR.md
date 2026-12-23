@@ -52,7 +52,7 @@ E quando um agente fica sem uso, outro assume a tarefa dele com um registro do q
 <td width="50%" valign="top"><sub><b>Eles dividem o trabalho.</b> Cada tarefa, quem está com ela e em que pé está, em um só quadro.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="../../docs/assets/site/review.png" alt="Friday IDE: uma autorrevisão do checkout.ts com o bug corrigido como nota na linha 12 e o card de revisão: três corrigidos, um para você" /></td>
+<td width="50%"><img src="../../docs/assets/site/review.png" alt="Uma autorrevisão do checkout.ts com o bug corrigido como nota na linha 12 e o card de revisão: três corrigidos, um para você" /></td>
 <td width="50%"><img src="../../docs/assets/site/own-copy.png" alt="Adicionando o Kilo ao repo da loja na sua própria worktree e branch" /></td>
 </tr>
 <tr>
@@ -60,14 +60,6 @@ E quando um agente fica sem uso, outro assume a tarefa dele com um registro do q
 <td width="50%" valign="top"><sub><b>Cada um na sua cópia.</b> Cada agente ganha a própria worktree e branch, então ninguém sobrescreve ninguém.</sub></td>
 </tr>
 </table>
-
-### Friday IDE
-
-Seu editor, seu terminal e suas extensões, com o chat de cada agente ao lado. Edite no lugar com ⌘K, coloque duas ou três ferramentas de programação para disputar o mesmo pedido e fique com a melhor, e receba uma autorrevisão antes do pull request.
-
-<p align="center">
-  <img src="../../docs/assets/site/ide.png" alt="Friday IDE: checkout.ts aberto no editor e três ferramentas de programação disputando o mesmo pedido no chat ao lado, cada uma com Compare e Keep" width="960" />
-</p>
 
 ## Comece em cinco minutos
 
@@ -178,7 +170,7 @@ Mantenha colegas de IA no seu computador, cada um com nome, função, memória e
 | **Amp** | `npm install -g @ampcode/cli` | `amp login` |
 | **Muse Code** | **Windows** `irm https://dev.meta.ai/install.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://dev.meta.ai/install.sh \| sh` | `muse login` |
 | **Qwen Code** | `npm install -g @qwen-code/qwen-code` | rode `qwen` uma vez e faça login |
-| **Pi** | `npm install -g @mariozechner/pi-coding-agent` | rode `pi` uma vez e digite `/login` (ou configure a API key de um provedor) |
+| **Pi** | `npm install -g @earendil-works/pi-coding-agent` | rode `pi` uma vez e digite `/login` (ou configure a API key de um provedor) |
 | **Goose** | **Windows** `irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh \| bash` | rode `goose configure` e escolha um provedor |
 | **Auggie** | `npm install -g @augmentcode/auggie` | `auggie auth login` |
 | **Aider** | **Windows** `powershell -ExecutionPolicy ByPass -c "irm https://aider.chat/install.ps1 \| iex"` <br> **Mac/Linux** `curl -LsSf https://aider.chat/install.sh \| sh` | configure a API key de um provedor (ex.: `ANTHROPIC_API_KEY`) |

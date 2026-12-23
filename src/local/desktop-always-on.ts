@@ -42,6 +42,8 @@ export function registerAlwaysOn(deps: {
   crew: () => { now(): Promise<CrewNow>; slept(at: number): Promise<void>; woke(at: number, ms: number): Promise<void> } | null;
   /** Requests from Friday's own page only (desktop.ts fromApp). */
   trusted: (e: Electron.IpcMainInvokeEvent) => boolean;
+  /** Whether the windows may go: one with unsaved work asks the person first (desktop-unsaved.ts). */
+  mayQuit?: () => Promise<boolean>;
   /** Closes the main window and the sessions' own windows (not the corner window or the box), leaving Friday running. */
   closeWindows: () => void;
   /** Whether any of those windows is open. */
@@ -222,6 +224,8 @@ export function registerAlwaysOn(deps: {
     asking = true;
     void (async () => {
       try {
+        // Unsaved work first: both ways out of the question below close the windows.
+        if (!(await (deps.mayQuit?.() ?? true))) return;
         const n = await look();
         const prefs = read();
         const what = quitDecision(n, prefs.quit);
@@ -312,5 +316,5 @@ export function registerAlwaysOn(deps: {
   });
 
   void tick();
-  return { hidden, hideDock, holdQuit, allowQuit, closeToTray, toldTray, windowClosed, windowOpened, background, crewNow: () => crew, look };
+  return { hidden, hideDock, holdQuit, allowQuit, quitAllowed: () => allowed, closeToTray, toldTray, windowClosed, windowOpened, background, crewNow: () => crew, look };
 }

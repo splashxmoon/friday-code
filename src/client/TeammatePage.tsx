@@ -360,9 +360,13 @@ function MateWords({ identity, lane, onFace, status }: { identity: Identity; lan
             aria-label="Name"
             aria-invalid={err?.field === "name"}
             onChange={(e) => setName(e.target.value)}
-            onBlur={() => void keep("name", name)}
+            onBlur={(e) => {
+              // Escape's own blur keeps nothing: the name goes back to what it was (crew-18).
+              if (e.currentTarget.dataset.dropped) return void delete e.currentTarget.dataset.dropped;
+              void keep("name", name);
+            }}
             onKeyDown={(e) => {
-              if (e.key === "Escape") (setName(m.name), e.currentTarget.blur());
+              if (e.key === "Escape") (setName(m.name), (e.currentTarget.dataset.dropped = "1"), e.currentTarget.blur());
               if (e.key === "Enter" && !e.nativeEvent.isComposing) (e.preventDefault(), e.currentTarget.blur());
             }}
           />
@@ -418,7 +422,8 @@ function MateHomeTop({ identity, lane, onResults }: { identity: Identity; lane: 
   const files = runs ? new Set(runs.flatMap((r) => r.files)).size : null;
   return (
     <div className="msd-top">
-      <Segmented className="msd-access" value={access} options={[["auto", "Auto"], ["full", "Full access"]]} onChange={(v) => save({ access: v, ...(m.mode && m.mode !== "full" ? { mode: "full" } : {}) })} />
+      {/* Read only or Asks first: neither lit, as the Permissions row says (crew-20). Either pressed lets it work again. */}
+      <Segmented className="msd-access" value={m.mode && m.mode !== "full" ? ("" as "auto") : access} options={[["auto", "Auto"], ["full", "Full access"]]} onChange={(v) => save({ access: v, ...(m.mode && m.mode !== "full" ? { mode: "full" } : {}) })} />
       {err && <small className="msd-err" role="alert">{err}</small>}
       {access === "full" && (
         <div className="msd-rules">
@@ -741,6 +746,11 @@ export function MateTitle({ identity, lane, notify }: { identity: Identity; lane
   useEffect(() => {
     if (m && here) openTab(m.id, here.id, openIds);
   }, [m?.id, here?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The open tab scrolled into the strip (crew-29: past about five threads it sat off the edge, cut at the + button).
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [here?.id, openIds.length]);
   if (!t || !m) return null;
   const say = (text: string) => (notify ? notify(text) : dispatchEvent(new CustomEvent("friday:notice", { detail: text })));
   // A thread nobody has written in yet: nothing said and nothing at work.
@@ -858,7 +868,7 @@ export function MateTitle({ identity, lane, notify }: { identity: Identity; lane
       <h1 className="sr-only">{m.name}</h1>
       {/* Browsing now (MateScreen.tsx): "On screen", and its screen a press away. */}
       <ScreenDot mine={(l) => mateOn(l)?.id === m.id} label show />
-      <div className="mt-tabs" role="tablist" aria-label={`${m.name}'s threads`}>
+      <div className="mt-tabs" ref={strip} role="tablist" aria-label={`${m.name}'s threads`}>
         {homeTab && (
           <div className="mt-tab" role="tab" aria-selected={!here}>
             <button type="button" className="mt-tab-open" title={homeName} onClick={() => here && openThread(null, m.id)}>

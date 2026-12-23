@@ -28,7 +28,17 @@ export function AutoUpdateRow({ identity }: { identity: Identity }) {
 
 export function AutoUpdateControl({ identity }: { identity: Identity }) {
   const u = useAutoUpdate(identity);
-  return <Switch aria-label="Keep coding tools up to date" checked={!!u?.auto} disabled={!u} onCheckedChange={(on) => void u?.set(on)} />;
+  const [failed, setFailed] = useState(false);
+  return (
+    <>
+      {failed && (
+        <span className="set-unsaved" role="alert">
+          Didn't save. Try again.
+        </span>
+      )}
+      <Switch aria-label="Keep coding tools up to date" checked={!!u?.auto} disabled={!u} onCheckedChange={(on) => (setFailed(false), void u?.set(on).then((ok) => setFailed(!ok)))} />
+    </>
+  );
 }
 
 /** Coding tools › Tidy context while idle: a long Claude Code conversation compacted just before its prompt cache runs out. */

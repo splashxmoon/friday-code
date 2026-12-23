@@ -14,13 +14,10 @@ import { CrewWaiting, DraftCard } from "../crew-waiting.js";
 import { ENGINE_NAMES, type EngineTool, MAIN_LANE, type Member, type PresenceMember, type SessionEvent } from "../../types.js";
 import { EngineMark } from "../AgentSwitch.js";
 import { FridayFace, agentLook, laneLabel } from "../handoff-ui.js";
-import { FridayTui } from "../Tui.js";
 import { GoalPill } from "../GoalPill.js";
 import { Guard } from "../guard.js";
 import { Icon, type IconName } from "../icons.js";
-import { IdeChatContext, getMode } from "../ide/mode.js";
 import { type Identity } from "../storage.js";
-import { LaneTui, TERMINAL_TOOLS, friday, handBackWhenDone, handingBack, hasShells, openLaneTerminal, preferFriday, useTuiView, warmLaneTerminal } from "../Terminal.js";
 import { type LeadInfo, blockFor, isLive, isPersonsWord, isWaiting, leadAnswers, nudgedRepeats, roomAsks, roomRunKind, switchedAfter, turnsFor, workflowChatter } from "../team-room.js";
 import { type McpPublic } from "../../mcp-types.js";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
@@ -29,10 +26,10 @@ import { type OrderInfo, finishingOrder, heldOrder, roomOrder } from "../agent-o
 import { PatchSource } from "../patchSource.js";
 import { PinBar } from "../PinBar.js";
 import { type Plan } from "../../plan-types.js";
-import { RaceCard, raceLanes } from "../Race.js";
-import { type ReactNode, Suspense, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { RaceCard } from "../Race.js";
+import { type ReactNode, Suspense, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Send } from "../useSession.js";
-import { type SessionState, can, driverOf, handedOn as handedLane, pendingFor, questionsTo, runOf } from "../../session/projection.js";
+import { type SessionState, can, driverOf, handedOn as handedLane, questionsTo, runOf } from "../../session/projection.js";
 import { StartingLaneTab } from "../Lanes.js";
 import { StateRing } from "../presence.js";
 import { SubagentsDock } from "../Subagents.js";
@@ -51,20 +48,20 @@ import { followTarget, openingTarget } from "../follow-target.js";
 import { hostApi, installedOn } from "../local.js";
 import { huddlesIn } from "../Huddle.js";
 import { initials, tabOwner, tabRing, tabState, tabWords, tabsThatFit } from "../agent-tab.js";
-import { isCodeChat } from "../ide/code-chats.js";
 import { codeTalkKind, foldsCodeTalk } from "../code-talk.js";
 import { lazy } from "react";
 const SecondWriterOffer = lazy(() => import("../second-writer-offer.js"));
 const OldLaneMove = lazy(() => import("../group-strip.js").then((m) => ({ default: m.OldLaneMove })));
 const TaskFromCard = lazy(() => import("../group-strip.js").then((m) => ({ default: m.TaskFromCard })));
 import { agentsOf, leadOf, oldMultiLane } from "../../orchestration.js";
+import { quietThread } from "../quiet-turn.js";
+import { CodeNotDrawn } from "../AnswerParts.js";
 import { isLocal } from "../edition.js";
 import { jumpPlaces } from "../../session-line.js";
 import { limitHit } from "../../limit-reset.js";
 import { quickConnect, startingOn, useStarting } from "../quickConnect.js";
 import { revertTo } from "../smartReach.js";
 import { runMood } from "../Mascot.js";
-import { runnableQueue } from "../../held.js";
 import { shipPlan } from "../../ship-plan.js";
 import { shortTokens } from "../../tool-usage.js";
 import { splitTools } from "../engines.js";
@@ -92,7 +89,7 @@ import { AskLane, Stamp, askLane, reconnectLane, reconnecting, smartSwitch } fro
 import { CONNECT_RETRIES_MS, connectDone, connectFailed, laneConnect, retryDue } from "../lane-connect.js";
 import { EventItem } from "./event-item.js";
 import { AgentState, TabName } from "./flow.js";
-import { DecisionDock, MergedCard, ProposedTeam, RaceColumn, RoomPlanStrip } from "./shared.js";
+import { DecisionDock, MergedCard, ProposedTeam, RoomPlanStrip } from "./shared.js";
 import { AllowedLine, PermissionCard } from "./permissions.js";
 import { AskCard, ChatQuestion, FeedQuestion, LivePlan, PlanApproval, QueuedInstructions, Redirects } from "./plan-queue.js";
 import { Composer } from "./composer.js";
@@ -382,13 +379,9 @@ export function ActivityFeed({
   /** The agent tab menu, and which agent it is for: the one in view, or the tab right-clicked. */
   const [kindMenu, setKindMenu] = useState<{ x: number; y: number; lane?: string } | null>(null);
   // An agent's menu asked for from the thread card (ThreadCard.tsx): this chat's own, where it was pressed.
-  // Kept out of sight in Code's column while Agents shows: the menus and messages the window sends without naming a session are the
-  // one in view's (the hidden chat opened a second menu, reconnected its own lane, took a message meant for Agents).
-  const inColumn0 = useContext(IdeChatContext) !== null;
-  const offstage = () => inColumn0 && getMode() !== "code";
   useEffect(() => {
     if (pin) return;
-    const on = (e: Event) => !offstage() && setKindMenu((e as CustomEvent<{ x: number; y: number; lane?: string }>).detail);
+    const on = (e: Event) => setKindMenu((e as CustomEvent<{ x: number; y: number; lane?: string }>).detail);
     addEventListener("friday:agent-menu", on);
     return () => removeEventListener("friday:agent-menu", on);
   }, [pin]);
@@ -689,12 +682,6 @@ export function ActivityFeed({
   if (state.options.team && laneFilter === ALL) visible = mergeSends(sid, visible, (it) => (it.kind === "event" ? it.ev : null));
   // A side thread's replies and answers live in the thread, not the room's main flow (team-threads.ts).
   if (state.options.team && laneFilter === ALL) visible = ((h) => visible.filter((it) => (it.kind === "run" ? !(it.messages.length > 0 && it.messages.every((m) => h.has(m.seq))) : it.kind === "event" ? !h.has(it.ev.seq) : true)))(threadsOf(events).hidden);
-  // A race started from Code is its card over the box, one row per racer (ide/race-column.tsx): the racers' own replies and cards
-  // aren't drawn in the chat above it as well (Arun, 2026-12-08, of the race chat: "Yes, hide them"). Compare opens a racer's work.
-  if (isCodeChat(sid)) {
-    const racers = new Set(raceLanes(state).map((l) => l.id));
-    if (racers.size) visible = visible.filter((it) => !racers.has(it.kind === "run" ? it.lane : it.kind === "event" ? (it.ev.lane ?? MAIN_LANE) : (it.evs[0]?.lane ?? MAIN_LANE)));
-  }
   // The room shows results, the person's words and what needs them; the agents' talk folds to a line (Teammates.tsx foldTeamTalk).
   // In the room a turn shows when it answers the person or is the lead's answer; a teammate's turn on work the lead gave it folds
   // with the talk, its result going back to the lead (OpenBot: "a summary comes back to the lead, the full answer stays in its
@@ -861,7 +848,9 @@ export function ActivityFeed({
   // Each lane's last turn the feed shows, ended: where a crew teammate's stopped plan is said (PlanStopped).
   const lastShownRun = new Map<string, number>();
   for (const it of visible) if (it.kind === "run") lastShownRun.set(it.lane, it.key);
-  const lastCommit = useLogFold<SessionEvent | undefined>(events, () => undefined, (was, e) => (e.body.type === "folder.committed" && !e.body.error ? e : was));
+  // A commit whose push or pull request then failed is still a commit: the card kept offering Commit, on a dialog with nothing in it
+  // (the app pass, panels-29). Only a pull request alone that failed (prOnly) is no commit.
+  const lastCommit = useLogFold<SessionEvent | undefined>(events, () => undefined, (was, e) => (e.body.type === "folder.committed" && (!e.body.error || (!!e.body.sha && !e.body.prOnly)) ? e : was));
   const lastCommitSeq = lastCommit?.seq ?? 0;
   const lastApplySeq = useLogFold(events, () => 0, (was, e) => (e.body.type === "folder.applied" ? e.seq : was));
   // While the driver has the session open, reviewers' comments on its pull
@@ -1008,9 +997,8 @@ export function ActivityFeed({
     const on = (e: Event) => {
       const d = (e as CustomEvent<{ lane?: string; sid?: string; handled?: boolean; reply?: (r: { ok: boolean }) => void }>).detail;
       const lane = d?.lane;
-      // Meant for one session (the IDE's restore bar): the others on the page let it go by.
+      // Meant for one session: the others on the page let it go by.
       if (d?.sid && d.sid !== ctxRef.current.sid) return;
-      if (!d?.sid && offstage()) return;
       if (!lane) return;
       if (d?.sid) d.handled = true;
       void reconnectLane(ctxRef.current, lane).then(() => d?.reply?.({ ok: true }));
@@ -1030,7 +1018,6 @@ export function ActivityFeed({
       if (!d?.text) return;
       // Meant for one session (a card's own, the header's button): the others on the page let it go by, unhandled.
       if (d.sid && d.sid !== ctxRef.current.sid) return;
-      if (!d.sid && offstage()) return;
       d.handled = true;
       // `whenIdle`: held until the lane's run is over (a plan card's Go ahead, pressed while the plan is still being written: sent
       // at once it queued, and ran in whatever mode the plan run was in). Up to ten minutes, then it goes anyway.
@@ -1045,19 +1032,6 @@ export function ActivityFeed({
     let alive = true;
     window.addEventListener("friday:ask-lane", on);
     return () => ((alive = false), window.removeEventListener("friday:ask-lane", on));
-  }, [pin]);
-  // "Leave it" on the IDE's restore bar (RestoreBar.tsx): the lane's cut run is ended for good, its queue cleared, so the tool is not
-  // handed the turn again when it is next brought back. (Review, 2026-11-19.)
-  useEffect(() => {
-    if (pin) return;
-    const on = (e: Event) => {
-      const d = (e as CustomEvent<{ sid: string; lane: string; reply: (r: { ok: boolean; error?: string }) => void; handled?: boolean }>).detail;
-      if (!d || d.sid !== ctxRef.current.sid) return;
-      d.handled = true;
-      void ctxRef.current.send({ type: "run.cancel", ...(d.lane !== MAIN_LANE ? { lane: d.lane } : {}) }).then(d.reply);
-    };
-    window.addEventListener("friday:stop-lane", on);
-    return () => window.removeEventListener("friday:stop-lane", on);
   }, [pin]);
 
   // Opening a session brings its coding tools back: an agent of mine that is offline is started again on its folder, if that
@@ -1147,95 +1121,8 @@ export function ActivityFeed({
   // Where an older change set's patches are fetched from, as its card is opened (patchSource.ts). The same value while the
   // session is: a new one on every render had React look through the whole feed for its readers on every live event.
   const patchSource = useMemo(() => ({ sid: ctx.sid, invite: ctx.invite }), [ctx.sid, ctx.invite]);
-  // One agent as a terminal (Arun, 2026-10-30: "LIKE HERDR DOES IT… A TOGGLE… SWTICHING FROM GUI TO TUI", "a custom TUI for like
-  // all of the coding tools"): Friday's own TUI for any agent in view (Tui.tsx), and from there, for Claude Code and Codex on
-  // this person's computer, the tool's own screen on the same conversation (Terminal.tsx LaneTui), its turns held meanwhile.
-  // Code sessions only: a Crew room or a Work session reads as it is.
-  const tuiHere = !replaying && !state.options.team && !state.options.work;
-  const tuiLane = laneFilter !== ALL && tuiHere ? laneFilter : null;
-  const tuiTool = tuiLane ? state.engines[tuiLane]?.tool : undefined;
-  const nativeCan = !!tuiLane && !!tuiTool && state.engines[tuiLane]?.hostId === me.id && TERMINAL_TOOLS.has(tuiTool) && hasShells();
-  const [tuiView, setTuiView] = useTuiView();
-  // Sent back to Friday's view (← friday) while its tool finishes in its screen: Friday's view at once, the screen handed back after.
-  // Back to chat while its tool works there: chat at once, the screen handed back once the tool is done.
-  const nativeOn = nativeCan && !!state.terminals?.[tuiLane!] && !friday(sid, tuiLane!) && (tuiView || !handingBack(sid, tuiLane!));
-  const [, redraw] = useState(0);
-  const toFriday = (l: string) => (preferFriday(sid, l, true), handBackWhenDone(sid, invite, l), redraw((n) => n + 1));
-  // All agents too: every agent's own screen side by side (Arun, 2026-10-30: "also do it for the all agents tab too").
-  const ftuiAll = tuiView && laneFilter === ALL && tuiHere && everyone.length > 0;
-  // A coding tool's own screen is the terminal view, always; Friday's TUI only for an agent sent to it (← friday), a tool with no
-  // screen to resume in, and All agents (Arun, 2026-10-30: "always load on native coding tool terminal the friday TUI will be
-  // only visible if selected"). While its screen opens, or if it can't, the view says so rather than showing Friday's.
-  const wantsNative = !!tuiLane && tuiView && nativeCan && !friday(sid, tuiLane);
-  // Why its screen didn't open, as of which attach of its runner: once it attaches again (a restart, a reconnect), it is tried
-  // again by itself rather than waiting on Try again.
-  const [nativeErrs, setNativeErr] = useState<Record<string, { msg: string; seq: number }>>({});
-  const nativeErr: Record<string, string> = {};
-  for (const [l, e] of Object.entries(nativeErrs)) if (e.seq === (state.engines[l]?.sinceSeq ?? -1)) nativeErr[l] = e.msg;
-  const laneOnline = !!tuiLane && !!state.engines[tuiLane]?.online;
-  // At work, or with work about to start: switching views never stops it (Arun, 2026-10-30: "dont make the thing stop when
-  // witching from GUI to TUI or TUI to GUI"). Its turn goes on in Friday's view, and its own screen opens once it is done.
-  const atWork = (l: string) => {
-    const st = runOf(state, l).status;
-    return st === "running" || st === "waiting_for_human" || (st !== "paused" && runnableQueue(events, l, pendingFor(state, l)).length > 0);
-  };
-  const tuiBusy = !!tuiLane && !nativeOn && atWork(tuiLane);
-  const nativeWaiting = wantsNative && !nativeOn && !tuiBusy;
-  const ftuiOn = (!!tuiLane && tuiView && !nativeOn && (!wantsNative || tuiBusy)) || ftuiAll;
-  const tuiOn = nativeOn || ftuiOn || nativeWaiting;
-  const toNative = async () => {
-    preferFriday(sid, tuiLane!, false);
-    const r = await openLaneTerminal(sid, invite, tuiLane!);
-    if ("error" in r && !r.busy) ctx.notify(r.error);
-  };
-  // Something for an agent open in its own screen (another agent's message, a nudge): the screen goes back to Friday as soon as
-  // its tool is waiting and its person isn't typing, the turn runs, and the screen opens again after it. The terminal view never
-  // holds the team's work up.
-  const takeBack = !secondary && hasShells() ? Object.keys(state.terminals ?? {}).filter((l) => state.engines[l]?.hostId === me.id && runOf(state, l).status !== "paused" && runnableQueue(events, l, pendingFor(state, l)).length > 0) : [];
-  const takeBackKey = takeBack.join(",");
-  useEffect(() => {
-    for (const l of takeBackKey ? takeBackKey.split(",") : []) handBackWhenDone(sid, invite, l, { typedFor: 15_000 });
-  }, [takeBackKey, sid]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The terminal view is the tool's own wherever it can be (Arun, 2026-10-30: "make sure the terminal view is using native
-  // view"): Claude Code or Codex on this computer opens on its conversation, its turns held, as the view comes to it. Friday's
-  // TUI is for the rest, for one that couldn't open (said once), and for an agent its person sent back to it ("← friday").
-  // Every other agent here that opens in its own screen, started ahead in the background, so its tab is instant (warmLaneTerminal):
-  // only the main chat does it, one at a time, and never one sent back to Friday's view.
-  // An agent at work is left to it, and started ahead once it is done.
-  const warmable = !secondary && tuiView && tuiHere && hasShells() ? everyone.filter((l) => l !== tuiLane && state.engines[l]?.hostId === me.id && state.engines[l]?.online && TERMINAL_TOOLS.has(state.engines[l]?.tool ?? "") && !state.terminals?.[l] && !friday(sid, l) && !atWork(l)) : [];
-  const warmKey = warmable.join(",");
-  const [rewarm, setRewarm] = useState(0);
-  useEffect(() => {
-    if (!warmKey) return;
-    let gone = false;
-    void (async () => {
-      for (const lane of warmKey.split(",")) {
-        if (gone) return;
-        const r = await warmLaneTerminal(sid, invite, lane, state.engines[lane]?.computer ?? state.engines[lane]?.machine);
-        // Still finishing (its runner letting the turn go): asked again in a moment.
-        if (r?.busy) setTimeout(() => !gone && setRewarm((n) => n + 1), 2_000);
-        else if (r) (preferFriday(sid, lane, "briefly"), redraw((n) => n + 1));
-      }
-    })();
-    return () => void (gone = true);
-  }, [warmKey, sid, rewarm]); // eslint-disable-line react-hooks/exhaustive-deps
-  const autoNative = nativeWaiting && laneOnline && !nativeErr[tuiLane!];
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    if (!autoNative) return;
-    const lane = tuiLane!;
-    let gone = false;
-    // Its shell started with the request, not after the view has heard back: the tool is already starting as its screen draws.
-    const seq = state.engines[lane]?.sinceSeq ?? -1;
-    void warmLaneTerminal(sid, invite, lane, state.engines[lane]?.computer ?? state.engines[lane]?.machine).then((r) => {
-      if (gone || !r) return;
-      if (r.busy) setTimeout(() => !gone && setRetry((n) => n + 1), 2_000);
-      else setNativeErr((e) => ({ ...e, [lane]: { msg: r.error, seq } }));
-    });
-    return () => void (gone = true);
-  }, [autoNative, sid, tuiLane, retry]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // Quoted words turn the box to the agent that wrote them, so "this part, but…" goes to the right one (QuoteSelection).
+  const quietFeed = quietThread(state);
   quoteTo.current = (text, from) => {
     const known = !!from && (from === MAIN_LANE || state.lanes.some((l) => l.id === from));
     if (known && !pin && from !== target) (pick(from), laneFilter !== ALL && setLaneFilter(from));
@@ -1246,7 +1133,7 @@ export function ActivityFeed({
     <PatchSource.Provider value={patchSource}>
     <section
       ref={sectionRef}
-      className={`activity-main${pin ? " is-column" : ""}${tuiOn ? " is-tui" : ""}`}
+      className={`activity-main${pin ? " is-column" : ""}`}
       data-crew={isLocal() && state.options.team ? "" : undefined}
       aria-label={pin ? `${laneLabel(state, pin)} chat` : "Activity"}
       {...(pin && onFocusLane ? { onPointerDownCapture: () => onFocusLane(pin), onFocusCapture: () => onFocusLane(pin) } : {})}
@@ -1541,80 +1428,6 @@ export function ActivityFeed({
       {/* Opens at the bottom at once: scrolling smoothly down through the whole history, every time a session opened, was a
           wait dressed up as an animation. New words still glide in (resize). */}
       {/* A fresh view for each agent and each filter: it opens on the latest message, rather than gliding down to it. */}
-      {nativeOn ? (
-        // One per agent: kept across a switch, it ran the last agent's line in the next one's screen (Arun, 2026-10-30: "it properly
-        // switches the native terminals based on the coding tool lane").
-        <LaneTui key={`${sid}|${tuiLane}`} sid={sid} invite={invite} lane={tuiLane!} tool={tuiTool!} live={live?.[tuiLane!]} title={laneLabel(state, tuiLane!)} {...((state.engines[tuiLane!]?.computer ?? state.engines[tuiLane!]?.machine) ? { machine: (state.engines[tuiLane!]!.computer ?? state.engines[tuiLane!]!.machine)! } : {})} onBack={() => toFriday(tuiLane!)} />
-      ) : nativeWaiting ? (
-        <div className="lane-tui lane-tui-wait" role="status">
-          {nativeErr[tuiLane!] ? (
-            <>
-              <p className="small">
-                {laneLabel(state, tuiLane!)}'s screen couldn't open: {nativeErr[tuiLane!]}
-              </p>
-              <span className="lane-tui-wait-acts">
-                <button type="button" className="btn small" onClick={() => (setNativeErr(({ [tuiLane!]: _gone, ...rest }) => rest), setRetry((n) => n + 1))}>
-                  Try again
-                </button>
-                <button type="button" className="link-btn small" onClick={() => (preferFriday(sid, tuiLane!, true), setRetry((n) => n + 1))}>
-                  Use Friday's view
-                </button>
-              </span>
-            </>
-          ) : (
-            <p className="muted small">{laneOnline ? `Opening ${laneLabel(state, tuiLane!)}…` : `Waiting for ${laneLabel(state, tuiLane!)} to reconnect…`}</p>
-          )}
-        </div>
-      ) : ftuiAll ? (
-        // All agents: each one's own screen side by side, its tool's where it has one and Friday's for the rest (Arun, 2026-10-30:
-        // "make sure terminal view works for the all agents tab"). One terminal for everyone had every agent held and nothing
-        // sent there ran.
-        // The last pane takes what its row leaves, so three agents are two above and one across, never an empty quarter (Arun,
-        // 2026-11-02: "design this better for terminal view").
-        <div className="tui-grid" style={((cols) => ({ "--tui-cols": cols, "--tui-last": everyone.length % cols ? cols - (everyone.length % cols) + 1 : 1 }))(everyone.length > 4 ? 3 : everyone.length > 1 ? 2 : 1) as React.CSSProperties}>
-          {everyone.map((l) => {
-            const tool = state.engines[l]?.tool;
-            const native = !!tool && TERMINAL_TOOLS.has(tool) && state.engines[l]?.hostId === me.id && hasShells() && !friday(sid, l);
-            if (native && state.terminals?.[l]) return <LaneTui key={`${sid}|${l}`} sid={sid} invite={invite} lane={l} tool={tool} live={live?.[l]} title={laneLabel(state, l)} {...((state.engines[l]?.computer ?? state.engines[l]?.machine) ? { machine: (state.engines[l]!.computer ?? state.engines[l]!.machine)! } : {})} onBack={() => toFriday(l)} />;
-            if (native && !atWork(l) && state.engines[l]?.online)
-              return (
-                <div key={`${sid}|${l}`} className="lane-tui lane-tui-wait" role="status">
-                  <p className="muted small">Opening {laneLabel(state, l)}…</p>
-                </div>
-              );
-            return (
-              <FridayTui
-                key={`${sid}|${l}`}
-                sid={sid}
-                lanes={[l]}
-                to={l}
-                state={state}
-                events={events}
-                me={me}
-                send={send}
-                notify={ctx.notify}
-                onChat={() => setTuiView(false)}
-                {...(native ? { onNative: () => (preferFriday(sid, l, false), redraw((n) => n + 1)) } : {})}
-              />
-            );
-          })}
-        </div>
-      ) : ftuiOn ? (
-        <FridayTui
-          key={`${sid}|${tuiLane}`}
-          sid={sid}
-          lanes={[tuiLane!]}
-          to={tuiLane!}
-          state={state}
-          events={events}
-          me={me}
-          send={send}
-          notify={ctx.notify}
-          onChat={() => setTuiView(false)}
-          {...(nativeCan ? { onNative: () => void toNative() } : {})}
-        />
-      ) : (
-      <>
       {/* The room's plan over its chat (crew-plan.tsx): the goal and whose each step is, live. */}
       {isLocal() && state.options.team && laneFilter === ALL && (
         <Suspense fallback={null}>
@@ -1623,7 +1436,9 @@ export function ActivityFeed({
       )}
       {/* A scroller per teammate tab: its Settings or Activity opens at its top, its Chat at the newest (audit CREW-11, 2026-11-04). */}
       <Conversation key={`${laneFilter}|${filter}|${mateTab}`} data-slot="session.feed" className="min-h-0 flex-1" initial="instant" onFollow={setFollowing} {...(mateTab !== "chat" ? { openAt: ".tm-page" } : agentUnreadAt !== -1 ? { openAt: "[data-catchup]" } : {})}>
-        <ConversationContent className="mx-auto w-full max-w-[var(--read-w,860px)] gap-5 px-6 py-5">
+        <CodeNotDrawn.Provider value={quietFeed}>
+        {/* quiet-feed: a coding thread one agent works in reads the quiet way (quiet-turn.ts, quiet-chat.css). */}
+        <ConversationContent className={cn("mx-auto w-full max-w-[var(--read-w,860px)] gap-5 px-6 py-5", quietFeed && "quiet-feed")}>
           {state.options.team && laneFilter !== ALL && (isLocal() ? <MateChatTop lane={laneFilter} identity={ctx.identity} notify={ctx.notify} empty={visible.length === 0} /> : <TeammateHeader lane={laneFilter} identity={ctx.identity} notify={ctx.notify} {...(state.engines[laneFilter]?.branch ? { branch: state.engines[laneFilter]!.branch! } : {})} />)}
           {state.options.team && <ThreadHost sid={sid} events={events} send={(c) => send(c as never)} meId={me.id} />}
           {state.options.team && laneFilter === ALL && <RoomIntro sid={sid} />}
@@ -1770,18 +1585,16 @@ export function ActivityFeed({
           {/* A switch to a fallback waiting on you, at the foot of the chat it ran out in (TeammatePage.tsx MateSwitchAsk). */}
           {isLocal() && state.options.team && laneFilter !== ALL && ctx.identity && <MateSwitchCard identity={ctx.identity} lane={laneFilter} sid={sid} />}
         </ConversationContent>
+        </CodeNotDrawn.Provider>
         <ConversationScrollButton />
       </Conversation>
-      </>
-      )}
       {/* Nothing to write into while you are looking at the past: a composer
           under a session wound back to Tuesday would send to today, which is
           not what anybody reading it would expect. */}
       {/* Not under a teammate's Activity, Settings and the like: a box and its plans over a form (audit CREW-29). */}
-      {!replaying && !tuiOn && mateTab === "chat" && (
+      {!replaying && mateTab === "chat" && (
         <div ref={sessionDock} className="composer-dock" data-slot="session.box">
-          {/* A race started from Code is one row per racer (ide/race-column.tsx): the three columns of Agents' card don't fit its column. */}
-          {isCodeChat(sid) ? <Suspense fallback={null}><RaceColumn state={state} me={me} events={events} identity={identity} sid={sid} invite={invite} send={send} /></Suspense> : <RaceCard state={state} me={me} events={events} identity={identity} sid={sid} invite={invite} send={send} />}
+          <RaceCard state={state} me={me} events={events} identity={identity} sid={sid} invite={invite} send={send} />
           {/* Away or paused, said over every team chat's box with the one press that ends it (TeamControls.tsx). */}
           {state.options.team && <TeamBanner identity={identity} notify={ctx.notify} />}
           {/* One panel per agent that has something waiting: each has its own queue and its own driver. A column of a split

@@ -407,16 +407,28 @@ export function TicketStrip({ sid, identity }: { sid: string; identity: Identity
 export function ShipSettings({ identity }: { identity: Identity }) {
   const { data, err, setData } = useShip(identity, 15_000);
   const [saveErr, setSaveErr] = useState("");
+  /** Which setting didn't save ("/ci:on"), so that row says so and shows what's really kept (settings-7: the switch stayed flipped). */
+  const [failed, setFailed] = useState("");
   if (!data) return err ? <SetSection id="tickets" title="Ticket to PR"><SetRow label="Couldn't read these settings" sub={`${err.replace(/\.?$/, ".")} Trying again shortly.`} /></SetSection> : null;
   const save = async (path: "" | "/ci", change: Record<string, unknown>) => {
+    const before = data;
     setData(path ? { ...data, ci: { ...data.ci, ...change } } : { ...data, settings: { ...data.settings, ...change } });
     try {
       setData(await api<ShipView>(identity, `/api/tickets${path}`, { method: "PATCH", body: JSON.stringify(change) }));
       setSaveErr("");
+      setFailed("");
     } catch (e) {
+      setData(before);
       setSaveErr((e as Error).message);
+      setFailed(`${path}:${Object.keys(change)[0]}`);
     }
   };
+  const didntSave = (k: string) =>
+    failed === k && saveErr ? (
+      <span className="prc-status" data-trouble="" role="alert">
+        Didn't save: {saveErr}
+      </span>
+    ) : undefined;
   const c = data.ci;
   const fixing = data.watches.filter((w) => w.state !== "closed").slice(0, 5);
   return (
@@ -425,6 +437,7 @@ export function ShipSettings({ identity }: { identity: Identity }) {
         <SetRow
           label="Start as soon as it's read"
           setting="tickets-auto"
+          sub={didntSave(":autoStart")}
           help={`Off, a new ticket is planned and waits for your Start. On, it starts at once: plan, its own branch, a check, another agent's review, then the pull request${data.linear ? ", from GitHub or Linear" : ""}. You merge.`}
         >
           <Switch aria-label="Start tickets as soon as they're read" checked={data.settings.autoStart} onCheckedChange={(autoStart) => void save("", { autoStart })} />
@@ -437,11 +450,11 @@ export function ShipSettings({ identity }: { identity: Identity }) {
           label="Fix red CI"
           setting="ci-fixer"
           help="A red run is re-run once in case it was flaky. Red again, an agent fixes it on the pull request's branch and comments what failed and what changed. Never on the default branch."
-          sub={c.on ? "Looks every 30 s while Friday runs on this computer" : "Off"}
+          sub={didntSave("/ci:on") ?? (c.on ? "Looks every 30 s while Friday runs on this computer" : "Off")}
         >
           <Switch aria-label="Fix red CI" checked={c.on} onCheckedChange={(on) => void save("/ci", { on })} />
         </SetRow>
-        <SetRow label="Which pull requests" stack>
+        <SetRow label="Which pull requests" sub={didntSave("/ci:scope")} stack>
           <div className="prc-who" role="radiogroup" aria-label="Which pull requests">
             {(
               [
@@ -459,13 +472,13 @@ export function ShipSettings({ identity }: { identity: Identity }) {
             ))}
           </div>
         </SetRow>
-        <SetRow label="Tries" help="Fixes on one red run before it says so on the pull request and in Needs you.">
+        <SetRow label="Tries" sub={didntSave("/ci:tries")} help="Fixes on one red run before it says so on the pull request and in Needs you.">
           <Select size="sm" aria-label="Tries" value={String(c.tries)} onChange={(v) => void save("/ci", { tries: Number(v) })} options={[1, 2, 3].map((n) => ({ value: String(n), label: String(n) }))} />
         </SetRow>
-        <SetRow label="Fixes by" help="The agent working the pull request when it has one; otherwise this one.">
+        <SetRow label="Fixes by" sub={didntSave("/ci:tool")} help="The agent working the pull request when it has one; otherwise this one.">
           <Select size="sm" aria-label="Fixes by" value={c.tool} onChange={(v) => void save("/ci", { tool: v })} options={[{ value: "auto", label: "Auto", description: "The first one ready" }, ...ENGINE_TOOLS.filter((x) => x !== "acp").map((x) => ({ value: x, label: ENGINE_NAMES[x], icon: <EngineMark tool={x} size={14} /> }))]} />
         </SetRow>
-        <SetRow label="A day's cap" help="Fixes a pull request a day, at most.">
+        <SetRow label="A day's cap" sub={didntSave("/ci:perDay")} help="Fixes a pull request a day, at most.">
           <Select size="sm" aria-label="Fixes a day" value={String(c.perDay)} onChange={(v) => void save("/ci", { perDay: Number(v) })} options={[2, 4, 6, 10].map((n) => ({ value: String(n), label: `${n} a day` }))} />
         </SetRow>
         {fixing.length > 0 && (
@@ -485,7 +498,7 @@ export function ShipSettings({ identity }: { identity: Identity }) {
             </ul>
           </SetRow>
         )}
-        {saveErr && <SetRow label="Didn't save" sub={saveErr} />}
+        {saveErr && !failed && <SetRow label="Didn't save" sub={saveErr} />}
       </SetSection>
     </>
   );

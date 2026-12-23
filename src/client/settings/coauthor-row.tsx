@@ -5,6 +5,7 @@ import { SetRow } from "./kit.js";
 
 export function CoauthorRow() {
   const [on, setOn] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
     void fetch("/api/coauthor", { credentials: "same-origin" })
@@ -15,12 +16,15 @@ export function CoauthorRow() {
   }, []);
   const change = (v: boolean) => {
     setOn(v);
+    setFailed(false);
+    // Back as it was when it didn't save, and saying so (settings-7: it went back without a word).
+    const back = () => (setOn(!v), setFailed(true));
     void fetch("/api/coauthor", { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: v }) })
-      .then((r) => (r.ok ? null : setOn(!v)))
-      .catch(() => setOn(!v));
+      .then((r) => (r.ok ? null : back()))
+      .catch(back);
   };
   return (
-    <SetRow label="Add Friday as co-author" setting="coauthor" help="Commits made through Friday end with a Co-authored-by line, so Friday shows among the repo's contributors on GitHub.">
+    <SetRow label="Add Friday as co-author" setting="coauthor" sub={failed ? <span className="set-unsaved-sub" role="alert">Didn't save. Try again.</span> : undefined} help="Commits made through Friday end with a Co-authored-by line, so Friday shows among the repo's contributors on GitHub.">
       <Switch aria-label="Add Friday as co-author" checked={!!on} disabled={on === null} onCheckedChange={change} />
     </SetRow>
   );

@@ -93,6 +93,63 @@ const CAPTAIN = "v2:Ivy-7";
 const tick = <span className="wnb-mk ok" aria-hidden="true"><Icon name="check" size={9} /></span>;
 
 function Art({ art }: { art: BentoArt }) {
+  // 0.4.24 ("Design it. Build it."): the Design page's chat, canvas and controls, the Models page's limits, local model and key, a plan
+  // gone on with, a step cut short by a message, the sidebar's threads by project. As the cover draws them (HQ release-covers/0.4.24).
+  if (art === "design")
+    return (
+      <div className="wnb-card wnb-dsn">
+        <div className="wnb-dsnchat">
+          <div className="wnb-who"><EngineMark tool="claude" size={12} />Claude Code</div>
+          <div className="wnb-dsnst"><Icon name="check" size={11} />Read Card.tsx</div>
+          <div className="wnb-dsnst on"><span className="wnb-mk live" aria-hidden="true" />Drawing Trip</div>
+          <div className="wnb-dsnask">Ask<i /></div>
+        </div>
+        <div className="wnb-dsnboard">
+          <span className="wnb-dsntag">Drawing Trip</span>
+          <div className="wnb-dsnframe"><b>Sunrise paddle</b><span>2 hours</span><i>Book a spot<em>$48</em></i></div>
+        </div>
+        <div className="wnb-dsnctl">
+          <div>Fill<span><i className="fill" />EF6A3A</span></div>
+          <div>Type<span>Inter<em>14</em></span></div>
+          <div>Shadow<span><i className="shade" />Soft</span></div>
+        </div>
+      </div>
+    );
+  if (art === "models")
+    return (
+      <div className="wnb-card wnb-rows wnb-mdl">
+        {([["claude", "Claude Code", 38], ["codex", "Codex", 18]] as const).map(([t, name, pct]) => (
+          <div key={t} className="wnb-line"><EngineMark tool={t} size={12} /><span>{name}</span><i className="wnb-track"><i style={{ width: `${pct}%` }} /></i><em>{pct}%</em></div>
+        ))}
+        <div className="wnb-line"><Icon name="box" size={12} /><span>Qwen3 8B</span><em className="ok">Running</em></div>
+        <div className="wnb-line"><Icon name="key" size={12} /><span>Mistral</span><em className="ok">Working</em></div>
+      </div>
+    );
+  if (art === "finish")
+    return (
+      <div className="wnb-card wnb-rows wnb-steps wnb-fin">
+        <div className="wnb-hd"><EngineMark tool="codex" size={12} /><b>Plan</b><em>2 of 3</em></div>
+        <div className="wnb-line">{tick}<span>Fix the rounding</span></div>
+        <div className="wnb-line">{tick}<span>Add a test</span></div>
+        <div className="wnb-line"><span className="wnb-mk live" aria-hidden="true" /><span>Update the docs</span><em className="wnb-run">Goes on</em></div>
+      </div>
+    );
+  if (art === "sendnow")
+    return (
+      <div className="wnb-card wnb-rows wnb-now">
+        <div className="wnb-line wnb-later"><span className="wnb-mk todo" aria-hidden="true" /><span>Running tests</span><em>cut short</em></div>
+        <div className="wnb-nowsaid"><span className="wnb-bub">Round to cents first</span></div>
+        <div className="wnb-line"><span className="wnb-mk live" aria-hidden="true" /><b>Rounding to cents</b></div>
+      </div>
+    );
+  if (art === "projects")
+    return (
+      <div className="wnb-card wnb-side">
+        <div className="wnb-proj"><i>H</i>harbor<em>2</em></div>
+        <div className="wnb-thr on"><i className="wnb-sd w" /><b>Sync offline edits</b><span>feat/sync</span><span className="wnb-df"><span className="a">+71</span><span className="d">−2</span></span><EngineMark tool="claude" size={11} /></div>
+        <div className="wnb-thr"><i className="wnb-sd d" /><b>Fix the checkout test</b><span>fix/checkout</span><span className="wnb-df"><span className="a">+12</span><span className="d">−3</span></span><EngineMark tool="codex" size={11} /></div>
+      </div>
+    );
   // 0.4.23 ("Less disk. More talk."): Settings › Storage's total and its button, a message from one thread to another, the clean-up's
   // steps, the split card's accounts, a bar of whole thread tabs. As the release cover draws them (HQ release-covers/0.4.23).
   if (art === "storage")

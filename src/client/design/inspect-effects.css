@@ -1,0 +1,25 @@
+/* The list of effects in the right panel (inspect-effects.tsx): a small picture of each. */
+.dzi-art { display: grid; place-items: center; flex: none; box-sizing: border-box; width: 16px; height: 16px; overflow: hidden; border-radius: 4px; background: color-mix(in srgb, var(--ink) 9%, var(--card)); }
+canvas.dzi-art { display: block; }
+.dzi-art > span { display: block; width: 8px; height: 8px; border-radius: 2px; background: #fff; }
+.dzi-art[data-on="inside"] > span { width: 12px; height: 12px; }
+.dzi-art[data-on="filter"] > span { width: 100%; height: 100%; border-radius: 0; background: linear-gradient(135deg, #2f6bdf 0 34%, #f06a3c 34% 67%, #f4c542 67%); }
+.dzi-art[data-on="fill"] > span { width: 100%; height: 100%; border-radius: 0; background-color: #d8dbe0; }
+.dzi-art[data-on="glass"] { background: linear-gradient(135deg, #2f6bdf, #f06a3c); }
+.dzi-art[data-on="glass"] > span { width: 11px; height: 11px; border-radius: 3px; background: rgb(255 255 255 / .35); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .55); }
+.dzi-with { display: flex; align-items: center; gap: 7px; }
+.dzi-open .dzi-art:first-child { margin-inline-start: -1px; }
+/* Where the light stands around the thing. */
+.dzi-sun { position: relative; display: block; box-sizing: border-box; width: 12px; height: 12px; border: 1px solid color-mix(in srgb, var(--ink) 34%, transparent); border-radius: 50%; }
+.dzi-sun > span { position: absolute; left: 50%; top: -2px; width: 5px; height: 5px; margin-inline-start: -2.5px; border-radius: 50%; background: var(--acc); }
+.dzi-foot { display: flex; justify-content: flex-end; margin-top: 3px; }
+/* A row's buttons come over the end of it, so nothing in it moves or shrinks as it is pointed at. */
+@media (pointer: fine) {
+  .dzi-effects .dzi-held { position: relative; }
+  .dzi-effects .dzi-act { position: absolute; top: 2px; right: 2px; width: 24px; z-index: 1; }
+  .dzi-effects .dzi-act:not(:last-child) { right: 26px; }
+  .dzi-effects .dzi-open { padding-inline-end: 52px; }
+  /* A row's own unit makes way for them; those in the card it opened stay, wherever that card stands in the page. */
+  .dzi-effects :is(.dzi-item:hover, .dzi-item:focus-within) .dzi-unit:not(.dzi-card .dzi-unit),
+  .dzi-card .dzi-effects :is(.dzi-item:hover, .dzi-item:focus-within) .dzi-unit:not(.dzi-card .dzi-card .dzi-unit) { opacity: 0; }
+}

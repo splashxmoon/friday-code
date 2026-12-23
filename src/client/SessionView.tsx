@@ -60,9 +60,9 @@ import { md } from "./markdown.js";
 const sessionWorkspace: { useSessionPlan: (sid: string, invite?: string, member?: string) => SessionPlan | null } = { useSessionPlan: () => null };
 import { loadRecents, type Identity, type RecentSession, type RepoUse } from "./storage.js";
 import { Check, ActionNote, InlineEdit, MenuButton, Segmented, SessionSkeleton, ShownText, Switch, inBand, isTyping, onBand, useConfirm, useDismiss, type MenuItem } from "./ui.js";
-import { getMode, IdeChatContext, openInCode, registerIdeTaker } from "./ide/mode.js";
 import { visibleComposer } from "./prefill.js";
 import { useKeyAction, useKeyFlag } from "./keybindings/runtime.js";
+import { useLogMemo } from "./log-memo.js";
 import { useSession, type Send } from "./useSession.js";
 import { linksInstead } from "./group-data.js";
 const LinkedThreadDialog = lazy(() => import("./second-writer-offer.js").then((m) => ({ default: m.LinkedThreadDialog })));
@@ -81,8 +81,6 @@ const ProjectActions = lazy(() => import("./project-actions.js"));
 const ActionsSettingsRow = lazy(() => import("./project-actions-row.js"));
 import { RoomAccess } from "./room-access.js";
 const RoomProgress = lazy(() => import("./crew-plan.js").then((m) => ({ default: m.RoomProgress })));
-// Rewind in Code's column (ide/rewind-column.tsx): only mounted there.
-const ColumnRewind = lazy(() => import("./ide/rewind-column.js"));
 import { AwaySwitch, TeamHeaderControls } from "./TeamControls.js";
 import { taskCount } from "./task-count.js";
 import TaskBoard from "./TaskBoard.js";
@@ -90,7 +88,7 @@ import type { Streaming } from "../step-words.js";
 import { ALL, AgentsContext, agentKey, agentsStore, focusAgent, focusedAgent, jumpToNeeds, nextKey, openedAt, setColumns, syncAddress, useAgents, useColumns, useFocusedAgent, useSeen } from "./agentFocus.js";
 import { AGENT_DRAG, closeColumn, dropAgent, evenWidths, fitColumns, maxColumns, pickInColumn, resizeAt, unreadByLane } from "./agentNav.js";
 import { agentLook, laneLabel } from "./handoff-ui.js";
-import { handBackWhenDone, setTuiOn, tuiIsOn } from "./Terminal.js";
+import { ChatOrTerminal, showTerminal, terminalLane, terminalShown } from "./thread-terminal.js";
 import { hubOf } from "../agents-hub.js";
 import { clearDiffRequest, readDiffRequest, showDiffSoon } from "./focusDiff.js";
 import { HandoverDialog } from "./Handover.js";
@@ -148,6 +146,9 @@ export interface DocLayout {
   width: number;
 }
 
+/** An event that opens a pull request, the only kind that changes which one the session asks GitHub about. */
+const isPrEvent = (e: SessionEvent): boolean => !!sessionPr([e]);
+
 export function SessionView({
   sid,
   invite,
@@ -196,10 +197,7 @@ export function SessionView({
   /** Connected MCPs, so the composer can offer one per slash command. */
   connections: McpPublic[];
 }) {
-  // In Code's column (IdeChatContext) while Agents is showing, this screen is kept but out of sight: it leaves the window's title and
-  // keys to the one in view (Code's chats are kept apart from Agents, Arun 2026-11-19).
-  const inCodeColumn = useContext(IdeChatContext) !== null;
-  const offstage = () => !!beside || (inCodeColumn && getMode() !== "code");
+  const offstage = () => !!beside;
   const s = useSession(sid, invite, identity);
   const TabGroups = useTabGroups(isLocal());
   // Where this session's coding tools run, among your computers (open-source edition): what it asks of a computer goes there.
@@ -303,6 +301,9 @@ export function SessionView({
       chosen = true;
     }
     if (chosen || bench) return;
+    // Someone at work in a view beside the chat (typing in Files): it stays on that, never pulled to Changes under the caret (the app
+    // pass, panels-14).
+    if (document.activeElement?.closest(".tg-pane:not(.tg-chat), .cm-editor")) return;
     const pr = fresh.some((e) => e.body.type === "folder.committed" && !e.body.error && !!e.body.prUrl);
     // A turn that ended having changed files: its lane's diff came after its run started.
     const changed = fresh.some((e) => {
@@ -365,22 +366,9 @@ export function SessionView({
     const on = (e: Event) => {
       // Beside the thread in view, a file named here is that one's to open: in its groups, beside this chat.
       if (beside) return;
-      const d = (e as CustomEvent<{ path: string; line?: number; outside?: boolean; lane?: string; ide?: boolean; from?: Element | null; taken?: boolean }>).detail;
-      const { path, line, outside, lane, ide } = d;
-      // Shift-click, or "Open in the IDE" on a mention (ide/file-links.ts; Arun, 2026-11-20: "Every file mention opens in the IDE"): Code on
-      // the session's folder, the file at its line. Only the session the mention is in takes it: not the chat Code keeps in its column
-      // out of sight, not a neighbour's, and not a Work session (its files are documents: the rail opens them, as for a plain click).
+      const d = (e as CustomEvent<{ path: string; line?: number; outside?: boolean; lane?: string; from?: Element | null }>).detail;
+      const { path, line, outside, lane } = d;
       const work = !!stateRef.current?.options.work;
-      if (ide && !outside && !work && isLocal()) {
-        if (d.taken || inCodeColumn || getMode() !== "agents" || (d.from && rootEl.current && !rootEl.current.contains(d.from))) return;
-        const folder = stateRef.current?.engines[lane ?? MAIN_LANE]?.cwd ?? (stateRef.current?.engines[MAIN_LANE] ?? Object.values(stateRef.current?.engines ?? {})[0])?.cwd;
-        if (folder) {
-          e.preventDefault();
-          d.taken = true;
-          // The lane's own folder when it has one (a Crew teammate's), and Code goes there if the session's linked folder isn't it.
-          return void openInCode(joinPath(folder, path), line, { dir: folder });
-        }
-      }
       e.preventDefault();
       // A Work session's files are its pieces: one named in the chat opens as a document in the rail, not as code (WorkRail).
       // The Browser makes way, or the rail it opens in is hidden behind it until the Browser is closed.
@@ -425,7 +413,7 @@ export function SessionView({
       // A coding thread's tab groups take it: a tab beside the chat, in italics until it is kept (TabGroups.tsx; Arun, 2026-12-05).
       // Kept for them when they haven't drawn yet (their chunk still loading as the page opens), or the file was lost to an empty Files.
       const st = stateRef.current;
-      const groups = isLocal() && !!st && !st.options.team && !work && !inCodeColumn;
+      const groups = isLocal() && !!st && !st.options.team && !work;
       // One named by another agent of the thread too, read from that agent's own folder: it used to skip the tabs for a side panel
       // this layout no longer has, so the press did nothing (Arun, 2026-12-10: "when i click on the outputs readme thing the side
       // panel doesnt open to the files view").
@@ -441,7 +429,7 @@ export function SessionView({
     // rail has no tree, and a thread drawn beside another leaves it to that one.
     const onFolder = (e: Event) => {
       const d = (e as CustomEvent<{ path: string; from?: Element | null }>).detail;
-      if (beside || inCodeColumn || stateRef.current?.options.work || (d.from && rootEl.current && !rootEl.current.contains(d.from))) return;
+      if (beside || stateRef.current?.options.work || (d.from && rootEl.current && !rootEl.current.contains(d.from))) return;
       e.preventDefault();
       void import("./Tree.js").then((m) => m.revealInTree(sid, d.path));
       if (viewsRef.current && openTab({ sid, spec: { kind: "tree" }, where: "beside", queue: true })) return;
@@ -452,7 +440,7 @@ export function SessionView({
     window.addEventListener("friday:open-folder", onFolder);
     // A commit or a command named in the chat, pressed (AnswerParts AskChip): what the commit changed, read from the folder of the
     // agent that named it; the command typed at the terminal's prompt, for the person to run. Only with a folder on this computer.
-    const mine = (d: { from?: Element | null }) => !beside && !inCodeColumn && !stateRef.current?.options.work && !(d.from && rootEl.current && !rootEl.current.contains(d.from)) && Object.values(stateRef.current?.engines ?? {}).some((x) => x.cwd);
+    const mine = (d: { from?: Element | null }) => !beside && !stateRef.current?.options.work && !(d.from && rootEl.current && !rootEl.current.contains(d.from)) && Object.values(stateRef.current?.engines ?? {}).some((x) => x.cwd);
     const onCommit = (e: Event) => {
       const d = (e as CustomEvent<{ ref: string; lane?: string; from?: Element | null }>).detail;
       if (!mine(d)) return;
@@ -473,7 +461,7 @@ export function SessionView({
     // the chat; any other on the project's GitHub, by the folder's own remote (the runner's `remote`).
     const onRef = (e: Event) => {
       const d = (e as CustomEvent<{ n: number; from?: Element | null }>).detail;
-      if (beside || inCodeColumn || (d.from && rootEl.current && !rootEl.current.contains(d.from))) return;
+      if (beside || (d.from && rootEl.current && !rootEl.current.contains(d.from))) return;
       e.preventDefault();
       const own = sessionPrs(eventsRef.current).find((p) => new RegExp(`/pull/${d.n}(?:$|[/?#])`).test(p.url));
       if (own && viewsRef.current && openTab({ sid, spec: { kind: "pr" }, where: "beside", queue: true })) return;
@@ -495,12 +483,7 @@ export function SessionView({
     window.addEventListener("friday:open-ref", onRef);
     window.addEventListener("friday:open-commit", onCommit);
     window.addEventListener("friday:type-command", onCommand);
-    // The IDE is on offer for a file named here when this is the session in view and has a folder (the chip's menu reads it).
-    const off = registerIdeTaker(() => {
-      const st = stateRef.current;
-      return isLocal() && !inCodeColumn && !beside && !st?.options.work && !!Object.values(st?.engines ?? {}).some((x) => x.cwd) && getMode() === "agents" && !!rootEl.current?.getClientRects().length;
-    });
-    return () => (window.removeEventListener("friday:open-file", on), window.removeEventListener("friday:open-folder", onFolder), window.removeEventListener("friday:open-ref", onRef), window.removeEventListener("friday:open-commit", onCommit), window.removeEventListener("friday:type-command", onCommand), off());
+    return () => (window.removeEventListener("friday:open-file", on), window.removeEventListener("friday:open-folder", onFolder), window.removeEventListener("friday:open-ref", onRef), window.removeEventListener("friday:open-commit", onCommit), window.removeEventListener("friday:type-command", onCommand));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // A crew artifact pressed in the chat opens in the side panel's Work (Work.tsx ArtifactCards; artifacts-client.ts showArtifact).
   useEffect(() => {
@@ -570,7 +553,8 @@ export function SessionView({
   // Once a pull request exists, ask GitHub about it now and then; when it merges, the session gets its last card.
   // The newest one: a pull request an agent opened itself (`gh pr create`) after an earlier one merged is the one asked about, and
   // the earlier one's merged card goes (Arun, 2026-11-20: "i opened a pull request but it is stuck at the merged thing").
-  const prUrl = useMemo(() => sessionPr(s.events)?.url ?? "", [s.events.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Made again only when an added event opens one: with none yet, every streamed event walked the whole log back.
+  const prUrl = useLogMemo(s.events, (log) => sessionPr(log)?.url ?? "", isPrEvent);
   const [mergedAs, setMerged] = useState<{ url: string; at: number } | null>(null);
   const [closedAs, setClosed] = useState("");
   const merged = mergedAs && mergedAs.url === prUrl ? mergedAs : null;
@@ -712,8 +696,8 @@ export function SessionView({
         Object.keys(s.state.approvals).filter((lane) => (lane === MAIN_LANE ? s.state!.driver : s.state!.laneDrivers[lane])?.id === s.me!.id).length
       : 0;
   useEffect(() => {
-    if (title && !inCodeColumn && !beside) document.title = `${attention ? `(${attention}) ` : ""}${title} · Friday`;
-  }, [title, attention, inCodeColumn]);
+    if (title && !beside) document.title = `${attention ? `(${attention}) ` : ""}${title} · Friday`;
+  }, [title, attention]);
   // A wait here answered or asked (in this chat, from a toast, on another device): the Waiting on you toasts are read
   // again now, rather than at their next look a quarter of a minute later, so one answered in the chat goes at once.
   // Each agent starting or stopping too: the sidebar went on saying "working" for up to 15 seconds after a Stop (Arun, 2026-10-28:
@@ -830,8 +814,13 @@ export function SessionView({
   // Never a crew mate thread's own crew mate, whose lane a thread nobody has written in yet doesn't have: Activity.tsx focuses that
   // lane whenever the view is on All, and the two passed it back and forth until the screen gave up (Arun, 2026-11-27: the crew
   // mate's page "couldn't draw this screen", React #185, after a thread was deleted and a blank one opened in its place).
+  // A crew mate just made is opened before its lane reaches this session: given a moment to arrive, or its chat was let go at once
+  // and the Crew page opened in its place (the app pass, crew-11).
   useEffect(() => {
-    if (loaded && focused !== ALL && focused !== MAIN_LANE && !laneIds.split(",").includes(focused) && !(s.state?.options.team && threadLaneOf(sid) === focused)) focusAgent(sid, ALL);
+    if (!(loaded && focused !== ALL && focused !== MAIN_LANE && !laneIds.split(",").includes(focused) && !(s.state?.options.team && threadLaneOf(sid) === focused))) return;
+    if (!s.state?.options.team) return void focusAgent(sid, ALL);
+    const t = setTimeout(() => focusAgent(sid, ALL), 4_000);
+    return () => clearTimeout(t);
   }, [focused, laneIds, sid, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   // "/" jumps to the message box.
   useKeyAction("composer.focus", (e) => {
@@ -950,15 +939,10 @@ export function SessionView({
       act("stash", "Set the draft aside", "box", inBox(COMPOSER_ACTIONS.stash), shortcut("⌘S"));
       act("stash-pop", "Bring back the last draft set aside", "clock", inBox(COMPOSER_ACTIONS.stashPop), shortcut("⇧⌘S"));
     }
-    // The terminal view, the project's audit log, and the settings its
-    // gear used to open. Back to chat hands every agent of yours open in its own screen back to Friday once its tool is done with
-    // what it is doing there, never in the middle of it (Arun, 2026-10-30: "dont make the thing stop when witching from GUI to TUI").
+    // Chat or Terminal, as the switch over the chat; the project's audit log, and the settings its gear used to open.
     if (isLocal() && !st.options.work && !st.options.team) {
-      act("tui", tuiIsOn() ? "Back to chat view" : "Terminal view", "terminalSquare", () => {
-        if (!tuiIsOn()) return setTuiOn(true);
-        setTuiOn(false);
-        for (const l of Object.keys(st.terminals ?? {}).filter((l) => st.engines[l]?.hostId === who.id)) handBackWhenDone(sid, invite, l, { unless: tuiIsOn });
-      });
+      const l = terminalLane(st, who.id);
+      if (l) act("terminal-view", terminalShown(sid, l) ? "Back to chat" : "Open in terminal", "terminalSquare", () => showTerminal(sid, l, !terminalShown(sid, l)));
       // The project's audit log, which the project overview's bar held until the overview went (Arun, 2026-12-10).
       act("audit", "Audit log", "list", () => dispatchEvent(new CustomEvent("friday:audit", { detail: { sid } })));
       act("settings", "Session settings", "settings", () => dispatchEvent(new Event("friday:session-settings")));
@@ -994,7 +978,7 @@ export function SessionView({
    * on this computer, in the Focus layout, wherever the groups show. Hosted and crew sessions, Work, Code's chat column, a thread
    * drawn beside another and the Classic layout keep the panel.
    */
-  const viewsTabs = isLocal() && !!s.state && !s.state.options.team && !s.state.options.work && !inCodeColumn && !beside && focus;
+  const viewsTabs = isLocal() && !!s.state && !s.state.options.team && !s.state.options.work && !beside && focus;
   viewsRef.current = viewsTabs;
   // Whatever opens the panel, as tabs: a press in the chat, a card's link, a key, Changes after a turn, the check, a pull request.
   // Shown in the group beside the chat, the keyboard left where it was; the panel itself never opens.
@@ -1179,7 +1163,7 @@ export function SessionView({
   // Where the views are tabs, the card is the Thread tab (TabGroups.tsx), never over the chat.
   const cardDocked = cardHere && !viewsTabs && !split && replayAt === null && cardBeside;
   // A coding thread on this computer has tab groups in its work area (TabGroups.tsx); not Code's chat column, which is one chat.
-  const tabsOn = isLocal() && !state.options.team && !state.options.work && !inCodeColumn && !beside;
+  const tabsOn = isLocal() && !state.options.team && !state.options.work && !beside;
 
   // Two agents' chats side by side: from an agent tab's menu now (Activity), the header's button gone (Arun, 2026-10-24). With a
   // lane, that agent opens beside the one in view; without, the next agent here does.
@@ -1360,7 +1344,6 @@ export function SessionView({
                   rather than in the header, which a project's thread tabs take the place of. */}
               {!replaying && (Object.values(state.engines).some((e) => e.workspace) || !!state.options.parent || !!state.workspaceGone) && <Suspense fallback={null}><WorkspaceHead state={state} sid={sid} identity={identity ?? null} invite={invite} /></Suspense>}
               {/* In Code's column: the chat's checkpoints and rewind, for the column's bar and history menu (Arun, 2026-11-19, wave 4). */}
-              {inCodeColumn && !replaying && <Suspense fallback={null}><ColumnRewind sid={sid} invite={invite} events={s.events} state={state} me={me} send={send} notify={s.notify} identity={identity} /></Suspense>}
               {!replaying && <HandoverBanner state={state} me={me} />}
               {!replaying && isLocal() && !state.options.team && <Suspense fallback={null}><TicketStrip sid={sid} identity={identity} /></Suspense>}
               {/* "Remember these for Kit?": a crew mate's decisions offered to its memory once its run is over (Code and Crew, connected,
@@ -1443,7 +1426,8 @@ export function SessionView({
                     </>
                   );
                 }
-                return <Activity {...activityProps} />;
+                const chat = <Activity {...activityProps} />;
+                return <ChatOrTerminal off={replaying} sid={sid} invite={invite} state={state} events={s.events} me={me.id} send={send}>{chat}</ChatOrTerminal>;
               })()}
               {isLocal() && state.options.team && focused !== ALL && mateOn(focused) && (
                 <MatePill lane={focused} open={bench && tab === "mate"} onToggle={() => (bench && tab === "mate" ? setBench(false) : (setBench(true), setTab("mate"), setHistory(false)))} />
@@ -1552,7 +1536,7 @@ export function SessionView({
             // Never in Code's chat column: Code has its own files and diffs, and the panel, opening by itself once an agent changed a
             // file, covered the column and left the chat inert under it, unscrollable and unclickable (Arun, 2026-11-19: "scroll doesnt
             // work in the agent chat").
-            open={bench && !inCodeColumn}
+            open={bench}
             {...(fileLane && bench ? { lane: fileLane } : split ? { lane: activeLane } : focused !== ALL ? { lane: focused } : roomLane ? { lane: roomLane } : {})}
             state={state}
             events={s.events}
@@ -2211,13 +2195,7 @@ function TopBar({
   // page starts at the conversation. In a browser there is no band, and this is the
   // header it always was.
   const [band, setBand] = useState<{ left: HTMLElement; right: HTMLElement } | null>(null);
-  // Code's chat column (ide/AgentPanel.tsx) is a session screen too, kept alive while Code is hidden: it never takes the window's
-  // band, or its changes, terminal and side panel buttons showed at the top right of every page after Code was opened (Arun,
-  // 2026-11-19: "why are the buttons from the coding session appearing in the header on the right when not in the coding
-  // session"), and the page laid itself out under a session's band. In Code the band was hidden anyway.
-  const embedded = useContext(IdeChatContext) !== null;
   useLayoutEffect(() => {
-    if (embedded) return;
     // When the band comes (ui.tsx onBand): after a reload the window's stylesheet arrives after this has opened.
     const off = onBand(() => {
       const left = document.getElementById("band-left");
@@ -2233,9 +2211,7 @@ function TopBar({
       delete document.documentElement.dataset.band;
       for (const id of ["band-left", "band-slot"]) document.getElementById(id)?.removeAttribute("data-slot");
     };
-  }, [embedded]);
-  // In the desktop app Code's chat has no header of its own (the band it would use is Code's); in a browser it keeps the inline one.
-  if (embedded && inBand()) return null;
+  }, []);
   if (band) {
     return (
       <>

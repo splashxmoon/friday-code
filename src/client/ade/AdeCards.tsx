@@ -71,6 +71,7 @@ import type { Send } from "../useSession.js";
 import { pinned, setPinned } from "./ade-pins.js";
 import { madeIn } from "./made.js";
 import { DecisionRows } from "../DecisionDock.js";
+import { forgetAnswers, useKept } from "../kept-answers.js";
 import "./ade.css";
 import { StatusMark } from "../status-mark.js";
 
@@ -711,7 +712,9 @@ function askOf(events: readonly SessionEvent[], to: number): string {
 const RECOMMENDED = /\s*\((?:recommended|suggested)\)\s*$/i;
 
 export function QuestionForm({ sid, invite, lane, state, asks, text, send, viewer }: { sid: string; invite: string; lane: string; state: SessionState; asks: Ask[]; text: string; send: Send; viewer: boolean }) {
-  const [answers, setAnswers] = useState<(string | undefined)[]>(() => asks.map((a) => ((k) => (k >= 0 ? a.options[k]!.label : undefined))(pickedIn(text, a))));
+  // Kept per ask while Friday runs, so another thread and back finds them (kept-answers.ts).
+  const keep = `ask:${sid}:${lane}:${asks.map((a) => a.question).join("\n")}`;
+  const [answers, setAnswers] = useKept<(string | undefined)[]>(`${keep}:picks`, () => asks.map((a) => ((k) => (k >= 0 ? a.options[k]!.label : undefined))(pickedIn(text, a))));
   const [files, setFiles] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -720,11 +723,13 @@ export function QuestionForm({ sid, invite, lane, state, asks, text, send, viewe
   const picks = useMemo(() => asks.map((a) => pickedIn(text, a)), [asks, text]);
   const set = (i: number, v: string | undefined) => setAnswers((x) => x.map((y, k) => (k === i ? v : y)));
   // A question taking several picks: the options ticked, in the order they're listed, and its own words beside them.
-  const [ticked, setTicked] = useState<string[][]>(() => asks.map((a, i) => (a.multi && answers[i] ? [answers[i]!] : [])));
-  const [words, setWords] = useState<string[]>(() => asks.map(() => ""));
+  const [ticked, setTicked] = useKept<string[][]>(`${keep}:ticked`, () => asks.map((a, i) => (a.multi && answers[i] ? [answers[i]!] : [])));
+  const [words, setWords] = useKept<string[]>(`${keep}:words`, () => asks.map(() => ""));
+  // A choice's own words, beside the option picked: typing them no longer drops the pick, and both go.
+  const [own, setOwn] = useKept<string[]>(`${keep}:own`, () => asks.map(() => ""));
   const tick = (i: number, label: string) => setTicked((x) => x.map((y, k) => (k !== i ? y : y.includes(label) ? y.filter((l) => l !== label) : asks[i]!.options.map((o) => o.label).filter((l) => l === label || y.includes(l)))));
   const multiSaid = (i: number) => [...ticked[i]!, ...(words[i]!.trim() ? [words[i]!.trim()] : [])].join(", ");
-  const answered = asks.some((a, i) => (a.multi ? !!multiSaid(i) : !!answers[i]));
+  const answered = asks.some((a, i) => (a.multi ? !!multiSaid(i) : !!answers[i] || !!own[i]?.trim()));
   const wantsFile = /\b(file|sheet|pdf|csv|spreadsheet|screenshot|attach|upload|document)\b/i.test(text);
   const go = async (decide = false) => {
     if (busy || viewer) return;
@@ -734,12 +739,15 @@ export function QuestionForm({ sid, invite, lane, state, asks, text, send, viewe
           if (a.multi) return ((t) => (t ? { text: t } : undefined))(multiSaid(i));
           const v = answers[i];
           const o = a.options.find((x) => x.label === v);
-          return o ? { key: o.key, label: o.label } : v ? { text: v } : undefined;
+          const w = own[i]?.trim() ?? "";
+          if (o && w) return { text: `${o.key}, ${o.label}. ${w}` };
+          return o ? { key: o.key, label: o.label } : w ? { text: w } : v ? { text: v } : undefined;
         }));
     if (!said && !files.length) return;
     setBusy(true);
     const r = await send({ type: "instruct", text: said || "Here's the file you asked for.", ...laneArg(lane), ...(files.length ? { attachments: files } : {}) });
     if (!r.ok) setBusy(false);
+    else forgetAnswers(keep);
   };
   const add = async (list: FileList | null) => {
     if (!list?.length) return;
@@ -780,6 +788,7 @@ export function QuestionForm({ sid, invite, lane, state, asks, text, send, viewe
         </div>
         <DecisionRows
           id={0}
+          keep={keep}
           question={one.question}
           more={[]}
           options={one.options.map((o) => ({ label: o.label.replace(RECOMMENDED, ""), send: askReply([one], [{ key: o.key, label: o.label }]), ...(o.detail ? { detail: o.detail } : {}) }))}
@@ -842,7 +851,7 @@ export function QuestionForm({ sid, invite, lane, state, asks, text, send, viewe
               )}
               {kind === "text" && <input className="q-text" aria-label={a.question} placeholder="Your answer" value={answers[i] ?? ""} onChange={(e) => set(i, e.target.value || undefined)} />}
               {a.multi && <input className="q-text" style={{ marginTop: 6 }} aria-label={`Anything else: ${a.question}`} placeholder="Anything else, in your words" value={words[i]} onChange={(e) => setWords((x) => x.map((y, k) => (k === i ? e.target.value : y)))} />}
-              {!a.multi && kind !== "text" && kind !== "file" && <input className="q-text" style={{ marginTop: 6 }} aria-label={`Or say it in your words: ${a.question}`} placeholder="Or say it in your words" value={a.options.some((o) => o.label === answers[i]) ? "" : (answers[i] ?? "")} onChange={(e) => set(i, e.target.value || undefined)} />}
+              {!a.multi && kind !== "text" && kind !== "file" && <input className="q-text" style={{ marginTop: 6 }} aria-label={`Or say it in your words: ${a.question}`} placeholder={answers[i] ? "Anything to add, in your words" : "Or say it in your words"} value={own[i] ?? ""} onChange={(e) => setOwn((x) => x.map((y, k) => (k === i ? e.target.value : y)))} />}
             </div>
           </fieldset>
         );

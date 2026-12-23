@@ -17,7 +17,7 @@ export function ClipModeRow({ sid, invite }: { sid: string; invite: string }) {
     return () => void (live = false);
   }, [sid, invite]);
   // Every coding session takes proof (spec 22, 2026-12-08); Crew and Work don't, so there is nothing to set there.
-  if (!c || (c.here ?? c.ide) === false) return null;
+  if (!c || c.here === false) return null;
   const pick = (mode: ClipMode | "settings") => {
     setErr("");
     void setSessionClips(sid, invite, mode).then(setC, (e: Error) => setErr(e.message));

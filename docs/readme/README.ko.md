@@ -51,7 +51,7 @@ AI 코딩 에이전트를 위한 그룹 채팅이자 작업 보드라고 생각�
 <td width="50%" valign="top"><sub><b>일을 나눕니다.</b> 모든 작업과 담당자, 진행 상황을 하나의 보드에서.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="../../docs/assets/site/review.png" alt="Friday IDE: checkout.ts의 셀프 리뷰. 고친 버그가 12번째 줄에 메모로 달려 있고, 리뷰 카드에는 세 개 수정, 하나는 직접 확인 필요라고 나온다" /></td>
+<td width="50%"><img src="../../docs/assets/site/review.png" alt="checkout.ts의 셀프 리뷰. 고친 버그가 12번째 줄에 메모로 달려 있고, 리뷰 카드에는 세 개 수정, 하나는 직접 확인 필요라고 나온다" /></td>
 <td width="50%"><img src="../../docs/assets/site/own-copy.png" alt="Kilo를 storefront 저장소에 추가하며 전용 worktree와 브랜치를 만드는 모습" /></td>
 </tr>
 <tr>
@@ -59,14 +59,6 @@ AI 코딩 에이전트를 위한 그룹 채팅이자 작업 보드라고 생각�
 <td width="50%" valign="top"><sub><b>각자 자기 사본에서.</b> 에이전트마다 전용 worktree와 브랜치가 있어서 서로의 작업을 덮어쓰지 않습니다.</sub></td>
 </tr>
 </table>
-
-### Friday IDE
-
-평소 쓰던 에디터, 터미널, 확장 기능 옆에 모든 에이전트의 채팅이 함께 있습니다. ⌘K로 그 자리에서 고치고, 하나의 요청을 코딩 도구 두세 개에 경쟁시켜 가장 좋은 결과를 남기고, 풀 리퀘스트 전에 셀프 리뷰를 받을 수 있습니다.
-
-<p align="center">
-  <img src="../../docs/assets/site/ide.png" alt="Friday IDE: 에디터에 checkout.ts가 열려 있고, 옆 채팅에서는 코딩 도구 세 개가 하나의 요청을 두고 경쟁하며 각각 Compare와 Keep 버튼이 있다" width="960" />
-</p>
 
 ## 5분 만에 시작하기
 
@@ -177,7 +169,7 @@ Friday는 MIT 라이선스입니다. 계정도 자체 모델도 없고, `127.0.0
 | **Amp** | `npm install -g @ampcode/cli` | `amp login` |
 | **Muse Code** | **Windows** `irm https://dev.meta.ai/install.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://dev.meta.ai/install.sh \| sh` | `muse login` |
 | **Qwen Code** | `npm install -g @qwen-code/qwen-code` | `qwen`을 한 번 실행해 로그인 |
-| **Pi** | `npm install -g @mariozechner/pi-coding-agent` | `pi`를 한 번 실행하고 `/login` 입력(또는 프로바이더의 API 키 설정) |
+| **Pi** | `npm install -g @earendil-works/pi-coding-agent` | `pi`를 한 번 실행하고 `/login` 입력(또는 프로바이더의 API 키 설정) |
 | **Goose** | **Windows** `irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh \| bash` | `goose configure`를 실행해 프로바이더 선택 |
 | **Auggie** | `npm install -g @augmentcode/auggie` | `auggie auth login` |
 | **Aider** | **Windows** `powershell -ExecutionPolicy ByPass -c "irm https://aider.chat/install.ps1 \| iex"` <br> **Mac/Linux** `curl -LsSf https://aider.chat/install.sh \| sh` | 프로바이더의 API 키 설정(예: `ANTHROPIC_API_KEY`) |

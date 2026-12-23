@@ -42,7 +42,7 @@ const has = (args: string[], a: string, b?: string) => args.some((x, i) => x ===
 
 test("Pi is one of Friday's coding tools, installed from npm and started in its RPC mode", () => {
   assert.equal(ADAPTERS.pi, pi);
-  assert.equal(TOOL_INFO.pi.install.npm, "@mariozechner/pi-coding-agent");
+  assert.equal(TOOL_INFO.pi.install.npm, "@earendil-works/pi-coding-agent");
   assert.deepEqual(EFFORT_LEVELS.pi, ["low", "medium", "high", "xhigh"]);
   assert.match(skillHomes("/home/me").pi!, /\.pi[/\\]agent[/\\]skills$/);
   const full = pi.args(spec({ mode: "full" }));

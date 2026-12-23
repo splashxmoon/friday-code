@@ -91,7 +91,8 @@ export function AutoDoors({ crew, tools, crewCount, toolCount, onCrew, onTool }:
           <b>A coding tool</b>
         </span>
         <span className="aw-door-foot">
-          <span>{toolCount ? `${toolCount} running` : tools.length ? "" : "Install a coding tool first"}</span>
+          {/* Those switched on, not "running": none may be running now (pages-20). */}
+          <span>{toolCount ? `${toolCount} on` : tools.length ? "" : "Install a coding tool first"}</span>
           <span className="aw-door-go">
             New job <ArrowRightIcon aria-hidden="true" />
           </span>

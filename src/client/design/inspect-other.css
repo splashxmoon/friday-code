@@ -1,0 +1,8 @@
+/* All of an element's CSS as text (inspect-other.tsx). */
+.dzo-head { display: flex; align-items: center; }
+.dzo-css { display: flex; flex-direction: column; gap: 8px; }
+.dzo-css textarea { font-family: var(--mono, ui-monospace, Menlo, Consolas, monospace); font-size: 12px; line-height: 19px; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dzo-css__do { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.dzo-css__do > span { min-width: 0; font-size: 12px; line-height: 17px; color: var(--text-muted); text-wrap: pretty; }
+.dzo-css__do > [data-wrong] { color: var(--red, #c93b3b); }
+.dzo-css__do > .ui-buttonc { flex: none; }

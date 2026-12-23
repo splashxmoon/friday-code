@@ -82,7 +82,7 @@ test("a caller's own signal is kept, with no wait of ours over it; the server's 
     return new Response(JSON.stringify({ error: "That isn't yours." }), { status: 403 });
   });
   try {
-    await assert.rejects(api(me, "/api/vscode/asks?wait=1", { signal: mine.signal }), /That isn't yours\./);
+    await assert.rejects(api(me, "/api/needs-you?wait=1", { signal: mine.signal }), /That isn't yours\./);
   } finally {
     f.done();
   }

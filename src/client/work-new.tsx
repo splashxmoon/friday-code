@@ -107,21 +107,25 @@ input{font:inherit;width:80px;padding:4px 8px}
 </html>
 `;
 
-export function NewInWork({ sid, invite, state, onBack, onMade }: { sid: string; invite: string; state: SessionState; onBack: () => void; onMade: (id: string) => void }) {
+export function NewInWork({ sid, invite, state, lane, onBack, onMade }: { sid: string; invite: string; state: SessionState; /** The mate whose Work it is made in. */ lane?: string | null; onBack: () => void; onMade: (id: string) => void }) {
   const [tab, setTab] = useState<Tab>("all");
   const [said, setSaid] = useState("");
   const [over, setOver] = useState(false);
   const [askText, setAskText] = useState("");
   const [who, setWho] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
-  const mates = useMemo(() => state.lanes.map((l) => l.id).filter((l) => l !== "main" && !!nameOf(l, "")), [state.lanes]);
+  // Every mate, the one whose Work it is first, and that one asked unless another is picked (crew-30).
+  const mates = useMemo(() => {
+    const all = state.lanes.map((l) => l.id).filter((l) => l !== "main" && !!nameOf(l, ""));
+    return lane && all.includes(lane) ? [lane, ...all.filter((l) => l !== lane)] : all;
+  }, [state.lanes, lane]);
   const target = who ?? mates[0] ?? null;
   // One at a time: a double click makes one, not two.
   const busy = useRef(false);
   const make = async (m: Made) => {
     if (busy.current) return;
     busy.current = true;
-    const r = await makeArtifact(sid, invite, m).finally(() => (busy.current = false));
+    const r = await makeArtifact(sid, invite, lane ? { ...m, lane } : m).finally(() => (busy.current = false));
     if (!r.ok) return setSaid(r.error);
     onMade(r.artifact.id);
   };
@@ -212,7 +216,7 @@ export function NewInWork({ sid, invite, state, onBack, onMade }: { sid: string;
         >
           <input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder={target ? `Or ask ${nameOf(target)} to make it…` : "Or ask a mate to make it…"} aria-label="What to make" />
           <span className="art-new-faces">
-            {mates.slice(0, 4).map((l) => (
+            {mates.map((l) => (
               <button key={l} type="button" className={`art-who-pick${target === l ? " on" : ""}`} onClick={() => setWho(l)} style={{ ["--who" as string]: colourOf(l) }} aria-pressed={target === l} aria-label={`Ask ${nameOf(l)}`} data-tip={nameOf(l)}>
                 <Who lane={l} size={18} />
               </button>

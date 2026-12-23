@@ -1,164 +1,203 @@
-/* The Code sidebar's projects as cards (Arun, 2026-11-24: "making the project things into cards with info and threads nested in
-   them"), drawn again from the mock he approved (Arun, 2026-11-27: "ok go with the sidebar design thing and get rid of the day groups
-   stuff i dont like that"): one card per project on the sidebar's ground, its Captain as its top line, a head of tile, name, chevron
-   and count, a facts line, then its threads as the kit's two-line rows. No card inside a card, no rail down the side, no folder name
-   on every row, no day labels. Folded, a card is its head with the most pressing state as a chip. */
+/* The Sessions sidebar (Arun, 2026-12-22: "A", of two drawings; T3's groups with Paradev's calm rows): projects are groups, each
+   thread two lines, how it stands and its name alone on the first, where it works on the second, its tool at the end. No boxes, no
+   chips, no line round the list. Counted from the list's left edge: every ring, icon and tile is centred at 19, every word starts at
+   34, and the right edge is 12 in. A row is 48 high whatever it says, and pointing at one brightens it and moves nothing. */
 
-.sb-tray.sb-card, .sb-card.sb-proj-card {
-  margin: 0 0 4px;
-  padding: 0 !important;
-  border: 0;
-  border-radius: var(--r-lg);
-  background: var(--card);
-  box-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) var(--border));
-  overflow: clip;
+/* Solid greys, mixed from the panel and the ink, so they hold in every theme and two strokes that cross stay one colour. */
+.sb-panel-inner {
+  --sb-name: color-mix(in srgb, var(--ink) 86%, var(--sidebar));
+  --sb-quiet: color-mix(in srgb, var(--ink) 67%, var(--sidebar));
+  --sb-quiet-on: color-mix(in srgb, var(--ink) 80%, var(--sidebar));
+  --sb-open: color-mix(in srgb, var(--ink) 5.5%, var(--sidebar));
+  --sb-mark: .9;
 }
-html.dark :is(.sb-tray.sb-card, .sb-card.sb-proj-card) { box-shadow: 0 0 0 var(--hair) var(--border-strong); }
+html.dark .sb-panel-inner { --sb-quiet: color-mix(in srgb, var(--ink) 61.3%, var(--sidebar)); --sb-open: var(--hover-strong); --sb-mark: .78; }
+html.glass .sb-panel-inner { --sb-open: color-mix(in srgb, var(--ink) 8%, transparent); }
+/* Settings › Contrast, More: the drawing's inks, with its faintest marks made plain: the quiet grey as the app's own at More in light,
+   the idle ring and the fold chevrons at 3:1 or better (2026-12-22 review: More changed nothing in the list). */
+:root.contrast-more:not(.dark) .sb-panel-inner { --sb-quiet: var(--text-muted); }
+:root.contrast-more .sb-panel-inner .sb-idle { color: color-mix(in srgb, var(--ink) 56%, transparent); }
+:root.contrast-more .sb-panel-inner :is(.sb-head, .sb-more) .sb-fold-chev { opacity: 1; }
 
-/* The head: a 20px tile, the name 13/600 with its chevron just after it, the count faint at the right; 38px, the whole of a folded
-   card. */
-.sb-tray.sb-card [data-sidebar="group-label"] { height: 38px; padding: 0 6px 0 10px !important; color: var(--ink); font-size: 13px; font-weight: 600; }
-/* The count stays under the filter button above the list (Arun, 2026-11-19: "line up the filter button with the numbers"), so the head
-   is 6px in on its right where the mock had 10. */
-.sb-tray.sb-card [data-sidebar="group-label"]:hover, .sb-card.sb-proj-card > .dass-row:hover { background: var(--hover) !important; color: var(--ink); }
-.sb-tray.sb-card [data-sidebar="group-label"] > span:first-child { flex: 0 1 auto; gap: 9px; }
-.sb-tray.sb-card [data-sidebar="group-label"] .sb-fold-chev { margin-left: 4px; color: var(--faint); }
-.sb-tray.sb-card [data-sidebar="group-label"] .sb-group-count { color: var(--faint); font-size: 12px; font-weight: 400; }
-.sb-tray.sb-card .sb-tile, .sb-proj-card .sb-proj-mark { width: 20px; height: 20px; border-radius: var(--r-sm); font-size: 12px; font-weight: 600; }
-.sb-tray.sb-card { container: sb-card / inline-size; }
-.sb-tray.sb-card [data-sidebar="group-label"] { min-width: 0; }
-/* Its controls on hover, in the count's place: New thread, 22px. */
-.sb-tray.sb-card .sb-thr-add { top: 8px !important; right: 8px; width: 22px; height: 22px; border-radius: var(--r-sm); color: var(--faint); }
-.sb-tray.sb-card .sb-thr-add:hover { background: var(--hover); color: var(--ink); }
+/* ── New thread: one plain line, the filter and the board at its end (Search is the window bar's) ── */
+.sb-top { margin: -2px -10px 2px; }
+.sb-new-row { display: flex; align-items: center; width: 100%; height: 32px; padding-right: 1.5px; }
+.sb-new { display: flex; flex: 1; align-items: center; min-width: 0; height: 100%; padding: 0 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink); font: 500 13px/20px var(--font-sans); letter-spacing: -.1px; text-align: left; white-space: nowrap; cursor: pointer; }
+.sb-new:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.sb-new > svg { flex: none; width: 16px; height: 16px; margin: 0 7px 0 -1px; color: var(--acc-text); }
+.sb-new .dass-kbd { margin: 0 4px 0 auto; padding: 0; border: 0; color: var(--sb-quiet); font: 400 12px/16px var(--font-sans); letter-spacing: .3px; }
+.sb-filter-btn { display: flex; flex: none; align-items: center; justify-content: center; gap: 4px; min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: var(--r-md); background: none; color: var(--sb-quiet); cursor: pointer; }
+.sb-filter-btn:is(:hover, .on, [aria-expanded="true"]) { color: var(--ink); }
+.sb-filter-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.sb-filter-btn > svg { width: 16px; height: 16px; }
+/* How many the filter lets through, beside its icon, in what it is about: amber for what needs you, blue for what works. */
+.sb-filter-n { font: 500 12px/18px var(--font-sans); font-variant-numeric: tabular-nums; }
+.sb-filter-n[data-kind="needs"] { color: var(--amber-text, var(--amber)); }
+.sb-filter-n[data-kind="working"] { color: var(--acc-text); }
 
-/* Open, the count; folded, the most pressing state as a chip (asking over working), else the count. */
-.sb-card:not([data-folded]) .sb-gstate, .sb-card .sb-gstate.needs ~ .sb-gstate.live { display: none; }
-.sb-card[data-folded] :has(> .sb-gstate) > .sb-group-count { display: none; }
-html .sb-panel-inner .sb-card .sb-gstate { gap: 4px; height: 18px; padding: 0 6px; border-radius: var(--r-sm); font-size: 12px; font-weight: 500; line-height: 18px; }
-.sb-card .sb-gstate::before { content: ""; width: 6px; height: 6px; border-radius: 2px; background: currentColor; }
-.sb-card .sb-gstate .sb-gspin { display: none; }
-html .sb-panel-inner .sb-card .sb-gstate.live { background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--live); }
-html .sb-panel-inner .sb-card .sb-gstate.needs { background: color-mix(in srgb, var(--amber) 15%, transparent); color: var(--amber); }
+/* ── The list, its own scrollbar over its margin (sidebar-scroll.tsx) and its ends fading only where there is more ── */
+/* A row brought into view (the arrow keys, the open thread) stops clear of the fades, where it can be read. */
+.sb-scroll.sb-threads { --sel-bg: var(--sb-open); padding: 0 4px 6px; scroll-padding: 24px 0 36px; scrollbar-width: none; --past: 0px; --over: 0px; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--past), #000 calc(100% - var(--over)), transparent); mask-image: linear-gradient(to bottom, transparent, #000 var(--past), #000 calc(100% - var(--over)), transparent); }
+.sb-threads[data-past] { --past: 24px; }
+.sb-threads[data-over] { --over: 36px; }
+.sb-thumb { position: absolute; top: 0; left: 0; z-index: 2; width: 6px; opacity: 0; transition: opacity .2s ease; touch-action: none; }
+/* 3px, from the list's own right margin to 1px short of the page's line: clear of the open row, and never a second line beside the page's. */
+.sb-thumb::after { content: ""; position: absolute; inset: 2px .5px 2px 2.5px; border-radius: 1.5px; background: color-mix(in srgb, var(--ink) 22%, transparent); }
+.sb-thumb:is(:hover, [data-held])::after { background: color-mix(in srgb, var(--ink) 42%, transparent); }
+.sb-threads:hover + .sb-thumb, .sb-thumb:is(:hover, [data-on], [data-held]) { opacity: 1; }
 
-/* The facts line under the name, in the name's column (10px in, the 20px tile, 9px), folding away with the threads. */
-.sb-card-facts { display: flex; align-items: center; min-width: 0; height: 16px; margin: -9px 0 0; padding: 0 10px 0 39px; overflow: hidden; box-sizing: content-box; padding-bottom: 8px; color: var(--text-muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
-/* Under the pointer the head's tint runs down behind the facts line, as one head (the line sits 9px up into the head's row, over it). */
-.sb-card-facts { position: relative; }
-.sb-card:has(> [data-slot="collapsible"] [data-sidebar="group-label"]:hover) .sb-card-facts, .sb-proj-card:has(> .dass-row:hover) .sb-card-facts { background: var(--hover); }
-.sb-card-facts > * { display: inline-flex; flex: none; align-items: center; gap: 4px; }
-.sb-card-facts > * + *::before { content: "·"; margin: 0 6px; color: var(--faint); font: 400 12px var(--font-sans); }
-.sb-card-facts svg { width: 12px; height: 12px; }
+/* ── A group: its mark, its name and the chevron, its count at the right ── */
+.sb-tray { margin-bottom: 14px; }
+.sb-panel-inner .sb-head.sb-head { position: relative; display: flex; flex: 1; align-items: center; min-width: 0; height: 28px; padding: 0 8px; border-radius: var(--r-md); background: none; color: var(--sb-quiet); font: 500 12px/18px var(--font-sans); text-align: left; white-space: nowrap; cursor: pointer; }
+.group\/label:hover > .sb-head.sb-head { color: var(--sb-quiet-on); }
+.sb-head:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.sb-mark { display: flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 20px; margin-right: 8px; }
+.sb-mark > svg { flex: none; width: 14px; height: 14px; }
+.sb-tray[data-folded] .sb-needs-icon { color: var(--amber-text, var(--amber)); }
+.sb-head-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Two shown projects with one name say their parent folder after it ("web  acme"), only then. It gives way first, all of it, before
+   the name loses a letter. */
+.sb-dup-word { flex: 0 100000 auto; min-width: 0; margin-left: 6px; overflow: hidden; font-weight: 400; text-overflow: ellipsis; }
+.sb-head .sb-fold-chev { flex: none; width: 12px; height: 12px; margin-left: 5px; opacity: .55; }
+.sb-head-end { display: flex; flex: none; gap: 8px; margin: 0 -.5px 0 auto; padding-left: 8px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.sb-gstate.live { color: var(--acc-text); }
+.sb-gstate.needs { color: var(--amber-text, var(--amber)); }
+/* Its buttons in its count's place, which keeps its room: nothing beside them moves. */
+.sb-head-acts { position: absolute; top: 2px; right: 2px; display: flex; opacity: 0; pointer-events: none; }
+.group\/label:hover > .sb-head-acts, .sb-head-acts:is(:focus-within, :has([aria-expanded="true"])) { opacity: 1; pointer-events: auto; }
+.sb-has-acts:is(:hover, :has(> .sb-head-acts :is(:focus-visible, [aria-expanded="true"]))) .sb-head-end { visibility: hidden; }
+/* A group whose button is its list's only way to do something (Import agents): always in sight, beside its count. */
+.sb-head-acts.sb-head-acts-on { position: static; flex: none; opacity: 1; pointer-events: auto; }
+.sb-panel-inner .sb-head-acts .icon-btn.icon-btn { width: 24px; height: 24px; background: none; color: var(--sb-quiet-on); }
+.sb-panel-inner .sb-head-acts .icon-btn.icon-btn:is(:hover, [aria-expanded="true"]) { color: var(--ink); }
+.sb-head-acts svg { width: 14px; height: 14px; }
 
-/* A project you made: the same head, its folder in the tile's place, its New thread and ⋯ on hover in its count's place. */
-.sb-card.sb-proj-card > .dass-row { min-height: 38px; gap: 0; padding: 0 6px 0 10px !important; border-radius: var(--r-lg); background: none !important; box-shadow: none !important; }
-.sb-proj-card .sb-proj-mark { display: inline-grid; flex: none; place-items: center; margin-right: 9px; background: var(--hover); color: var(--text-muted); }
-.sb-card.sb-proj-card > .dass-row .dass-row-title { color: var(--ink); font-size: 13px; font-weight: 500; }
-.sb-proj-card > .dass-row .sb-fold-chev { margin-left: 4px; color: var(--faint); }
-.sb-proj-card > .dass-row .sb-proj-end { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding-left: 8px; }
-.sb-proj-card > .dass-row .sb-group-count { color: var(--faint); font-size: 12px; }
-.sb-proj-card > .dass-row .dass-row-act { display: none; gap: 2px; }
-.sb-proj-card > .dass-row .dass-row-act :is(button, .icon-btn) { width: 24px; height: 24px; border-radius: var(--r-sm); color: var(--faint); }
-.sb-proj-card > .dass-row .dass-row-act :is(button, .icon-btn):hover { background: var(--hover); color: var(--ink); }
-.sb-proj-card > .dass-row:is(:hover, :focus-within) .dass-row-act { display: inline-flex; }
-/* Its state and count by name: a hover rule ending in :not() restyled everything under any element the pointer entered (globals.css). */
-.sb-proj-card > .dass-row:is(:hover, :focus-within) .sb-proj-end > :is(.sb-gstate, .sb-group-count) { display: none; }
+/* A project's own tile, a letter on its colour (project-folders.tsx). */
+.sb-tile { display: grid; flex: none; place-items: center; width: 16px; height: 16px; border-radius: 4px; color: var(--bg); font: 600 9.9px/1 var(--font-sans); letter-spacing: 0; }
+/* Frosted, the page's colour is see-through: its letter in the solid one. */
+html.glass .sb-tile { color: #fafaf9; }
+html.glass.dark .sb-tile { color: #191919; }
+.sb-row .sb-tile { width: 14px; height: 14px; font-size: 8.7px; }
+.menu .menu-mark:has(> .sb-tile) { width: 16px; height: 16px; }
+.menu-label-line:has(> .sb-where-at) { display: flex; }
 
-/* The threads: the kit's two-line row, 44px, its state in a 14px slot, the title 13 in ink, the time faint; the line under it in the
-   title's column. Under the pointer the hover tint, the open one a step stronger, an asking one a faint amber wash. */
-.sb-card .sb-tree { position: relative; width: auto !important; margin: 0; padding: 0 4px 4px !important; border: 0; gap: 1px; }
-html .sb-panel-inner .sb-scroll .sb-card .sb-tree .dass-row.sb-row { min-height: 44px; row-gap: 0; padding: 4px 8px !important; border-radius: var(--r-md); }
-.sb-card .sb-tree .sb-row > .flex { line-height: 20px; }
-.sb-card .sb-tree .sb-row + .sb-row { margin-top: 0; }
-.sb-card .sb-tree .sb-row .sb-lead { width: 14px; margin: 0 1px 0 0; }
-.sb-card .sb-tree .sb-row > .dass-row-sub { padding-left: 23px !important; line-height: 16px; }
-.sb-card .sb-tree .sb-row .dass-row-title { font-size: 13px; font-weight: 500; letter-spacing: -0.005em; }
-.sb-card .sb-tree .sb-row[data-unread] .dass-row-title { font-weight: 600; }
-.sb-card .sb-tree .sb-row .dass-row-time { color: var(--faint); }
-html .sb-scroll .sb-card .sb-tree .sb-row[data-needs]:not([data-active="true"]) { background: color-mix(in srgb, var(--amber) 7%, transparent); }
-html .sb-scroll .sb-card .sb-tree .sb-row:not([data-active="true"]):hover { background: var(--hover); }
-html .sb-scroll .sb-card .sb-tree .sb-row[data-active="true"]:not(:focus-visible) { background: var(--hover-strong) !important; box-shadow: none !important; }
+/* ── A thread ── */
+.sb-rows { display: flex; flex-direction: column; gap: 2px; }
+.sb-panel-inner .sb-row.sb-row { --q: var(--sb-quiet); --n: var(--sb-name); --m: var(--sb-mark); display: block; flex: none; box-sizing: border-box; height: 48px; padding: 5px 8px 5px 30px; border-radius: var(--r-md); background: none; color: var(--q); font: 400 12px/18px var(--font-sans); letter-spacing: 0; white-space: nowrap; transition: none; }
+.sb-panel-inner .sb-row.sb-row:is(:hover, :focus-visible, :has(:focus-visible), [data-menu="true"]) { --q: var(--sb-quiet-on); --n: var(--ink); --m: 1; }
+.sb-panel-inner .sb-row.sb-row[data-unread] { --n: var(--ink); }
+.sb-panel-inner .sb-row.sb-row[data-active="true"] { --n: var(--ink); --m: 1; }
+.sb-row > .sb-lead { position: absolute; top: 5px; left: 8px; display: flex; align-items: center; justify-content: center; width: 14px; height: 20px; }
+.sb-lead > .state-ring > svg { width: 14px; height: 14px; }
+.sb-panel-inner .sb-row .dass-row-title { display: block; color: var(--n); font: 400 13px/20px var(--font-sans); letter-spacing: -.1px; }
+.sb-panel-inner .sb-row[data-unread] .dass-row-title { font-weight: 600; }
 
-/* Many threads: five, then "Show N more", which opens the rest in place. */
-.sb-more { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px 0 31px; border-radius: var(--r-md); color: var(--text-muted); font-size: 12px; text-align: left; }
-.sb-more:hover { background: var(--hover); color: var(--ink); }
-.sb-more:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
-.sb-more .sb-fold-chev { width: 12px; height: 12px; margin-left: -18px; color: var(--faint); }
-.sb-more-rows { display: grid; gap: 1px; }
+/* Where it works. The branch gives way first, to its room (56px, sidebar-fit.ts); then what is beside it leaves whole, one piece at a
+   time, and the room it frees goes back to the branch. Gaps are each piece's own margin, so a piece that leaves takes its gap too. */
+.sb-row-branch { display: flex; align-items: center; height: 18px; color: var(--q); }
+.sb-row-branch > .sb-tile { margin-right: 6px; }
+.sb-where { position: relative; display: flex; flex: 1 1 0; align-items: center; gap: 8px; min-width: 0; height: 18px; }
+.sb-where > svg { flex: none; margin-right: -4px; }
+.sb-branch { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sb-asks { color: var(--amber-text, var(--amber)); }
+.sb-running-on { display: flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; }
+.sb-running-on > svg { flex: none; }
+.sb-running-on-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sb-facts { display: flex; flex: none; align-items: center; height: 18px; font-variant-numeric: tabular-nums; }
+.sb-facts > * { flex: none; margin-left: 8px; }
+.sb-row-branch > .sb-row-end { margin-left: 8px; }
+/* Its clock keeps the room of "00:00" from its first second, so whether it fits is decided once (sidebar-fit.ts). */
+.sb-clock { display: inline-grid; justify-items: end; }
+.sb-clock > * { grid-area: 1 / 1; }
+.sb-clock-room { visibility: hidden; }
+/* Short of room, in this order (sidebar-fit.ts): the clock; the marks beyond two, for +N; big diffs said short; the computer's name,
+   its mark kept; the other repos' tiles; the pull request; the diff. */
+.sb-row-branch[data-fit~="clock"] .sb-clock,
+.sb-row-branch[data-fit~="tools"] .sb-where-tools > :nth-child(n + 3):not(.sb-crew-rest),
+.sb-row-branch:not([data-fit~="short"]) .sb-n-short,
+.sb-row-branch[data-fit~="short"] .sb-n-full,
+.sb-row-branch[data-fit~="machine"] .sb-running-on-name,
+.sb-row-branch[data-fit~="others"] .sb-facts > .sb-also,
+.sb-row-branch[data-fit~="pr"] .sb-facts > .sb-pr,
+.sb-row-branch[data-fit~="diff"] .sb-facts > .sb-diff { display: none; }
+.sb-row-branch[data-fit~="tools"] .sb-where-tools > .sb-crew-rest { display: block; width: auto; height: auto; color: var(--q); font: 400 12px/14px var(--font-sans); }
+.sb-also, .sb-diff { display: flex; align-items: center; gap: 3px; height: 18px; }
+.sb-diff { gap: 4px; }
+.sb-sandbox { display: flex; align-items: center; height: 18px; }
+/* A step quieter at rest, in full on the open row and under the pointer. */
+.sb-add { color: color-mix(in srgb, var(--green), var(--q) 22%); }
+.sb-del { color: color-mix(in srgb, var(--red), var(--q) 22%); }
+.sb-row:is(:hover, [data-active="true"]) .sb-add { color: var(--green); }
+.sb-row:is(:hover, [data-active="true"]) .sb-del { color: var(--red); }
+.sb-pr { display: inline-flex; flex: none; align-items: center; gap: 3px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--q); font: 500 12px/18px var(--font-sans); font-variant-numeric: tabular-nums; cursor: pointer; }
+.sb-pr:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -1px; }
+
+/* Its end: its coding tools' marks, one column down the list, and ⋯ in their place under the pointer. */
+.sb-row-end { position: relative; display: flex; flex: none; align-items: center; justify-content: flex-end; min-width: 13px; height: 18px; }
+.sb-row .sb-where-tools { gap: 3px; margin-bottom: 1px; color: var(--q); opacity: var(--m); }
+.sb-row .sb-where-tools > span { width: 13px; height: 13px; }
+.sb-row .sb-where-tools > .sb-crew-more { width: auto; height: auto; color: var(--q); font: 400 12px/14px var(--font-sans); }
+/* The pin and ⋯: there for the keyboard always, seen under the pointer; the pin over the branch's end, which fades under it. */
+.sb-panel-inner .sb-row .sb-act.sb-act { position: absolute; top: -3px; right: -6px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--q); cursor: pointer; opacity: 0; pointer-events: none; }
+/* No taller than its line: the row's middle opens the thread, whatever the pointer is over. */
+.sb-panel-inner .sb-row .sb-row-pin.sb-act { top: 0; right: -2.5px; width: 18px; height: 18px; }
+.sb-row .sb-row-more > svg { width: 14px; height: 14px; }
+.sb-panel-inner .sb-row:is(:hover, :focus-visible, :has(:focus-visible), [data-menu="true"]) .sb-act.sb-act { opacity: 1; pointer-events: auto; }
+.sb-panel-inner .sb-row .sb-act.sb-act:is(:hover, [aria-expanded="true"]) { color: var(--ink); }
+/* A pinned thread's pin in full ink, so the pin says whether it is. */
+.sb-panel-inner .sb-row .sb-row-pin.sb-act.sb-act[data-pinned] { color: var(--ink); }
+.sb-row .sb-act:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.sb-row:is(:hover, :focus-visible, :has(:focus-visible), [data-menu="true"]) .sb-where-tools:has(+ .sb-act) { visibility: hidden; }
+.sb-row:is(:hover, :focus-visible, :has(:focus-visible), [data-menu="true"]) .sb-where:has(> .sb-row-pin) > .sb-branch { -webkit-mask-image: linear-gradient(to left, transparent 17px, #000 29px); mask-image: linear-gradient(to left, transparent 17px, #000 29px); }
+
+/* Renamed in place: the name, a project's name, or its branch on the second line. The field sits round the words, not in place of them. */
+.sb-row .sb-rename { display: block; width: calc(100% + 8px); height: 22px; margin: -1px 0 -1px -8px; font: 400 13px/20px var(--font-sans); }
+.sb-row .sb-rename.sb-branch-rename { flex: 1; width: auto; height: 20px; margin: 0 0 0 -6px; padding: 0 5px; font: 400 12px/18px var(--font-sans); }
+.sb-head .sb-rename { height: 24px; margin: 0 4px 0 -8px; font: 500 12px/18px var(--font-sans); }
+
+/* ── Linked threads: one line each under their parent, on a thin line down from its ring ── */
+.sb-kids { position: relative; margin: -1px 0 1px; }
+.sb-kids:last-child { margin-bottom: 0; }
+.sb-kids::before { content: ""; position: absolute; top: 0; bottom: 3px; left: 14px; width: 1px; background: color-mix(in srgb, var(--ink) 16%, var(--sidebar)); transform: translateX(.5px); }
+.sb-panel-inner .sb-row.sb-kid.sb-kid { display: flex; flex-direction: row; align-items: center; gap: 8px; width: auto; height: 26px; margin-left: 22px; padding: 0 8px; }
+.sb-row.sb-kid > .sb-lead { position: static; flex: none; }
+.sb-panel-inner .sb-kid .dass-row-title { flex: 1; font-size: 12.5px; letter-spacing: -.0625px; }
+.sb-panel-inner .sb-kid .sb-rename { flex: 1; width: auto; margin: 0 0 0 -8px; font-size: 12.5px; }
+.sb-kid > :is(.sb-on-machine, .sb-age) { flex: none; }
+.sb-kid > :is(.sb-on-machine, .sb-sandbox, .sb-age) { color: var(--q); }
+.sb-panel-inner .sb-queued.sb-queued { --n: var(--q); cursor: default; }
+.sb-kids-fold { display: flex; align-items: center; gap: 6px; height: 26px; margin-left: 22px; padding: 0 8px; border-radius: var(--r-md); color: var(--sb-quiet); font: 400 12px/18px var(--font-sans); }
+
+/* Many threads: five, then Show N more, which opens the rest in place. */
+.sb-more { display: flex; align-items: center; height: 26px; margin-top: -2px; padding: 0 8px 0 30px; border-radius: var(--r-md); color: var(--sb-quiet); font: 400 12px/18px var(--font-sans); }
+.sb-more .sb-fold-chev { width: 12px; height: 12px; margin-left: 5px; opacity: .55; }
+:is(.sb-more, .sb-kids-fold):hover { color: var(--ink); }
+:is(.sb-more, .sb-kids-fold):focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.sb-rows > .sb-fold { margin-top: -2px; }
+.sb-more-rows { padding-top: 2px; }
+
+/* A thread that works in this repo too, on its card: quieter, its own project named under it. */
+.sb-panel-inner .sb-row.sb-linked:not(:hover, :focus-visible) { --n: var(--q); }
 
 /* A project with nothing in it: one dashed slot and New thread. */
-.sb-card-empty { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 4px 4px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: var(--r-md); color: var(--text-muted); font-size: 12px; }
+.sb-card-empty { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: var(--r-md); color: var(--sb-quiet); font: 400 12px/18px var(--font-sans); }
 .sb-card-empty button { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: var(--r-sm); background: var(--card); box-shadow: 0 0 0 var(--hair) var(--border-strong); color: var(--ink); font: 500 12px var(--font-sans); }
 .sb-card-empty button:hover { background: var(--hover); }
 .sb-card-empty button svg { width: 12px; height: 12px; }
-
-/* A narrow sidebar (Arun, 2026-11-24: "please allow design for when the side bar window is smaller"): the name shortens before the
-   count leaves the card, and past a certain narrowness a row's agents' marks give way to its change. */
-@container sb-card (max-width: 250px) {
-  .sb-tray.sb-card [data-sidebar="group-label"] { padding-left: 8px !important; }
-  .sb-card-facts { padding-left: 37px; }
-}
-@container sb-sub (max-width: 120px) {
-  .sb-tree .sb-where-tools { display: none; }
-}
-/* A project card's head has no hover band: its New thread and ⋯ say it is live. The head's band and the facts line's under it were
-   two pieces with a seam between them, a band across the card in the frosted look (Arun, 2026-11-27: "frosted theme bug"). */
-.sb-card.sb-proj-card > .dass-row:hover, .sb-tray.sb-card [data-sidebar="group-label"]:hover { background: none !important; }
-.sb-card:has(> [data-slot="collapsible"] [data-sidebar="group-label"]:hover) .sb-card-facts, .sb-proj-card:has(> .dass-row:hover) .sb-card-facts { background: none !important; }
-.sb-card.sb-proj-card > .dass-row:hover .dass-row-title { color: var(--ink); }
-
-/* A row's agents as a stack of small tiles, each overlapping the one before, so three or four fit beside the change at any sidebar
-   width (Arun, 2026-11-27: "be able to handle to show like 3-4 coding tool icons if possible at all side bar sizes"); only the
-   narrowest folds to the first two and how many more. */
-.sb-where-tools.sb-crew-tools { gap: 0; }
-.sb-where-tools.sb-crew-tools > span:not(.sb-crew-more):not(.sb-crew-rest) { width: 16px; height: 16px; border-radius: 4px; background: var(--card); box-shadow: 0 0 0 1.5px var(--sidebar, var(--bg)); }
-.sb-where-tools.sb-crew-tools > span:not(.sb-crew-more):not(.sb-crew-rest) + span:not(.sb-crew-more):not(.sb-crew-rest) { margin-left: -4px; }
-.sb-where-tools.sb-crew-tools > :is(.sb-crew-more, .sb-crew-rest) { margin-left: 4px; font: 500 11px/16px var(--mono); color: var(--text-muted); font-variant-numeric: tabular-nums; }
-@container sb-sub (max-width: 250px) {
-  .sb-where-tools > span:not(:first-child) { display: grid; }
-  .sb-where-tools > span.sb-crew-more { display: inline; }
-  .sb-where-tools > span.sb-crew-rest { display: none; }
-}
-/* With no lines added and removed on the row, four marks fit at the sidebar's least width too (Arun, 2026-11-28: "show the coding
-   tools used (up to 4)"): they fold to the first and how many more only when there's truly no room. */
-@container sb-sub (max-width: 120px) {
-  .sb-where-tools > span:nth-child(n+3):not(.sb-crew-rest) { display: none; }
-  .sb-where-tools > span.sb-crew-rest { display: inline; }
-}
-
-.sb-card-facts:empty { display: none; }
-/* At the sidebar's least widths the title keeps its room (at least 90px, sidebar-cards spec): the marks on its one line fold to the
-   first and how many more; wider, all four show. */
-.sb-tree .dass-row.sb-row { container: sb-rowc / inline-size; }
-@container sb-rowc (max-width: 160px) {
-  .sb-end-tools > span:not(:first-child):not(.sb-crew-rest) { display: none; }
-  .sb-end-tools.sb-crew-tools > .sb-crew-rest { display: inline; margin-left: 4px; font: 500 11px/16px var(--mono); color: var(--text-muted); }
-}
-
-/* The row's end slot holds its coding tools now, not a time (Arun, 2026-11-28): as wide as four marks and +N, the pin and ⋯ over it
-   on hover. */
-.sb-row .sb-row-end { width: auto; min-width: 50px; }
-.sb-end-tools { display: inline-flex; align-items: center; }
-
-/* One line each, slimmer (Arun, 2026-11-28: "i just want on line like this also make it slimmer ... reduce the padding"). */
-html .sb-panel-inner .sb-scroll .sb-card .sb-tree .dass-row.sb-row { min-height: 30px; padding: 2px 6px 2px 8px !important; }
-html .sb-panel-inner .sb-scroll .dass-row.sb-row { min-height: 30px; padding: 2px 6px 2px 8px !important; }
-
-/* Every project card can get a Captain (Arun, 2026-12-05: "Build it", projects + Captains mock). Two shown projects with one name say
-   their parent folder after it, faint ("web  acme"), only then. */
-.sb-dup-word { flex: 0 1 auto; min-width: 0; overflow: hidden; margin-left: 6px; color: var(--faint); font-size: 13px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
-.sb-tray.sb-card [data-sidebar="group-label"] > span:first-child > .sb-dup-word { margin-left: -3px; }
-/* Its rocket and + stay while "Where does it live?" is open from them. */
-.sb-proj-card > .dass-row[data-menu] .dass-row-act { display: inline-flex; }
-.sb-proj-card > .dass-row[data-menu] .sb-proj-end > :is(.sb-gstate, .sb-group-count) { display: none; }
-.menu-label-line:has(> .sb-where-at) { display: flex; }
-.menu .menu-mark:has(> .sb-tile) { width: 16px; height: 16px; }
-.menu .menu-mark > .sb-tile { width: 16px; height: 16px; border-radius: 4px; font-size: 9.5px; }
+/* Nothing in the list yet, a filter's name over what it lets through, or nothing through: in the names' column. */
+.sb-none, .sb-filter-none { padding: 5px 8px 5px 30px; color: var(--sb-quiet); font: 400 12px/18px var(--font-sans); }
+.sb-filter-head { display: flex; align-items: center; justify-content: space-between; height: 28px; padding: 0 8px 0 30px; color: var(--sb-quiet); font: 500 12px/18px var(--font-sans); }
+:is(.sb-filter-all, .sb-filter-none .tm-link) { padding: 2px 4px; margin-right: -4px; border-radius: var(--r-sm); background: none; color: var(--sb-name); font: 500 12px/18px var(--font-sans); text-decoration: none; cursor: pointer; }
+:is(.sb-filter-all, .sb-filter-none .tm-link):hover { color: var(--ink); }
+:is(.sb-filter-all, .sb-filter-none .tm-link):focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+/* Wrapped under the words in the narrow sidebar, its own word starts in their column; on their line the space before it parts them. */
+.sb-filter-none .tm-link { margin-left: -4px; }
 
 /* Threads dragged into a project, out to Recent, or into another place in Pinned (thread-drag.ts; Arun, 2026-12-06: "be able to drag
    threads into projects or around as well please"). The target under the pointer is marked on the element (data-drop-on), never by
    a redraw; while a thread is carried the page says so (data-thread-drag), and Recent and New project show as places to drop. */
-:root .sb-card.sb-proj-card[data-drop-on], :root .sb-folder-drop[data-drop-on] > .sb-tray.sb-card { box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 5px var(--accent-soft); }
-.sb-card.sb-proj-card[data-drop-on] .sb-card-empty { border-color: var(--accent); color: var(--ink); }
+:root .sb-proj-card[data-drop-on], :root .sb-folder-drop[data-drop-on] > .sb-tray { border-radius: var(--r-md); box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 5px var(--accent-soft); }
+.sb-proj-card[data-drop-on] .sb-card-empty { border-color: var(--accent); color: var(--ink); }
 .sb-recent-drop[data-idle-hidden] { display: none; }
 html[data-thread-drag] .sb-recent-drop[data-idle-hidden] { display: block; }
 .sb-recent-drop[data-drop-on] { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
@@ -167,74 +206,6 @@ html[data-thread-drag] .sb-scroll .sb-drop-new { display: flex; }
 .sb-drop-new[data-drop-on] { border-style: solid; border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
 .sb-pin-zone .dass-row[data-drop-on="before"] { box-shadow: inset 0 2px 0 var(--accent); }
 .sb-pin-zone .dass-row[data-drop-on="after"] { box-shadow: inset 0 -2px 0 var(--accent); }
+.sb-row[data-link-drop] { box-shadow: inset 0 0 0 1.5px var(--live); }
 /* The small image carried under the pointer: the thread's name on a pill, drawn off screen for the moment it is taken. */
 .sb-drag-ghost { position: fixed; top: -100px; left: 0; max-width: 220px; padding: 5px 10px; border-radius: 8px; background: var(--card); box-shadow: 0 0 0 var(--hair) var(--border-strong), 0 4px 12px rgb(0 0 0 / .14); color: var(--ink); font: 500 12px/18px var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-
-/* Linked threads under their parent's row (spec 31 phase 3): indented with a guide line, folded to one line once all are done. */
-.sb-kids { display: grid; gap: 0; margin: 0 0 2px 22px; }
-.sb-kids > .dass-row, .sb-kids > .sb-row { padding-top: 0 !important; padding-bottom: 0 !important; }
-html .sb-panel-inner .sb-scroll .sb-kids .dass-row.sb-row .dass-row-title { font-size: 12.5px; font-weight: 400; }
-html .sb-panel-inner .sb-scroll .sb-kids .dass-row.sb-row[data-active="true"] .dass-row-title { font-weight: 500; }
-.sb-kids .sb-queued .dass-row-title { color: var(--text-muted) !important; }
-.sb-kids-fold { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: var(--r-md); color: var(--text-muted); font-size: 12px; text-align: left; }
-.sb-kids-fold:hover { background: var(--hover); color: var(--ink); }
-.sb-kids-fold:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
-.sb-kids-fold .sb-fold-chev { width: 12px; height: 12px; color: var(--faint); }
-
-/* A thread's row as Paradev's and Orca's (spec 31 phase 3, Arun 2026-12-14): its diff at the right of its name, its own branch
-   under it, quieter, with its pull request's number at the right. Calm: no words, colour only on the numbers and the PR's state. */
-.sb-diff { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 18px; margin-left: 4px; padding: 0 5px; border-radius: 5px; background: var(--hover); font: 500 11.5px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
-.sb-diff .sb-add { color: var(--good, #15803d); }
-.sb-diff .sb-del { color: var(--bad, #b91c1c); }
-.sb-row-branch { display: flex; align-items: center; gap: 6px; min-width: 0; height: 18px; margin-top: 1px; padding-left: 24px; }
-.sb-card .sb-tree .sb-row .sb-row-branch { padding-left: 23px; }
-.sb-branch { flex: 1; min-width: 0; overflow: hidden; color: var(--text-muted); font: 400 12px/18px var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
-.sb-row-branch .sb-pr { height: 18px; margin-left: auto; padding: 0 5px; border-radius: 5px; background: var(--hover); font: 500 11.5px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
-.sb-pr-num { font-variant-numeric: tabular-nums; }
-.sb-row[data-link-drop] { box-shadow: inset 0 0 0 1.5px var(--live); border-radius: var(--r-md); }
-
-/* A linked thread's row end (Orca's agent rows): its tool, its model, its age. */
-.sb-kid-end { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
-.sb-model { max-width: 86px; overflow: hidden; font: 400 11.5px/1 var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
-.sb-age { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.sb-row:has(.sb-kid-end) .sb-row-end { width: auto; min-width: 50px; }
-.sb-shared { padding: 0 4px; border: 1px solid var(--border-strong, var(--border)); border-radius: 4px; color: var(--text-muted); font-size: 10.5px; line-height: 14px; }
-.sb-queued { opacity: .7; cursor: default; }
-.sb-queued .dass-row-title { color: var(--text-muted); }
-/* The other computer a thread runs on, on its row (Arun, 2026-12-16): the diff chip's shape, quiet, its name cut short if long. */
-.sb-on-machine { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 18px; max-width: 92px; margin-left: 4px; padding: 0 5px; border-radius: 5px; background: var(--hover); color: var(--text-muted); font: 500 11.5px/1 var(--font-sans); }
-.sb-on-machine svg { flex: none; }
-.sb-on-machine-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* On a row's second line: where it runs, in words, before its branch; the branch gives way first. */
-.sb-running-on { display: inline-flex; flex: none; align-items: center; gap: 4px; max-width: 70%; color: var(--text-muted); font: 500 12px/18px var(--font-sans); }
-.sb-running-on svg { flex: none; }
-.sb-running-on-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sb-running-on + .sb-branch::before { content: "·"; margin-right: 6px; color: var(--faint); }
-/* The row end's tool mark centred on the title's line (Arun, 2026-12-14: "make sure the model icon for the parent threads are
-   properly centered with the session title text"): the end is a box the title line's height, its mark in the middle; the hover
-   actions, taller, spill over it rather than grow the row ("broken on hover"). */
-/* On the title's baseline, not stretched over the row's line: stretched, the pin and ⋯ centred on a line the diff and ring made
-   taller and sat 3.4px above the name in a card (Arun, 2026-12-16: "the pin and three dots are not properly placed in the tab
-   card"). The slot's own line is a strut the title's size (style.css), so its marks and buttons centre on the name. */
-html .sb-panel-inner .sb-scroll .sb-row > .flex > .sb-row-end { display: inline-flex; align-items: center; justify-content: flex-end; align-self: baseline; height: auto; }
-.sb-card .sb-tree .sb-row .sb-row-end::before { font-size: 13px; }
-html .sb-panel-inner .sb-scroll .sb-kids .sb-row .sb-row-end::before { font-size: 12.5px; }
-/* No margin on the pin and ⋯: on hover they are placed at the slot's middle (style.css, top 50%), and a -4px top margin there lifted
-   them 4px above the name on every row in the sidebar (Arun, 2026-12-16). Placed so, they never grow the row anyway. */
-.sb-row .sb-row-end > .dass-row-time { align-items: center; line-height: 1; }
-/* On hover the pin and ⋯ take the marks' place: the marks, kept unseen (style.css), are lifted out of the line rather than squeezed
-   beside the buttons, where two of them stacked and grew the row (Arun, 2026-12-14: "still not fixed for hover"). */
-html .sb-panel-inner .sb-scroll .dass-row.sb-row:is(:hover, [data-menu="true"], :focus-visible, :has(:focus-visible)) .sb-row-end > .dass-row-time { position: absolute; pointer-events: none; }
-/* Linked rows, tighter (Arun, 2026-12-14: "make the rows a bit tighter"), each with its tool's mark before its age. */
-html .sb-panel-inner .sb-scroll .sb-kids > .dass-row.sb-row, html .sb-panel-inner .sb-scroll .sb-card .sb-tree .sb-kids > .dass-row.sb-row { min-height: 26px; height: 26px; justify-content: center; padding-top: 0 !important; padding-bottom: 0 !important; }
-.sb-kid-end { gap: 6px; }
-
-/* A project's threads on your other computers, counted once on its card (ProjectFacts); each row names its own computer. */
-.sb-card-away { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.sb-card-away + .sb-card-fact, .sb-card-fact + .sb-card-away { margin-left: 10px; }
-/* A linked row's title comes first (Arun, 2026-12-18: "Change…" beside "ArunsMac…"): on these one-line rows the computer is its mark
-   alone, the same width on every row so they line up, its name on hover; the project card says "2 on ArunsMacStudio". */
-html .sb-panel-inner .sb-scroll .sb-row .sb-on-machine { flex: none; width: 20px; padding: 0; justify-content: center; }
-html .sb-panel-inner .sb-scroll .sb-row .sb-on-machine-name { display: none; }
-/* Its branch renamed in place (the row menu's Rename branch): the field takes the branch line's height, in its own text. */
-.sb-row-branch .inline-edit.sb-branch-rename { flex: 1 1 auto; height: 20px; margin: 0 0 0 -6px; padding: 0 5px; font: 400 12px/18px var(--font-sans); }

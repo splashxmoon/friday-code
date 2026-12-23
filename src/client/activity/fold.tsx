@@ -369,6 +369,7 @@ export function setupLine(ev: SessionEvent): boolean {
 export const ShipCard = lazy(() => import("../ShipCard.js"));
 
 export const HIDDEN = new Set<string>([
+  "task.handed", // its task given to the thread it came from (group-run.ts finishHere): it leaves Needs you, and the parent's chat says it
   "workspace.state", // spec 32: the thread's workspace line and sheet say it, never the feed
   "place.step", // the thread's live line and its agent's word say it, never the feed
   // Agreements between linked threads: the Between agents card and the next turn's Friday note say them, never a row of their own.
@@ -593,7 +594,8 @@ export function group(events: SessionEvent[], streaming: boolean | ReadonlySet<s
   /** Blocks drawn just above a note that came before them in the log (stopNote). */
   const above = f?.above ?? new Map<RunItem, Item>();
   // A queued message changed is one message: the one it replaced, or the one taken back to be changed, isn't drawn beside it as
-  // "Taken back before the agent read it" (2026-10-28 QA; Arun: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
+  // "Taken back before the agent read it" (2026-10-28 QA; Arun: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL"). Nor is one
+  // taken back and not sent again (Arun, 2026-12-22: "if it is taken back it shouldnt still be there in the chat too").
   const edited = f?.edited ?? new Set<number>();
   /** Friday's notes with no turn open, each a row until its lane's next turn opens and takes them in. */
   const pend = f?.pend ?? new Map<string, Item[]>();
@@ -627,7 +629,7 @@ export function group(events: SessionEvent[], streaming: boolean | ReadonlySet<s
   for (const ev of added) {
     const b = ev.body;
     if (b.type === "instruction" && b.replaces !== undefined) edited.add(b.replaces);
-    else if (b.type === "instruction.withdrawn" && b.toEdit) edited.add(b.seq);
+    else if (b.type === "instruction.withdrawn") edited.add(b.seq);
   }
   for (const ev of added) {
     const t = ev.body.type;
@@ -699,7 +701,8 @@ export function group(events: SessionEvent[], streaming: boolean | ReadonlySet<s
     if (!shown) continue;
     // Friday setting an agent out of usage to carry on by itself is said once, in that turn's own line (LimitNote), not again as
     // a row of its own (audit CODE-5 A, Arun 2026-11-04). Somebody setting it by hand is still a row.
-    if (t === "resume.scheduled" && (ev.body as Extract<EventBody, { type: "resume.scheduled" }>).auto) continue;
+    // A retry after the model's service failed has no LimitNote to say it: its line stays, "tries it again at …" (thread-9).
+    if (t === "resume.scheduled" && ((b) => b.auto && b.why !== "outage")(ev.body as Extract<EventBody, { type: "resume.scheduled" }>)) continue;
     // A settings change with nothing to say is not a row. Switching model is
     // the case: it changes what the next step costs, not what the room is
     // looking at, and it left a line reading "You" with nothing after it.
@@ -1029,7 +1032,7 @@ export function foldGoesOn(f: GroupFold, events: SessionEvent[]): boolean {
   for (let i = 0; i < f.log.length; i++) if (events[i] !== f.log[i]) return false;
   for (let i = f.log.length; i < events.length; i++) {
     const b = events[i]!.body;
-    if ((b.type === "instruction" && b.replaces !== undefined) || (b.type === "instruction.withdrawn" && b.toEdit)) return false;
+    if ((b.type === "instruction" && b.replaces !== undefined) || b.type === "instruction.withdrawn") return false;
   }
   return true;
 }

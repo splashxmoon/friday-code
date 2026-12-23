@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { ENGINE_NAMES, type EngineTool } from "../types.js";
+import { personHome } from "../own-home.js";
 import { frontmatter, skillHomes } from "./tool-commands.js";
 
 /**
@@ -124,7 +125,9 @@ export async function skillsNote(tool: EngineTool, cwd: string, home = homedir()
   const native = [...nativeDirs(tool, cwd, home).map((d) => path.resolve(d)), ...(tool === "claude" ? plugins : []), ...extra.filter((x) => x.tool === tool).map((x) => path.resolve(x.dir))];
   // The repository's, where the Skills page finds them too (each tool's folder, and a package's a folder down).
   const project = await import("./skill-library.js").then((m) => m.projectSkillDirs(cwd)).catch(() => [] as string[]);
-  const others = [...skillDirs(cwd, home).map((d) => path.resolve(d)), ...project.map((d) => path.resolve(d)), ...plugins, ...extra.map((x) => path.resolve(x.dir))].filter((d, i, all) => !native.includes(d) && all.indexOf(d) === i && !builtIn(d));
+  // A Friday with a home of its own writes its skills there (own-home.ts), and its agents are told of those too.
+  const ours = home === homedir() && personHome() !== home ? [path.join(personHome(), ".agents", "skills")] : [];
+  const others = [...skillDirs(cwd, home).map((d) => path.resolve(d)), ...ours, ...project.map((d) => path.resolve(d)), ...plugins, ...extra.map((x) => path.resolve(x.dir))].filter((d, i, all) => !native.includes(d) && all.indexOf(d) === i && !builtIn(d));
   const seen = new Set((await Promise.all(native.map(skillsIn))).flat().map((s) => s.name));
   const found: MachineSkill[] = [];
   for (const s of (await Promise.all(others.map(skillsIn))).flat()) {

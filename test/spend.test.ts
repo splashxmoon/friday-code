@@ -22,6 +22,15 @@ test("a model id is read plainly and priced at its list price, each kind at its 
   assert.equal(Math.round(usdOf(t, p) * 100) / 100, 1.8 + 1.5 + 0.6 + 1.5);
 });
 
+test("a cache read is priced as Anthropic lists it for that model, not at a tenth for all of them", () => {
+  const read = (m: string) => Math.round(priceFor("claude", m)!.read * 1000) / 1000;
+  assert.deepEqual(["claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-fable-5"].map(read), [0.2, 0.2, 0.25, 1]);
+  assert.deepEqual(["claude-opus-5-6", "claude-opus-5-5", "claude-opus-5-5-20261001", "claude-opus-5", "claude-opus-4-8"].map(read), [0.2, 0.2, 0.2, 0.5, 0.5]);
+  assert.deepEqual(["claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6"].map(read), [0.1, 0.1, 0.2, 0.3]);
+  assert.deepEqual(["claude-haiku-5-5", "claude-haiku-4-5"].map(read), [0.01, 0.1]);
+  assert.deepEqual(["opus", "sonnet", "fable", "haiku"].map(read), [0.2, 0.1, 0.2, 0.01], "a bare name is the current model");
+});
+
 test("spend split by model, day, lane and run, who started each, unpriced tokens kept apart", () => {
   const now = Date.UTC(2026, 10, 15, 12);
   const asked = ev({ type: "instruction", text: "Research seat pricing\nin detail", interrupt: false, attachments: [] }, "L1", now - 3000, human);

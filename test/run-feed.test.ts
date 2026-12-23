@@ -441,8 +441,9 @@ test("a queued message that was edited is drawn once, as it is now", () => {
   const shown = (events: SessionEvent[]) => group(events, false).flatMap((i) => (i.kind === "event" && i.ev.body.type === "instruction" ? [i.ev.body.text] : []));
   assert.deepEqual(shown([ev(1, said("Version one")), ev(2, said("Version two", { replaces: 1 })), ev(3, { type: "instruction.withdrawn", seq: 1 })]), ["Version two"]);
   assert.deepEqual(shown([ev(1, said("Draft")), ev(2, { type: "instruction.withdrawn", seq: 1, toEdit: true }), ev(3, said("Draft, changed"))]), ["Draft, changed"]);
-  // Taken back for good is still said.
-  assert.deepEqual(shown([ev(1, said("Never mind")), ev(2, { type: "instruction.withdrawn", seq: 1 })]), ["Never mind"]);
+  // Taken back for good: gone from the chat too (Arun, 2026-12-22: "if it is taken back it shouldnt still be there in the chat too").
+  assert.deepEqual(shown([ev(1, said("Never mind")), ev(2, { type: "instruction.withdrawn", seq: 1 })]), []);
+  assert.deepEqual(shown([ev(1, said("Keep this")), ev(2, said("Never mind this")), ev(3, { type: "instruction.withdrawn", seq: 2 })]), ["Keep this"]);
 });
 
 test("a run written as cut off by a lost connection, then learned to have finished, reads as finished", () => {

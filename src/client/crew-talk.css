@@ -123,7 +123,9 @@
 .activity-main[data-crew] .tm-rsp :is(.rsp-say, .rsp-answer) { padding: 9px 14px 10px; border-radius: 6px 18px 18px 18px; background: color-mix(in srgb, var(--ink) 5%, var(--bg)); color: var(--ink); }
 .activity-main[data-crew] .tm-rsp .rsp-main > :is(.rsp-say, .rsp-answer) { margin: 0; }
 .activity-main[data-crew] .tm-rsp .rsp-main > :is(.rsp-say, .rsp-answer) + :is(.rsp-say, .rsp-answer) { margin-top: -4px; border-top-left-radius: 6px; }
-.activity-main[data-crew] .group.is-user:not(.human-other) .msg-bubble { background: var(--ink) !important; color: var(--bg) !important; box-shadow: none; border-radius: 16px 4px 16px 16px !important; padding: 9px 14px 10px !important; font-size: 14px; line-height: 23px; }
+.activity-main[data-crew] .group.is-user:not(.human-other) .msg-bubble { background: var(--ink) !important; color: #191919 !important; box-shadow: none; border-radius: 16px 4px 16px 16px !important; padding: 9px 14px 10px !important; font-size: 14px; line-height: 23px; }
+/* Solid words: --bg is see-through in Frosted and under a backdrop, so the bubble's words were too (crew-26). */
+:root:not(.dark) .activity-main[data-crew] .group.is-user:not(.human-other) .msg-bubble { color: #fafaf9 !important; }
 .activity-main[data-crew] .group.is-user:not(.human-other) .msg-bubble :is(a, code, span) { color: inherit; }
 .activity-main[data-crew] .group.is-user:not(.human-other) .msg-bubble .tm-mention { --t: color-mix(in srgb, var(--c, var(--bg)) 34%, transparent); color: inherit; }
 

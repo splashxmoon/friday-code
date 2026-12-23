@@ -24,8 +24,6 @@ import type { CodeGraph } from "../code-graph.js";
 
 /** The code map, loaded when it is first opened: it is the one heavy view here. */
 const CodeMap = lazy(() => import("./CodeMap.js").then((m) => ({ default: m.CodeMap })));
-import { openInCode, registerIdeTaker } from "./ide/mode.js";
-import { joinPath } from "./openIn.js";
 
 /**
  * Deep Dive (deep-dive.ts): a repo explained, page by page, by the person's own coding tool, with every claim pointing at the
@@ -359,20 +357,14 @@ function Repo({ identity, repo, onBack }: { identity: Identity; repo: string; on
     return () => clearInterval(t);
   }, [busy, load]);
 
-  // The repo's folder: a citation Shift-clicked (or "Open in the IDE" on the lines) opens the file in the IDE at its line, Code on
-  // the repo (Arun, 2026-11-20: "Every file mention opens in the IDE", Deep Dive citations among them).
+  // The repo's folder.
   const folder = detail?.dive.folder;
-  const folderRef = useRef(folder);
-  folderRef.current = folder;
   // A citation pressed in a page or an answer (AnswerParts FileChip), or a file in its list: its lines, read from this computer.
   useEffect(() => {
     const on = (e: Event) => {
-      const d = (e as CustomEvent<{ path: string; line?: number; ide?: boolean; outside?: boolean; taken?: boolean }>).detail;
+      const d = (e as CustomEvent<{ path: string; line?: number }>).detail;
       if (!d?.path) return;
-      // The IDE on the repo's folder; one that another page already opened it in (a chat kept in Code's column) is not opened twice.
-      if (d.ide && !d.outside && d.taken) return;
       e.preventDefault();
-      if (d.ide && !d.outside && folderRef.current) return void ((d.taken = true), openInCode(joinPath(folderRef.current, d.path), d.line, { folder: folderRef.current }));
       const start = d.line ?? 1;
       const end = rangeEnd(texts.current, d.path, start);
       void api<{ file: string; from: number; lines: string[]; total: number }>(identity, `/api/deepdive/code?key=${q}&file=${encodeURIComponent(d.path)}&start=${start}&end=${end}`).then(
@@ -381,8 +373,7 @@ function Repo({ identity, repo, onBack }: { identity: Identity; repo: string; on
       );
     };
     addEventListener("friday:open-file", on);
-    const off = registerIdeTaker(() => isLocal() && !!folderRef.current);
-    return () => (removeEventListener("friday:open-file", on), off());
+    return () => removeEventListener("friday:open-file", on);
   }, [identity, q]);
   useEffect(() => {
     if (!code) return;
@@ -1185,11 +1176,6 @@ function CodeView({ code, folder, onClose }: { code: Code; folder?: string; onCl
           {code.file.slice(cut + 1)}
         </span>
         {"start" in code && <span className="dd-code-range">{code.start === code.end ? `line ${code.start}` : `lines ${code.start}–${code.end}`}</span>}
-        {folder && isLocal() && !("error" in code) && (
-          <button type="button" className="icon-btn tiny" aria-label="Open in the IDE" title="Open in the IDE" onClick={() => openInCode(joinPath(folder, code.file), code.start, { folder })}>
-            <Icon name="code" size={14} />
-          </button>
-        )}
         <button type="button" className="icon-btn tiny" aria-label="Close the code" onClick={onClose}>
           <Icon name="x" size={14} />
         </button>

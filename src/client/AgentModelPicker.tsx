@@ -145,11 +145,11 @@ export function AgentModelPicker({
   route,
   effort,
   ownOnly,
+  browseFirst,
   toolsOnly = false,
   own: ownGiven,
   modelOnly = false,
   accounts = null,
-  auto = null,
 }: {
   /** The tool's accounts, when it has more than one here: a row of their own (design D). */
   accounts?: AccountChoice | null;
@@ -160,7 +160,8 @@ export function AgentModelPicker({
    */
   modelOnly?: boolean;
   engine: EngineTool | "";
-  onEngine: (t: EngineTool | "") => void;
+  /** `model` is one of that tool's, picked with it. True when the screen sets both in one go. */
+  onEngine: (t: EngineTool | "", model?: string) => unknown;
   /** The CLI's model, when a CLI is the agent. */
   model: string;
   onModel: (id: string) => void;
@@ -178,8 +179,6 @@ export function AgentModelPicker({
   onThinking?: (t: Thinking) => void;
   /** What suits the task being typed (useRouteHint): drawn on the rows, a bar of room left on each tool and Best on the pick. */
   route?: RouteHint | null;
-  /** Auto (ide/auto-tool.tsx; Arun, 2026-11-20): a row on the rail, and its card (what it picked and why) over the models while on. */
-  auto?: { on: boolean; set: (on: boolean) => void; card: ReactNode } | null;
   /** Given for a coding tool that takes an effort level: a column of its own beside the models, and a word on the pill. */
   effort?: EffortChoice | null;
   /**
@@ -187,6 +186,8 @@ export function AgentModelPicker({
    * haven't: a teammate's picker (Teammates.tsx), where Friday's own models never run.
    */
   ownOnly?: boolean;
+  /** Pressing a tool only shows its models; the switch waits for a model picked (a crew mate's picker, crew-19). */
+  browseFirst?: boolean;
   /** Coding tools alone, with no row for your own keys and local models: a linked thread's tool on a plan card (ThreadSplit RunChip). */
   toolsOnly?: boolean;
   /** The own models to offer, read from the computer the agent runs on, when that isn't this browser's (a teammate's). */
@@ -201,7 +202,7 @@ export function AgentModelPicker({
   panel.current = Panel;
   const [PickerPanel] = useState(() => () => panel.current());
   const cliModels = useEngineModelInfo(engine || "claude", identity);
-  // Models this person set up on their computer (Settings › Your models): any plan, and on Solo what Friday Code runs on.
+  // Models this person set up on their computer (the Models page): any plan, and on Solo what Friday Code runs on.
   const ownHere = fridaySide.useOwnModels(identity);
   const own = ownGiven ?? ownHere;
 
@@ -545,7 +546,7 @@ export function AgentModelPicker({
       </div>
     ) : null;
 
-    const pickTool = (t: EngineTool) => (onEngine(t), setRow("model"), setBrowse(t));
+    const pickTool = (t: EngineTool) => (browseFirst || onEngine(t), setRow("model"), setBrowse(t));
 
     // How hard it works, as one row of its levels (the compact picker, Arun 2026-11-18: "a bit more comapct and easy to use and
     // understand"): Friday Code's reasoning, or a coding tool's effort, a level locked to this person saying why when pressed.
@@ -565,7 +566,10 @@ export function AgentModelPicker({
     // them). A tool shown is the tool chosen, as the Tool row did; your keys are shown before they are chosen, so one not set up yet
     // says how to add one rather than switching to nothing (Arun, 2026-11-18: "make it easy to swtich between subcriptions and
     // keys/local models too").
-    const shownKey = browse === "own" || browse === "fav" || browse === "more" ? browse : engine || "own";
+    // A tool just pressed shows its own models at once: until the switch settled the list was still the old tool's, and a model
+    // pressed in it took the thread back to that tool (the switch test, 2026-12-22).
+    const coming = browse !== "" && browse !== "own" && browse !== "fav" && browse !== "more" && browse !== engine && ((s) => !s.disabled && !s.absent && s.ready !== false)(toolState(browse)) ? browse : "";
+    const shownKey = browse === "own" || browse === "fav" || browse === "more" ? browse : coming || engine || "own";
     const ownOffered = !solo || own.length > 0 || !!ownOnly;
     const favOf = (t: string, id: string) => favs.has(`${t}|${id}`);
     const flip = (t: string, id: string) => {
@@ -586,8 +590,9 @@ export function AgentModelPicker({
         return void (onFridayModel(id), setOpen(false));
       }
       if (t === engine) return choose(id);
+      // One switch to that tool on that model where the screen can do both; else the model once the tool is in.
+      if (onEngine(t as EngineTool, id) === true) return setOpen(false);
       pending.current = { t: t as EngineTool, id };
-      onEngine(t as EngineTool);
     };
     const star = (t: string, id: string) => (
       <span role="button" tabIndex={-1} className="mpc-star" data-on={favOf(t, id) || undefined} aria-label={favOf(t, id) ? "Remove from favourites" : "Add to favourites"} title={favOf(t, id) ? "Remove from favourites" : "Add to favourites"} onClick={(e) => (e.stopPropagation(), flip(t, id))}>
@@ -682,7 +687,7 @@ export function AgentModelPicker({
       const off = !!state && (state.disabled || !!state.absent || state.ready === false);
       // The tool with more than one account here, on the one it runs as: that account's reading, not its own sign-in's.
       const own = key === engine && accounts && accounts.rows.length > 1 ? accounts.rows.find((a) => a.id === accounts.now) : undefined;
-      const lim = own ? (own.out ? { used: 100 } : own.used !== undefined ? { used: Math.round(own.used * 100) } : null) : key !== "fav" && key !== "own" && key !== "auto" ? limitOf(key as EngineTool) : null;
+      const lim = own ? (own.out ? { used: 100 } : own.used !== undefined ? { used: Math.round(own.used * 100) } : null) : key !== "fav" && key !== "own" ? limitOf(key as EngineTool) : null;
       const tip = [label, state ? (state.disabled || state.absent ? "Not installed" : state.ready === false ? "Not set up" : "") : "", lim ? `${lim.used}% of its limit used` : ""].filter(Boolean).join(" · ");
       return (
         <button key={key} type="button" className="mpc-tab" data-on={on || undefined} data-off={off || undefined} disabled={!!state?.disabled} aria-pressed={on} aria-label={tip} title={tip} onClick={pick}>
@@ -699,7 +704,7 @@ export function AgentModelPicker({
     const headLimit = engine && shownKey === engine ? limitOf(engine) : null;
     // Mythos is listed only once this account's check says it has it, and the check is asked for here, by who looks for it.
     const mythosAsk = engine === "claude" && /^(claude[\s-]*)?myth/i.test(query) && !gateOpen("mythos") && isLocal();
-    const listHead = query ? "Results" : shownKey === "fav" ? "Favourites" : shownKey === "own" ? "Your keys and local models" : shownKey === "more" ? "More tools" : agentName;
+    const listHead = query ? "Results" : shownKey === "fav" ? "Favourites" : shownKey === "own" ? "Your keys and local models" : shownKey === "more" ? "More tools" : coming ? ENGINE_NAMES[coming] : agentName;
     const acct = accounts?.rows.find((a) => a.id === accounts.now);
 
     return floating(
@@ -712,7 +717,6 @@ export function AgentModelPicker({
           {!modelOnly && (
             <div className="mpc-rail" role="group" aria-label={machineName ? `Tools on ${machineName}` : "Tools"}>
               {railItem("fav", "Favourites", <StarIcon className="size-[15px]" aria-hidden />, shownKey === "fav", () => setBrowse("fav"))}
-              {auto && engine && railItem("auto", "Auto tool: the one with the most room on your plans", <Icon name="scale" size={15} />, auto.on, () => auto.set(!auto.on))}
               {/* Connected first, then your keys and local models, then the tools not connected (Arun, 2026-11-18: "place the local
                   models and subscriptions selector thing above the coding tools that are not connected"). */}
               {here.filter(connected).map((t) => railItem(t, ENGINE_NAMES[t], <EngineMark tool={t} size={16} />, shownKey === t, () => pickTool(t), toolState(t)))}
@@ -822,9 +826,10 @@ export function AgentModelPicker({
                 {!own.length && !ownOnly && solo && <p className="mpc-none">Run on your own API key, or a model on this computer (Ollama, LM Studio), instead of a subscription.</p>}
                 {addOwn}
               </>
+            ) : coming ? (
+              toolList(coming)
             ) : (
               <>
-                {auto?.on && auto.card}
                 {modelOnly && favRows.some(Boolean) && group("Favourites", favRows, "favs")}
                 {engine && toolList(engine, modelOnly && favRows.some(Boolean) ? new Set([...favs].filter((k) => k.startsWith(`${engine}|`))) : undefined)}
                 {engine && model && model !== "auto" && !cliKnown && group(null, [line(engine, model, model, "Typed", true, null, model)], "typed")}

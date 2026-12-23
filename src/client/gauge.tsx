@@ -275,32 +275,6 @@ function ToolGlance({ tool, g, bare = false }: { tool: EngineTool; g: Glance; /*
   );
 }
 
-/**
- * A tool's accounts on this computer as the Usage page shows them (T3 Code's Usage › Limits has a bar per account): a card each,
- * in the order they refill (accountCards), who it is, its plan and its windows, and the one with the most room said.
- */
-export function AccountCardsView({ limits, tool, className = "" }: { limits: Read; tool: "claude" | "codex"; className?: string }) {
-  const cards = accountCards(limits, tool);
-  if (!cards) return null;
-  return (
-    <>
-      {cards.map((c) => (
-        <section key={c.id} className={`lh-acct ${className}`} aria-label={`${c.label} account`}>
-          <header className="lh-acct-head">
-            <b>{c.label}</b>
-            {c.tag && <span className="lg-tag">{c.tag}</span>}
-            {c.plan && <span className="lg-plan">{c.plan}</span>}
-          </header>
-          {c.email && <div className="lh-acct-who">{c.email}</div>}
-          <div className="lg-glance lg-one">
-            <ToolGlance tool={tool} g={{ rows: c.rows }} bare />
-          </div>
-        </section>
-      ))}
-    </>
-  );
-}
-
 /** The limits Friday can read, one tool under another: the rail's Usage card, and a Solo session's. */
 export function CodingToolLimits({ identity, only }: { identity: Identity; /** Just this tool's: the card over its own ring on the rail. */ only?: EngineTool }) {
   const limits = useToolLimits(identity);

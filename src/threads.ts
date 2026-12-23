@@ -70,12 +70,20 @@ export function threadsToSettle(events: SessionEvent[], threads: Thread[], lane:
   if (!ended) return [];
   // What the lane changed while it worked: files its edit tools wrote, files a machine reported edited, and files in a diff.
   const results = new Map<string, boolean>();
-  for (const e of events) if (e.body.type === "tool.result") results.set(e.body.callId, !e.body.isError);
+  for (const e of events) if (e.body.type === "tool.result") results.set(e.body.callId, !e.body.isError && !e.body.cut);
   const touched = (t: Thread, e: SessionEvent): boolean => {
     if (e.seq <= t.sent!.seq || e.seq > ended.seq || (e.lane ?? MAIN_LANE) !== lane) return false;
     const b = e.body;
     if (b.type === "folder.edited") return samePath(b.path, t.path);
-    if (b.type === "agent.diff") return b.files.some((f) => samePath(f.path, t.path));
+    // The diff is everything since the session began, so the file a note is on is in it already (panels-24): touched only when its
+    // entry differs from the lane's last diff before the note was sent.
+    if (b.type === "agent.diff") {
+      const now = b.files.find((f) => samePath(f.path, t.path));
+      if (!now) return false;
+      const prior = events.findLast((x) => x.seq <= t.sent!.seq && (x.lane ?? MAIN_LANE) === lane && x.body.type === "agent.diff");
+      const was = prior?.body.type === "agent.diff" ? prior.body.files.find((f) => samePath(f.path, t.path)) : undefined;
+      return !was || JSON.stringify(was) !== JSON.stringify(now);
+    }
     if (b.type === "agent.message")
       return b.toolCalls.some((c) => {
         if (!WRITES.has(c.name) || results.get(c.id) !== true) return false;

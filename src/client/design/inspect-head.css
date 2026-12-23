@@ -1,0 +1,21 @@
+/* The top of the right panel (inspect-head.tsx): what is selected, finding a control, and what is most done to it. */
+.dz-ins-head > .dzq-kind { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dzq { display: flex; flex: none; align-items: center; gap: 8px; padding: 0 12px 10px; }
+.dzq-find { flex: 1 1 0; min-width: 0; }
+.dzq-find .ui-tfc { --ui-tfc-shadow: 0 0 0 1px var(--border); }
+.dzq-acts { display: flex; flex: none; margin-inline-end: -5px; }
+.dz-ins .dzq-acts [aria-disabled="true"] { opacity: .4; cursor: default; }
+.dzq-found { display: flex; flex-direction: column; margin: -4px; }
+.dzq-found > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; padding: 0 8px; border-radius: var(--r-sm); font-size: 12.5px; line-height: 18px; color: var(--ink); cursor: pointer; }
+.dzq-found > div[data-on] { background: var(--hover); }
+.dzq-found span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dzq-found span + span { flex: none; font-size: 12px; color: var(--text-muted); }
+.dzq-found p { margin: 0; padding: 6px 8px; font-size: 12.5px; line-height: 18px; color: var(--text-muted); }
+
+/* A folded section draws its rows for as long as someone looks for one, and shows none of them. */
+.dz-rows[hidden] { display: none; }
+.dz-sec:has(> .dz-rows[hidden]) .dz-sec-head { margin-bottom: 0; }
+/* The one that was found, for a moment. */
+[data-found] { border-radius: var(--r-sm); animation: dzq-lit 1.6s ease-out; }
+@keyframes dzq-lit { 0%, 60% { background: var(--acc-soft); box-shadow: 0 0 0 4px var(--acc-soft); } }
+@media (pointer: coarse) { .dzq-found > div { min-height: 36px; } }

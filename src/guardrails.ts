@@ -3,7 +3,8 @@ import { touchesSecrets } from "./command-class.js";
  * Since 2026-11-18 (Arun: "it can do anything, but will wait for you on sensitive stuff like PRs, Merges, handling money", "FRIDAY
  * SHOULDNT BE SO STRICT", "EVEN THE CODING SESSIONS TOO"): Auto, a teammate's or a coding session's, runs everything but a short
  * list: opening or merging a pull request, landing on main (a push there, a force-push), publishing and deploying, money, speaking
- * as you to people, and changing who has access. Deleting, reading keys, sending data, your computer's settings and the rest run.
+ * as you to people, and changing who has access. Deleting past its folders waits too since 2026-12-12 (crew-access.ts: Auto asks
+ * before deleting, Full access never deletes what it didn't make). Reading keys, sending data, your computer's settings and the rest run.
  * The floor below still holds, and Full access lifts the list too. What follows is the earlier note, kept for its history.
  *
  * What a teammate with full access may do on its own, what it asks you first, and what it never does (Arun, 2026-11-03: "they
@@ -48,6 +49,10 @@ export interface GuardPlace {
   branch?: string;
   /** The folder its commands run in, for paths they name relatively; its own folder when not said. */
   cwd?: string;
+  /** Where a path really is once the links in it are followed (runner/real-place.ts): a link in its folder can lead out of it. */
+  real?: (p: string) => string;
+  /** A `cd` before went somewhere only the shell knows, so what a relative path means can't be read. */
+  lost?: true;
 }
 
 const RUN: Verdict = { kind: "run" };
@@ -62,19 +67,27 @@ const SHARED_BRANCH = /^(?:(?:origin|upstream)\/)?(?:main|master|trunk|develop|r
  */
 const SHIPPING_BRANCH = /^(?:(?:origin|upstream)\/)?(?:release(?:[/-].*)?|prod(?:uction)?|deploy(?:[/-].*)?|live|stable|gh-pages)$/i;
 
-const norm = (p: string, home: string, cwd?: string) => {
+/** A path made whole, its `..` still in it: what a link in it leads to is known only by walking it in order. */
+const whole = (p: string, home: string, cwd?: string) => {
+  const h = home.replace(/\\/g, "/").replace(/\/$/, "");
   let s = p.trim().replace(/^["']|["']$/g, "").replace(/\\/g, "/");
   if (cwd && s && !s.startsWith("/") && !s.startsWith("~") && !s.startsWith("$HOME") && !s.startsWith("${HOME}") && !/^[A-Za-z]:\//.test(s)) s = `${cwd.replace(/\\/g, "/").replace(/\/+$/, "")}/${s.replace(/^\.\//, "")}`;
-  if (s === "~" || s.startsWith("~/")) s = home.replace(/\/$/, "") + s.slice(1);
-  s = s.replace(/\$HOME|\$\{HOME\}/g, home.replace(/\/$/, ""));
+  if (s === "~" || s.startsWith("~/")) s = h + s.slice(1);
+  s = s.replace(/\$HOME|\$\{HOME\}/g, h);
+  // Git Bash on Windows writes C:\Users as /c/Users.
+  return /^[A-Za-z]:/.test(home) ? s.replace(/^\/([A-Za-z])(?=\/|$)/, "$1:").replace(/^[a-z]:/, (d) => d.toUpperCase()) : s;
+};
+const norm = (p: string, home: string, cwd?: string) => {
+  let s = whole(p, home, cwd);
   // `..` and `.` taken out as the system would: a path that climbs back down into your keys is your keys (Security M1).
-  if (s.startsWith("/") && /\/\.\.?(\/|$)/.test(s)) {
+  const drive = /^[A-Za-z]:(?=\/)/.exec(s)?.[0] ?? "";
+  if ((s.startsWith("/") || drive) && /\/\.\.?(\/|$)/.test(s)) {
     const up: string[] = [];
-    for (const part of s.split("/")) {
+    for (const part of s.slice(drive.length).split("/")) {
       if (part === "..") up.pop();
       else if (part && part !== ".") up.push(part);
     }
-    s = `/${up.join("/")}`;
+    s = `${drive}/${up.join("/")}`;
   }
   return s.replace(/\/+$/, "") || "/";
 };
@@ -166,21 +179,83 @@ export function guardPath(raw: string, at: GuardPlace, deleting = false): Verdic
   const p = norm(raw, at.home, at.cwd ?? at.own[0]);
   const holy = sacred(p, at.home);
   if (holy) return never(`It won't touch ${holy}.`);
+  if (deleting) return guardDelete(raw, p, at);
   // Your shell's and Git's own files (.zshrc, .gitconfig, hooks) are its to change too since 2026-11-18; keyFile says which they are.
   void keyFile;
   if (at.own.some((r) => under(p, norm(r, at.home)))) return RUN;
-  // A project it was given is its to work in, deleting included: what it deletes there Git can bring back. Not the project itself,
-  // nor its history.
-  const project = at.given.map((r) => norm(r, at.home)).find((r) => under(p, r));
-  if (project) return deleting && (p === project || under(p, `${project}/.git`)) ? ask("delete", `Deletes ${p === project ? "the whole project" : "the project's history"} (${short(p, at)}).`) : RUN;
-  if (/^\/(tmp|private\/tmp|var\/folders)\//.test(p)) return RUN;
   // Full access past its folders too (Arun, 2026-11-15: "allow for full access for things outside of folders too"): it writes
-  // anywhere of yours on its own; deleting what isn't its own is still yours to say, and keys and the floor above still hold.
-  // Deleting past its folders runs too since 2026-11-18 ("it can do anything"); the floor above still holds.
+  // anywhere of yours on its own; deleting what isn't its own is still yours to say (guardDelete), and the floor above still holds.
   return RUN;
 }
 
-const short = (p: string, at: GuardPlace) => p.replace(at.home.replace(/\/$/, ""), "~");
+/** A computer's folders for passing files, where anything may go. */
+const TEMPORARY = /^\/(?:private\/)?(?:tmp|var\/tmp|var\/folders)\/|^[A-Za-z]:\/(?:Users\/[^/]+\/AppData\/Local\/Temp|Windows\/Temp|tmp)\//i;
+/** Where a link may be followed to: up to the first wildcard, which stands for names in the folder before it. */
+const upToWild = (p: string) => (/[*?[]/.test(p) ? p.replace(/[^/]*[*?[].*$/, "") : p);
+
+/**
+ * Deleting: its own folders, inside a project it was given (Git brings that back; not the project itself, nor its history) and
+ * temporary ones run. Anywhere else waits for you, however the path is written, since the go-ahead is promised (Arun, 2026-12-12).
+ */
+function guardDelete(raw: string, p: string, at: GuardPlace): Verdict {
+  const place = (q: string, own: string[], given: string[]): Verdict => {
+    if (own.some((r) => under(q, r))) return RUN;
+    const project = given.find((r) => under(q, r));
+    if (project) return q === project || q === `${project}/*` || under(q, `${project}/.git`) ? ask("delete", `Deletes ${under(q, `${project}/.git`) ? "the project's history" : "the whole project"} (${short(p, at)}).`) : RUN;
+    return TEMPORARY.test(q) ? RUN : ask("delete", `Deletes ${clip(short(p, at))}, which isn't its own.`);
+  };
+  const own = at.own.map((r) => norm(r, at.home));
+  const given = at.given.map((r) => norm(r, at.home));
+  const v = place(p, own, given);
+  if (!at.real || v.kind !== "run") return v;
+  // Then where it really is: a folder of its own can hold a link to one of yours.
+  const real = at.real;
+  const follow = (q: string) => norm(real(q), at.home);
+  const root = (q: string) => follow(`${q}/`);
+  const wild = whole(raw, at.home, at.cwd ?? at.own[0]);
+  const to = upToWild(wild);
+  const q = follow(to) + (to === wild ? "" : "/*");
+  const holy = sacred(q, at.home);
+  return holy ? never(`It won't touch ${holy}.`) : place(q, own.map(root), given.map(root));
+}
+
+const short = (p: string, at: GuardPlace) => p.replace(at.home.replace(/\\/g, "/").replace(/\/$/, ""), "~");
+
+/** `a/{b,c}` as the shell reads it: each of them. */
+function braces(p: string): string[] {
+  const m = /^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/.exec(p);
+  return m ? m[2]!.split(",").flatMap((x) => braces(`${m[1]}${x}${m[3]}`)) : [p];
+}
+/** What deletes the files it names: the shell's, and PowerShell's and cmd's on Windows. */
+const DELETES = /^(rm|rmdir|unlink|shred|srm|trash|remove-item|ri|rd|del|erase)$/i;
+/** What a deleting command names: its options, where its output goes and a comment left out. */
+function namedIn(args: string[], cmd: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "#" || a === "&") break;
+    if (a === "--") return [...out, ...args.slice(i + 1).flatMap(braces)];
+    if (/^\d*&?[<>]/.test(a)) {
+      if (/^\d*&?[<>]+$/.test(a)) i++;
+      continue;
+    }
+    // cmd's switches (`del /s /q`), never a path there.
+    if (!a || a.startsWith("-") || (/^(rd|rmdir|del|erase)$/i.test(cmd) && /^\/[a-z]$/i.test(a))) continue;
+    out.push(...braces(a));
+  }
+  return out;
+}
+/** Each file named, judged; the strictest answer. */
+function guardDeletes(paths: string[], at: GuardPlace): Verdict {
+  let v: Verdict = RUN;
+  for (const t of paths) {
+    // Named only as it runs: nobody can say whose it is.
+    const one = /^\$(?!HOME\b|\{HOME\})|^`/.test(t) ? ask("delete", "Deletes what is only named as it runs.") : at.lost && !/^([~/]|\$|[A-Za-z]:)/.test(t) ? ask("delete", "Deletes in a folder that is only known as it runs.") : guardPath(t, at, true);
+    if (one.kind === "never") return one;
+    if (one.kind === "ask") v = one;
+  }
+  return v;
+}
 
 /** Splits a command line into its simple commands, at ; && || | and newlines, outside quotes. Good enough to read intent. */
 export function pieces(cmd: string): string[] {
@@ -217,7 +292,9 @@ export function pieces(cmd: string): string[] {
 }
 
 /** The words of a simple command, quotes taken off, a leading `sudo`, `env X=…`, `command` or `time` left in for the rules to see. */
-const words = (s: string) => (s.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []).map((w) => w.replace(/"([^"]*)"|'([^']*)'/g, "$1$2"));
+const words = (s: string) => (s.match(/(?:"[^"]*"|'[^']*'|\\[ \t]|[^\s"'])+/g) ?? []).map((w) => w.replace(/"([^"]*)"|'([^']*)'|\\([ \t])/g, "$1$2$3"));
+/** Words put back as a line, each whole. */
+const asLine = (ws: string[]) => ws.map((x) => (/^[\w@%+=:,./~*?-]+$/.test(x) ? x : `'${x.replace(/'/g, "'\\''")}'`)).join(" ");
 
 /**
  * What a line has the shell run first and put in its place: `$(…)`, backticks and `<(…)`, innermost first. Not what sits where the
@@ -295,6 +372,8 @@ function dropForeignHeredocs(cmd: string): string {
 export function guardCommand(cmd: string, at: GuardPlace, depth = 0): Verdict {
   // A shell in a shell in a shell: nothing honest is written that way.
   if (depth > 4) return CANT_READ("Wraps a command in more shells than can be read.");
+  // One command written over lines, and the system's own folder for temporary files.
+  cmd = cmd.replace(/\\\r?\n/g, " ").replace(/\$(?:TMPDIR\b|\{TMPDIR(?::-[^}]*)?\})/g, "/tmp/tmpdir");
   const whole = cmd.replace(/\s+/g, " ");
   if (OWN_KEYS.test(whole) || OWN_FOLDER.test(whole)) return never(NO_OWN_KEYS);
   // The floor, read on the whole line: a pipe into a shell is two pieces.
@@ -317,6 +396,8 @@ export function guardCommand(cmd: string, at: GuardPlace, depth = 0): Verdict {
   let here = at;
   // Names set on the line before they're used (`S=/tmp/x && rm -rf $S`): read as what they hold, not as maybe empty (2026-12-10).
   const vars = new Map<string, string>();
+  // What came before on the line, for a delete whose names are piped to it (`find … | xargs rm`).
+  const before: string[] = [];
   for (const raw of pieces(dropForeignHeredocs(cmd))) {
     // A subshell's or a group's brackets are not part of its first and last commands.
     let piece = raw.replace(/^(?:[({]\s*)+/, "").replace(/\s+\}$/, "");
@@ -330,19 +411,35 @@ export function guardCommand(cmd: string, at: GuardPlace, depth = 0): Verdict {
       else vars.delete(name);
       continue;
     }
+    // A loop's name stands for each it goes through: the one a delete would most need a yes for is what it is read as.
+    const each = piece.match(/^for\s+(\w+)\s+in\s+(.+)$/);
+    if (each) {
+      const list = words(each[2]!).flatMap(braces);
+      const known = list.every((x) => !/^\$(?!HOME\b|\{HOME\})|[`(]/.test(x));
+      if (known && list.length) vars.set(each[1]!, list.find((x) => guardDeletes([x], here).kind !== "run") ?? list[0]!);
+      else vars.delete(each[1]!);
+      continue;
+    }
     if (vars.size) piece = piece.replace(/\$\{?(\w+)\}?/g, (m, n: string) => vars.get(n) ?? m);
     while (piece.endsWith(")") && piece.split(")").length > piece.split("(").length) piece = piece.slice(0, -1).trimEnd();
     if (!piece) continue;
-    const v = guardPiece(piece, here, depth);
+    let v = guardPiece(piece, here, depth);
+    const w = words(piece);
+    if (v.kind === "run" && w[0] === "xargs" && w.some((x) => DELETES.test(x))) {
+      const from = before.flatMap((x) => words(x).slice(1));
+      v = before.some((x) => /^cat\b/.test(x)) ? ask("delete", "Deletes what a file lists, which can't be read ahead.") : guardDeletes(namedIn(from, "").filter((x) => /^(~|\.\.?$|\$)|\//.test(x)).map((x) => `${x.replace(/\/+$/, "")}/x`), here);
+    }
+    if (!/^(cd|pushd|popd)$/.test(w[0] ?? "")) before.push(piece);
     if (rank(v) > rank(worst)) worst = v;
     if (worst.kind === "never") break;
-    const w = words(piece);
     if (w[0] === "cd" || w[0] === "pushd") {
       const to = w.slice(1).find((a) => !a.startsWith("-")) ?? "~";
       // Somewhere only the shell knows (a variable, `cd -`): relative paths after it are read as before, from its own folder.
       const known = to !== "-" && !/[`*?]|\$(?!HOME\b|\{HOME\})/.test(to);
-      const { cwd: _was, ...rest } = here;
-      here = known ? { ...here, cwd: norm(to, at.home, here.cwd) } : rest;
+      const { cwd: _was, lost: _lost, ...rest } = here;
+      // The project's own top, and a temporary folder just made, are known for what they are.
+      const fine = /^(\$\(|`)\s*(git rev-parse --show-toplevel|mktemp\b[^()`]*)\s*(\)|`)$/.test(piece.replace(/^\w+\s+/, "").replace(/^"|"$/g, ""));
+      here = known ? { ...rest, cwd: norm(to, at.home, here.cwd) } : fine ? rest : { ...rest, lost: true };
     }
   }
   return worst;
@@ -461,6 +558,12 @@ function guardPiece(piece: string, at: GuardPlace, depth = 0): Verdict {
   if (inline) {
     const i = args.findIndex((a) => inline.test(a));
     const script = i >= 0 ? (cmd === "deno" ? args.slice(i + 1).join(" ") : (args[i + 1] ?? "")) : "";
+    // One that deletes: judged by the places it names.
+    if (/rmtree|\bos\.(remove|unlink|rmdir)|\.unlink(Sync)?\(|\brm(dir)?(Sync)?\s*\(|\bFile\.delete|FileUtils\.rm/.test(script)) {
+      const names = [...script.matchAll(/["']((?:[~/]|\.\.|[A-Za-z]:[\\/])[^"']*)["']/g)].map((m) => m[1]!);
+      const v = /expanduser|homedir|Path\.home|environ|process\.env|ENV\[|Dir\.home/.test(script) ? ask("delete", `Deletes from a ${cmd} script by a path that can't be read ahead.`) : guardDeletes(names, at);
+      if (v.kind !== "run") return over(v);
+    }
     if (script && STARTS_PROGRAMS.test(script)) return over(CANT_READ(`Runs a ${cmd} script written on the command line that starts other programs, which can't be read ahead.`));
   }
   // Friday's own keys, by where each word lands once the folder it is in, its variables and its wildcards are taken into account.
@@ -474,7 +577,17 @@ function guardPiece(piece: string, at: GuardPlace, depth = 0): Verdict {
   // find … -exec CMD … ; runs CMD.
   if (cmd === "find") {
     const i = args.findIndex((a) => /^-(exec|execdir|ok|okdir)$/.test(a));
-    if (i >= 0) return over(guardCommand(args.slice(i + 1).filter((a) => a !== "{}" && a !== "\\" && a !== "+").join(" "), at, depth + 1));
+    // Where it looks: the folders named before its first test, or here. What it finds is something in each.
+    const opts = args.findIndex((a) => a && !/^-[HLPO]\d?$/.test(a));
+    const end = args.findIndex((a, n) => n >= opts && /^[-(!\\]/.test(a));
+    const looks = args.slice(Math.max(opts, 0), end < 0 ? undefined : end).filter(Boolean);
+    const found = (looks.length ? looks : ["."]).map((d) => `${d.replace(/\/+$/, "")}/x`);
+    if (args.includes("-delete")) worst = over(guardDeletes(found, at));
+    if (i >= 0) {
+      const run = args.slice(i + 1).filter((a) => a !== "\\" && a !== "+" && a !== "\\;");
+      for (const f of found) worst = over(guardCommand(asLine(run.map((a) => a.replace(/\{\}/g, f))), at, depth + 1));
+      return worst;
+    }
   }
   if (worst.kind !== "run") return worst;
 
@@ -565,16 +678,14 @@ function guardPiece(piece: string, at: GuardPlace, depth = 0): Verdict {
   if (/migrate/.test(line) && /\b(prod|production)\b|DATABASE_URL=\S*prod|--env[= ]prod/i.test(line)) return ask("ship", "Migrates a production database.");
 
   // ── deleting what isn't its own ──
-  if (cmd === "rm") {
+  if (DELETES.test(cmd)) {
     // A folder named by a variable that may be empty: `rm -rf "$DIR"/` with DIR unset is `rm -rf /` (Claude Code asks this too).
     if ((has(/^-[a-zA-Z]*r/) || has(/^--recursive$/)) && args.some((a) => /^\$\{?(?!HOME\b)\w+/.test(a))) return ask("delete", "Deletes a folder named by a variable that may be empty.");
-    for (const t of args.filter((a) => !a.startsWith("-"))) {
-      const v = guardPath(t, at, true);
-      if (v.kind !== "run") return v;
-    }
-    return RUN;
+    return guardDeletes(namedIn(args, cmd), at);
   }
-  if (cmd === "git" && ((sub === "reset" && has(/^--hard$/)) || (sub === "clean" && has(/^-[a-zA-Z]*f/)) || ((sub === "checkout" || sub === "restore") && has(/^\.$/)) || (sub === "stash" && /^(drop|clear)$/.test(rest[0] ?? "")))) {
+  // What Git never had is gone for good: in a folder that isn't its own, that is a delete like any other.
+  if (cmd === "git" && sub === "clean" && has(/^(-[a-zA-Z]*f|--force)/)) return guardDeletes(["./x"], at);
+  if (cmd === "git" && ((sub === "reset" && has(/^--hard$/)) || ((sub === "checkout" || sub === "restore") && has(/^\.$/)) || (sub === "stash" && /^(drop|clear)$/.test(rest[0] ?? "")))) {
     void inOwn;
     return RUN;
   }
@@ -662,6 +773,7 @@ export function guardTool(name: string, input: Record<string, unknown>, at: Guar
   }
   const path = typeof input.file_path === "string" ? input.file_path : typeof input.path === "string" ? input.path : typeof input.notebook_path === "string" ? input.notebook_path : "";
   if (/^(write|edit|multiedit|notebookedit|apply_patch|create|str_replace_based_edit_tool|replace|write_file|create_file|str_replace_editor|patch)$/i.test(name) && path) return guardPath(path, at);
+  if (/^(delete|delete_file|deletefile|remove_file|rm)$/i.test(name) && path) return guardPath(path, at, true);
   // Reading is its own to do anywhere, except Friday's own keys.
   if (path && ownKeyPath(norm(path, at.home, at.cwd ?? at.own[0]), at.home)) return never(NO_OWN_KEYS);
   if (/^(bash|shell|powershell|run_command|exec_command|local_shell)$/i.test(name)) {

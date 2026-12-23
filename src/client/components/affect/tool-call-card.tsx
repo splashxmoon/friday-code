@@ -86,6 +86,10 @@ export type ToolCallGroupProps = {
   className?: string;
   /** The word after the count of red cards, in place of "failed" (Security: "worked"). */
   failedWord?: string;
+  /** Said after the label in place of the count of red cards and the time (null: nothing), for a line whose label says it all. */
+  tail?: ReactNode;
+  /** What a screen reader is told once it is done, in place of "Used 3 tools, 1 failed". */
+  said?: string;
 };
 
 /* ---------- Card ---------- */
@@ -258,6 +262,8 @@ export function ToolCallGroup({
   onOpenChange,
   className,
   failedWord = "failed",
+  tail,
+  said,
 }: ToolCallGroupProps) {
   const id = useId();
   const [openState, setOpenState] = useState(defaultOpen);
@@ -313,7 +319,7 @@ export function ToolCallGroup({
         {css}
       </style>
       <span className="ui-tclc-sr" role="status" aria-live="polite">
-        {running ? runningLabel : `${count}${failed ? `, ${failed} ${failedWord}` : ""}`}
+        {running ? runningLabel : (said ?? `${count}${failed ? `, ${failed} ${failedWord}` : ""}`)}
       </span>
 
       <button
@@ -334,8 +340,12 @@ export function ToolCallGroup({
           <span className={running ? "ui-tclc-group__label ui-tclc__shine" : "ui-tclc-group__label"} data-text={title}>
             {title}
           </span>
-          {!running && failed > 0 && <span className="ui-tclc-group__failed">· {failed} {failedWord}</span>}
-          {ms != null && <span className="ui-tclc-group__time">· {formatMs(ms, running)}</span>}
+          {tail !== undefined ? tail : (
+            <>
+              {!running && failed > 0 && <span className="ui-tclc-group__failed">· {failed} {failedWord}</span>}
+              {ms != null && <span className="ui-tclc-group__time">· {formatMs(ms, running)}</span>}
+            </>
+          )}
         </span>
         <Chevron />
       </button>

@@ -188,6 +188,8 @@ function Grid({ p, t, types, write, setCell, addRow }: TP) {
   const [renaming, setRenaming] = useState<{ c: number; v: string } | null>(null);
   const layer = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLTableElement>(null);
+  /** Escape was pressed: the blur its focus move fires drops the draft instead of saving it (crew-17). */
+  const dropping = useRef(false);
   const order = useMemo(() => {
     let idx = t.rows.map((_, i) => i);
     if (filter?.trim()) idx = idx.filter((i) => t.rows[i]!.some((c) => c.toLowerCase().includes(filter.trim().toLowerCase())));
@@ -373,11 +375,11 @@ function Grid({ p, t, types, write, setCell, addRow }: TP) {
                             autoFocus
                             value={cur.draft}
                             onChange={(e) => setCur({ ...cur, draft: e.target.value })}
-                            onBlur={() => commit()}
+                            onBlur={() => (dropping.current ? (dropping.current = false) : commit())}
                             onKeyDown={(e) => {
                               if (e.key === "Enter") (e.preventDefault(), commit([e.shiftKey ? -1 : 1, 0]));
                               else if (e.key === "Tab") (e.preventDefault(), commit([0, e.shiftKey ? -1 : 1]));
-                              else if (e.key === "Escape") (e.preventDefault(), setCur(null), (e.currentTarget.closest("td") as HTMLElement | null)?.focus());
+                              else if (e.key === "Escape") (e.preventDefault(), (dropping.current = true), setCur(null), (e.currentTarget.closest("td") as HTMLElement | null)?.focus(), (dropping.current = false));
                             }}
                             aria-label={`${t.cols[j]} of ${row[0] || `row ${i + 1}`}`}
                           />

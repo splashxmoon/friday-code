@@ -84,3 +84,13 @@ test("ticking: a stage by itself, or the chosen set staged", () => {
   const implied = commitSet({ staged: [], unstaged: ["a.ts", "b.ts"], untracked: [], conflicted: 0 }, []);
   assert.deepEqual(tick(implied, "a.ts", false), { stage: ["b.ts"], unstage: [] });
 });
+
+test("commitSet stays quick with thousands of changed files (tough-11)", () => {
+  const all = Array.from({ length: 3000 }, (_, i) => `pkg/src/f${i}.ts`);
+  const agent = all.filter((_, i) => i % 2 === 0).map((p) => p.slice("pkg/".length));
+  const t = performance.now();
+  const set = commitSet({ staged: [], unstaged: all, untracked: [], conflicted: 0 }, agent);
+  assert.ok(performance.now() - t < 200);
+  assert.equal(set.paths.size, 1500);
+  assert.ok(set.paths.has("pkg/src/f0.ts") && !set.paths.has("pkg/src/f1.ts"));
+});

@@ -34,25 +34,29 @@ const names: Partial<Record<EngineTool, string>> = ENGINE_NAMES;
 /** "Running npm test" → "Ran npm test": a step said as done, as the Agents hub says them. */
 const PAST: Record<string, string> = { Reading: "Read", Looking: "Looked", Searching: "Searched", Editing: "Edited", Writing: "Wrote", Running: "Ran", Starting: "Started", Checking: "Checked", Fetching: "Fetched", Asking: "Asked", Handing: "Handed", Making: "Made", Adding: "Added", Using: "Used" };
 /** One agent's finished steps, from its messages' tool calls (a failed result marks its step), newest last; the last 12. */
+// Walked from the end and stopped at 12: a long thread's log is thousands of events, read again on every one that streams in.
+// A call's result comes after it, so going back the failed results are met before their calls.
 function laneSteps(events: readonly SessionEvent[], lane: string): { lane: string; text: string; ts: number; failed: boolean }[] {
   const out: { lane: string; text: string; ts: number; failed: boolean }[] = [];
-  const byCall = new Map<string, (typeof out)[number]>();
-  for (const e of events) {
+  const failed = new Set<string>();
+  // Errors answered after a person stopped the turn are steps cut short, not steps that failed.
+  let late: string[] = [];
+  for (let i = events.length - 1; i >= 0 && out.length < 12; i--) {
+    const e = events[i]!;
     if ((e.lane ?? MAIN_LANE) !== lane) continue;
     const b = e.body;
-    if (b.type === "agent.message")
-      for (const c of b.toolCalls) {
+    if (b.type === "tool.result") {
+      if (b.isError && !b.interrupted) failed.add(b.callId), late.push(b.callId);
+    } else if (b.type === "run.started") late = [];
+    else if (b.type === "run.pause") for (const id of late.splice(0)) failed.delete(id);
+    else if (b.type === "agent.message")
+      for (let j = b.toolCalls.length - 1; j >= 0 && out.length < 12; j--) {
+        const c = b.toolCalls[j]!;
         if (c.name === "update_plan" || c.name === "todo") continue;
-        const step = { lane, text: describeCall(c).replace(/^\w+/, (w) => PAST[w] ?? w), ts: e.ts, failed: false };
-        out.push(step);
-        byCall.set(c.id, step);
+        out.push({ lane, text: describeCall(c).replace(/^\w+/, (w) => PAST[w] ?? w), ts: e.ts, failed: failed.has(c.id) });
       }
-    else if (b.type === "tool.result" && b.isError) {
-      const step = byCall.get(b.callId);
-      if (step) step.failed = true;
-    }
   }
-  return out.slice(-12);
+  return out.reverse();
 }
 
 /**

@@ -15,7 +15,6 @@ export const CONTEXT_KEYS = [
   "isLocal",
   "isDesktop",
   "inSession",
-  "inCode",
   "composerFocus",
   "terminalFocus",
   "editorFocus",
@@ -25,6 +24,30 @@ export const CONTEXT_KEYS = [
   "modalOpen",
 ] as const;
 export type ContextKey = (typeof CONTEXT_KEYS)[number];
+
+/** Each name in plain words, for Settings (start-28: the list showed isMac, composerFocus and the like). */
+export const CONTEXT_WORDS: Record<ContextKey, string> = {
+  isMac: "On a Mac",
+  isLocal: "In this app, not the team edition",
+  isDesktop: "In the desktop app",
+  inSession: "In a thread",
+  composerFocus: "Typing a message",
+  terminalFocus: "In the terminal",
+  editorFocus: "In the code editor",
+  editableFocus: "Typing anywhere",
+  sidePanelOpen: "The side panel is open",
+  sessionRunning: "An agent is working",
+  modalOpen: "A dialog is open",
+};
+
+/** A condition read out in words: "Typing a message, and not in the terminal". */
+export function whenWords(node: WhenNode): string {
+  const word = (n: string) => (CONTEXT_WORDS as Record<string, string>)[n] ?? n;
+  const low = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+  const go = (x: WhenNode, top: boolean): string =>
+    x.type === "identifier" ? (top ? word(x.name) : low(word(x.name))) : x.type === "not" ? `${top ? "Not" : "not"} ${low(go(x.node, true))}` : `${go(x.left, top)}${x.type === "and" ? ", and " : ", or "}${go(x.right, false)}`;
+  return go(node, true);
+}
 export type KeyContext = Readonly<Record<ContextKey, boolean>>;
 
 type Token = { type: "identifier"; value: string } | { type: "not" | "and" | "or" | "lparen" | "rparen" };

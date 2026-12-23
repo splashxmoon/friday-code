@@ -99,6 +99,15 @@ export function checkWords(st: CheckState): { text: string; tone: "pass" | "fail
   }
 }
 
+/** Friday's Fix it words, sent in the person's name (fixFirstText, run-block fixFailuresText): drawn as one short line (thread-20). */
+const FIX_ASK = /^(?:The check failed: `([^`\n]+)`|(?:This command is|These commands are) still failing:\n+\$ ([^\n]+))/;
+export function fixAskLine(text: string): string | null {
+  const m = FIX_ASK.exec(text);
+  if (!m) return null;
+  const cmd = (m[1] ?? m[2] ?? "").replace(/\s+2>&1/g, "").replace(/\s*\|\s*(?:tail|head)\b.*$/, "").trim();
+  return `Fix it: \`${cmd}\` ${m[1] ? "failed" : "is still failing"}`;
+}
+
 /** What Fix it asks the agent: the first failing check, the end of what it printed, and to fix that, honestly. */
 export function fixFirstText(s: Extract<CheckState, { phase: "failed" }>): string {
   const lines = s.tail.split(/\r?\n/);

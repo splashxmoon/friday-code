@@ -191,6 +191,16 @@ async function placed(item: VisualItem, cwd: string | undefined, roots: string[]
   return { ...item, path: at >= 0 ? path.join(places[at]!, path.relative(bases[at]!, full)) : full, size: st.size };
 }
 
+/**
+ * What a coding thread's agent has of this: only `show`, for a picture, video or file worth looking at. No cards: agents drew them
+ * unasked, a table or a row of numbers where a sentence would do (Arun, 2026-12-22: "get rid of random gen ui in coding sessions").
+ * Crew chats and rooms keep them all.
+ */
+export const CODE_SHOW_INSTRUCTIONS =
+  " show puts a picture, a video or a file in the chat: only when the person asked to see it, or a screenshot answers them better than words. Everything else goes in your reply as plain text: no cards, dashboards or decorated boxes.";
+/** What show_ui says in a coding thread, to a tool still holding the list from before its cards went. */
+export const NO_CARDS = "Cards aren't used in coding threads, so nothing was shown. Say it in your reply, in plain words.";
+
 export const GEN_UI_INSTRUCTIONS =
   " show puts what you made in the chat as it is (pictures, video, a PDF, a .md, a .csv, an .html page, a localhost page; takes on a design to pick from), rather than naming the file. show_ui draws a card in the chat: choices or pictures when the person must pick between a few concrete options (pictures for screenshots), changes after an edit worth their look, run for a test run or build they'd watch (keep it current with update_ui), select when they should tick which rows to act on, goahead before anything outward that needs their yes; for any work, stats for numbers worth a glance, draft for something written for somewhere (an email, a post) before it goes, slots to pick a time, matrix to weigh options, links for pages or pull requests, file for lines of a file, timeline for what happened or will; a table, chart, compare, form or sources where clearer than prose. With wait: true the call returns their press and you carry on. Use one where it is clearer than prose, not for every reply.";
 

@@ -3,6 +3,7 @@ import type { SelfRun } from "./team-selfrun.js";
 import type { MateApps } from "./mate-apps.js";
 import type { Hold, MateBudget } from "./team-budget.js";
 import type { Proof } from "./team-proof.js";
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { CUT_OFF_CHECK } from "./handoff.js";
 import { homedir } from "node:os";
@@ -15,7 +16,7 @@ import { cleanCheckIn, MAX_CHECKINS, type CheckIn } from "./teammate-checkins.js
 import { goalsNote, type Goal } from "./teammate-goals.js";
 import { overnightNote, type OvernightKind, type OvernightRule } from "./overnight.js";
 import { EFFORT_LEVELS, ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, isEngineEffort, type EngineEffort, type EngineMode, type EngineTool } from "./types.js";
-import { cleanProject, type RoomProject } from "./room-project.js";
+import { cleanProject, isFolderPath, type RoomProject } from "./room-project.js";
 import type { KnowledgeSource } from "./mate-knowledge.js";
 import { memoryRead } from "./mate-memory.js";
 import type { FactsAsk, Suggestion } from "./mate-suggestions.js";
@@ -34,7 +35,7 @@ import type { Initiative } from "./mate-initiative-words.js";
  * else in it and each start pins the account picked. It moves to another of the person's accounts for its tool only when its own
  * is signed out, never to get past a usage limit, and back once it is signed in again (crew-accounts.ts).
  *
- * Or on one of the person's own models (Settings › Your models: an OpenAI-format server such as Ollama or LM Studio, or a
+ * Or on one of the person's own models (the Models page: an OpenAI-format server such as Ollama or LM Studio, or a
  * provider on their key), through Friday Code (Arun, 2026-10-27: "be able to run your own models and stuff for teammates as
  * well"): `tool` "friday", `model` that model's id. Its lane is driven by Friday's own agent loop (agent/runtime.ts laneOwn) in
  * its folder, lent by a runner with no coding tool behind it; it has no usage limits of Friday's, so no backup and no switch.
@@ -304,6 +305,8 @@ export function cleanRoom(body: Record<string, unknown>, known: readonly string[
     if (folders.length > MAX_ROOM_FOLDERS) throw new Error(`A room adds up to ${MAX_ROOM_FOLDERS} folders.`);
   }
   const project = cleanProject(body.project);
+  // A folder that isn't on this computer made a room pointed at nothing, without a word (crew-35).
+  if (project && isFolderPath(project.repo) && !existsSync(project.repo)) throw new Error("That folder isn't there. Pick it again.");
   return { ...(name !== undefined ? { name } : {}), ...(members ? { members } : {}), ...(purpose !== undefined ? { purpose } : {}), ...(folders ? { folders } : {}), ...(project !== undefined ? { project } : {}) };
 }
 
@@ -349,8 +352,8 @@ export const backAt = (sw: NonNullable<Teammate["switched"]>) => sw.until ?? sw.
 export const offBackup = <T extends Teammate>(t: T): T => (t.switched ? { ...t, tool: t.switched.from, model: t.switched.fromModel, account: t.switched.fromAccount, effort: t.switched.fromEffort, switched: undefined } : t);
 
 /** What a teammate on its backup is told as it carries on: where it was, as the turn that ran out (handoff.ts handoffBrief). */
-export const backupText = (from: EngineTool, to: EngineTool, brief: string) =>
-  `[Friday] ${ENGINE_NAMES[from]} ran out of usage partway through your work, so you are on ${ENGINE_NAMES[to]} now. Carry on where you left off and finish it. ${CUT_OFF_CHECK}${brief ? `\n\n${brief}` : ""}`;
+export const backupText = (from: EngineTool, to: EngineTool, brief: string, why: "limit" | "signedOut" = "limit") =>
+  `[Friday] ${ENGINE_NAMES[from]} ${why === "signedOut" ? "isn't signed in on this computer any more" : "ran out of usage partway through your work"}, so you are on ${ENGINE_NAMES[to]} now. Carry on where you left off and finish it. ${CUT_OFF_CHECK}${brief ? `\n\n${brief}` : ""}`;
 
 /** A teammate's memory, in its own folder: read into its note with every turn, editable by the person. */
 export const MEMORY_FILE = "MEMORY.md";
@@ -413,7 +416,7 @@ export function cleanTeammate(body: Record<string, unknown>, tools: readonly str
   // On the person's own model: one of theirs, by its id, and never somebody else's (Arun, 2026-10-27: "be able to run your own
   // models and stuff for teammates as well"). A coding tool's model is its own name, never an own model's id.
   const model = s(body.model, 200);
-  if (own && !(isOwnModel(model) && !!owner && ownModelParts(model)?.owner === owner)) throw new Error("Pick one of your own models for it to run on (Settings › Your models).");
+  if (own && !(isOwnModel(model) && !!owner && ownModelParts(model)?.owner === owner)) throw new Error("Pick one of your own models for it to run on (the Models page).");
   // On another computer of yours: its id there, or "" for this one. Its paths are that computer's, kept as written (~ is its home).
   // An id is 16 hex characters in the open-source edition (local/computers.ts) and 12 on the hosted service (link/registry.ts).
   const machine = "machine" in body ? (typeof body.machine === "string" && /^[0-9a-f]{12}(?:[0-9a-f]{4})?$/.test(body.machine) ? body.machine : "") : null;

@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { createConnection, createServer } from "node:net";
-import { runGroup, testEnv } from "./test-group.mjs";
+import { ownHome, runGroup, testEnv } from "./test-group.mjs";
 
 /** Something listens on this port of this computer. */
 const answers = (port) =>
@@ -65,6 +65,7 @@ const timesOut = path.join(tmpdir(), `friday-test-times-${process.pid}.json`);
 // The open-source edition's tests run on the in-memory Redis it runs on (test/redis-stand-in.mjs), when it has that file.
 const standIn = existsSync("test/redis-stand-in.mjs") ? ["--import", "./test/redis-stand-in.mjs"] : [];
 const env = testEnv();
+const homeGone = ownHome(env);
 // No REDIS_URL and nothing on 6379, the tests' default: a Redis of the run's own, thrown away after. Bringing threads together runs a
 // plain `npm test` (thread-combine.ts), and every Redis test waited out the 25 minutes (2026-12-15).
 let ownRedis = null;
@@ -98,6 +99,7 @@ const code = await runGroup(
   { env, minutes: Number(process.env.FRIDAY_TEST_RUN_MIN) || 25, label: "npm test (FRIDAY_TEST_RUN_MIN)" },
 );
 ownRedis?.kill();
+homeGone();
 const fresh = readJson(timesOut);
 rmSync(timesOut, { force: true });
 if (Object.keys(fresh).length) {

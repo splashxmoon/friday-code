@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { fridayHome } from "./own-home.js";
 
 /**
  * Friday as a co-author on the commits made through it (Arun, 2026-12-07: "look into adding a friday collaborator thing too"), as
@@ -11,7 +11,7 @@ import { join } from "node:path";
 export const FRIDAY_COAUTHOR = "Friday <agent@tryfridaywork.com>";
 export const FRIDAY_TRAILER = `Co-authored-by: ${FRIDAY_COAUTHOR}`;
 
-const file = () => join(process.env.FRIDAY_HOME || join(homedir(), ".friday"), "git.json");
+const file = () => join(fridayHome(), "git.json");
 let cached: { at: number; on: boolean } | null = null;
 
 /** Whether commits carry Friday's line: read again at most every few seconds, so the setting takes effect without a restart. */

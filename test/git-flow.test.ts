@@ -145,6 +145,8 @@ test("a sync that clashes stops with the files; Continue waits for them, Abort p
   const y = await syncOf(r);
   assert.equal(y.synced, false);
   assert.deepEqual(y.clashed, ["soak.py"]);
+  // panels-10: what the thread's line reads, not git's own words.
+  assert.equal(y.output, "Sync stopped: 1 file clashes (soak.py)");
   let s = await flowStatusOf(r);
   assert.equal(s.clash["soak.py"], "both changed");
   assert.equal(s.midway?.kind, "merge");

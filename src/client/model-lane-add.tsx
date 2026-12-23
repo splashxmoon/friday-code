@@ -21,7 +21,7 @@ const HOST_MARKS = new Set(["groq", "mistral", "together", "ollama", "lmstudio"]
 /** Whether a provider has a mark of its own here, rather than a globe. */
 export const ownHostMarked = (provider?: string): boolean => !!provider && (!!LOGO[provider.toLowerCase()] || HOST_MARKS.has(provider.toLowerCase()) || provider.toLowerCase() === "xai");
 
-/** Where one of your own models runs, as a mark: its provider's logo or its server's, xAI's Grok, else a globe (Settings › Your models' too). */
+/** Where one of your own models runs, as a mark: its provider's logo or its server's, xAI's Grok, else a globe (the Models page's too). */
 export function OwnHostMark({ provider, size = 14 }: { provider?: string | undefined; size?: number }) {
   const id = provider?.toLowerCase();
   if (id && LOGO[id]) return <VendorMark vendor={LOGO[id]} size={size} />;

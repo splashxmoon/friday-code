@@ -43,6 +43,8 @@ export type MessageActionsProps = {
   reasons?: string[];
   /** The thumb already given, e.g. saved from an earlier visit – the bar starts with it pressed */
   defaultVote?: FeedbackKind | null;
+  /** Starts with the feedback row open, for a thumbs down pressed elsewhere (a menu) that goes on here */
+  defaultPanel?: boolean;
   /** Called with true when Read aloud starts and false when it stops */
   onSpeak?: (playing: boolean) => void;
   /** Controlled playing state, e.g. tied to your speech player */
@@ -165,6 +167,7 @@ export function MessageActions({
   onFeedback,
   reasons = DEFAULT_REASONS,
   defaultVote = null,
+  defaultPanel = false,
   onSpeak,
   speaking,
   speakDuration,
@@ -180,7 +183,7 @@ export function MessageActions({
   const [inner, setInner] = useState(() => Math.min(count - 1, Math.max(0, whole(defaultVersion, count - 1))));
   const [seenCount, setSeenCount] = useState(count);
   const [vote, setVote] = useState<FeedbackKind | null>(defaultVote);
-  const [panel, setPanel] = useState(false);
+  const [panel, setPanel] = useState(defaultPanel);
   const [reason, setReason] = useState<string | null>(null);
   const [other, setOther] = useState("");
   const [sent, setSent] = useState(false);
@@ -315,7 +318,7 @@ export function MessageActions({
     controls?: string;
     refEl?: Ref<HTMLButtonElement>;
   }) => (
-    <span className="ui-mac__item" key={o.key} data-flash={o.flash ? "" : undefined}>
+    <span className="ui-mac__item" key={o.key} data-action={o.key} data-flash={o.flash ? "" : undefined}>
       <button
         ref={o.refEl}
         type="button"

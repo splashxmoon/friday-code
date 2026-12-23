@@ -47,12 +47,12 @@ async function until(views: CombineView[], ok: (v: CombineView) => boolean): Pro
   throw new Error(`never got there: ${JSON.stringify(views.at(-1))}`);
 }
 
-test("a split is cleaned: names and tasks kept, a line for the card made from the task when none was given, four at most", () => {
+test("a split is cleaned: names and tasks kept, a line for the card made from the task when none was given, every one kept", () => {
   assert.equal(cleanSplit("x"), null);
   assert.equal(cleanSplit([{ title: "", task: "x" }]), null);
   const s = cleanSplit([{ title: " Rates ", task: "Fetch and cache exchange rates. Then more." }, { title: "Picker", task: "x", does: "Picker in the header" }, 1, {}, { title: "c", task: "c" }, { title: "d", task: "d" }]);
   assert.deepEqual(s!.map((t) => [t.title, t.does]), [["Rates", "Fetch and cache exchange rates"], ["Picker", "Picker in the header"], ["c", "c"], ["d", "d"]]);
-  assert.equal(cleanSplit(Array.from({ length: 9 }, (_, i) => ({ title: `t${i}`, task: "x" })))!.length, 4);
+  assert.equal(cleanSplit(Array.from({ length: 9 }, (_, i) => ({ title: `t${i}`, task: "x" })))!.length, 9, "none dropped past the fourth (2026-12-22)");
 });
 
 test("the commit message: the opener's title, then a line per thread", () => {

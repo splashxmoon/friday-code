@@ -173,6 +173,7 @@ html.dark .art-ptr svg path { fill: #f2f2f2; stroke: #111; }
 .art-item-reply input { height: 32px; padding: 0 10px; border-radius: var(--r-md); background: var(--hover); }
 .art-reply-line { display: flex; align-items: center; gap: 6px; margin-left: 26px; color: var(--ink-2); font-size: 13px; }
 .art-reply-line > b { color: var(--ink); font-weight: 500; }
+.art-done { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; color: var(--text-muted); font-size: 12px; }
 .art-running { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: var(--r-md); background: color-mix(in srgb, var(--who) 10%, transparent); color: var(--ink-2); font-size: 12px; }
 .art-diff { display: flex; flex-direction: column; gap: 3px; margin-left: 26px; font-size: 13px; }
 .art-diff del { padding: 1px 4px; border-radius: 4px; background: color-mix(in srgb, var(--t-red) 10%, transparent); color: var(--t-red); }
@@ -557,3 +558,5 @@ html.dark .art-start-look .al-notes i:nth-child(1) { background: color-mix(in sr
   .art-new-tabs > button[role="tab"] { padding: 0 8px; }
   .art-new-ask { margin: 0 12px 12px; }
 }
+/* Every mate is listed now, not the first few (crew-30): a long crew wraps rather than running off the bar. */
+.art-bar-ask, .art-new-faces { flex-wrap: wrap; max-width: 100%; }

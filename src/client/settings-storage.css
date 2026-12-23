@@ -13,6 +13,7 @@
 .sto-label > i { flex: none; width: 8px; height: 8px; border-radius: 2px; }
 .sto-size { min-width: 64px; color: var(--ink); font-size: 13px; font-weight: 500; line-height: 20px; font-variant-numeric: tabular-nums; text-align: right; }
 .sto-when { color: var(--text-muted); }
+.sto-unsaved { color: var(--amber, var(--text-muted)); }
 .sto-sum-acts { display: flex; flex: none; align-items: center; gap: 6px; }
 /* The first measurement's rows, in the shape of the real ones. */
 .sto-sk { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 14px 16px; }

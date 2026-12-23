@@ -4,6 +4,7 @@ import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { addWorktree, gitCall, NO_PROMPT, toplevel, workingTree } from "./git.js";
+import { remoteKey } from "./repo.js";
 import { makeWorkspace } from "./workspaces.js";
 import { branchForTitle } from "../workspace-model.js";
 
@@ -63,12 +64,13 @@ export async function sameWork(cwd: string, last: { head: string; tree: string; 
   return (await workingTree(root)).tree === last.tree;
 }
 
-export async function packWork(cwd: string): Promise<Packed> {
+/** `at`: a commit to send instead of the folder as it is now, whose own changes then stay behind (a new thread's start). */
+export async function packWork(cwd: string, at?: string): Promise<Packed> {
   const root = await toplevel(cwd);
-  const head = (await git(root, ["rev-parse", "HEAD"])).trim();
-  const branch = (await git(root, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "")).trim();
+  const head = (await git(root, ["rev-parse", at ? `${at}^{commit}` : "HEAD"])).trim();
+  const branch = at ? "" : (await git(root, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "")).trim();
   const remote = (await git(root, ["remote", "get-url", "origin"]).catch(() => "")).trim();
-  const { tree } = await workingTree(root);
+  const tree = at ? (await git(root, ["rev-parse", `${head}^{tree}`])).trim() : (await workingTree(root)).tree;
   const snapshot = (await git(root, ["commit-tree", tree, "-p", head, "-m", `Moved by Friday from ${hostname()}`], WHO)).trim();
   const ref = `refs/friday/moving/${randomUUID().slice(0, 8)}`;
   const file = path.join(tmpdir(), `friday-move-${randomUUID().slice(0, 8)}.bundle`);
@@ -90,26 +92,7 @@ export async function packWork(cwd: string): Promise<Packed> {
 }
 
 /** Two remote URLs for the same repository, whatever the spelling (ssh or https, a trailing .git). */
-export function sameRemote(a: string, b: string): boolean {
-  const n = (u: string) =>
-    u
-      .trim()
-      .toLowerCase()
-      .replace(/^[a-z+]+:\/\/([^@/]+@)?/, "")
-      .replace(/^[^@/]+@/, "")
-      .replace(/:(?!\d)/, "/")
-      .replace(/\/+$/, "")
-      .replace(/\.git$/, "");
-  // A folder's remote cloned from a file:// URL keeps its spaces encoded.
-  const d = (u: string) => {
-    try {
-      return decodeURI(n(u));
-    } catch {
-      return n(u);
-    }
-  };
-  return !!a && !!b && d(a) === d(b);
-}
+export const sameRemote = (a: string, b: string): boolean => !!a && !!b && remoteKey(a) === remoteKey(b);
 
 export interface Unpacked {
   path: string;

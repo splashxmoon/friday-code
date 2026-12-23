@@ -848,6 +848,9 @@ export const PromptInputTextarea = ({
       if (e.shiftKey) {
         return;
       }
+      // ⌘↵ in an empty box is the go-ahead card's key (permissions.tsx useAskKeys, the key printed on Run it): left to it, not
+      // swallowed as a send of nothing (thread-8).
+      if ((e.metaKey || e.ctrlKey) && e.currentTarget.value.trim() === "") return;
       e.preventDefault();
 
       // Check if the submit button is disabled before submitting

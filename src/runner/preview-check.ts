@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import { beforeBase, clipTargets, encodeScript, GIF_MAX_BYTES, gifTries, walkPage, type ClipMark, type ClipTarget } from "../clip-walk.js";
 import { CLIP, mergeErrors, pagesFor, VIEWS, webmWithDuration, type Layout } from "../preview-check.js";
-import { reusableServer } from "./dev-servers.js";
 import { inWorktreeLine } from "./git.js";
 import { listServers } from "./ports.js";
 import { previewStatusLive, previewTrouble, startPreview, stopPreview } from "./preview.js";
@@ -92,10 +91,6 @@ export async function planCheck(cwd: string, files: string[]): Promise<CheckPlan
   let info = await previewStatusLive(cwd);
   if (info?.ready) return { pages: await existing(info.url, guessed), url: info.url };
   if (!info) {
-    // The server Friday keeps for this folder (dev-servers.ts), up or on its way back up, is the one to look at: no second one is started
-    // (Arun, 2026-11-19, wave 4: "When an agent's run wants a server… reuse the running one instead of starting another").
-    const kept = await reusableServer(cwd, 15_000);
-    if (kept && (await servesHtml(kept.port))) return { pages: await existing(kept.url, guessed), url: kept.url };
     const port = await pickServer(await listServers(cwd), cwd, servesHtml);
     if (port) {
       const url = `http://localhost:${port}`;

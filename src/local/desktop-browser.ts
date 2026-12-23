@@ -8,12 +8,12 @@
  */
 import { app, BrowserWindow, ipcMain, session, webContents, type IpcMainEvent, type WebContents } from "electron";
 import { mkdirSync, writeFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { appAddress, browserKey, readOutput, secretField, setBrowserDriver, webPage, type BrowserAnswer, type BrowserAsk } from "../browser-driver.js";
 import { handedBack, handOverKind, handOverStep, screenLane, type PageForSignIn } from "../browser-screen.js";
 import { ConsoleBuffer, consoleForAgent, levelOf } from "../page-console.js";
 import { MAIN_LANE } from "../types.js";
+import { fridayHome } from "../own-home.js";
 
 interface Panel {
   /** The panel's tabs, by the page's own id: each a webview's webContents id. */
@@ -538,7 +538,7 @@ async function actOn(getWin: () => BrowserWindow | null, sid: string, lane: stri
       const png = img.toPNG();
       // Kept as a file too, so the agent can show it in the chat by naming it.
       // Under Friday's own folder, not the system's temporary one, which macOS empties: a screenshot shown in the chat stays.
-      const dir = path.join(process.env.FRIDAY_HOME || path.join(os.homedir(), ".friday"), "shots");
+      const dir = path.join(fridayHome(), "shots");
       const file = path.join(dir, `${sid}-${Date.now()}.png`);
       let saved = "";
       try {

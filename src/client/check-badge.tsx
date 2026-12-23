@@ -18,7 +18,7 @@ import { checkStateOf } from "../check-state.js";
 import { checkingNow, checkingTitle, checkingWord } from "../checking-now.js";
 import { useNow } from "./shared-clock.js";
 
-export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, canCheck, needed = true, notify }: {
+export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, canCheck, needed = true, notify, quiet }: {
   verdict: { text: string; tone: "pass" | "fail" | "none" };
   /** The test command the run ran, for the badge's tip. */
   title?: string | undefined;
@@ -33,6 +33,11 @@ export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, 
   /** Whether what it changed wants checking (check-need.ts): a docs-only change reads Done, with nothing to do. */
   needed?: boolean;
   notify: (text: string) => void;
+  /**
+   * Under a coding thread's finished turn (quiet-turn.ts): only a check under way (`asked`: one was just asked for), one that couldn't
+   * run, and tests that failed when nothing else there says so (`said`). Checked, Not checked and Done go unsaid.
+   */
+  quiet?: { asked: boolean; said: boolean };
 }) {
   const [asked, setAsked] = useState(false);
   const st = useMemo(() => checkStateOf(events, lane, endSeq), [events.length, lane, endSeq]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -53,6 +58,7 @@ export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, 
         {bg.what && <span className="rsp-check-note">{testPart(bg.what)}</span>}
       </span>
     );
+  if (quiet && (verdict.tone === "pass" || (verdict.tone === "fail" && quiet.said))) return null;
   // Its own tests ran in the run: the badge says how, as it always has.
   if (verdict.tone !== "none")
     return (
@@ -60,7 +66,7 @@ export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, 
         <Icon name={verdict.tone === "pass" ? "check" : "x"} size={12} /> {verdict.text}
       </span>
     );
-  const phase = st.phase === "none" && asked ? "checking" : st.phase;
+  const phase = st.phase === "none" && (asked || quiet?.asked) ? "checking" : st.phase;
   if (phase === "checking") {
     const cmd = st.phase === "checking" ? st.command : undefined;
     return (
@@ -84,6 +90,7 @@ export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, 
         <span className="rsp-check-note" title={st.why}>{st.why.length > 90 ? `${st.why.slice(0, 89)}…` : st.why}</span>
       </span>
     );
+  if (quiet) return null;
   if (st.phase === "clip")
     return (
       <span className="rsp-check">

@@ -22,6 +22,42 @@ const notRepo = new Set<string>();
 
 const branchesUrl = (sid: string, invite: string, lane: string) =>
   `/api/sessions/${encodeURIComponent(sid)}/repo?op=branches&invite=${encodeURIComponent(invite)}&lane=${encodeURIComponent(lane)}`;
+/** Told when a folder's answer changes, so every view of it follows. */
+const repoHeard = new Set<() => void>();
+
+/** Ask the folder its branches (once in 20 s for every view on the page) and remember whether it is a git repository at all. */
+function askRepo(sid: string, invite: string, lane: string): void {
+  const key = `${sid}:${lane}`;
+  if (Date.now() - (asked.get(key) ?? 0) < 20_000) return;
+  asked.set(key, Date.now());
+  void fetch(branchesUrl(sid, invite, lane))
+    .then((r) => r.json() as Promise<{ error?: string }>)
+    .then((r) => {
+      const no = /isn't a git repository/.test(r.error ?? "");
+      if (no === notRepo.has(key)) return;
+      if (no) notRepo.add(key);
+      else notRepo.delete(key);
+      for (const f of repoHeard) f();
+    })
+    .catch(() => {});
+}
+
+/**
+ * Whether this lane's folder answered that it isn't a git repository: commit, push, pull request and Ship can never work there
+ * (the app pass, thread-13 and panels-15), so they aren't offered.
+ */
+export function useNotRepo(sid: string, invite: string | undefined, lane: string): boolean {
+  const key = `${sid}:${lane}`;
+  const [no, setNo] = useState(() => notRepo.has(key));
+  useEffect(() => {
+    const hear = () => setNo(notRepo.has(key));
+    repoHeard.add(hear);
+    hear();
+    if (invite) askRepo(sid, invite, lane);
+    return () => void repoHeard.delete(hear);
+  }, [key, sid, invite, lane]);
+  return no;
+}
 
 /**
  * Which branch the folder is on, and a way to move it.
@@ -48,7 +84,7 @@ export function BranchButton({ sid, invite, send, lane, branch, idle = true, edi
     if (!r.ok) window.dispatchEvent(new CustomEvent("friday:notice", { detail: r.error ?? "Couldn't rename the branch." }));
   };
   const btn = useRef<HTMLButtonElement>(null);
-  const [none, setNone] = useState(() => notRepo.has(`${sid}:${lane}`));
+  const none = useNotRepo(sid, invite, lane);
 
   /**
    * The branch the folder is on now, asked of the folder itself.
@@ -59,21 +95,8 @@ export function BranchButton({ sid, invite, send, lane, branch, idle = true, edi
    */
   useEffect(() => {
     if (!idle) return;
-    const key = `${sid}:${lane}`;
-    const ask = () => {
-      // Shared by every pill on the page (the header's and the status bar's), so one folder is asked once.
-      if (Date.now() - (asked.get(key) ?? 0) < 20_000) return;
-      asked.set(key, Date.now());
-      void fetch(branchesUrl(sid, invite, lane))
-        .then((r) => r.json() as Promise<{ error?: string }>)
-        .then((r) => {
-          const no = /isn't a git repository/.test(r.error ?? "");
-          if (no) notRepo.add(key);
-          else notRepo.delete(key);
-          setNone(no);
-        })
-        .catch(() => {});
-    };
+    // Shared by every pill on the page (the header's and the status bar's), so one folder is asked once.
+    const ask = () => askRepo(sid, invite, lane);
     ask();
     const onFocus = () => document.visibilityState === "visible" && ask();
     window.addEventListener("focus", onFocus);
@@ -273,112 +296,6 @@ export function BranchCard({
         </button>
       )}
       <p className="branch-foot muted small">{renaming ? "Only here: one already pushed keeps its old name on GitHub until you push again." : "Uncommitted work stays where it is; git refuses the switch if it would be overwritten."}</p>
-    </div>,
-    document.body,
-  );
-}
-
-/** A branch of a folder not yet in a session, as the runner lists it (describe `branches`). */
-export interface FolderBranch {
-  name: string;
-  /** The other folder (a worktree) it is checked out in. */
-  elsewhere?: string;
-  /** Only origin has it, as this checkout last fetched. */
-  remote?: true;
-}
-
-/** How a picked branch is named to git: origin's own for one only origin has. */
-export const branchRef = (b: FolderBranch | undefined, name: string): string => (b?.remote ? `origin/${name}` : name);
-
-
-/**
- * Which branch a new session works on, picked before it starts (Arun, 2026-10-25: "make sure they can change the branch they
- * want to work on"). The same pill and card as the session's own branch button, but nothing moves here: the pick goes with the
- * start, and the runner puts the folder on it (or starts the new branch from it) once the session is the folder's.
- * `asBase`: picking where a new branch starts, so a branch checked out in another folder is fine to start from.
- */
-export function FolderBranchPick({ branches, current, value, onChange, asBase = false }: { branches: FolderBranch[]; /** What the folder is on now. */ current?: string; /** The pick; "" is the folder's own. */ value: string; onChange: (name: string) => void; asBase?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const btn = useRef<HTMLButtonElement>(null);
-  const shown = value || current || "";
-  return (
-    <>
-      <button
-        ref={btn}
-        type="button"
-        className={`branch-pill fcard-branch ${open ? "on" : ""}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title={asBase ? `The new branch starts from ${shown || "the current branch"}` : `The work happens on ${shown || "the current branch"}`}
-        aria-label={`${asBase ? "Start from" : "Work on"} branch: ${shown || "current"}`}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <Icon name="gitBranch" size={12} />
-        <span className="branch-name">{shown || "current branch"}</span>
-        <Icon name="chevronsUpDown" size={12} />
-      </button>
-      {open && <FolderBranchCard branches={branches} current={current} value={shown} asBase={asBase} trigger={btn.current} onPick={(n) => (onChange(n === current ? "" : n), setOpen(false))} onClose={() => setOpen(false)} />}
-    </>
-  );
-}
-
-function FolderBranchCard({ branches, current, value, asBase, trigger, onPick, onClose }: { branches: FolderBranch[]; current?: string; value: string; asBase: boolean; trigger: HTMLElement | null; onPick: (name: string) => void; onClose: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useDismiss(ref, onClose, trigger);
-  const [q, setQ] = useState("");
-  const [err, setErr] = useState("");
-  const typed = q.trim().toLowerCase();
-  // Never Friday's spare branches, kept ready for new sessions (audit CODE-16 A).
-  const hits = branches.filter((b) => (!spareBranch(b.name) || b.name === current) && (!typed || b.name.toLowerCase().includes(typed)));
-  const here = hits.filter((b) => !b.remote);
-  const origin = hits.filter((b) => b.remote);
-  // Checked out in another folder: git won't put this one on it too. As the place a new branch starts, it is fine.
-  const blocked = (b: FolderBranch) => !asBase && !!b.elsewhere && b.name !== current;
-  const pick = (b: FolderBranch) => (blocked(b) ? setErr(`“${b.name}” is checked out in ${b.elsewhere}. Git keeps a branch in one folder at a time: work on it there, or start a new branch from it here.`) : onPick(b.name));
-  const row = (b: FolderBranch) => (
-    <button
-      key={`${b.remote ? "o" : "h"}:${b.name}`}
-      type="button"
-      className={`branch-row ${b.name === value ? "on" : ""}`}
-      aria-disabled={blocked(b) ? true : undefined}
-      title={blocked(b) ? `Checked out in ${b.elsewhere}: git keeps a branch in one folder at a time` : b.remote ? `${b.name}, as origin had it when this folder last fetched` : b.name}
-      onClick={() => pick(b)}
-    >
-      <Icon name={b.name === value ? "check" : "gitBranch"} size={13} />
-      <span className="branch-name">{b.name}</span>
-      {b.name === current && <span className="branch-elsewhere">current</span>}
-      {blocked(b) && <span className="branch-elsewhere">in {b.elsewhere!.split(/[\\/]/).filter(Boolean).pop()}</span>}
-    </button>
-  );
-  const place = placeCard(trigger?.getBoundingClientRect(), 300, { want: 360, min: 160, prefer: "below" });
-  return createPortal(
-    <div ref={ref} className="branch-card surface" role="dialog" aria-label={asBase ? "Start the new branch from" : "Branch to work on"} style={{ ...place, position: "fixed", right: "auto", marginTop: 0 }}>
-      <div className="branch-find">
-        <Icon name="search" size={13} />
-        <input
-          autoFocus
-          value={q}
-          spellCheck={false}
-          placeholder="Find a branch"
-          aria-label="Find a branch"
-          onChange={(e) => (setQ(e.target.value), setErr(""))}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") return onClose();
-            if (e.key !== "Enter") return;
-            e.preventDefault();
-            const first = [...here, ...origin][0];
-            if (first) pick(first);
-          }}
-        />
-      </div>
-      <div className="branch-list">
-        {err && <p role="alert" className="error small branch-note">{err}</p>}
-        {here.map(row)}
-        {origin.length > 0 && <p className="muted small branch-head">On origin</p>}
-        {origin.map(row)}
-        {!hits.length && <p className="muted small branch-note">No branch matches “{q.trim()}”.</p>}
-      </div>
-      <p className="branch-foot muted small">{asBase ? "The new branch starts from this one." : "The folder moves to this branch as the session starts. A folder with uncommitted changes stays where it is."}</p>
     </div>,
     document.body,
   );

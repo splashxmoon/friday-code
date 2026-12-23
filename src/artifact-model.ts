@@ -60,6 +60,12 @@ function kindOfWord(w: string): { kind: ArtifactKind; meta?: ArtifactMeta } | nu
   return null;
 }
 
+/**
+ * Whether it belongs in a mate's own Work: it had a hand in it, or the person made it there (`place`). One the person made before that
+ * was kept has no mate at all, so each mate's Work shows it rather than none (the 2026-12-22 desktop pass: it was gone on Back).
+ */
+export const inWorkOf = (a: { hands: readonly { lane: string }[]; place?: string }, lane: string) => a.place === lane || a.hands.some((h) => h.lane === lane) || (!a.place && a.hands.every((h) => h.lane === "you"));
+
 /** An artifact kept before the four kinds, as one of them. */
 export function fromOldKind(kind: string): { kind: ArtifactKind; meta?: ArtifactMeta } {
   if (kind === "page") return { kind: "app" };
@@ -70,12 +76,17 @@ export function fromOldKind(kind: string): { kind: ArtifactKind; meta?: Artifact
 
 // ── Tables ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** CSV as rows of cells: quoted cells, commas and line breaks inside quotes, CRLF. */
+/**
+ * CSV as rows of cells: quoted cells, commas and line breaks inside quotes, CRLF. An empty line is no row; one of blank cells is, a row
+ * just added and not typed in yet (csvText writes a single blank cell as "").
+ */
 export function csvRows(text: string, max = 5000): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
   let q = false;
+  let quoted = false;
+  const isRow = () => row.length > 1 || quoted || !!row[0]!.trim();
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     if (q) {
@@ -84,24 +95,25 @@ export function csvRows(text: string, max = 5000): string[][] {
       else cell += c;
       continue;
     }
-    if (c === '"') q = true;
+    if (c === '"') q = quoted = true;
     else if (c === ",") row.push(cell), (cell = "");
     else if (c === "\n" || c === "\r") {
       if (c === "\r" && text[i + 1] === "\n") i++;
       row.push(cell);
       cell = "";
-      if (row.some((x) => x.trim())) rows.push(row);
+      if (isRow()) rows.push(row);
       row = [];
+      quoted = false;
       if (rows.length >= max) return rows;
     } else cell += c;
   }
   row.push(cell);
-  if (row.some((x) => x.trim())) rows.push(row);
+  if (isRow()) rows.push(row);
   return rows;
 }
 
-/** Rows as CSV again: a cell with a comma, a quote or a line break in quotes. */
-export const csvText = (rows: readonly (readonly string[])[]) => rows.map((r) => r.map((c) => (/[",\n\r]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(",")).join("\n");
+/** Rows as CSV again: a cell with a comma, a quote or a line break in quotes, and a row of one blank cell. */
+export const csvText = (rows: readonly (readonly string[])[]) => rows.map((r) => r.length === 1 && !r[0]!.trim() ? '""' : r.map((c) => (/[",\n\r]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(",")).join("\n");
 
 /** A table as its columns and rows, every row as wide as the columns. */
 export function tableOf(body: string): { cols: string[]; rows: string[][] } {

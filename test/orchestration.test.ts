@@ -76,7 +76,7 @@ test("a lone driver is offered the 8 tools it uses and a short brief; a thread w
   const names = l.tools.map((t) => t.name);
   const core = names.filter((n) => (SOLO_TOOLS as readonly string[]).includes(n));
   assert.equal(core.length, 8, names.join(", "));
-  assert.deepEqual(names.filter((n) => !(SOLO_TOOLS as readonly string[]).includes(n)), ["show_ui", "update_ui", "show"], "only what it shows the person on top, here");
+  assert.deepEqual(names.filter((n) => !(SOLO_TOOLS as readonly string[]).includes(n)), ["show"], "only what it shows the person on top, here; no cards in a coding thread");
   for (const gone of ["message_agent", "ask_agent", "post_tasks", "claim_files", "write_note", "message_session", "ask_session", "list_agents"]) assert.ok(!names.includes(gone), gone);
   assert.ok(!/several agents|list_agents|message_team/.test(l.instructions));
 
@@ -86,9 +86,9 @@ test("a lone driver is offered the 8 tools it uses and a short brief; a thread w
   assert.ok(full.tools.length > 30);
   // The number the spec asks for: what a lone driver's friday server costs each turn, before and after.
   console.log(`[orchestration] lone driver: ${full.tools.length} tools, ~${Math.round(size(full) / 4)} tokens before; ${l.tools.length} tools, ~${Math.round(size(l) / 4)} tokens after`);
-  assert.ok(size(l) < size(full) * 0.55, "about half the listing, the cards' own words included");
+  assert.ok(size(l) < size(full) * 0.55, "about half the listing");
   const core8 = l.tools.filter((t) => (SOLO_TOOLS as readonly string[]).includes(t.name));
-  assert.ok(JSON.stringify(core8).length + 1959 < size(full) / 4, "the slim set itself, under a quarter");
+  assert.ok(JSON.stringify(core8).length + 1959 < size(full) / 3, "the slim set itself, under a third (the full list lost the cards too, 2026-12-22)");
 
   // A thread it started (or one that started it) is a group: not alone.
   const parent = log([...base, [tool, { type: "thread.started", sid: "kid", title: "Docs", tool: "claude", invite: "x", fromName: "Claude Code" }]]);
@@ -96,6 +96,35 @@ test("a lone driver is offered the 8 tools it uses and a short brief; a thread w
   // A crew's room never is.
   const room = log([[ada, { type: "session.created", title: "Room", ownerId: ada.id, ownerName: ada.name, options: { team: true } } as EventBody]]);
   assert.equal(codeThread(project("s", room)), false);
+});
+
+// ── In a group, with the friday command in its shell (2026-12-22) ───────────────────────────────────────────────────────────────
+
+test("an agent in a group whose shell has the friday command is offered what it uses all through; without the command, everything", async () => {
+  const lead = log([...base, [tool, { type: "thread.started", sid: "kid", title: "Docs", tool: "claude", invite: "x", fromName: "Claude Code" }]]);
+  const kid = log([
+    [ada, { type: "session.created", title: "Docs", ownerId: ada.id, ownerName: ada.name, options: { parent: "s" } } as EventBody],
+    [ada, engine("claude")],
+    [tool, { type: "instruction", text: "Write the docs", interrupt: false, peer: { fromSid: "s", fromTitle: "Fix the parser", fromLane: MAIN_LANE, fromName: "Claude Code", by: { id: ada.id, name: ada.name } } } as EventBody],
+  ]);
+  const both = ["show_preview", "preview_screenshot", "ask_helper", "post_proof", "read_session", "message_session", "check_messages", "claim_files", "propose_agreement", "answer_agreement", "wake_me_when"];
+  for (const [who, events, own, not] of [["the thread that started others", lead, ["start_session", "manage_threads"], ["ask_session"]], ["a linked thread", kid, ["ask_session"], ["start_session", "manage_threads"]]] as const) {
+    const all = await mesh(events).listingFor("s", true);
+    const l = await mesh(events).listingFor("s", true, undefined, { command: true });
+    const names = l.tools.map((t) => t.name);
+    assert.deepEqual([...names].sort(), [...both, ...own, "show"].sort(), who);
+    for (const n of not) assert.ok(!names.includes(n), `${who}: not ${n}`);
+    assert.match(l.instructions, /friday help/);
+    assert.ok(size(l) < size(all) * 0.55, `${size(l)} of ${size(all)}`);
+    console.log(`[orchestration] ${who}: ${all.tools.length} tools, ~${Math.round(size(all) / 4)} tokens before; ${l.tools.length} tools, ~${Math.round(size(l) / 4)} tokens after`);
+    // Everything it left out is still there to be asked for (friday tools), and a lone or crew thread's list is as it was.
+    assert.equal((await mesh(events).listingFor("s", true, undefined, { command: true, full: true })).tools.length, all.tools.length);
+  }
+  assert.match((await mesh(lead).listingFor("s", true, undefined, { command: true })).instructions, /friday-orchestrate/, "how to run a group is the skill's to say");
+  const solo = log(base);
+  assert.deepEqual(await mesh(solo).listingFor("s", true, undefined, { command: true }), await mesh(solo).listingFor("s", true));
+  const room = log([[ada, { type: "session.created", title: "Room", ownerId: ada.id, ownerName: ada.name, options: { team: true } } as EventBody]]);
+  assert.deepEqual((await mesh(room).listingFor("s", true, undefined, { command: true })).tools.length, (await mesh(room).listingFor("s", true)).tools.length);
 });
 
 // ── F5: across threads ──────────────────────────────────────────────────────────────────────────────────────────────────────────

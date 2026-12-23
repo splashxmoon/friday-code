@@ -15,7 +15,6 @@ import { MoreTools, placeCard, useDismiss } from "./ui.js";
 import { splitTools } from "./engines.js";
 import { laneOwnModel } from "../model-lane.js";
 import { isOwnModel } from "../own-model-id.js";
-import { ownName } from "./ownModelStore.js";
 
 /**
  * Who works in this folder, changed in one press.
@@ -192,13 +191,18 @@ function useSwitchTool({ state, identity, sid, invite, lane, notify, onSetup, se
   };
 
   const swap = async (tool: EngineTool | "", model = "") => {
-    if (!engine || busy) return;
+    if (!engine) return;
+    // Picked while another switch is still going: made after it, the last pick winning. It was dropped without a word.
+    if (busy) return void (after.current = { tool, ...(model ? { model } : {}) });
     setBusy(true);
     try {
       // The same call a restart to change permissions makes, with a different
       // agent or model: the host's runner replaces itself on the same folder and lane.
       await hostApi(identity, "/api/runner/start", { method: "POST", body: sameLaneBody({ sid, invite, lane, e: engine, tool, ...(model ? { model } : {}) }) });
-      notify(!tool && isOwnModel(model) ? `Now on ${ownName(model)}` : `Now working with ${tool ? ENGINE_NAMES[tool] : "Friday Code"}${model ? ` · ${model}` : ""}`);
+      // The thread may say so a moment after the call returns; a pick made in between was held against the old tool.
+      for (let i = 0; i < 30 && seen.current !== tool; i++) await new Promise((r) => setTimeout(r, 100));
+      // No toast for a switch, here or while it waits for a turn to stop: the box already names its tool and model (Arun,
+      // 2026-12-07 "I hate it", 2026-12-22 "get rid of this tool tip"). Only one that failed says so.
     } catch (e) {
       notify(`Couldn't switch: ${(e as Error).message}`);
     } finally {
@@ -210,27 +214,28 @@ function useSwitchTool({ state, identity, sid, invite, lane, notify, onSetup, se
    * A switch picked while a turn runs: that turn is stopped (as Stop does), and the switch made once it has, rather than the person
    * told to wait (Arun, 2026-12-16: "make it very easy to switch tools"). The new tool is told what was done (carried.ts).
    */
-  const after = useRef<{ tool: EngineTool | "" } | { model: string; own?: true } | null>(null);
+  const after = useRef<{ tool: EngineTool | ""; model?: string } | { model: string; own?: true } | null>(null);
+  const seen = useRef(current);
+  seen.current = current;
   useEffect(() => {
     const next = after.current;
-    if (!next || running) return;
+    if (!next || running || busy) return;
     after.current = null;
-    if ("tool" in next) choose(next.tool);
+    if ("tool" in next) choose(next.tool, next.model);
     else void swap(next.own ? "" : current, next.model);
   });
-  const stopThen = (next: NonNullable<typeof after.current>, words: string) => {
+  const stopThen = (next: NonNullable<typeof after.current>) => {
     if (!send) return void notify("Let the current run finish, or pause it, before changing this.");
     after.current = next;
-    notify(`Stopping this turn, then ${words}…`);
     void send({ type: "run.pause", lane });
   };
-  const wait = (next?: NonNullable<typeof after.current>) => (next ? stopThen(next, "tool" in next ? `switching to ${next.tool ? ENGINE_NAMES[next.tool] : "Friday Code"}` : "changing the model") : notify("Let the current run finish, or pause it, before changing this."));
-  const choose = (tool: EngineTool | "") => {
-    if (tool === current && engine) return;
+  const wait = (next?: NonNullable<typeof after.current>) => (next ? stopThen(next) : notify("Let the current run finish, or pause it, before changing this."));
+  const choose = (tool: EngineTool | "", model = "") => {
+    if (tool === current && engine && !busy && (!model || model === engine.model)) return void (after.current = null); // back to what it is: a switch still waiting is off
     if (!engine) return onSetup?.(lane, tool);
     if (tool && !status(tool).ready) return onSetup?.(lane, tool);
-    if (running) return wait({ tool });
-    void swap(tool);
+    if (running) return wait({ tool, ...(model ? { model } : {}) });
+    void swap(tool, model);
   };
   return { engine, current, machine, busy, running, status, swap, wait, choose };
 }
@@ -268,7 +273,7 @@ function Switch({ state, me, identity, sid, invite, lane, events = [], notify, o
   return (
     <AgentModelPicker
       engine={current}
-      onEngine={choose}
+      onEngine={(t, m) => (choose(t, m), true)}
       model={engine?.model ?? ""}
       onModel={(m) => (m === (engine?.model ?? "") ? undefined : running ? wait({ model: m }) : void swap(current, m))}
       fridayModelId={laneModel ?? state.options.model ?? ""}
@@ -276,7 +281,7 @@ function Switch({ state, me, identity, sid, invite, lane, events = [], notify, o
       fridayName={fridayName}
       plan={plan}
       identity={identity}
-      toolState={(t) => ({ disabled: !!engine && ((running && !send && t !== current) || busy), hint: engine ? status(t).word : "on your computer", ...(engine ? { ready: status(t).ready, absent: status(t).word === "not installed" } : {}) })}
+      toolState={(t) => ({ disabled: !!engine && (running && !send && t !== current), hint: engine ? status(t).word : "on your computer", ...(engine ? { ready: status(t).ready, absent: status(t).word === "not installed" } : {}) })}
       machineName={engine?.hostName}
       thinking={state.options.thinking}
       onThinking={onThinking}

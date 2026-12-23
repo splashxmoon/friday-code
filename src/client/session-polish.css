@@ -84,10 +84,6 @@
 .session-view .rsp-head .rsp-needs { background: color-mix(in srgb, var(--amber) 14%, transparent); color: var(--needs); }
 .session-view .rsp-head .rsp-needs.is-theirs { background: var(--hover); color: var(--text-muted); }
 
-/* ── The change card's open-in-Code: its <> mark alone, a 28px square (the mock's diff button); its name and ⌘E stay in its tip. */
-.session-view .cc-head > .cc-code { width: 28px; padding: 0; justify-content: center; }
-.session-view .cc-head > .cc-code > .cc-code-word { display: none; }
-.session-view .cc-head > .cc-code > .cc-code-ic { display: block; }
 
 /* ── Cards of their own in the feed, in the reply's column and its full width rather than out at the avatar's edge: what an agent
    asks to run, and a check's tests (the feed keeps them in its own order, after the change card). */

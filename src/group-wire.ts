@@ -1,13 +1,15 @@
 import type { Redis } from "ioredis";
 import { signInvite } from "./auth.js";
 import type { Bus } from "./bus.js";
-import { GroupWatch, ownFiles } from "./group-run.js";
+import { GroupWatch, ownFiles, type GroupDeps } from "./group-run.js";
+import type { GroupTask } from "./groups.js";
 import { handoffBrief } from "./handoff.js";
 import { driverLane, pickHelper } from "./orchestration.js";
 import type { SessionCore } from "./session/core.js";
 import { laneName } from "./session/core.js";
 import { runOf, type SessionState } from "./session/projection.js";
 import type { SessionStore } from "./session/store.js";
+import type { Sleeps } from "./sleep.js";
 import type { SplitThread } from "./thread-split.js";
 import { ENGINE_NAMES, ENGINE_TOOLS, MAIN_LANE, type ActorRef, type EngineTool } from "./types.js";
 import { titleFromMessage } from "./workspace-model.js";
@@ -32,11 +34,15 @@ export interface GroupWireDeps {
   /** The person's computer, asked as Deep Dive asks it (app.ts diveHost): its coding tools. */
   host: (userId: string) => (method: string, params: unknown, ms?: number) => Promise<unknown>;
   outOf: (t: EngineTool) => boolean;
-  /** app.ts openThread: a thread of a split opened under its parent, in a copy of its own; its sid. */
-  openThread(sid: string, lane: string, t: SplitThread, ask: Ask, split: string, brief?: string): Promise<string>;
+  /** app.ts openThread: a thread of a split opened under its parent, in a copy of its own; its sid. `wait`: once its coding tool is up. */
+  openThread(sid: string, lane: string, t: SplitThread, ask: Ask, split: string, brief?: string, wait?: boolean): Promise<string>;
+  /** app.ts reopenThread: a thread's coding tool that never started, started again on the same session. */
+  reopenThread(sid: string, child: string, t: SplitThread, ask: Ask): void;
+  opening: NonNullable<GroupDeps["opening"]>;
   /** app.ts closeLinked: a linked thread closed from the split's card, once nothing would be lost. */
   closeLinked?(parent: string, child: string, by: string): Promise<{ ok: true } | { ok: false; error: string }>;
-  splitAsked: Map<string, Ask>;
+  /** Agents asleep on linked threads (sleep.ts). */
+  sleepers?: Sleeps["heard"];
   /** A folder's repository, the same for its worktrees: the project a switch is kept for. */
   commonDir(cwd: string): Promise<string>;
   friday: ActorRef;
@@ -57,7 +63,16 @@ export function groupWatch(d: GroupWireDeps): GroupWatch {
   };
   const autoKey = (k: string) => `${d.prefix}group-auto:${k}`;
   const shipKey = (k: string) => `${d.prefix}group-ship:${k}`;
+  /** A group's task as the split asked for it, for app.ts openThread. */
+  const askedAs = (t: GroupTask, tool?: EngineTool): [SplitThread, Ask] => {
+    const on = tool ?? t.tool ?? t.asked?.tool;
+    return [
+      { title: t.title, task: t.task, does: t.does, ...(t.after.length ? { after: t.after } : {}), ...(t.owns.length ? { owns: t.owns } : {}), ...(!tool && t.ask ? t.ask : {}), ...(t.computer ? { computer: t.computer } : {}) },
+      { folder: t.asked?.folder ?? "", work: !!t.asked?.work, ...(on ? { tool: on as EngineTool } : {}), ...(t.shared ? { shared: true } : {}) },
+    ];
+  };
   const groups = new GroupWatch({
+    ...(d.sleepers ? { sleepers: d.sleepers } : {}),
     state: (sid) => d.store.state(sid),
     events: (sid) => d.store.events(sid),
     ...(d.checkAgreement ? { checkAgreement: d.checkAgreement } : {}),
@@ -68,11 +83,10 @@ export function groupWatch(d: GroupWireDeps): GroupWatch {
       if (r.ok) void d.bus.wake(sid, lane);
       return r.ok;
     },
-    open: async (parent, t, o) => {
-      const here = await d.store.state(parent);
-      const ask = d.splitAsked.get(`${parent}:${t.split}`) ?? { folder: "", work: false };
-      return d.openThread(parent, driverLane(here), { title: t.title, task: t.task, does: t.does, ...(t.after.length ? { after: t.after } : {}), ...(t.owns.length ? { owns: t.owns } : {}), ...(!o.tool && t.ask ? t.ask : {}), ...(t.computer ? { computer: t.computer } : {}) }, { ...ask, ...(o.tool ? { tool: o.tool } : t.tool ? { tool: t.tool as EngineTool } : {}), ...(t.shared ? { shared: true } : {}) }, t.split, o.brief);
-    },
+    // Another tool for it is the person's own press, answered once it is up; a split's thread starts behind its session.
+    open: async (parent, t, o) => d.openThread(parent, driverLane(await d.store.state(parent)), ...askedAs(t, o.tool), t.split, o.brief, !!o.tool),
+    opening: d.opening,
+    reopen: (parent, sid, t) => d.reopenThread(parent, sid, ...askedAs(t)),
     stop: async (sid) => {
       const st = await d.store.state(sid);
       if (runOf(st, driverLane(st)).status === "running") await d.core.handle(sid, ownerOf(st), { type: "run.pause", ...(driverLane(st) !== MAIN_LANE ? { lane: driverLane(st) } : {}) });
@@ -98,7 +112,7 @@ export function groupWatch(d: GroupWireDeps): GroupWatch {
       if (on) await d.redis.set(shipKey(k), "1");
       else await d.redis.del(shipKey(k));
     },
-    startSplit: async (parent, id) => void (await d.core.split?.act(parent, d.friday, { type: "split.act", action: "start", id })),
+    startSplit: async (parent, id) => !!(await d.core.split?.act(parent, d.friday, { type: "split.act", action: "start", id }))?.ok,
     otherTool: async (parent, not) => {
       const st = await d.store.state(parent);
       const listed = ((await d.host(st.ownerId)("tools", {}, 30_000).catch(() => null)) as { tools?: { tool: EngineTool; path: string | null; loggedIn: boolean | null; unavailable?: string }[] } | null)?.tools ?? [];
@@ -112,6 +126,16 @@ export function groupWatch(d: GroupWireDeps): GroupWatch {
       return target ? rehearse(target, threads, null, agreements) : { ok: false, note: "No folder" };
     },
     bring: async (parent, sids, split) => d.core.split?.act(parent, d.friday, { type: "split.act", action: "bring", sids, auto: true, ...(split ? { id: split } : {}) }),
+    combining: async (parent) => (await d.core.split?.live?.(parent)) ?? null,
+    // As the card over the box does it, in the owner's name: the clash waiting is the last one on the card.
+    settleClash: async (parent, keep) => {
+      const view = (await d.store.events(parent)).findLast((e) => e.body.type === "split.combine");
+      const c = view?.body.type === "split.combine" ? view.body.view.conflicts.at(-1) : undefined;
+      if (!c || c.settled) return { ok: false, error: "Nothing here is waiting on a settled file." };
+      const s = await d.store.state(parent);
+      const r = await d.core.split?.act(parent, { ...ownerOf(s), kind: "human" }, { type: "split.act", action: "settle", file: c.file, keep });
+      return r?.ok ? { ok: true } : { ok: false, error: r?.error ?? "It couldn't be settled from here." };
+    },
     // The computer's own load, which a test run isn't testing: under `npm test` (scripts/test-group.mjs testEnv) a busy machine held a
     // split's threads back and app-tools.test.ts failed on the load average alone.
     busy: loadGate ? overloaded : () => false,
@@ -124,7 +148,7 @@ export function groupWatch(d: GroupWireDeps): GroupWatch {
       drop: async (sid) => void (await d.redis.srem(`${d.prefix}groups-known`, sid)),
       all: async () => (await d.redis.smembers(`${d.prefix}groups-known`)).slice(0, 500),
     },
-    waits: { quiet: env("FRIDAY_GROUP_QUIET_MS"), noChange: env("FRIDAY_GROUP_NOCHANGE_MS"), batch: env("FRIDAY_GROUP_BATCH_MS"), tick: env("FRIDAY_GROUP_TICK_MS"), claim: env("FRIDAY_GROUP_CLAIM_MS") },
+    waits: { quiet: env("FRIDAY_GROUP_QUIET_MS"), noChange: env("FRIDAY_GROUP_NOCHANGE_MS"), batch: env("FRIDAY_GROUP_BATCH_MS"), tick: env("FRIDAY_GROUP_TICK_MS"), claim: env("FRIDAY_GROUP_CLAIM_MS"), start: env("FRIDAY_GROUP_START_MS"), recall: env("FRIDAY_GROUP_RECALL_MS") },
   });
   groups.start();
   // Heavy checks on this computer wait for an overload to ease before a second one starts (check-queue.ts).
@@ -157,7 +181,7 @@ export function groupWatch(d: GroupWireDeps): GroupWatch {
           return { ok: true };
         case "answer": {
           const choice = String(cmd.choice);
-          if (!["tool", "takeover", "raise", "stop", "dismiss", "decide", "go"].includes(choice)) return { ok: false, error: "Pick one of its answers." };
+          if (!["tool", "takeover", "raise", "stop", "dismiss", "decide", "go", "ours", "theirs", "both"].includes(choice)) return { ok: false, error: "Pick one of its answers." };
           const r = await groups.answer(sid, String(cmd.id ?? ""), choice as "tool", { ...(cmd.usd ? { usd: cmd.usd } : {}) });
           return r.ok ? { ok: true, ...(r.sid ? { sid: r.sid, invite: signInvite(d.secret, r.sid, "owner") } : {}) } : r;
         }

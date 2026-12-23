@@ -128,6 +128,12 @@ interface Cached {
   /** Raw size of the events held, 0 while they are dropped. */
   bytes: number;
   used: number;
+  /**
+   * When its events were last wanted: an events() read, or events appended to the ones held (a turn at work). A state() read never
+   * sets it, so a session only looked at (the sidebar, the group watcher's tick) doesn't keep its whole log in memory: 240 such held
+   * 209 MB against a 64 MB budget for good (2026-12-22). 0: read whole for its state alone, its events the first to go.
+   */
+  eventsUsed: number;
 }
 
 /**
@@ -219,7 +225,16 @@ export class SessionStore {
     private hotMs = HOT_MS,
     /** How many of the newest events are held exactly as logged (KEEP_WHOLE); a test passes a few. */
     private keepWhole = KEEP_WHOLE,
-  ) {}
+  ) {
+    // Once a minute as well as on reads: a cache over budget with nobody reading kept every log it held.
+    this.sweep = setInterval(() => this.evict(null), 60_000);
+    this.sweep.unref?.();
+  }
+  private sweep: ReturnType<typeof setInterval>;
+  /** Its once-a-minute sweep stopped, as the server closes: a server started and closed in one process left it ticking. */
+  close(): void {
+    clearInterval(this.sweep);
+  }
 
   /** Sessions whose every event is in the archive, so Redis may let theirs go (IDLE_LOG_MS). Learnt as they are proven. */
   private whole = new Set<string>();
@@ -367,10 +382,10 @@ export class SessionStore {
     const usable = (c: Cached | undefined): c is Cached => !!c && (!!c.events || !withEvents);
     const hit = this.cache.get(sid);
     if (usable(hit) && hit.len >= len) {
-      if (hit.len === len) return this.done(hit);
+      if (hit.len === len) return this.done(hit, withEvents);
       // Further along than the length read a moment ago: another read has caught up with events appended since. Only a log that
       // is really shorter now (a session deleted and remade under the same id) is read whole again.
-      if ((await this.redis.llen(key)) >= hit.len) return this.done(hit);
+      if ((await this.redis.llen(key)) >= hit.len) return this.done(hit, withEvents);
     }
     if (usable(hit) && hit.len < len) {
       const from = hit.len;
@@ -401,8 +416,10 @@ export class SessionStore {
             hit.bytes += added;
             this.cachedBytes += added;
             this.trim(hit);
+            // Written to while its events are held: a turn at work, read by both, kept warm (else the re-read loop of 2026-10-24).
+            if (parsed.length) hit.eventsUsed = Date.now();
           }
-          return this.done(hit);
+          return this.done(hit, withEvents);
         }
       }
     }
@@ -410,7 +427,7 @@ export class SessionStore {
     // A load already under way when this call looked may have read a log shorter than the one it saw, or another session's
     // read may have dropped its events since: either way, once more, which now finds the entry and reads only what it lacks.
     if (fresh.len < len || (withEvents && !fresh.events)) return this.load(sid, withEvents);
-    return this.done(fresh);
+    return this.done(fresh, withEvents);
   }
 
   /** Whole-log reads in progress, by session: everyone reconnecting after a restart shares one read and one fold. */
@@ -479,7 +496,7 @@ export class SessionStore {
       const t3 = performance.now();
       // Stored before patches were kept once: compacted in the background, so the next read is smaller (compact.ts).
       if (found.repeats) this.onRepeats?.(sid);
-      const fresh: Cached = { events, len: events.length, state: project(sid, events), bytes, used: Date.now(), trimmed, trimmedTo: Math.max(0, keepFrom) };
+      const fresh: Cached = { events, len: events.length, state: project(sid, events), bytes, used: Date.now(), eventsUsed: 0, trimmed, trimmedTo: Math.max(0, keepFrom) };
       slowly(`reading ${sid} whole`, t0, { events: events.length, mb: Math.round(fresh.bytes / 1048576), trimmed: trimmed.size, read: t1 - t0, checked: read - from, patches: t3 - t2, fold: performance.now() - t3 });
       this.drop(sid);
       this.cache.set(sid, fresh);
@@ -495,8 +512,9 @@ export class SessionStore {
    * The entry just read is never the one evicted: a log bigger than the whole budget used to lose its events the moment
    * they were read, and every events() call then read and parsed all of it again from Redis.
    */
-  private done(c: Cached): { events: SessionEvent[] | null; state: SessionState } {
+  private done(c: Cached, withEvents: boolean): { events: SessionEvent[] | null; state: SessionState } {
     c.used = Date.now();
+    if (withEvents) c.eventsUsed = c.used;
     this.evict(c);
     return { events: c.events, state: c.state };
   }
@@ -559,7 +577,7 @@ export class SessionStore {
    * tenth below its limit, so the sort is paid once in a while and not on every
    * read of a busy session.
    */
-  private evict(keep: Cached): void {
+  private evict(keep: Cached | null): void {
     if (this.cachedBytes <= this.budget && this.cache.size <= MAX_SESSIONS) return;
     // Over budget only on sessions in use, nothing can go before the first of them has gone unread for HOT_MS: until then a pass
     // frees nothing. It copied and sorted every cached session on every read meanwhile, several reads an event, for as long as one
@@ -568,16 +586,17 @@ export class SessionStore {
     const byAge = [...this.cache.entries()].sort((a, b) => a[1].used - b[1].used);
     this.stuckUntil = 0;
     if (this.cachedBytes > this.budget) {
-      // Over budget on sessions in use (read within HOT_MS), the cache stays over: those are read again at once if dropped.
+      // Over budget on sessions whose events are in use (wanted within HOT_MS), the cache stays over: those are read again at once
+      // if dropped. By when the events were last wanted, not the state: state reads alone kept every log they had ever read.
       const now = Date.now();
       const hot = now - this.hotMs;
       let firstCold = Infinity;
-      for (const [, c] of byAge) {
+      for (const [, c] of [...byAge].sort((a, b) => a[1].eventsUsed - b[1].eventsUsed)) {
         if (this.cachedBytes <= this.budget * 0.9) break;
         if (!c.events) continue;
-        // In use: it can go once it has been unread for HOT_MS, not before (a read only makes that later). `keep` is just read.
-        if (c === keep || c.used > hot) {
-          firstCold = Math.min(firstCold, c.used + this.hotMs);
+        // In use: it can go once its events have been unwanted for HOT_MS, not before. `keep` is just read: kept if its events were wanted.
+        if ((c === keep && c.eventsUsed === c.used) || c.eventsUsed > hot) {
+          firstCold = Math.min(firstCold, c.eventsUsed + this.hotMs);
           continue;
         }
         this.cachedBytes -= c.bytes;

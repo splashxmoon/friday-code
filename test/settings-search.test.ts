@@ -4,18 +4,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 const ids = async (q: string) => {
-  const { SECTIONS } = await import("../src/client/Settings.js");
+  const { MODELS_PAGE, SECTIONS } = await import("../src/client/settings-sections.js");
   const { settingsMatching } = await import("../src/client/settings/registry.js");
-  return settingsMatching(q, SECTIONS).map((s) => s.id);
+  return settingsMatching(q, [...SECTIONS, MODELS_PAGE]).map((s) => s.id);
 };
 
 test("short pages in four groups, About set apart; Usage is not one of them", async () => {
   const { SECTIONS, GROUPS } = await import("../src/client/settings-sections.js");
   const mine = SECTIONS.filter((s) => s.group !== "Workspace").map((s) => s.label);
-  assert.deepEqual(mine.filter((l) => l !== "Profile"), ["Appearance", "Notifications", "Voice", "Keyboard", "Coding tools", "Models", "Beside you", "Checks & review", "Memory", "Permissions & safety", "Git & GitHub", "Apps", "Devices", "Storage & data", "About"]);
+  assert.deepEqual(mine.filter((l) => l !== "Profile"), ["Appearance", "Notifications", "Voice", "Keyboard", "Coding tools", "Beside you", "Checks & review", "Memory", "Permissions & safety", "Git & GitHub", "Apps", "Devices", "Storage & data", "About"]);
   assert.deepEqual(GROUPS, ["You", "Agents", "Connect", "This computer", "Workspace", "About"]);
   assert.equal(SECTIONS.at(-1)!.id, "about");
   assert.ok(!SECTIONS.some((s) => /usage/i.test(s.label)), "Usage is a link from Storage & data");
+  assert.ok(!SECTIONS.some((s) => s.id === "models"), "Models is a page of its own, off the rail (2026-12-22)");
   // A group's pages sit together, in the order the groups are listed.
   const order = SECTIONS.map((s) => GROUPS.indexOf(s.group));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
@@ -31,7 +32,7 @@ test("search finds single settings by their own words, and their page's", async 
   assert.equal((await ids("GitHub"))[0], "github");
   assert.ok((await ids("export")).includes("backup"));
   assert.ok((await ids("api key")).includes("own-models"));
-  assert.ok((await ids("budget")).includes("usage"));
+  assert.ok((await ids("budget")).includes("usage-limits"));
   assert.ok((await ids("mouse")).includes("computer-use"));
   assert.deepEqual(await ids("zzqx"), []);
   assert.deepEqual(await ids("  "), []);
@@ -50,7 +51,9 @@ test("search finds single settings by their own words, and their page's", async 
 test("every setting in the search has a page that exists, and an id of its own on it", async () => {
   const { SECTIONS } = await import("../src/client/settings-sections.js");
   const { SETTINGS } = await import("../src/client/settings/registry.js");
-  for (const s of SETTINGS) assert.ok(SECTIONS.some((p) => p.id === s.page), `${s.id} on ${s.page}`);
+  const { modelsTabOf } = await import("../src/client/models/tabs.js");
+  // Those on the Models page each name the tab they open.
+  for (const s of SETTINGS) assert.ok(s.page === "models" ? modelsTabOf(s.id) : SECTIONS.some((p) => p.id === s.page), `${s.id} on ${s.page}`);
   const seen = new Map<string, string>();
   for (const s of SETTINGS) {
     // The hosted and the open-source privacy rows share one id, each only in its own edition.
@@ -70,8 +73,6 @@ test("old links land on the page that holds them now", async () => {
     shortcuts: "keyboard",
     "coding-tools": "tools",
     tools: "tools",
-    "own-models": "models",
-    models: "models",
     memory: "memory",
     agents: "safety",
     permissions: "safety",

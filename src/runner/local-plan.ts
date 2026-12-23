@@ -166,3 +166,40 @@ export function failureReason(log: string, code: number | null): string {
   if (code === null) return "llama-server was stopped from outside Friday.";
   return `llama-server stopped (exit ${code}). Its log says why.`;
 }
+
+// ── MLX LM (mlx_lm.server), for an MLX model on a Mac with Apple silicon (local-models.ts) ──
+
+/**
+ * mlx_lm.server's arguments for a model folder: on this computer only, its own port. It has no context size to set (MLX grows
+ * its cache as the conversation does); what a reply may run to is sent with each request (agent/compatible.ts maxTokens).
+ */
+export function mlxArgs(p: { folder: string; port: number; opts: StartOptions }): string[] {
+  const extra = splitFlags(p.opts.extra ?? "");
+  for (const f of extra) {
+    const name = f.split("=")[0]!;
+    if (name === "--model" || name === "--host" || name === "--port") throw new Error(`Friday sets ${name} itself; take it out of the extra flags.`);
+  }
+  return ["--model", p.folder, "--host", "127.0.0.1", "--port", String(p.port), ...extra];
+}
+
+/** How far mlx_lm.server has got: a download's percentage if it fetches anything, then ready once its server is up. */
+export function mlxProgress(log: string): number {
+  if (/Starting httpd|Uvicorn running|serving on/i.test(log)) return 99;
+  const pct = [...log.matchAll(/(\d{1,3})%\|/g)].pop()?.[1];
+  if (pct) return Math.min(90, 10 + Math.round(Number(pct) * 0.8));
+  return /Fetching|Loading/i.test(log) ? 5 : 0;
+}
+
+/** Why mlx_lm.server didn't start, or stopped, in plain words from the end of its log. */
+export function mlxFailure(log: string, code: number | null): string {
+  const t = log.slice(-6000);
+  if (/address already in use|Errno 48|Errno 98/i.test(t)) return "Its port was taken by something else. Start it again: Friday picks another.";
+  const arch = /Model type ([\w.-]+) not supported/i.exec(t)?.[1];
+  if (arch) return `This MLX LM doesn't know the model's architecture (${arch}). Update it (brew upgrade mlx-lm), then start it again.`;
+  if (/Insufficient Memory|out of memory|\[METAL\].*(?:failed|error)|Unable to allocate/i.test(t)) return "Not enough memory for it on this Mac. Stop another model, or pick a smaller one.";
+  if (/unrecognized arguments?:?\s*(\S+)?/i.test(t)) return `mlx_lm.server didn't take one of its flags: ${/unrecognized arguments?:?\s*(\S+)/i.exec(t)?.[1] ?? "check the extra flags"}.`;
+  if (/No module named|ModuleNotFoundError|ImportError/i.test(t)) return "MLX LM's install is broken. Reinstall it (brew reinstall mlx-lm), then start it again.";
+  if (/No safetensors found|FileNotFoundError|config\.json/i.test(t)) return "The model's folder isn't complete. It may still be downloading.";
+  if (code === null) return "mlx_lm.server was stopped from outside Friday.";
+  return `mlx_lm.server stopped (exit ${code}). Its log says why.`;
+}

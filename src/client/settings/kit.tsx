@@ -208,7 +208,7 @@ export function PageTitle({ title, badge, crumb, titleRef }: { title: ReactNode;
 export function SetDialog({ open, onOpenChange, title, sub, children, wide }: { open: boolean; onOpenChange: (open: boolean) => void; title: ReactNode; sub?: ReactNode; children: ReactNode; wide?: boolean }) {
   return (
     <Modal open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={`set-dialog max-h-[min(860px,calc(100vh-48px))] overflow-y-auto ${wide ? "sm:max-w-[720px]" : "sm:max-w-[560px]"}`}>
+      <DialogContent className={`set-dialog max-h-[min(860px,calc(100vh/var(--ui-zoom,1)-48px))] overflow-y-auto ${wide ? "sm:max-w-[720px]" : "sm:max-w-[560px]"}`}>
         <DialogHeader>
           <DialogTitle className="text-[16px]">{title}</DialogTitle>
           {sub ? <DialogDescription className="text-[13px]">{sub}</DialogDescription> : null}

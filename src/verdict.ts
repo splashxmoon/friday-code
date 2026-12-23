@@ -161,8 +161,8 @@ export function commandOf(name: string, raw: string): string {
 /** The checks an agent ran in its turn (seqs after `start` up to `end`): each kind's last attempt, with its counts and output. */
 export function agentChecks(events: readonly SessionEvent[], lane: string, start: number, end: number): VerifyCheck[] {
   const on = (e: SessionEvent) => (e.lane ?? MAIN_LANE) === lane && e.seq > start && e.seq <= end;
-  const results = new Map<string, { name: string; output: string; isError: boolean; ts: number }>();
-  for (const e of events) if (on(e) && e.body.type === "tool.result") results.set(e.body.callId, { name: e.body.name ?? "", output: e.body.output, isError: e.body.isError, ts: e.ts });
+  const results = new Map<string, { name: string; output: string; isError: boolean; cut?: boolean; ts: number }>();
+  for (const e of events) if (on(e) && e.body.type === "tool.result") results.set(e.body.callId, { name: e.body.name ?? "", output: e.body.output, isError: e.body.isError, ...(e.body.cut ? { cut: true } : {}), ts: e.ts });
   const last = new Map<ClaimKind, VerifyCheck>();
   for (const e of events) {
     if (!on(e) || e.body.type !== "agent.message") continue;

@@ -10,7 +10,6 @@ import { type DiffMode } from "../DiffView.js";
 import { EngineMark } from "../AgentSwitch.js";
 import { type FileChange, HandoffBar, HandoffComposer, type HandoffMore, type HandoffTarget, RunMeta, type Step, Working, stepFor } from "../Response.js";
 import { FridayFace, type Signals, agentLook, reasonFor, suggestTarget, tintOfColor, tintOfEngine, wakesOnItsOwn } from "../handoff-ui.js";
-import { IdeChatContext, ideHint } from "../ide/mode.js";
 import { type JumpPlace } from "../../session-line.js";
 import { KeepGoingAction, openKeepGoing } from "../crew-at.js";
 import { LIVE_WORDS } from "../../step-words.js";
@@ -22,10 +21,10 @@ import { OpenFence, openFenceOf, streamSplitter } from "../AnswerParts.js";
 import { PictureStrip } from "../ChatPictures.js";
 import { PinnedLine, useDocked } from "../decision-dock-store.js";
 import { type ReactNode, Suspense, cloneElement, lazy, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ReviewCard, type TestRun, failedWords, prefillComposer, secondReviewOf, testsIn } from "../RunReview.js";
+import { ReviewCard, type TestRun, failedWords, folderGone, prefillComposer, secondReviewOf, testsIn } from "../RunReview.js";
 import { RoomReplyActions, isTeamSid, mateOn, refreshTeam, teamNow, teamReply, teammateMark, useLiveHere } from "../Teammates.js";
 import { RunFacts } from "../run-facts.js";
-import { FoundSteps, RunLine, doingKind, keepOpen, plainStep } from "../run-line.js";
+import { FoundSteps, PLAN_STEP, RunLine, type Worked, doingKind, keepOpen, plainStep } from "../run-line.js";
 import { SIGN_IN_MARK, isBrowserTool } from "../../browser-mark.js";
 import { SUBAGENT_CALL, type SubagentRow, Subagents, subagentRowOf, subagentState } from "../Subagents.js";
 import { type SessionState, can, canDriveLane, driverOf, openedPr, pendingFor, questionsTo, runOf } from "../../session/projection.js";
@@ -34,7 +33,7 @@ import { StreamingResponse } from "@/components/agents/streaming-response";
 import { Tip } from "@/components/dass/page-bits";
 import { WakeMark } from "../wake-mark.js";
 import { WorkLine } from "../work-line.js";
-import { agentNameFor } from "../agent-name.js";
+import { agentNameAsRan, agentNameFor, toolAt } from "../agent-name.js";
 import { agentState, lowerWord, plainError, steersLane } from "../../agent-state.js";
 import { api } from "../api.js";
 import { argsOf } from "../args.js";
@@ -45,7 +44,7 @@ import { checkNeed } from "../../check-need.js";
 import { clockUntil, cutShort, limitHit, planLimitHit, signedOut } from "../../limit-reset.js";
 import { cn } from "@/lib/utils";
 import { collisionsFor } from "../../collisions.js";
-import { commandFailed, receiptOf } from "../../receipt.js";
+import { commandFailed, receiptOf, testFailed } from "../../receipt.js";
 import { keyOf as commandKey } from "../../test-proof.js";
 import { doingNow } from "../../activity-line.js";
 import { doneVerdict, explainRun } from "../../explain.js";
@@ -66,6 +65,7 @@ import { openedAt } from "../agentFocus.js";
 import { ownPlan } from "../../own-plan.js";
 import { plainLine } from "../team-room.js";
 import { quickConnect, useStarting } from "../quickConnect.js";
+import { foldTurn, leftFailing, liveStretches, planWords, quietLane, stoppedWords, workedWords } from "../quiet-turn.js";
 import { rankTools, taskTier } from "../../routing.js";
 import { recordProofClip, testWork, useClipMode, useProofClips } from "../proof-clips.js";
 import { runMood } from "../Mascot.js";
@@ -90,6 +90,7 @@ import { webSourcesIn, webUrl } from "../../web-sources.js";
 import { workflowsOfReply } from "../workflow-reply.js";
 import { AdeTurn, AppAskCards, ArtifactCards, EvidenceCard, FinishBar, GenCard, GoalSteps, LIVE, McpAppCards, SignInCard, TriesLine, TurnFall, WorkflowCards } from "./shared.js";
 import { Ctx, Ev, LearnedLine, RunItem, SourceChips, SuggestionCard, Typing } from "./fold.js";
+import { Settle, useFresh } from "./settle.js";
 import { CHECK, didChange, hostOf, rangeText, reasoningText, turnFilesOf, waitsOnPerson } from "./messages.js";
 import { StepRaise } from "./diff-card.js";
 import { compactedBefore } from "./flow.js";
@@ -97,6 +98,9 @@ import { Notice, Stamp, SystemAsk, askLabel, reconnectLane } from "./notices.js"
 import { AskCard, ChatQuestion } from "./plan-queue.js";
 import { moveLaneAccount, useLaneAccounts } from "./lane-pills.js";
 import { clock, clockOnDay } from "./feed.js";
+// What a coding thread's finished turn offers when pointed at: fetched as this file loads, so it is in hand by the first one.
+const quietKit = import("./quiet-actions.js");
+const QuietActions = lazy(() => quietKit.then((m) => ({ default: m.QuietActions })));
 // A helper's card draws its answer as Markdown: loaded when one is shown.
 const HelperCard = lazy(() => import("../helper-card.js").then((m) => ({ default: m.HelperCard })));
 // A pull request a reply opened: loaded when one is.
@@ -191,7 +195,6 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
   const toolLimits = useToolLimits(ctx.identity, ctx.replaying);
   const learned = useLearned(ctx.identity, ctx.replaying);
   const [ask, confirmUI] = useConfirm();
-  const inColumn = useContext(IdeChatContext) !== null;
   // The run just ended in front of this person: its verdict, answer and review arrive in order rather than all at once.
   // Only on the transition, so history and reloads draw instantly.
   const wasActive = useRef(active);
@@ -221,12 +224,22 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
     }
     // On every event: the state is changed in place, so an engine attaching after its lane changes nothing a dependency would see.
   }, [adding, ctx.events, startingNow]);
+  // Drawn the quiet way (quiet-turn.ts): a coding thread one agent works in. At work its steps fold as it goes; done, it is its answer,
+  // with everything before that under one line, and what can be done with it out of sight until it is pointed at.
+  const quiet = !folded && quietLane(ctx.state, item.lane);
+  const settled = quiet && !active;
+  const box = useRef<HTMLDivElement>(null);
+  // It settled while what would fold was being read (settle.tsx): the fold opens where it is.
+  const [hold, setHold] = useState(false);
   const msgs = item.messages;
   // The block's own lane, not its first message's: a run that has said nothing yet (Codex thinking) has none, and fell back
   // to the main lane, so Codex's column said "Claude Code · Thinking" and offered Claude Code's review and hand-off.
   const lane = item.lane;
   const last = msgs.at(-1);
-  const finalMsg = last && !last.body.toolCalls.length && last.body.text && !typing ? last : null;
+  // Its words alone, just logged: most often its answer, with the turn's end a moment behind. Drawn where they streamed for that moment,
+  // so a turn that ends there doesn't send them over the working line and back; one that goes on has them over it, as always.
+  const justSaid = useFresh(quiet && active && last && !last.body.toolCalls.length && last.body.text ? last : undefined);
+  const finalMsg = last && !last.body.toolCalls.length && last.body.text && (!typing || justSaid) ? last : null;
   // Its "Sources: …" line (sources-line.ts), drawn as chips under its words rather than as a line of them.
   const said = sourcesOf(finalMsg?.body.text ?? "");
   // The tool's own "Not logged in · Please run /login" on a run that ended signed out: SignedOutNote says it once, plainly.
@@ -255,10 +268,14 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
   // Commands still failing when the run stopped; one that failed and then passed is not one.
   const stillFailing = item.ended ? failingCommands(msgs, ctx.results) : [];
   const via = reviewVia(ctx.state, ctx.me, lane);
-  const ran = item.ended ? testsIn(msgs.flatMap((m) => m.body.toolCalls), (id) => (ctx.results.has(id) ? commandFailed(ctx.results.get(id)!.body) : null)) : null;
+  const ran = item.ended ? testsIn(msgs.flatMap((m) => m.body.toolCalls), (id) => (ctx.results.has(id) ? testFailed(ctx.results.get(id)!.body) : null)) : null;
   // Its failures against the commit its copy started from, once Friday has worked that out (baseline.ts, app.ts testsAfterRun).
   const based = ran?.status === "fail" && item.ended ? ofType(ctx.events, "tests.base", ctx.sid).findLast((e) => e.body.run === item.ended!.seq && (e.lane ?? MAIN_LANE) === lane) : undefined;
-  const tests = ran && based?.body.type === "tests.base" ? { ...ran, base: { pre: based.body.pre, fresh: based.body.fresh, ...(based.body.whole !== undefined ? { whole: based.body.whole } : {}) } } : ran;
+  // Friday's own run of the tests after this turn (Check it), when the agent ran none: the card said "Tests haven't run" right above
+  // "Tests passed" (the app pass, thread-18).
+  const checkedBy = !ran && item.ended ? ctx.events.findLast((e) => e.body.type === "proof.tests" && e.body.by === "friday" && e.body.run === item.ended!.seq && (e.lane ?? MAIN_LANE) === lane) : undefined;
+  const checked = checkedBy?.body.type === "proof.tests" && checkedBy.body.runs.length ? { status: checkedBy.body.runs.every((r) => r.ok) ? ("pass" as const) : ("fail" as const), command: checkedBy.body.runs[0]!.command } : null;
+  const tests = ran && based?.body.type === "tests.base" ? { ...ran, base: { pre: based.body.pre, fresh: based.body.fresh, ...(based.body.whole !== undefined ? { whole: based.body.whole } : {}) } } : (ran ?? checked);
 
   // A teammate speaks as its face (Teammates.tsx), not its tool's mark.
   let mate: React.ReactNode = null;
@@ -308,6 +325,15 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
     return () => clearTimeout(t);
   }, [soonUntil]);
   const [recording, setRecording] = useState(false);
+  // A coding thread's turn at work: what it says between steps grows in over the working line, which glides down, where it used to
+  // land in one frame and push the line (Arun, 2026-12-22: "need smoother transition of the newest response appearing above the
+  // working state thing"). Only a message that arrives whole: one that streamed was already on screen in its place (LiveStream).
+  // Each say's key, whether it grows: the ones there at the first draw don't.
+  const sayGrows = useRef<Map<string, boolean> | null>(null);
+  const wasAnswering = useRef(false);
+  useEffect(() => {
+    wasAnswering.current = typing === "answering";
+  });
   // What it is thinking about, in a line, for its working line: only a coding session's live reply listens (a sentence at a time).
   const thought = useLaneThought(ctx.sid, active && !chatty && !folded ? lane : "");
   // What the agent drew as it worked, in its reply under its words (and still there when the reply is folded).
@@ -322,7 +348,7 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
           <span className="rsp-avatar" aria-hidden>
             {mate ?? (madeBy ? <EngineMark tool={madeBy} size={15} /> : <FridayFace state={ctx.state} lane={lane} mood={runMood({ active, outcome: item.ended?.body.outcome, failing: stillFailing.length })} size={26} />)}
           </span>
-          <span className="rsp-who">{agentNameFor(ctx.state, lane)}</span>
+          <span className="rsp-who">{agentNameAsRan(ctx.state, lane, item.tool)}</span>
           <span className="rsp-folded-line">{line}</span>
           <Icon name="chevronRight" size={12} />
         </button>
@@ -334,7 +360,7 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
   const lastFiles = item.ended ? item.diffs.at(-1)?.body.files : undefined;
   const receipt =
     lastFiles && didChange(lastFiles)
-      ? receiptOf({ calls: msgs.flatMap((m) => m.body.toolCalls), failed: (id) => (ctx.results.has(id) ? commandFailed(ctx.results.get(id)!.body) : null), files: lastFiles, answer: finalMsg?.body.text })
+      ? receiptOf({ calls: msgs.flatMap((m) => m.body.toolCalls), failed: (id) => (ctx.results.has(id) ? commandFailed(ctx.results.get(id)!.body) : null), testFailed: (id) => (ctx.results.has(id) ? testFailed(ctx.results.get(id)!.body) : null), files: lastFiles, answer: finalMsg?.body.text, ...(checked ? { checked: checked.status } : {}) })
       : null;
   const explained = receipt && lastFiles ? explainRun({ files: lastFiles, ...(item.ask ? { ask: item.ask } : {}), ...(item.earlier ? { earlier: item.earlier } : {}), decided: item.decided, flags: receipt.flags, tests: receipt.tests }) : [];
   // A run that changed nothing shows the change set still waiting from before, and says so first.
@@ -362,12 +388,13 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
   const touched = new Set<string>();
   /** Pictures its steps gave back (a screenshot, an image it read), on the computer its tool runs on (runner/tool-pictures.ts). */
   const pictures: { path: string; name: string }[] = [];
-  type Work = { kind: "work"; id: string; steps: Step[] };
+  /** `at`: the log line a part began at, for its place in a quiet turn's fold (run-line.tsx Worked). */
+  type Work = { kind: "work"; id: string; steps: Step[]; at: number };
   /** A stretch of thinking, as its own line in the reply: "Thought for 12s", which opens to what it thought. */
-  type Think = { kind: "think"; key: string; thought: string; secs: number };
-  type Say = { kind: "say"; key: string; note: string };
+  type Think = { kind: "think"; key: string; thought: string; secs: number; at: number };
+  type Say = { kind: "say"; key: string; note: string; at: number };
   /** Subagents it sent off, as one card where it sent them (Subagents.tsx), not as steps among its reads and commands. */
-  type Subs = { kind: "subs"; key: string; rows: SubagentRow[] };
+  type Subs = { kind: "subs"; key: string; rows: SubagentRow[]; at: number };
   const blocks: (Work | Think | Say | Subs)[] = [];
   // The tool's own record of each subagent this run started: where it stands, what kind it is, what it came back with.
   // Up to its end, or to what closed it: a block cut short without an end (a restart) claimed every later subagent as its own.
@@ -426,23 +453,31 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
       const open = blocks.at(-1);
       // Thinking logged in pieces with nothing between them is one stretch of it.
       if (open?.kind === "think") (open.thought = `${open.thought}\n\n${thought}`), (open.secs += secs);
-      else blocks.push({ kind: "think", key: `${m.seq}-think`, thought, secs });
+      else blocks.push({ kind: "think", key: `${m.seq}-think`, thought, secs, at: m.seq });
       thinking = thinking ? `${thinking}\n\n${thought}` : thought;
       work = null;
     }
+    // The quiet way, the turn reads in the order it happened: a message's words before the calls it came with, and one of
+    // Friday's notes between two calls between them.
+    if (quiet && note) (work = null), blocks.push({ kind: "say", key: `${m.seq}-say`, note, at: m.seq });
+    if (quiet && item.notes?.some((e) => e.seq < m.seq && e.seq > (msgs[i - 1]?.seq ?? 0))) work = null;
     for (const call of b.toolCalls) {
       const args = argsOf(call);
       if (SUBAGENT_CALL.test(call.name)) {
         const prev = blocks.at(-1);
         const row = rowFor(call.id, args);
         if (prev?.kind === "subs") prev.rows.push(row);
-        else blocks.push({ kind: "subs", key: `${call.id}-subs`, rows: [row] });
+        else blocks.push({ kind: "subs", key: `${call.id}-subs`, rows: [row], at: m.seq });
         work = null;
         continue;
       }
       const result = ctx.results.get(call.id);
       const verdict = result ? commandFailed(result.body) : undefined;
-      const failed = !!result && (verdict === true || !!result.body.interrupted);
+      // In a quiet turn a step the person stopped is that, not one that failed; nor one with no answer when they stopped the turn.
+      // A tool stopped mid-step answers that step with an error of its own ("the tool use was rejected"), after the stop: cut, not failed.
+      const cutBy = item.closedBy === "run.pause" || item.closedBy === "instruction";
+      const stopped = quiet && (result ? !!result.body.interrupted || (result.body.isError && cutBy && item.closedTs !== undefined && result.ts >= item.closedTs) : !active && item.closedBy === "run.pause");
+      const failed = !!result && !stopped && (verdict === true || !!result.body.interrupted);
       if (call.name === "web_search" && result && !failed) for (const w of webSourcesIn(result.body.output)) if (!sources.get(w.url)) sources.set(w.url, w.title);
       // A page it opened and read is a source as well.
       const read = (call.name === "web_fetch" || call.name === "fetch_url") && result && !failed && typeof args.url === "string" ? webUrl(args.url) : null;
@@ -452,7 +487,8 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
       const step: Step = {
         id: call.id,
         ...d,
-        state: !result ? (active ? "running" : "waiting") : verdict === null ? "waiting" : failed ? "failed" : "done",
+        ...(stopped ? { stopped } : {}),
+        state: stopped ? "cut" : !result ? (active ? "running" : "waiting") : result.body.cut ? "cut" : verdict === null ? "waiting" : failed ? "failed" : "done",
         detail: result ? (
           <>
             {(output || !result.body.pictures?.length) && <pre className="rsp-output">{output.length > 6000 ? `${output.slice(0, 6000)}\n…` : output || "(no output)"}</pre>}
@@ -481,16 +517,15 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
       step.onAsk = () => prefillComposer(`Explain why you ${d.verb.toLowerCase()}${d.target ? ` ${d.target}` : ""} in your last run, in two or three sentences. Don't change anything.`);
       steps.push(step);
       if (!work) {
-        work = { kind: "work", id: `${m.seq}-work`, steps: [] };
+        work = { kind: "work", id: `${m.seq}-work`, steps: [], at: m.seq };
         blocks.push(work);
       }
       work.steps.push(step);
       if (thinking) step.thought = thinking;
     }
     if (note) {
-      work = null;
+      if (!quiet) (work = null), blocks.push({ kind: "say", key: `${m.seq}-say`, note, at: m.seq });
       thinking = "";
-      blocks.push({ kind: "say", key: `${m.seq}-say`, note });
     }
   });
 
@@ -501,6 +536,7 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
     blocks.push({
       kind: "subs",
       key: `${item.key}-subs-rest`,
+      at: Infinity,
       rows: unclaimed.map((t) => subagentRowOf(t)).map((r) => {
         if (ctx.state.options.work) return { ...r, agentType: undefined };
         return r;
@@ -508,7 +544,8 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
     });
 
   const ended = item.ended?.body;
-  const name = agentNameFor(ctx.state, lane);
+  // Who did this turn: the tool it ran on, not the one the thread is on now (thread-5).
+  const name = agentNameAsRan(ctx.state, lane, item.tool);
   // Closed by something other than a pause (control handed over, a message queued, a permission card), the run went on in the
   // next block: calling this one "paused" said the agent had stopped while it was still working.
   // A turn that ended on a usage limit ran out of usage, said as the sidebar says it, not "stopped" (2026-10-27 audit).
@@ -692,7 +729,8 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
   // What the turn used, on the reply's icon row at its far end, never on a line of its own (audit CODE-11 B, Arun 2026-11-04).
   const used = tokensUsed(ctx.events, lane, item.key, item.ended?.seq ?? (active ? Infinity : (msgs.at(-1)?.seq ?? item.key)));
   // Not in a crew's chat: a token count under a mate's message read as a meter, not a message (Arun, 2026-12-08).
-  const usedApart = !active && !!finalMsg && finalMsg !== loginLine && used > 0 && !ctx.state.options.team;
+  const answered = !!finalMsg && finalMsg !== loginLine;
+  const usedApart = !active && (answered || settled) && used > 0 && !ctx.state.options.team;
   // A turn with its change card says what it changed there only: "1 file changed" in this line as well was a third telling
   // (audit CODE-12 A, Arun 2026-11-04). The status bar keeps the session's total.
   const carded = !!item.ended && turnFiles.length > 0 && !ctx.state.options.work;
@@ -729,18 +767,13 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
   const rewindable = !!item.checkpoint && !!item.ended && !active && canUndo(ctx, item.checkpoint.lane);
   const runTool = item.checkpoint ? ctx.state.engines[item.checkpoint.lane]?.tool : undefined;
   const rewindHere = () => {
-    // In Code's column a rewind is the column's (ide/rewind-column.tsx): the same confirm as on the message, with unsaved files named.
-    if (inColumn) {
-      const asked = { sid: ctx.sid, seq: item.checkpoint!.at ?? msgs[0]?.seq ?? item.key, handled: false };
-      window.dispatchEvent(new CustomEvent("friday:rewind-to", { detail: asked }));
-      if (asked.handled) return;
-    }
     ask({
-      title: runTool ? "Put the files back to before this run?" : "Rewind to before this run?",
+      // It undoes the answer it sits under: said so, where "Rewind to here" read as keeping it (the app pass, thread-14).
+      title: "Undo this answer's changes?",
       body: runTool
         ? `The files go back to how they were before this run started. ${ENGINE_NAMES[runTool]} keeps its own conversation, so it still remembers the run; the log keeps all of it too.`
         : "The files go back to how they were before this run started, and the agent forgets what it did in it. The log keeps all of it, and you can redo it from the feed.",
-      action: "Rewind to here",
+      action: "Undo its changes",
       danger: true,
       onConfirm: async () => {
         const r = await ctx.send({ type: "folder.restore", sha: item.checkpoint!.sha, lane: item.checkpoint!.lane, rewindTo: item.checkpoint!.at ?? msgs[0]?.seq ?? item.key });
@@ -777,6 +810,7 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
     item.ended && turnFiles.length > 0 ? (
       <ReviewCard
         files={turnFiles}
+        moreFiles={item.diffs.at(-1)?.body.more?.length}
         tests={tests}
         receipt={receipt ?? undefined}
         explain={explain}
@@ -873,7 +907,8 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
   // Offered only when there is something to send (fixItText): a run held back by its review alone had the button and sent nothing.
   const fixIt = checkedV && latest && !ctx.replaying && (checkedV.phase === "needs" || (checkedV.phase === "unproven" && (!!checkedV.noTests || !!checkedV.weakened?.length))) ? ((via, text) => (via && text ? () => void ctx.send({ type: via, text, ...(lane !== MAIN_LANE ? { lane } : {}) }) : undefined))(reviewVia(ctx.state, ctx.me, lane), fixItText(checkStateOf(ctx.events, lane, endSeq))) : undefined;
   // Just ended with changes, in a coding session that checks its runs: "Checking…" until the verdict's first event lands (a moment).
-  const checkSoon = !checkedV && verifies && latest && !active && !chatty && !ctx.state.options.team && !ctx.state.options.work && ended?.outcome === "done" && changed.length > 0 && !!item.ended && Date.now() - item.ended.ts < 12_000 && soonNeeded;
+  // Not said in a quiet turn: a check nobody asked for isn't news until it has some.
+  const checkSoon = !quiet && !checkedV && verifies && latest && !active && !chatty && !ctx.state.options.team && !ctx.state.options.work && ended?.outcome === "done" && changed.length > 0 && !!item.ended && Date.now() - item.ended.ts < 12_000 && soonNeeded;
   // One way to check a run: its badge, when it changed files and ran no test ("Done · unverified", CheckBadge), else Test it here.
   // Check it is proof's offer; a Captain's own check still shows its result here.
   // Proof is in every coding session (spec 22), offered only for a turn with something to check: never for docs, comments or config.
@@ -886,6 +921,20 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
   // The chip's own action, "Not checked · Check it": Check it where proof is set up, else Test it's way (the tests it ran, or the
   // project's), for a change that wants checking; a docs-only change reads Done.
   const chipChecks = checkable || (isLocal() && latest && !active && !!item.ended && ended?.outcome === "done" && clipMode !== "off" && !!laneDiff?.files.length && ctx.me.role !== "viewer" && !ctx.replaying && soonNeeded && !proven());
+  const testIt = () => {
+    setRecording(true);
+    void testWork(ctx.sid, ctx.invite, lane).catch((e: Error) => (setRecording(false), ctx.notify(e.message)));
+  };
+  const failedBtn = stillFailing.length > 0 && via && (
+    <button
+      type="button"
+      className="rsp-text-btn danger"
+      title={stillFailing.map((f) => f.command).join(String.fromCharCode(10))}
+      onClick={() => void ctx.send({ type: via, text: fixFailuresText(stillFailing), ...(lane !== MAIN_LANE ? { lane } : {}) })}
+    >
+      {stillFailing.length === 1 ? `${truncate(stillFailing[0]!.command, 32)} failed` : `${stillFailing.length} commands failed`} · {via === "instruct" ? "Fix it" : "Suggest a fix"}
+    </button>
+  );
   const nextActions =
     changed.length > 0 || stillFailing.length > 0 || rewindIcon || (keepGoing && !handBar) || roomActs || againable || sendable || clipable ? (
       <>
@@ -895,10 +944,7 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
             className="test-it"
             data-tip={hasUiChange(laneDiff!.files) ? "Friday shows the tests this ran (or runs the project's), then records the page it changed" : "Friday shows the tests this ran, or runs the project's"}
             disabled={recording}
-            onClick={() => {
-              setRecording(true);
-              void testWork(ctx.sid, ctx.invite, lane).catch((e: Error) => (setRecording(false), ctx.notify(e.message)));
-            }}
+            onClick={testIt}
           >
             <Icon name="check" size={13} />
             {recording ? "Testing…" : "Test it"}
@@ -939,8 +985,8 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
           <button
             type="button"
             className="-ml-0.5 grid size-7 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label="Rewind to here"
-            title="Rewind to before this run"
+            aria-label="Undo this answer's changes"
+            title="Undo this answer's changes: the files go back to before it"
             onClick={rewindHere}
           >
             <Icon name="rewindTo" size={14} />
@@ -953,16 +999,7 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
           </button>
         )}
         {keepGoing && !handBar && <KeepGoingAction sid={ctx.sid} invite={ctx.invite} lane={lane} className="rsp-text-btn" />}
-        {stillFailing.length > 0 && via && (
-          <button
-            type="button"
-            className="rsp-text-btn danger"
-            title={stillFailing.map((f) => f.command).join(String.fromCharCode(10))}
-            onClick={() => void ctx.send({ type: via, text: fixFailuresText(stillFailing), ...(lane !== MAIN_LANE ? { lane } : {}) })}
-          >
-            {stillFailing.length === 1 ? `${truncate(stillFailing[0]!.command, 32)} failed` : `${stillFailing.length} commands failed`} · {via === "instruct" ? "Fix it" : "Suggest a fix"}
-          </button>
-        )}
+        {failedBtn}
       </>
     ) : null;
 
@@ -988,7 +1025,11 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
     if (!chatty || !teamDone || !item.ended || ctx.state.options.work) return "";
     const own = turnFiles.filter((f) => mine(f.path));
     if (!own.length) return "";
-    const cwd = ctx.state.engines[lane]?.copyOf || ctx.state.engines[lane]?.cwd || "";
+    // The folder it was in for this reply, from the lane's last attach before it: given a second folder since, an old reply said
+    // "Changed README.md in shop-front", where the file never was (the app pass, crew-36).
+    const was = ctx.events.findLast((e) => e.seq <= item.key && (e.lane ?? MAIN_LANE) === lane && e.body.type === "engine.attached");
+    const then = was?.body.type === "engine.attached" ? was.body.engine : undefined;
+    const cwd = then?.copyOf || then?.cwd || ctx.state.engines[lane]?.copyOf || ctx.state.engines[lane]?.cwd || "";
     const leaf = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? p;
     const m = mateOn(lane);
     const inOwn = !!m && !!cwd && leaf(cwd) === leaf(m.folder) && /[\\/]Friday[\\/]teammates[\\/]/.test(cwd);
@@ -1029,8 +1070,16 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
   // The sign-in this reply's browsing reached, the latest: the mate waits on it (browser-screen.ts SIGN_IN_MARK).
   const signIn = chatty ? signInOf(msgs.flatMap((m) => m.body.toolCalls), ctx.results) : null;
   const doing = doingKind(blocks, active && !waitsOnPerson(ctx.state, lane));
+  const quietLive = quiet && !settled;
+  if (quietLive && !sayGrows.current) sayGrows.current = new Map(blocks.flatMap((b) => (b.kind === "say" ? [[b.key, false] as const] : [])));
+  const grows = (key: string): boolean => {
+    const m = sayGrows.current;
+    if (!m) return false;
+    if (!m.has(key)) m.set(key, quietLive && !wasAnswering.current);
+    return m.get(key)!;
+  };
   const sayBlock = (x: { key: string; note: string }) => (
-    <div key={x.key} className="rsp-say">
+    <div key={x.key} className="rsp-say" data-said={x.key} data-grow={grows(x.key) || undefined}>
       <MessageResponse {...LIVE}>{x.note.trim()}</MessageResponse>
     </div>
   );
@@ -1045,7 +1094,7 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
       msgs.some((m) => m.body.text.trim() || m.body.toolCalls.length) &&
       !ctx.state.options.work && ( // A Work session's changes are its outputs, in the rail: no diff to review (Arun, 2026-10-26: "get rid of this for work").
         <MateResult on={resulted} lane={lane} title={plainLine(item.ask?.text ?? "")} files={turnFiles} tests={tests} failing={stillFailing.length} branch={branchNow()} sid={ctx.sid} page={finalMsg?.body.text.match(/https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?[^\s)>\]`'"]*/)?.[0]}>
-          {review ? cloneElement(review, { listed: true, ...(fixIt ? { onFix: fixIt, fixLabel: checkedV?.noTests ? "Write tests" : checkedV?.weakened?.length ? "Put them back" : undefined } : {}) }) : review}
+          {review ? cloneElement(review, { listed: true, ...(quiet ? { quiet: true, failSaid: !!failedBtn } : {}), ...(fixIt ? { onFix: fixIt, fixLabel: checkedV?.noTests ? "Write tests" : checkedV?.weakened?.length ? "Put them back" : undefined } : {}) }) : review}
         </MateResult>
       )) ||
     null;
@@ -1054,21 +1103,121 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
       <AdeTurn part={part} sid={ctx.sid} invite={ctx.invite} lane={lane} steps={steps} says={msgs.filter((m, i) => m !== finalMsg && (m.body.toolCalls.length > 0 || i < msgs.length - 1)).map((m) => m.body.text).filter(Boolean)} active={active} latest={latest} from={item.key} to={item.ended?.seq ?? msgs.at(-1)?.seq ?? item.key} ended={!!item.ended} state={ctx.state} events={ctx.events} results={ctx.results} send={ctx.send} notify={ctx.notify} onOpen={ctx.onOpen} viewer={ctx.me.role === "viewer"} meId={ctx.me.id} />
     </Suspense>
   );
+  const subsCard = (x: Subs) =>
+    !x.rows.some((r) => r.state === "working") && (
+      <Subagents key={x.key} rows={x.rows} lead={{ name: agentNameFor(ctx.state, lane), tool: ctx.state.engines[lane]?.tool, ...(subModelWords(ctx.state.engines[lane]?.model) ? { model: subModelWords(ctx.state.engines[lane]?.model) } : {}) }} />
+    );
+  const statusWord = status && <span className={cn("rsp-status", ended?.outcome === "error" && (limitHit(ended.error) || signedOut(ended.error) ? "limit" : "err"))}>{status}</span>;
+  // The whole answer as a quote, as it reads (Arun, 2026-11-04: "make clicking quote easier too").
+  const quoteAnswer = (from: HTMLElement) => {
+    const row = from.closest(".feed-item");
+    const body = row?.querySelector(".rsp-answer");
+    if (!row || !body) return;
+    const all = document.createRange();
+    all.selectNodeContents(body);
+    const words = rangeText(all, row);
+    if (words) ctx.quote(words.length > 4000 ? `${words.slice(0, 4000).trimEnd()}…` : words, lane);
+  };
+  const myVote = finalMsg ? ((r) => (r ? (r.up ? "up" : "down") : null))(ctx.state.reactions[finalMsg.seq]?.[ctx.me.id]) : null;
+  const onVote = (v: "up" | "down" | null) => void ctx.send({ type: "react", seq: finalMsg!.seq, up: v === "up" ? true : v === "down" ? false : null, quiet: true });
+  // Why it fell short, picked in the bar's own row under a thumbs down: the agent remembers it for next time.
+  const onVoteReason = (why: string) => void ctx.send({ type: "react", seq: finalMsg!.seq, up: false, reason: why.slice(0, 300), quiet: true });
+  // Only the web reaches an href, checked again here where the links are made.
+  const pages = [...sources].filter(([u]) => webUrl(u)).slice(0, 10);
+  // Mine, offline: started again as it is picked, when its folder is on this computer; mine from another computer is left
+  // to it, without an error for something nobody asked for. What is handed to it waits in its queue until it is back.
+  const passOn = (id: string | null) => {
+    if (id && id !== handTo && mayRestart(id)) {
+      const cwd = ctx.state.engines[id]!.cwd;
+      const of = ctx.state.engines[id]!.copyOf;
+      void hostApi(ctx.identity, `/api/runner/describe?path=${encodeURIComponent(cwd)}&parked=1${of ? `&copyOf=${encodeURIComponent(of)}` : ""}`).then(() => reconnectLane(ctx, id), () => {});
+    }
+    setHandTo(id);
+  };
+  const goOn = () => openKeepGoing({ sid: ctx.sid, invite: ctx.invite, lane });
+  // A settled quiet turn: what folds under its "Worked for" line, and what stays in the open under that.
+  const parts = settled ? foldTurn(blocks, answered) : null;
+  const planCall = settled ? steps.findLast((x) => PLAN_STEP.test(x.call?.name ?? ""))?.call : undefined;
+  const failing = leftFailing(stillFailing.length);
+  const stoppedByHand = settled && item.closedBy === "run.pause";
+  const stoppedByMe = stoppedByHand && ctx.events.findLast((e) => e.body.type === "run.pause" && (e.lane ?? MAIN_LANE) === lane && (item.closedSeq === undefined || e.seq === item.closedSeq))?.actor.id === ctx.me.id;
+  // At work: its steps where they happened, the stretch it is on open to its last three until it starts to answer.
+  const stretches = quietLive ? liveStretches(blocks) : [];
+  const answering = !!finalMsg || (!!typing && typing !== "waiting");
+  const worked: Worked | undefined =
+    parts && (parts.folded.length > 0 || item.notes?.length)
+      ? {
+          // Thinking alone is no step, and one of Friday's notes no work: the line says those as it always has ("Thought for 12s").
+          ...(parts.folded.some((x) => x.kind !== "think") ? { label: stoppedByHand ? stoppedWords(took, stoppedByMe) : workedWords(took) } : {}),
+          tail: (failing || (statusWord && !stoppedByHand)) && (
+            <span className="rl-tail">
+              {failing && <span className="rl-tail-fail">· {failing}</span>}
+              {statusWord && !stoppedByHand && <span>· {statusWord}</span>}
+            </span>
+          ),
+          first: planCall ? { words: planWords(planCall.args), node: ade("plan") } : null,
+          part: (x: Say | Subs) => (x.kind === "say" ? { key: x.key, words: "", node: sayBlock(x) } : ((card) => (card ? { key: x.key, words: x.rows.map((r) => [r.description, r.summary].filter(Boolean).join(" ")).join("\n"), node: card } : null))(subsCard(x))),
+          hold,
+        }
+      : undefined;
+  // An error's own row keeps Pass on beside Retry, where it is needed; a quiet turn that ended well has it in its menu.
+  const barStays = !settled || ended?.outcome === "error";
+  const canTest = () => latest && !!item.ended && ctx.me.role !== "viewer" && !ctx.replaying && isLocal() && clipMode !== "off" && (checkable || (ended?.outcome === "done" && !!laneDiff?.files.length)) && !proven();
+  // What a quiet turn's menu holds after its quote and its thumbs: everything else there was under an answer.
+  const moreItems = (): MenuItem[] => {
+    const best = (t: { suggested?: boolean; why?: string }, hint?: string, sub?: string) => ({ ...(t.suggested ? { hint: "Suggested" } : hint ? { hint } : {}), ...((w) => (w ? { sub: w } : {}))(t.suggested && t.why ? t.why : sub) });
+    const passItems = (): MenuItem[] => [
+      targets.length > 0 && { heading: "Agents here" },
+      ...targets.map((t): MenuItem => ({ label: t.name, mark: t.mark, checked: handTo === t.id, ...best(t, t.meta, t.auto ? "Wakes by itself when this finishes" : undefined), onSelect: () => passOn(handTo === t.id ? null : t.id) })),
+      !!more?.tools.length && { heading: "Start another agent" },
+      ...[...(more?.tools ?? [])].sort((a, b) => Number(!!a.out) - Number(!!b.out) || Number(!!b.suggested) - Number(!!a.suggested)).map((t): MenuItem => ({ label: ENGINE_NAMES[t.tool], mark: t.mark, disabled: !!t.out, ...best(t, undefined, t.hint), onSelect: () => more!.onTool(t.tool) })),
+      !!more?.agents.length && { heading: "Saved agents" },
+      ...(more?.agents ?? []).map((a): MenuItem => ({ label: a.name, icon: a.icon, sub: a.blurb, onSelect: () => more!.onAgent(a.id) })),
+    ];
+    const trimmed = compactedBefore(ctx.events, lane, item).compacted;
+    return [
+      canTest() && { label: recording ? "Testing…" : "Test it", icon: "check", title: hasUiChange(laneDiff?.files ?? []) ? "Friday shows the tests this ran (or runs the project's), then records the page it changed" : "Friday shows the tests this ran, or runs the project's", disabled: recording, onSelect: testIt },
+      handBar && !barStays && { label: "Pass on", icon: "handoff", title: "Give this work to another agent", onSelect: () => {}, submenu: passItems },
+      keepGoing && { label: "Keep this going", icon: "users", title: "Hand the rest to your crew, with where it stands", onSelect: goOn },
+      pages.length + said.sources.length > 0 && {
+        label: "Sources",
+        icon: "link",
+        hint: String(pages.length + said.sources.length),
+        onSelect: () => {},
+        submenu: () => [
+          ...pages.map(([u, title]): MenuItem => ({ label: title || hostOf(u), sub: hostOf(u), icon: "globe", title: u, onSelect: () => openOutside(u) })),
+          ...said.sources.map((t): MenuItem => ((u) => ({ label: t, icon: u ? "globe" : "file", disabled: !u, onSelect: () => u && openOutside(u) }))(webUrl(t))),
+        ],
+      },
+      changed.length > 0 && !!ctx.onOpen && !changeSet && { label: `${changed.length} file${changed.length === 1 ? "" : "s"} changed`, icon: "file", title: "Open the changes", onSelect: () => ctx.onOpen!("files") },
+      usedApart && { label: `${shortTokens(used)} tokens`, icon: "chart", title: "Where they went", dim: true, onSelect: () => setFall((f) => !f) },
+      !!trimmed && { label: `Compacted from ${shortTokens(trimmed)} tokens`, icon: "clock", title: "Every step re-reads the conversation, so Friday had the tool summarise it first", disabled: true, onSelect: () => {} },
+    ];
+  };
+  // Who wrote it (its tool then, when the thread's tool was switched since) and when: the menu's first line, and the turn's name to a
+  // screen reader.
+  const wroteAt = msgs[0]?.ts ?? item.startedTs;
+  const wroteWords = [
+    madeBy && madeBy !== ctx.state.engines[lane]?.tool ? ENGINE_NAMES[madeBy] : name,
+    wroteAt === undefined ? "" : new Date(wroteAt).toDateString() === new Date().toDateString() ? clock.format(wroteAt) : new Date(wroteAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
+  ].filter(Boolean).join(" · ");
   return (
     <RunFacts.Provider value={item.ended ? { files: changed.length, tests: tests?.status ?? null } : { files: null, tests: null, pending: true }}>
-    <div className={`rsp ${landed ? "landed" : ""}${look ? ` ${look.className}` : ""}${chatty ? " rsp-chat" : ""}`} style={look?.style}>
+    <div ref={box} className={`rsp ${landed && !quiet ? "landed" : ""}${look ? ` ${look.className}` : ""}${chatty ? " rsp-chat" : ""}${settled ? " rsp-quiet" : quiet ? " rsp-quiet-live" : ""}`} style={look?.style} {...(settled ? { role: "group", "aria-label": wroteWords } : {})}>
       {confirmUI}
+      {quiet && <Settle box={box} settled={settled} answer={finalMsg ? `${finalMsg.seq}-say` : ""} onHold={() => setHold(true)} />}
       {/* The tool's mark beside a reply is identity only, with no ring: the header's agent tab, the status bar and the reply's own
           live line already say how it stands, and a reply waiting on you says "Needs you" in its head (Arun, 2026-10-29: "i dont
           like the ring/circle thing around the claude icon in the chat... since it is already shown in the header"). */}
-      <span className="rsp-avatar" aria-hidden data-doing={(chatty && active && typing === "answering" ? "type" : doing) || undefined}>
+      {/* Nor any mark, name or time over a coding thread's finished turn (Arun, 2026-12-22): one agent works there, and its menu says when. */}
+      {!quiet && <span className="rsp-avatar" aria-hidden data-doing={(chatty && active && typing === "answering" ? "type" : doing) || undefined}>
         {mate ?? (madeBy ? (
           <EngineMark tool={madeBy} size={15} />
         ) : <FridayFace state={ctx.state} lane={lane} mood={runMood({ active, outcome: item.ended?.body.outcome, failing: stillFailing.length })} size={26} still={!active} />)}
-      </span>
+      </span>}
       <div className="rsp-main">
       {/* data-keep: a head that says something by itself (at work, or how it failed) stays when nothing is under it (crew-talk.css). */}
-      <div className="rsp-head" data-keep={active || ended?.outcome === "error" || undefined}>
+      {!quiet && <div className="rsp-head" data-keep={active || ended?.outcome === "error" || undefined}>
         <span className="rsp-who">{name}</span>
         {why && (
           // A wake says "Woke itself", what woke it on hover: "Woke: It's been 50 minutes: time to check…" cut off in a pill beside the
@@ -1090,21 +1239,33 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
         {/* Asking before a command, "Waiting on you" in the head as a chip, and the card under it asks (it used to be nothing here
             and an amber box over the steps). */}
         {active && (!typing || typing === "waiting") && (waitsOnPerson(ctx.state, lane) ? ((n) => <span className={cn("rsp-needs", !n.needsYou && "is-theirs")} role="status">{approving ? (n.needsYou ? "Waiting on you" : "Waiting on a person") : n.held ? n.word : "Waiting on a person"}</span>)(agentState(ctx.state, lane, ctx.me.id)) : chatty ? <WorkLine {...((p) => ({ step: drafting || p.words, title: drafting || p.full }))(plainStep(blocks))} {...(metaStart !== undefined ? { since: metaStart } : {})} {...(hasWork ? { open: stepsOpen, onOpen: () => setStepsOpen((o) => !o) } : {})} /> : mate && !hasWork ? <Working label="Thinking" /> : null)}
-        {status && <span className={cn("rsp-status", ended?.outcome === "error" && (limitHit(ended.error) || signedOut(ended.error) ? "limit" : "err"))}>{status}</span>}
+        {statusWord}
         {msgs[0] && (
           <span className="rsp-time">
             <Stamp ev={msgs[0]} />
           </span>
         )}
-      </div>
+      </div>}
 
       {/* The reply in reading order, the way Claude shows it (Arun, 2026-10-17): what the agent said, and between it a line per
           stretch of work ("Ran 2 commands, read 3 files ›") that opens to its steps. The live answer still streams in its own
           leaf below (LiveStream), so a delta never redraws these. */}
       {/* What it said along the way stays in reading order, then and after (Friday Teams 6028ee8c): folding it away at the end shrank
           the feed under whoever was following it. Only the steps fold, into the line under it. */}
-      {ade("plan")}
-      {blocks.map((x) => (x.kind === "say" ? sayBlock(x) : null))}
+      {/* Except in a coding thread one agent works in (Arun, 2026-12-22): done, all of it folds under "Worked for 48s", in the order it
+          happened, and the answer is what stays (settle.tsx keeps the reader's place as it does). */}
+      {!settled && ade("plan")}
+      {!quiet && blocks.map((x) => (x.kind === "say" ? sayBlock(x) : null))}
+      {stretches.map((x, i) =>
+        "say" in x ? (
+          x.say.kind === "say" && sayBlock(x.say)
+        ) : (
+          <RunLine key={`steps-${x.steps[0]!.at}`} part="steps" recent={i === stretches.length - 1 && !answering} openKey={`${ctx.sid}:${lane}:${item.key}:${x.steps[0]!.at}`} blocks={x.steps} live={active} took={0} />
+        ),
+      )}
+      {/* A coding thread's words stream where they will stay, over the working line: under it, each message hopped above the line
+          as it was logged (Arun, 2026-12-22). The stream closes in the same frame its message lands (useLaneStream). */}
+      {quietLive && typing && typing !== "waiting" && <LiveStream sid={ctx.sid} lane={lane} {...(!runLog && since !== undefined ? { since } : {})} />}
       {/* A crew mate's work is its one line under its name, closed until pressed (Arun, 2026-11-15: "like this should be shown by
           default not fully opened"). */}
       {/* A crew mate at work says what it is doing after its name (work-line.tsx WorkLine), and its steps unfold here when that is
@@ -1120,11 +1281,13 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
       {/* Friday's notes in this turn: their own lines while it works, then one more row each in its settled steps, counted on its line
           (Arun, 2026-12-16: "The coding session chat should feel really focused and refined"). */}
       {active && item.notes?.map((e) => (e.body.type === "instruction" ? <SystemAsk key={e.seq} ev={e as Ev<"instruction">} /> : null))}
-      {(hasWork || (!active && !!item.notes?.length) || (active && !mate && !waitsOnPerson(ctx.state, lane))) && !chatty && (
+      {(settled ? !!worked : hasWork || (!active && !!item.notes?.length) || (active && !mate && !waitsOnPerson(ctx.state, lane))) && !chatty && (
         <RunLine
+          {...(quietLive ? { part: "line" as const } : {})}
           {...(!active && item.notes ? { asides: item.notes.map(asideOf) } : {})}
           openKey={`${ctx.sid}:${lane}:${item.key}`}
-          blocks={blocks}
+          blocks={parts?.folded ?? blocks}
+          worked={worked}
           live={active}
           {...(metaStart !== undefined ? { since: metaStart } : {})}
           took={took}
@@ -1135,12 +1298,17 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
           {...((d) => (active && d ? { drafting: d } : {}))(drafting || (item.carryOn && !hasWork ? (doingNow(ctx.events, lane)?.text ?? LIVE_WORDS.thinking) : ""))}
         />
       )}
+      {/* Waiting on a person, that in the live line's place, and no clock running while it does. */}
+      {quietLive && waitsOnPerson(ctx.state, lane) && ((n) => <div className={cn("rl-needs", !n.needsYou && "is-theirs")} role="status"><i aria-hidden="true" />{n.needsYou ? "Needs you" : n.held ? n.word : "Waiting on a person"}</div>)(agentState(ctx.state, lane, ctx.me.id))}
+      {/* Nothing folded, but how it ended still wants saying; somebody stopping it has a line of its own right under. */}
+      {settled && !worked && statusWord && item.closedBy !== "run.pause" && <p className="rsp-alone">{statusWord}</p>}
+      {parts?.open.map((x) => (x.kind === "say" ? sayBlock(x) : null))}
       {active && !chatty && !mate && typing !== "answering" && typing !== "thinking" && !waitsOnPerson(ctx.state, lane) && !blocks.some((b) => b.kind === "work" && "steps" in b && b.steps.some((x) => x.state === "running")) && <ToolQuiet ctx={ctx} lane={lane} />}
       {ade("cards")}
       {/* While any of them works they are pinned at the chat's foot (SubagentsDock); here once they are back, as the record. */}
       {/* Not in a crew's chat: what a mate's own helpers did is its business, not a card in the room (Arun, 2026-12-08: "get rid of the
           subagents card in the crew chat"). */}
-      {!ctx.state.options.team && blocks.map((x) => (x.kind === "subs" && !x.rows.some((r) => r.state === "working") ? <Subagents key={x.key} rows={x.rows} lead={{ name: agentNameFor(ctx.state, lane), tool: ctx.state.engines[lane]?.tool, ...(subModelWords(ctx.state.engines[lane]?.model) ? { model: subModelWords(ctx.state.engines[lane]?.model) } : {}) }} /> : null))}
+      {!ctx.state.options.team && !settled && blocks.map((x) => (x.kind === "subs" ? subsCard(x) : null))}
 
       {/* What its steps showed it (a screenshot it took, a picture it read), in the chat as well as in the step (Arun, 2026-11-18). */}
       {pictures.length > 0 && <PictureStrip pictures={pictures} max={5} />}
@@ -1167,7 +1335,7 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
           question either way, so answering one clears both (Arun, 2026-11-17: "when an agent asks for a decision as well, make sure
           we load the decision card in the chat too"). */}
       {active && ((q) => (q ? pinned ? <PinnedLine sid={ctx.sid} kind="question" lane={lane} seq={q.seq} who={agentNameFor(ctx.state, lane)} what="a question" /> : <div className="rsp-ask-inline" data-needs={lane} data-ask={q.seq}><ChatQuestion ctx={ctx} q={q} /></div> : null))(questionsTo(ctx.state, ctx.me.id).find((x) => x.lane === lane))}
-      {typing && typing !== "waiting" && <LiveStream sid={ctx.sid} lane={lane} {...(!runLog && since !== undefined ? { since } : {})} />}
+      {!quietLive && typing && typing !== "waiting" && <LiveStream sid={ctx.sid} lane={lane} {...(!runLog && since !== undefined ? { since } : {})} />}
       {/* "Not checked · Check it" is the way to check it, not a label (spec 13): Checking…, then how the tests went, Fix it. */}
       {checkSoon && (
         <span className="rsp-check" role="status">
@@ -1177,8 +1345,8 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
         </span>
       )}
       {/* Its own suite still running since the turn ended, under a reply with no badge of its own: Checking, live. */}
-      {endSeq > 0 && !(verdict && finalMsg && !resulted && !chatty && !checkedV && !checkSoon) && <SuiteChecking events={ctx.events} lane={lane} endSeq={endSeq} />}
-      {verdict && finalMsg && !resulted && !chatty && !checkedV && !checkSoon && (
+      {endSeq > 0 && !quiet && !(verdict && finalMsg && !resulted && !chatty && !checkedV && !checkSoon) && <SuiteChecking events={ctx.events} lane={lane} endSeq={endSeq} />}
+      {verdict && finalMsg && !quiet && !resulted && !chatty && !checkedV && !checkSoon && (
         <CheckBadge
           verdict={verdict}
           title={tests?.command}
@@ -1199,39 +1367,21 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
           status="complete"
           contentClassName="rsp-answer"
           actionsClassName="rsp-actions !gap-0.5"
-          below={said.sources.length ? <><Suspense fallback={null}><SourceChips lane={lane} sources={said.sources} /></Suspense>{drawn}</> : drawn}
-          showActions={!active}
+          below={said.sources.length && !quiet ? <><Suspense fallback={null}><SourceChips lane={lane} sources={said.sources} /></Suspense>{drawn}</> : drawn}
+          // A quiet turn's own row holds them (QuietActions, at its foot).
+          showActions={!active && !quiet}
           copyText={said.body}
           onCopy={copy}
-          // The whole answer as a quote, as it reads, a press beside Copy (Arun, 2026-11-04: "make clicking quote easier too").
           // A crew mate's reply reads as a chat message: Copy and its own few, no quote and no thumbs (Arun, 2026-11-16: "get rid of
           // this for the agents too").
           noFeedback={isLocal() && !!ctx.state.options.team}
           {...(ctx.me.role !== "viewer" && !(isLocal() && ctx.state.options.team)
-            ? {
-                onQuote: (from: HTMLElement) => {
-                  const row = from.closest(".feed-item");
-                  const body = row?.querySelector(".rsp-answer");
-                  if (!row || !body) return;
-                  const all = document.createRange();
-                  all.selectNodeContents(body);
-                  const words = rangeText(all, row);
-                  if (words) ctx.quote(words.length > 4000 ? `${words.slice(0, 4000).trimEnd()}…` : words, lane);
-                },
-              }
+            ? { onQuote: quoteAnswer }
             : {})}
-          feedback={(() => {
-            const r = ctx.state.reactions[finalMsg.seq]?.[ctx.me.id];
-            return r ? (r.up ? "up" : "down") : null;
-          })()}
-          onFeedbackChange={(v) => void ctx.send({ type: "react", seq: finalMsg.seq, up: v === "up" ? true : v === "down" ? false : null, quiet: true })}
-          // Why it fell short, picked in the bar's own row under a thumbs down: the agent remembers it for next time.
-          onFeedbackReason={(why) => void ctx.send({ type: "react", seq: finalMsg.seq, up: false, reason: why.slice(0, 300), quiet: true })}
-          sources={[...sources]
-            // Only the web reaches an href, checked again here where the links are made.
-            .filter(([u]) => webUrl(u))
-            .slice(0, 10)
-            .map(([u, title]) => ({ id: u, title: title || hostOf(u), domain: hostOf(u), url: u }))}
+          feedback={myVote}
+          onFeedbackChange={onVote}
+          onFeedbackReason={onVoteReason}
+          sources={pages.map(([u, title]) => ({ id: u, title: title || hostOf(u), domain: hostOf(u), url: u }))}
           extraActions={nextActions || opinionBtn ? <>{nextActions}{opinionBtn}</> : undefined}
           {...(usedApart ? { actionsEnd: <button type="button" className="rsp-act-used" aria-expanded={fall} onClick={() => setFall(!fall)}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 3h4M2 6h7M2 9h2.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>{shortTokens(used)} tokens</button> } : {})}
         >
@@ -1240,6 +1390,10 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
           <MessageResponse {...LIVE}>{asking ? askProse(said.body) : saysNoUpdate(finalMsg.body.text) ? "_Nothing new since the last run._" : said.body}</MessageResponse>
         </StreamingResponse>
       )}
+      {/* Under a quiet answer, only what needs the person or is happening: a check under way or one that couldn't run, never "Done" or
+          "Not checked"; and what is still failing, with its fix (Arun, 2026-12-22). */}
+      {settled && endSeq > 0 && !checkedV && (verdict ? <CheckBadge verdict={verdict} title={tests?.command} sid={ctx.sid} invite={ctx.invite} lane={lane} endSeq={endSeq} events={ctx.events} canCheck={false} notify={ctx.notify} quiet={{ asked: recording, said: !!failedBtn || !!changeSet }} /> : <SuiteChecking events={ctx.events} lane={lane} endSeq={endSeq} />)}
+      {settled && failedBtn && <div className="rsp-failed">{failedBtn}</div>}
       {result && (
         <div className="rsp-result">
           <p className="rsp-result-line">
@@ -1337,10 +1491,10 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
             ))}
         </div>
       )}
-      {!chatty && runLog}
+      {!chatty && !settled && runLog}
 
       {/* No reply to hang the actions on: they stand alone under the log. */}
-      {!active && !finalMsg && item.ended && (nextActions || opinionBtn) && <div className="rsp-actions">{nextActions}{opinionBtn}</div>}
+      {!active && !settled && !finalMsg && item.ended && (nextActions || opinionBtn) && <div className="rsp-actions">{nextActions}{opinionBtn}</div>}
 
       {/* Why it stopped, before what to do about it: under the hand-off bar and the diff, it read as an afterthought. A usage
           limit is said by its note instead, with what to do; an older run's limit is history, said in a line, not in red. */}
@@ -1354,8 +1508,8 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
         </p>
       )}
       {ended?.outcome === "error" && !cutShort(ended.error) && !planLimitHit(ended.error) && !out && <ErrorLine name={name} error={ended.error ?? ""} />}
-      {out && <SignedOutNote ctx={ctx} lane={lane} latest={latest} />}
-      {!active && limit && !onBackup && <LimitNote ctx={ctx} lane={lane} resetsAt={limit.resetsAt} canSteer={via === "instruct"} pass={passTo} why={ended?.error} />}
+      {out && <SignedOutNote ctx={ctx} lane={lane} latest={latest} ran={item.tool} />}
+      {!active && limit && !onBackup && <LimitNote ctx={ctx} lane={lane} resetsAt={limit.resetsAt} canSteer={via === "instruct"} pass={passTo} why={ended?.error} ran={item.tool} />}
       {!active && hit && !limit && (
         <div className="limit-note">
           <ClockIcon className="size-4" />
@@ -1377,46 +1531,39 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
       {/* Passing the work on is in view, not behind a word: who can take it, one press each. */}
       {!active && item.ended && !mate && (others.length > 0 || more) && (
         <>
-          <div className="rsp-pass-row">
+          {barStays && <div className="rsp-pass-row">
           {!passOffered && <HandoffBar
             {...(ctx.state.options.work ? { label: "Hand to another agent" } : {})} // In Work, plain words (Arun, 2026-10-28: "iron everything… focusing on UI and UX").
             active={handTo}
-            // Mine, offline: started again as it is picked, when its folder is on this computer; mine from another computer is left
-            // to it, without an error for something nobody asked for. What is handed to it waits in its queue until it is back.
-            onPick={(id) => {
-              if (id && id !== handTo && mayRestart(id)) {
-                const cwd = ctx.state.engines[id]!.cwd;
-                const of = ctx.state.engines[id]!.copyOf;
-                void hostApi(ctx.identity, `/api/runner/describe?path=${encodeURIComponent(cwd)}&parked=1${of ? `&copyOf=${encodeURIComponent(of)}` : ""}`).then(() => reconnectLane(ctx, id), () => {});
-              }
-              setHandTo(id);
-            }}
+            onPick={passOn}
             targets={targets}
             {...(more ? { more } : {})}
-            {...(keepGoing ? { onKeepGoing: () => openKeepGoing({ sid: ctx.sid, invite: ctx.invite, lane }) } : {})}
+            {...(keepGoing ? { onKeepGoing: goOn } : {})}
           />}
           {retryBtn}
-          </div>
-          {handTo && others.includes(handTo) && (
-            <HandoffComposer
-              from={name}
-              to={{ id: handTo, name: agentNameFor(ctx.state, handTo) }}
-              fromLook={agentLook(ctx.state, lane)}
-              toLook={agentLook(ctx.state, handTo)}
-              carried={carried}
-              reason={reasonFor(name, agentNameFor(ctx.state, handTo), signals, pick?.id === handTo ? pick.why : undefined)}
-              onCancel={() => setHandTo(null)}
-              onSend={async (to, reason, carriedLines, task) => {
-                // The agent taking it over keeps the mode its person picked: Friday never switches one by itself (Arun, 2026-11-30).
-                const r = await ctx.send({ type: "instruct", lane: to, text: task, handoff: { fromLane: lane, reason, carried: carriedLines }, quiet: true });
-                if (!r.ok) ctx.notify(r.error ?? "Couldn't hand that off. Make sure the other agent is connected, then try again.");
-                return r.ok;
-              }}
-            />
-          )}
+          </div>}
         </>
       )}
       {retryBtn && !(!active && item.ended && !mate && (others.length > 0 || more)) && <div className="rsp-pass-row">{retryBtn}</div>}
+      {/* The hand-off box, wherever a pass was pressed: a crew mate's out-of-usage card has no Pass on row, and its "Pass to
+          Friday Code" opened nothing (the app pass, crew-10). */}
+      {!active && item.ended && handTo && others.includes(handTo) && (
+        <HandoffComposer
+          from={name}
+          to={{ id: handTo, name: agentNameFor(ctx.state, handTo) }}
+          fromLook={agentLook(ctx.state, lane)}
+          toLook={agentLook(ctx.state, handTo)}
+          carried={carried}
+          reason={reasonFor(name, agentNameFor(ctx.state, handTo), signals, pick?.id === handTo ? pick.why : undefined)}
+          onCancel={() => setHandTo(null)}
+          onSend={async (to, reason, carriedLines, task) => {
+            // The agent taking it over keeps the mode its person picked: Friday never switches one by itself (Arun, 2026-11-30).
+            const r = await ctx.send({ type: "instruct", lane: to, text: task, handoff: { fromLane: lane, reason, carried: carriedLines }, quiet: true });
+            if (!r.ok) ctx.notify(r.error ?? "Couldn't hand that off. Make sure the other agent is connected, then try again.");
+            return r.ok;
+          }}
+        />
+      )}
       {asking && pinned && <PinnedLine sid={ctx.sid} kind="ask" lane={lane} seq={finalMsg.seq} who={agentNameFor(ctx.state, lane)} what="a question" />}
       {/* For as long as the bring-in runs, however long a clone takes; outside the bar, which may have nothing left to offer meanwhile. */}
       {bringing && (
@@ -1459,6 +1606,20 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
         </ul>
       )}
       {reviewShown && <div className="change-set mr-review">{review}</div>}
+      {settled && (answered || (item.ended && !loginLine)) && (
+        <Suspense fallback={<div className="rsp-actions rsp-quiet-acts" />}><QuietActions
+          heading={wroteWords}
+          text={answered ? said.body : undefined}
+          onCopy={() => void copy()}
+          onRewind={rewindIcon ? rewindHere : undefined}
+          onQuote={answered && ctx.me.role !== "viewer" ? quoteAnswer : undefined}
+          vote={myVote}
+          onVote={answered ? onVote : undefined}
+          onReason={onVoteReason}
+          items={moreItems}
+          newest={latest}
+        /></Suspense>
+      )}
       </div>
     </div>
     </RunFacts.Provider>
@@ -1505,7 +1666,7 @@ function ToolQuiet({ ctx, lane }: { ctx: Ctx; lane: string }) {
 export function QuietLine({ ev, ctx }: { ev: Ev<"run.quiet">; ctx: Ctx }) {
   const b = ev.body;
   const lane = ev.lane ?? MAIN_LANE;
-  const name = agentNameFor(ctx.state, lane);
+  const name = agentNameAsRan(ctx.state, lane, toolAt(ctx.events, lane, ev.seq));
   const now = useNow(30_000);
   const [busy, setBusy] = useState(false);
   const still = runOf(ctx.state, lane).status === "running" && !ctx.events.some((e) => e.seq > ev.seq && (e.lane ?? MAIN_LANE) === lane && e.body.type !== "run.quiet" && !(e.body.type === "instruction" && e.actor.kind === "system"));
@@ -1599,7 +1760,7 @@ export function MateResult({ on, lane, title, files, tests, failing, branch, sid
       <div className="mr-strip-wrap">
         <div className="mr-strip" role="group" aria-label="What it changed">
           {files.slice(0, 4).map((f) => (
-            <button key={f.path} type="button" className="mr-file" title={`${f.path}${ideHint()}`} onClick={() => dispatchEvent(new CustomEvent("friday:open-file", { detail: { path: f.path, lane }, cancelable: true }))}>
+            <button key={f.path} type="button" className="mr-file" title={f.path} onClick={() => dispatchEvent(new CustomEvent("friday:open-file", { detail: { path: f.path, lane }, cancelable: true }))}>
               <Icon name="file" size={13} />
               <span className="mr-file-name">{f.path.split("/").pop() ?? f.path}</span>
               {f.additions + f.deletions > 0 && (
@@ -1692,9 +1853,9 @@ export function MateResult({ on, lane, title, files, tests, failing, branch, sid
  * and then the runner's "Run `claude auth login` in a terminal there", two commands and no button (Arun, 2026-10-28: "iron
  * everything and ensure we are good… any logic errors and fixes").
  */
-export function SignedOutNote({ ctx, lane, latest }: { ctx: Ctx; lane: string; latest: boolean }) {
+export function SignedOutNote({ ctx, lane, latest, ran }: { ctx: Ctx; lane: string; latest: boolean; /** The tool the stopped run was on, when known: the lane may be on its backup by now (crew-8). */ ran?: string }) {
   const engine = ctx.state.engines[lane];
-  const tool = engine?.tool;
+  const tool = (ran || engine?.tool) as EngineTool | undefined;
   const who = tool ? ENGINE_NAMES[tool] : agentNameFor(ctx.state, lane);
   const [busy, setBusy] = useState(false);
   // What the press did, said in the note beside the button: a toast was gone before anyone read it, and a Terminal window opening
@@ -1821,17 +1982,23 @@ export const RunSketch = memo(function RunSketch({ item, ctx }: { item: RunItem;
       return { verb: c.name, target: words.join(" ").slice(0, 400) };
     }),
   );
+  // As the turn will be drawn: a quiet one's answer alone, with its earlier words among what a find looks through (quiet-turn.ts).
+  const quiet = quietLane(ctx.state, item.lane);
+  const last = item.messages.at(-1);
+  const answer = quiet && steps.length > 0 && last?.body.text.trim() && !last.body.toolCalls.length ? said.pop() : undefined;
+  const found = () => keepOpen(`${ctx.sid}:${item.lane}:${item.key}`);
   return (
-    <div className="rsp rsp-sketch">
-      <span className="rsp-avatar" aria-hidden />
+    <div className={cn("rsp rsp-sketch", quiet && "rsp-quiet")}>
+      {!quiet && <span className="rsp-avatar" aria-hidden />}
       <div className="rsp-main">
-        <div className="rsp-head">
-          <span className="rsp-who">{agentNameFor(ctx.state, item.lane)}</span>
-        </div>
-        {said.map((t, i) => (
-          <p key={i} className="rsp-sketch-text">{t}</p>
-        ))}
-        {steps.length > 0 && <FoundSteps groups={[{ key: "steps", steps }]} onFound={() => keepOpen(`${ctx.sid}:${item.lane}:${item.key}`)} />}
+        {!quiet && (
+          <div className="rsp-head">
+            <span className="rsp-who">{agentNameAsRan(ctx.state, item.lane, item.tool)}</span>
+          </div>
+        )}
+        {answer === undefined ? said.map((t, i) => <p key={i} className="rsp-sketch-text">{t}</p>) : said.length > 0 && <FoundSteps groups={[{ key: "said", steps: said.map((target) => ({ verb: "", target })) }]} onFound={found} />}
+        {steps.length > 0 && <FoundSteps groups={[{ key: "steps", steps }]} onFound={found} />}
+        {answer !== undefined && <p className="rsp-sketch-text">{answer}</p>}
       </div>
     </div>
   );
@@ -2091,7 +2258,7 @@ export function ownModelName(id: string): string {
   return ownNames.get(entry) ?? (id.startsWith("own:") ? "your model" : id);
 }
 
-/** Own models' names by entry, filled once from Settings › Your models' list (runner own models). */
+/** Own models' names by entry, filled once from the Models page's list (runner own models). */
 export const ownNames = new Map<string, string>();
 
 if (typeof fetch === "function" && typeof window !== "undefined" && isLocal())
@@ -2166,10 +2333,10 @@ export function limitKind(error: string | undefined): string {
   return "";
 }
 
-export function LimitNote({ ctx, lane, resetsAt, canSteer, pass = null, why = "" }: { ctx: Ctx; lane: string; resetsAt: number | null; canSteer: boolean; pass?: LimitPass | null; /** The run's error, for which allowance it was. */ why?: string | undefined }) {
+export function LimitNote({ ctx, lane, resetsAt, canSteer, pass = null, why = "", ran }: { ctx: Ctx; lane: string; resetsAt: number | null; canSteer: boolean; pass?: LimitPass | null; /** The tool the run was on (thread-5): the lane may be on another by now. */ ran?: string | undefined; /** The run's error, for which allowance it was. */ why?: string | undefined }) {
   const due = ctx.state.resumes?.[lane];
   const tool = ctx.state.engines[lane]?.tool;
-  const who = tool ? ENGINE_NAMES[tool] : agentNameFor(ctx.state, lane);
+  const who = ran && ran !== tool ? agentNameAsRan(ctx.state, lane, ran) : tool ? ENGINE_NAMES[tool] : agentNameFor(ctx.state, lane);
   // Another of its tool's accounts here with room, on the open-source app, for my own agent: carrying on there, the same
   // conversation, is one press (T3 Code and Orca offer the switch at a limit; neither switches by itself, nor does Friday).
   // Not on Friday or Friday Team, where a seat is one person's and the run's own message doesn't suggest it either (runner.ts).
@@ -2359,7 +2526,7 @@ export const JUMP_ICON: Record<JumpPlace["key"], IconName> = { q: "help", f: "x"
 
 /** Undo belongs to the same people who can stop a run: whoever is driving it, or an owner. */
 export function canUndo(ctx: Ctx, lane: string): boolean {
-  return ctx.me.role === "owner" || driverOf(ctx.state, lane)?.id === ctx.me.id;
+  return (ctx.me.role === "owner" || driverOf(ctx.state, lane)?.id === ctx.me.id) && !folderGone(ctx.state, lane);
 }
 
 /** How a review is sent: straight to the agent, as a suggestion to whoever drives, or not at all. */

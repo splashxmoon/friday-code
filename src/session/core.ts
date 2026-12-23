@@ -2,11 +2,11 @@ import { refusal } from "../own-plan.js";
 import { steerWaiting } from "../steer-wait.js";
 import { randomBytes } from "node:crypto";
 import { engineName, ENGINE_TOOLS, SESSION_LANES, hostOnlyYes, isEngineEffort, effortLevelsOf, liveMachine, MAIN_LANE, type EngineEffort, type EngineTool, type ActorRef, type AgentSnapshot, type Attachment, type CardPress, type ControlMode, type EventBody, type Lane, type LaneControl, type LaneTrigger, type LinkRole, type PolicyPatch, type Role, type Handoff, type RepoCall, type SessionOptionsPatch, type Thinking, EFFORT_LEVELS } from "../types.js";
-import { canDriveLane, driverOf, freshLaneName, laneHeld, laneOf, meshOf, mergeOptions, pendingFor, roleOf, runOf, signoffStatus, sessionPr, uniqueLaneName, type SessionState, effortResets } from "./projection.js";
+import { canDriveLane, driverOf, freshLaneName, laneHeld, laneOf, meshOf, mergeOptions, pendingFor, pinsOf, roleOf, runOf, signoffStatus, sessionPr, uniqueLaneName, type SessionState, effortResets } from "./projection.js";
 import type { AppendGuard, AppendResult, SessionStore } from "./store.js";
 import { prBodyFor, prPartsFor } from "../pr-body.js";
 import { mentionsIn } from "../mentions.js";
-import { checkpointBefore, runEndAfter, sharedWorkDuring } from "../rewind.js";
+import { rewindPoint, runEndAfter, sharedWorkDuring } from "../rewind.js";
 import { overlaps, platformOf } from "../folder-key.js";
 import { notesPrompt, threadPrompt } from "../threads.js";
 import { CLASS_LABEL, cleanClasses, headlineClass, mayApprove } from "../command-class.js";
@@ -398,12 +398,12 @@ export class SessionCore {
     }
     if (!e?.branch || !e.copyOf) return;
     const next = branchAfterRename(e.branch, was, title);
-    if (!next) return;
+    if (!next || (await this.branchShared(sid, e, actor.id))) return;
     const opened = (await this.store.events(sid))[0]?.ts ?? Date.now();
     const log = parseJson<{ commits?: { at: number }[] }>((await folderAt({ op: "log", limit: 5 })).output);
     // Committed on since it opened (a commit's time is to the second): the branch is its own now, and keeps its name.
     if (!log?.commits || log.commits.some((c) => c.at >= opened - 1000)) return;
-    const r = parseJson<{ from?: string; branch?: string }>((await folderAt({ op: "renamebranch", ref: next })).output);
+    const r = parseJson<{ from?: string; branch?: string }>((await folderAt({ op: "renamebranch", ref: next, branch: e.branch })).output);
     if (r?.branch && r.from && r.from !== r.branch) await this.store.append(sid, actor, { type: "folder.switched", branch: r.branch, from: r.from }, { lane });
   }
 
@@ -422,7 +422,8 @@ export class SessionCore {
   /**
    * A renamed thread's branch, moved to the new name (Arun, 2026-12-20: "be able to rename branches and stuff and making it fully
    * agentic and dynamic"): each of its worktrees whose branch is still the one named for the old title (`friday/<old>-<4 hex>`) and
-   * isn't pushed. A branch the person or an agent named, or one already on the remote (a pull request, a teammate's checkout), stays.
+   * isn't pushed. A branch the person or an agent named, one already on the remote (a pull request, a teammate's checkout), or one
+   * another thread works on too, stays; so does whatever the folder was moved to since (`branch`, checked by git as it renames).
    */
   async branchFollows(sid: string, was: string, title: string, by: string): Promise<void> {
     if (!this.folder || !title || title === was) return;
@@ -432,13 +433,24 @@ export class SessionCore {
       if (!e.branch || !e.cwd || seen.has(e.cwd)) continue;
       seen.add(e.cwd);
       const next = branchAfterRename(e.branch, was, title);
-      if (!next) continue;
+      if (!next || (await this.branchShared(sid, e, by))) continue;
       const at = (req: RepoCall) => this.folder!(sid, req, lane, by);
       const st = parseJson<{ upstream?: string; error?: string }>((await at({ op: "status" })).output);
       if (!st || st.error || st.upstream) continue;
-      const r = parseJson<{ from?: string; branch?: string }>((await at({ op: "renamebranch", ref: next })).output);
+      const r = parseJson<{ from?: string; branch?: string }>((await at({ op: "renamebranch", ref: next, branch: e.branch })).output);
       if (r?.branch && r.from && r.from !== r.branch) await this.store.append(sid, SYSTEM, { type: "folder.switched", branch: r.branch, from: r.from }, { lane });
     }
+  }
+
+  /** Whether another of the person's threads works in this folder on this branch: renaming it would move theirs without a word. */
+  private async branchShared(sid: string, e: SessionState["engines"][string], by: string): Promise<boolean> {
+    const mine = e.root ?? e.cwd;
+    for (const { sid: other } of await this.store.mine(by, 300)) {
+      if (other === sid) continue;
+      const engines = (await this.store.state(other).catch(() => null))?.engines ?? {};
+      if (Object.values(engines).some((o) => o.branch === e.branch && !!(o.root ?? o.cwd) && overlaps(o.root ?? o.cwd, mine, e.os || platformOf(mine)))) return true;
+    }
+    return false;
   }
 
   /**
@@ -899,11 +911,12 @@ export class SessionCore {
         let whole = false;
         if (cmd.rewindTo !== undefined) {
           const at = Number(cmd.rewindTo);
-          if (!Number.isInteger(at) || checkpointBefore(await this.store.events(sid), at) !== cmd.sha) return fail("That message has no checkpoint to go back to.");
+          const from = Number.isInteger(at) ? rewindPoint(await this.store.events(sid), at, String(cmd.sha)) : null;
+          if (from === null) return fail("That message has no checkpoint to go back to.");
           // A coding tool keeps its own conversation, which a rewind here cannot reach: its files go back to before the message,
           // and the conversation stays as it is, in the log and in the tool (Arun, 2026-10-26: rewind for the coding tools too).
           if (state.engines[lane]?.tool) whole = true;
-          else rewoundTo = at;
+          else rewoundTo = from;
         }
         // Only what that run changed, when its end was saved: what the person did since, in other files, is left alone.
         const events = await this.store.events(sid);
@@ -1353,9 +1366,9 @@ export class SessionCore {
         const path = String(cmd.path ?? "").trim().replace(/\\/g, "/").replace(/^\/+/, "").slice(0, 300);
         if (!path || path.split("/").includes("..") || /^[a-zA-Z]:/.test(path)) return fail("That isn't a path inside the folder.");
         if (cmd.type === "pin.add") {
-          if (state.pins.includes(path)) return ok(state.lastSeq);
-          if (state.pins.length >= 8) return fail("Eight pins is the most. Unpin one first.");
-        } else if (!state.pins.includes(path)) return ok(state.lastSeq);
+          if (pinsOf(state, lane).includes(path)) return ok(state.lastSeq);
+          if (pinsOf(state, lane).length >= 8) return fail("Eight pins is the most. Unpin one first.");
+        } else if (!pinsOf(state, lane).includes(path)) return ok(state.lastSeq);
         const r = await append(cmd.type === "pin.add" ? { type: "pin.added", path } : { type: "pin.removed", path });
         return r.ok ? ok(r.seq) : fail("Could not change the pins.");
       }
@@ -1448,7 +1461,7 @@ export class SessionCore {
         if (!this.split) return fail("Threads aren't available here.");
         if (!["start", "here", "dismiss", "stopall", "bring", "commit", "pr", "recheck", "stop", "undo", "unrename", "settle"].includes(String(cmd.action))) return fail("Unknown action.");
         const budget = Number(cmd.budget);
-        const r = await this.split.act(sid, actor, { type: "split.act", action: cmd.action, ...(cmd.keep === "ours" || cmd.keep === "theirs" || cmd.keep === "both" ? { keep: cmd.keep } : {}), ...(typeof cmd.file === "string" ? { file: cmd.file.slice(0, 500) } : {}), ...(Number.isInteger(cmd.at) && cmd.at! >= 0 ? { at: cmd.at } : {}), ...(typeof cmd.id === "string" ? { id: cmd.id.slice(0, 40) } : {}), ...(cmd.threads !== undefined ? { threads: cmd.threads } : {}), ...(Array.isArray(cmd.sids) ? { sids: cmd.sids.map(String).slice(0, 12) } : {}), ...(typeof cmd.sid === "string" ? { sid: cmd.sid.slice(0, 40) } : {}), ...(typeof cmd.message === "string" ? { message: cmd.message.slice(0, 4000) } : {}), ...(budget > 0 && budget <= 10_000 ? { budget } : {}), ...(cmd.shared === true ? { shared: true } : {}) });
+        const r = await this.split.act(sid, actor, { type: "split.act", action: cmd.action, ...(cmd.keep === "ours" || cmd.keep === "theirs" || cmd.keep === "both" ? { keep: cmd.keep } : {}), ...(typeof cmd.file === "string" ? { file: cmd.file.slice(0, 500) } : {}), ...(Number.isInteger(cmd.at) && cmd.at! >= 0 ? { at: cmd.at } : {}), ...(typeof cmd.id === "string" ? { id: cmd.id.slice(0, 40) } : {}), ...(cmd.threads !== undefined ? { threads: cmd.threads } : {}), ...(Array.isArray(cmd.sids) ? { sids: cmd.sids.map(String).slice(0, 500) } : {}), ...(typeof cmd.sid === "string" ? { sid: cmd.sid.slice(0, 40) } : {}), ...(typeof cmd.message === "string" ? { message: cmd.message.slice(0, 4000) } : {}), ...(budget > 0 && budget <= 10_000 ? { budget } : {}), ...(cmd.shared === true ? { shared: true } : {}) });
         return r.ok ? ok((await this.store.state(sid)).lastSeq) : fail(r.error);
       }
       case "group.act": {
@@ -1541,6 +1554,8 @@ export class SessionCore {
 
       case "run.interrupt": {
         if (laneRun.status !== "running") return fail("The agent isn't running.");
+        const tool = state.engines[lane]?.tool;
+        if (tool && !state.engines[lane]!.online) return fail(`${engineName(tool)} is offline. Your message is kept and goes when it is back.`);
         // This lane's queue: the main one's said "Nothing is queued" to every other agent with messages waiting.
         // Or a message handed to the turn mid-step that the agent hasn't come to yet (steer-wait.ts): cutting the step short is
         // how it reads it now (Arun, 2026-12-06: "add a send now button under the text").

@@ -104,6 +104,17 @@ test("Manual: a command is put to a person as it comes up, the answer goes back 
   assert.deepEqual(s.notify("turn/completed", { threadId: "thr_1", turn: { id: "turn_1", status: "interrupted" } }).at(-1), { kind: "done" });
 });
 
+test("a review ends as Codex 0.179 ends one: under the turn it was asked as, not the one announced inside it, which is the one a Stop names", () => {
+  const s = opened({ command: { name: "review", args: "" } });
+  assert.equal(s.last().method, "review/start");
+  s.say({ id: s.last().id, result: { turn: { id: "outer" }, reviewThreadId: "thr_1" } });
+  s.notify("turn/started", { threadId: "thr_1", turn: { id: "inner" } });
+  s.parse.cancel!();
+  assert.deepEqual([s.last().method, s.last().params.turnId], ["turn/interrupt", "inner"]);
+  assert.deepEqual(s.notify("turn/completed", { threadId: "thr_1", turn: { id: "someone-else" } }), []);
+  assert.deepEqual(s.notify("turn/completed", { threadId: "thr_1", turn: { id: "outer", status: "interrupted" } }).at(-1), { kind: "done" });
+});
+
 test("Auto answers yes itself and runs with the folder writable; Plan reads only and declines a change; what Manual refused is reported", () => {
   const auto = opened({ mode: "full" });
   assert.equal(auto.last().params.sandboxPolicy.type, process.platform === "win32" ? "dangerFullAccess" : "workspaceWrite");

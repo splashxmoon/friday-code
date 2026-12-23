@@ -3,7 +3,7 @@ import { leadOf } from "./orchestration.js";
 import type { CiStore, CiWatch } from "./ci-fixer.js";
 import { commitPaths } from "./commit-paths.js";
 import { detectStyle, plainMessage } from "./commit-text.js";
-import { canStart, canUpdate, cleanMode, deployState, guardOf, isActive, isProduction, sessionBranch, shipNext, type ShipChecks, type ShipDeploy, type ShipMode, type ShipNeeds, type ShipRecord } from "./ship.js";
+import { canStart, canUpdate, cleanMode, deployState, guardOf, isActive, isProduction, onlyCommitted, sessionBranch, shipNext, type ShipChecks, type ShipDeploy, type ShipMode, type ShipNeeds, type ShipRecord } from "./ship.js";
 import type { SessionCore } from "./session/core.js";
 import { runOf, type SessionState } from "./session/projection.js";
 import { shipPlan } from "./ship-plan.js";
@@ -43,6 +43,9 @@ const parse = <T>(s: string): T | null => {
 };
 const prNumber = (url: string) => Number(/\/pull\/(\d+)/.exec(url)?.[1] ?? 0);
 const repoOf = (url: string) => /github\.com\/([\w.-]+\/[\w.-]+)\/pull\//.exec(url)?.[1] ?? "";
+
+/** A stop the agent can sort out: failing checks or a clash with main on its pull request, or a merge left clashing in the folder. */
+const asksAgent = (r: ShipRecord) => ((r.needs?.kind === "checks" || r.needs?.kind === "conflict") && !!r.prUrl) || (r.needs?.kind === "merge" && !!r.needs.files?.length);
 
 export type ShipRun = ReturnType<typeof shipRun>;
 
@@ -100,6 +103,10 @@ export function shipRun(d: ShipRunDeps) {
     return { ...base, phase: "needs", at: Date.now(), needs: n };
   }
 
+  /** The folder as git has it now: the branch, what is halfway or clashes, and whether there is a remote. */
+  const statusHere = async (sid: string) =>
+    parse<{ branch?: string; origin?: boolean; base?: string | null; midway?: { kind: string; what: string } | null; conflicted?: string[] }>((await d.openFolder(sid, { op: "status" }, MAIN_LANE).catch(() => ({ output: "" }))).output);
+
   /** What each included agent's change was, so the next ship offers only what came after it. */
   const shippedOf = (s: SessionState, lanes: string[], was?: Record<string, number>): Record<string, number> => ({ ...(was ?? {}), ...Object.fromEntries(lanes.filter((l) => s.diffs[l]).map((l) => [l, s.diffs[l]!.seq])) });
 
@@ -155,6 +162,14 @@ export function shipRun(d: ShipRunDeps) {
         return { ok: true, ship: await save(sid, needs(r, { kind: "proof", text: `${who}'s checks didn't pass. Ship anyway, or ask for a fix first.` }), human(m)) };
       }
     }
+    // Git stopped halfway through a merge here: a commit over it would hold the clash marks and lose the merge (2026-12-22).
+    const half = await statusHere(sid);
+    if (half?.midway || half?.conflicted?.length) {
+      const files = half.conflicted ?? [];
+      const what = half.midway ? `The ${half.midway.kind}${half.midway.what ? ` of ${half.midway.what}` : ""} isn't finished in this folder` : "This folder has files that clash";
+      const text = files.length ? `${what}: ${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""} still clash${files.length === 1 ? "es" : ""}. Settle ${files.length === 1 ? "it" : "them"} first, then ship.` : `${what}. Press Continue in Changes, then ship.`;
+      return { ok: true, ship: await save(sid, needs(r, { kind: "merge", text, files: files.slice(0, 10) }), human(m)) };
+    }
     r = await save(sid, r, human(m));
 
     // Every agent working in a copy of its own has its work brought into the session's folder first.
@@ -207,8 +222,11 @@ export function shipRun(d: ShipRunDeps) {
       const c = await d.core.handle(sid, m, { type: "folder.commit", message, lane: MAIN_LANE, only: paths });
       if (!c.ok) return { ok: true, ship: await save(sid, needs(r, { kind: "error", text: c.error })) };
       const ev = (await d.store.events(sid)).find((e) => e.seq === c.seq);
-      const sha = ev?.body.type === "folder.committed" ? ev.body.sha : "";
-      return { ok: true, ship: await save(sid, { ...r, phase: "merged", at: Date.now(), message, sha, shipped, merged: { sha, at: Date.now(), by: m.name }, note: "This folder has no GitHub remote, so it was committed here and not pushed." }) };
+      const b = ev?.body.type === "folder.committed" ? ev.body : null;
+      const on = b?.branch || current;
+      // Merge into main is offered where Changes offers it: a branch of its own, and no other remote it should be pushed to.
+      const into = half && !half.origin && half.base && on && half.base !== on ? { base: half.base } : {};
+      return { ok: true, ship: await save(sid, { ...r, phase: "committed", at: Date.now(), message, sha: b?.sha ?? "", ...(on ? { branch: on } : {}), ...into, shipped, note: "This folder has no GitHub remote, so it was committed here and not pushed." }) };
     }
     r = await save(sid, { ...r, phase: "committing", at: Date.now(), message, ...(note ? { note } : {}) });
 
@@ -239,6 +257,12 @@ export function shipRun(d: ShipRunDeps) {
   async function askAgent(sid: string, m: Member): Promise<Out> {
     const s = await d.store.state(sid);
     const r = s.ship;
+    if (r?.phase === "needs" && r.needs?.kind === "merge") {
+      // As Changes asks it (GitFlow.tsx ConflictBar): the clash settled, the merge left for the person to finish. The card stays, to ship after.
+      const n = r.needs.files ?? [];
+      const sent = await d.core.handle(sid, m, { type: "instruct", text: `${n.length === 1 ? "A file still clashes" : "Files still clash"} in this folder: ${n.join(", ")}. Settle each clash keeping what both sides meant, take the markers out, and stage each file (git add). Don't commit or continue the merge; I'll do that.`, lane: MAIN_LANE });
+      return sent.ok ? { ok: true, ship: r } : { ok: false, error: sent.error };
+    }
     const why = r?.needs?.kind === "conflict" && r.prUrl ? "conflict" : r?.needs?.kind === "checks" ? "checks" : null;
     if (!r || !why) return { ok: false, error: "There's nothing to ask the agent about." };
     // The thread's agent first: its driver in a thread switched the old way, where the main lane only reads.
@@ -267,6 +291,12 @@ export function shipRun(d: ShipRunDeps) {
   async function merge(sid: string, m: Member): Promise<{ ok: true; ship: ShipRecord } | { ok: false; error: string }> {
     const s = await d.store.state(sid);
     const r = s.ship;
+    // No GitHub: main here moves to it, as Changes' Merge into main does. Refused, it says why and the card stays as it was.
+    if (r?.phase === "committed" && r.base) {
+      const done = await d.core.handle(sid, m, { type: "folder.git", action: "merge" });
+      if (!done.ok) return { ok: false, error: done.error };
+      return { ok: true, ship: await save(sid, { ...r, phase: "merged", at: Date.now(), merged: { at: Date.now(), by: m.name } }, human(m)) };
+    }
     if (!r?.prUrl || !["ready", "needs", "checks"].includes(r.phase)) return { ok: false, error: "There's no pull request waiting to merge." };
     const repo = repoOf(r.prUrl);
     const n = prNumber(r.prUrl);
@@ -285,7 +315,7 @@ export function shipRun(d: ShipRunDeps) {
     const s = await d.store.state(sid);
     const r = s.ship;
     const sha = r?.merged?.sha;
-    if (!r || !sha || !["merged", "live", "needs"].includes(r.phase)) return { ok: false, error: "Nothing shipped to undo yet." };
+    if (!r || !sha || onlyCommitted(r) || !["merged", "live", "needs"].includes(r.phase)) return { ok: false, error: "Nothing shipped to undo yet." };
     const { repo, cwd } = await repoOfSession(sid);
     if (!cwd) return { ok: false, error: "The session's folder isn't on this computer." };
     const toMain = r.mode === "main" && !r.prUrl;
@@ -298,7 +328,8 @@ export function shipRun(d: ShipRunDeps) {
         if (merged) await pullBase(sid, r.base ?? "main");
         return { ok: true, ship: await save(sid, merged ? { ...r, phase: "undone", at: Date.now(), undo: { prUrl: v.prUrl } } : needs({ ...r, undo: { prUrl: v.prUrl } }, { kind: "error", text: "The revert pull request is open, but GitHub wouldn't merge it from here. Merge it on GitHub." })) };
       }
-      await pullBase(sid, r.base ?? "main");
+      // With no remote the revert was made here, on the branch itself (ship-host.ts revertHere): there is nothing to pull.
+      if (repo) await pullBase(sid, r.base ?? "main");
       return { ok: true, ship: await save(sid, { ...r, phase: "undone", at: Date.now(), undo: { ...(v.sha ? { sha: v.sha } : {}) } }) };
     } catch (e) {
       return { ok: true, ship: await save(sid, needs(r, { kind: "error", text: (e as Error).message.split("\n")[0]! })) };
@@ -499,7 +530,7 @@ export function shipRun(d: ShipRunDeps) {
       const r = it.ship;
       if (r.phase !== "ready" && r.phase !== "needs") continue;
       const k = r.needs?.kind;
-      const first = r.phase === "ready" ? "Merge" : k === "proof" ? "Ship anyway" : (k === "checks" || k === "conflict") && r.prUrl ? "Ask the agent" : k === "deploy" || r.merged ? "Undo" : "Try again";
+      const first = r.phase === "ready" ? "Merge" : k === "proof" ? "Ship anyway" : asksAgent(r) ? "Ask the agent" : k === "deploy" || r.merged ? "Undo" : "Try again";
       const choices: { label: string; value: "yes" | "no" }[] = [{ label: first, value: "yes" }];
       if (r.phase === "needs" && !r.merged && k !== "deploy") choices.push({ label: "Leave it", value: "no" });
       out.push({ id: `run:${it.sid}:${r.id}`, kind: "ship" as const, title: it.title, text: r.phase === "ready" ? "Ready to merge" : (r.needs?.text ?? "Needs you"), detail: r.message?.split("\n")[0] ?? "", at: r.at, sid: it.sid, ...(r.prUrl ? { url: r.prUrl } : {}), choices });
@@ -516,7 +547,7 @@ export function shipRun(d: ShipRunDeps) {
     if (!m) throw new Error("Nobody owns that session.");
     if (!ok) return dismiss(sid, m);
     const k = r.needs?.kind;
-    const out = r.phase === "ready" ? await merge(sid, m) : (k === "checks" || k === "conflict") && r.prUrl ? await askAgent(sid, m) : k === "proof" ? await start(sid, m, { force: true }) : k === "deploy" || r.merged ? await undo(sid, m) : await start(sid, m);
+    const out = r.phase === "ready" ? await merge(sid, m) : asksAgent(r) ? await askAgent(sid, m) : k === "proof" ? await start(sid, m, { force: true }) : k === "deploy" || r.merged ? await undo(sid, m) : await start(sid, m);
     if (!out.ok) throw new Error(out.error);
     void tickOne(sid).catch(() => {});
     return out;

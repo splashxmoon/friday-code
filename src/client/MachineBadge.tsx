@@ -127,6 +127,7 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
   const [signInVerify, setSignInVerify] = useState(false);
   const [checking, setChecking] = useState(false);
   const sawSignedOut = useRef(false);
+  const wasReady = useRef(new Set<EngineTool>());
   /** The tool being signed out, switched or signed in, said on its own row while it happens. */
   const [acting, setActing] = useState<{ tool: EngineTool; what: Acting } | null>(null);
   /** A sign-out the computer confirmed, shown at once rather than when the next look comes back. */
@@ -147,9 +148,10 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
   // "Other ACP agent": its command line on this computer, read when the card is open.
   const [acpLine, setAcpLine] = useState("");
   useEffect(() => {
-    if (!open || !here) return;
+    // Inline (Settings' list) is always open: it read nothing there, so the saved command looked gone (settings-8).
+    if ((!open && !inline) || !here) return;
     void hostApi<{ line: string }>(identity, "/api/runner/acp.get").then((r) => setAcpLine(r.line), () => {});
-  }, [open, here, identity]);
+  }, [open, inline, here, identity]);
   // What saving it came to, said in its form: a command nothing on this computer answers to was kept without a word, and the row
   // went on saying "Not set up" (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
   const [acpNote, setAcpNote] = useState("");
@@ -187,9 +189,12 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
   const unsure = (t: EngineTool) => machine.tools.some((x) => x.tool === t && unchecked(x));
   let shown = splitTools(here ? (t) => tools.some((x) => x.tool === t) || unsure(t) : null, moreTools || part === "tools" ? "" : installing);
   // One order, in the welcome, Settings and the agent picker alike (toolOrder); one that couldn't be checked under the signed-in ones.
+  // A tool seen signed in keeps that place while the list is open: signing out moved it under the pointer, and the next press
+  // landed on the other tool (settings-22). Its row still says it's signed out.
+  for (const f of tools) if (f.loggedIn !== false) wasReady.current.add(f.tool);
   const order = toolOrder((t) => {
     const f = tools.find((x) => x.tool === t);
-    return !f ? (unsure(t) ? "signed out" : "absent") : f.loggedIn === false ? "signed out" : "ready";
+    return !f ? (unsure(t) ? "signed out" : "absent") : f.loggedIn === false && !wasReady.current.has(t) ? "signed out" : "ready";
   });
   const inOrder = (list: EngineTool[]) => [...list].sort(order);
   shown = { here: inOrder(shown.here), away: inOrder(shown.away) };

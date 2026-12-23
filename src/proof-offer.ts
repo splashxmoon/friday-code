@@ -17,8 +17,8 @@
 
 /** How a project takes recordings: offered after green checks, made without asking, or never. */
 export type RecordMode = "offer" | "auto" | "never";
-/** Where the work happened: an IDE chat, an agent session, a Crew room, a Slack thread. */
-export type ProofSurface = "ide" | "agents" | "crew" | "slack";
+/** Where the work happened: an agent session, a Crew room, a Slack thread. */
+export type ProofSurface = "agents" | "crew" | "slack";
 
 export const RECORD_WORDS: Record<RecordMode, string> = { offer: "Offer after green checks", auto: "Record without asking", never: "Never" };
 
@@ -113,8 +113,8 @@ export function recordDecision(o: RecordAsk): { action: "record" | "offer" | "no
   if (o.asked) return { action: "record", why: "You asked to see it" };
   if (o.seen) return { action: "none", why: "Already offered for this change" };
   if (mode === "auto") return { action: "record", why: "Recorded without asking (Settings)" };
-  // Offer, in every coding session (spec 22, 2026-12-08: proof in general, not the IDE's alone): once per change, on one quiet line.
-  if (o.surface === "ide" || o.surface === "agents" || o.project === "offer") return { action: "offer", why: "The change is on screen" };
+  // Offer, in every coding session (spec 22, 2026-12-08): once per change, on one quiet line.
+  if (o.surface === "agents" || o.project === "offer") return { action: "offer", why: "The change is on screen" };
   return { action: "none", why: "Recordings are offered in coding sessions, or where the project turns them on" };
 }
 

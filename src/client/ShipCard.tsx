@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { AlertDialog, Badge, Button, Card, CardContent, CardFooter, CardHeader, IconButton, Tooltip } from "@/components/affect";
-import { shipRows, shipTitle, type ShipRecord } from "../ship.js";
+import { onlyCommitted, shipRows, shipTitle, type ShipRecord } from "../ship.js";
 import { Icon } from "./icons.js";
 import { openTab } from "./tab-open.js";
 import { StatusMark, type Mark } from "./status-mark.js";
@@ -15,7 +15,7 @@ import "./ship-card.css";
  */
 
 const titleMark = (r: ShipRecord): Mark =>
-  r.phase === "needs" ? "needs" : r.phase === "ready" || r.phase === "live" || r.phase === "merged" || r.phase === "undone" ? "done" : r.phase === "closed" ? "skipped" : "working";
+  r.phase === "needs" ? "needs" : r.phase === "ready" || r.phase === "live" || r.phase === "committed" || r.phase === "merged" || r.phase === "undone" ? "done" : r.phase === "closed" ? "skipped" : "working";
 
 const repoOf = (url?: string) => /github\.com\/([\w.-]+\/[\w.-]+)\//.exec(url ?? "")?.[1];
 const SHA = /^[0-9a-f]{7}$/;
@@ -43,7 +43,7 @@ export default function ShipCard({ ship: r, sid, invite, may, readyNow = false }
   );
 
   const repo = repoOf(r.prUrl);
-  const undoAsk = { title: "Undo this change?", text: r.prUrl ? "A revert pull request is opened and merged straight away." : "A revert goes straight onto main." };
+  const undoAsk = { title: "Undo this change?", text: r.prUrl ? "A revert pull request is opened and merged straight away." : `A revert goes straight onto ${(r.mode === "main" ? r.base : r.branch || r.base) || "main"}.` };
   const releaseAsk = { title: "Release what's on main?", text: "Tags it with the next version and publishes the release on GitHub with its notes." };
 
   // The one thing to press leads at the footer's end; what steps back sits before it.
@@ -61,7 +61,11 @@ export default function ShipCard({ ship: r, sid, invite, may, readyNow = false }
         acts.push(btn("Merge anyway", { action: "merge" }, "secondary"));
         acts.push(btn("Ask the agent", { action: "ask" }, "primary"));
       } else if (k === "conflict" && r.prUrl) acts.push(btn("Ask the agent", { action: "ask" }, "primary"));
-      else if (k === "deploy" || r.merged) acts.push(btn("Undo", { action: "undo" }, "primary", undoAsk));
+      else if (k === "merge") {
+        // Settled in Changes (or by the agent), then shipped: Try again is what comes after.
+        acts.push(btn("Try again", { action: "start" }, r.needs?.files?.length ? "secondary" : "primary"));
+        if (r.needs?.files?.length) acts.push(btn("Ask the agent", { action: "ask" }, "primary"));
+      } else if (k === "deploy" || r.merged) acts.push(btn("Undo", { action: "undo" }, "primary", undoAsk));
       else acts.push(btn("Try again", { action: "start" }, "primary"));
     } else if (r.phase === "ready")
       // The Changes panel is the one place to merge (the Changes mock, 2026-12-13): this card links to it. Without tab groups to open it in, Merge as before.
@@ -70,8 +74,10 @@ export default function ShipCard({ ship: r, sid, invite, may, readyNow = false }
           Merge in Changes
         </Button>,
       );
+    else if (onlyCommitted(r)) r.phase === "committed" && r.base && acts.push(btn(`Merge into ${r.base}`, { action: "merge" }, "primary"));
     else if (r.phase === "merged" || r.phase === "live") {
-      acts.push(btn("Undo", { action: "undo" }, "ghost", undoAsk));
+      // Undo reverts what is on GitHub or was pushed: a merge made only here has no commit of its own to take back.
+      if (r.merged?.sha) acts.push(btn("Undo", { action: "undo" }, "ghost", undoAsk));
       if (!r.release && repo) acts.push(btn("Release", { action: "release" }, "secondary", releaseAsk));
     }
   }

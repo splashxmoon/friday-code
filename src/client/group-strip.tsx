@@ -10,7 +10,7 @@ import { Badge, Button, Card, CardContent, CardFooter, CardHeader, TextField, To
 import { ThreadsCtx } from "./threads-data.js";
 import type { GroupView, StripTask } from "../group-run.js";
 import { checkingWord } from "../checking-words.js";
-import { stallActs, usdWords } from "../groups.js";
+import { clashActs, stallActs, usdWords } from "../groups.js";
 import { runWords } from "../thread-run.js";
 import { ENGINE_NAMES, type EngineTool, type SessionEvent } from "../types.js";
 import type { Ctx } from "./activity/fold.js";
@@ -636,7 +636,7 @@ export function EscalationCard({ ev, ctx }: { ev: SessionEvent; ctx: Ctx }) {
       if (r.ok && r.sid) openSession(r.sid, r.invite ?? "");
     });
   };
-  const WORD: Record<string, string> = { tool: "Tried another tool", takeover: "Opened", decide: "Told to decide and carry on", go: "Told to keep going", raise: "Budget raised", stop: "Kept paused", dismiss: "Put aside", moved: "It went on by itself" };
+  const WORD: Record<string, string> = { tool: "Tried another tool", takeover: "Opened", decide: "Told to decide and carry on", go: "Told to keep going", raise: "Budget raised", stop: "Kept paused", dismiss: "Put aside", moved: b.kind === "clash" ? "Settled" : "It went on by itself", ours: "Kept what was in", theirs: "Kept the incoming", both: "Kept both" };
   if (answer?.body.type === "group.answered")
     return (
       <div className="tsp-line">
@@ -660,6 +660,14 @@ export function EscalationCard({ ev, ctx }: { ev: SessionEvent; ctx: Ctx }) {
               <Button size="sm" disabled={!!busy} onClick={() => act("raise")}>
                 Raise to {usdWords((budget ?? 0) * 2)}
               </Button>
+            </>
+          ) : b.kind === "clash" ? (
+            <>
+              {clashActs().map((x, i) => (
+                <Button key={x.choice} size="sm" {...(i < 2 ? { variant: "ghost" as const } : {})} disabled={!!busy} loading={busy === x.choice} onClick={() => act(x.choice)}>
+                  {x.label}
+                </Button>
+              ))}
             </>
           ) : (
             <>

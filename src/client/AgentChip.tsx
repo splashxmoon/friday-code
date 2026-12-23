@@ -68,7 +68,7 @@ export type MenuModel = {
   history?: { events: readonly SessionEvent[]; lane: string; since: number };
   /** Your own models as saved (Friday Code's list): the menu groups them by where each runs. */
   own?: readonly OwnModelLike[];
-  /** "Add a key or a local model": Settings › Your models. */
+  /** "Add a key or a local model": the Models page. */
   onAdd?: () => void;
 };
 

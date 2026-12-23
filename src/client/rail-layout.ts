@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
  * The rail's places: their order, and which are behind its ⋯ instead (Arun, 2026-11-19: "add the option to customize what tabs
  * can be on the rail too... like the user can play around with different options and orders too"; then "very simple and clean
  * please not extra BS"). One list, each place shown or not; kept in this browser, read live by the rail and the Customize panel.
- * Sessions is always shown: it is the way back to your work. Settings, Usage and the update button keep the rail's foot.
+ * Sessions is always shown: it is the way back to your work. Settings, the usage rings and the update button keep the rail's foot.
  */
 // MCP servers and Skills are one place, Customize, its two tabs; Needs you is gone (Arun, 2026-11-20: "add a button called
 // customize, this will house the MCPS and Skills... next thing is removing the needs you button and page too"). A layout kept
@@ -15,7 +15,7 @@ import { useSyncExternalStore } from "react";
 // in Customize rail is off it, still in the palette. A layout kept before this (no `v`) has the Agent Board and Deep Dive, which
 // were behind the ⋯ by default, put back on the rail once.
 export type RailPlace =
-  | "sessions" | "agents" | "automations" | "review" | "board" | "customize" | "deepdive";
+  | "sessions" | "design" | "agents" | "automations" | "review" | "board" | "customize" | "models" | "deepdive";
 export interface RailLayout {
   order: RailPlace[];
   /** Off the rail, in their order. */
@@ -24,7 +24,10 @@ export interface RailLayout {
 
 // Security left the app (Arun, 2026-12-11: "get rid of the security page on my build and everything linked to it"); a layout
 // kept with it drops it as it is read (isPlace).
-const PLACES: RailPlace[] = ["sessions", "agents", "automations", "review", "board", "customize", "deepdive"];
+//
+// Design comes right after the threads (Arun, 2026-12-22, the picture they picked). A rail someone arranged gains it there too, once,
+// beside their threads wherever they put those; moved or switched off after that, it stays so.
+const PLACES: RailPlace[] = ["sessions", "design", "agents", "automations", "review", "board", "customize", "deepdive", "models"];
 export const RAIL_DEFAULT: RailLayout = { order: [...PLACES], hidden: [] };
 /** The layout's version: 2 since the ⋯ went. */
 const V = 2;

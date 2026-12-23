@@ -239,7 +239,7 @@ export function retryPrompt(page: DivePlan, bad: string[], badDiagrams: number):
 export function askPrompt(question: string, plan: DivePlan[], overview: string, name: string, about = ""): string {
   return [
     `Someone working on ${name} asks: ${question}`,
-    // The lines they had selected in the IDE when they asked (ask-code.ts).
+    // The lines they had selected when they asked, if any.
     ...(about ? ["", about] : []),
     "",
     plan.length ? `Deep Dive's pages for this repo, to see where to look first:\n${plan.map((p) => `- ${p.title}: ${p.purpose}${p.files.length ? ` (${p.files.slice(0, 6).join(", ")})` : ""}`).join("\n")}` : "",

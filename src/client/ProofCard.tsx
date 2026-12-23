@@ -101,7 +101,7 @@ export function ProofDetail({ proof }: { proof: Proof }) {
   const picture = pictureOf(t, proof);
   // Where it was handed in, with the invite to ask there: the Crew room's or one of its rooms'.
   const invite = proof.sid ? (t?.sid === proof.sid ? t.invite : t?.rooms?.find((r) => r.sid === proof.sid)?.invite) : undefined;
-  // Check it only where proof is on: the IDE's chats (Arun, 2026-11-25), so never in Crew.
+  // Check it only where proof is on, so never in Crew.
   const mode = useClipMode(proof.sid ?? "", invite ?? "");
   const checkAt = isLocal() && proof.sid && invite && mode && mode !== "off" ? { sid: proof.sid, invite } : null;
   const n = fileCount(proof);

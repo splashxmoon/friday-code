@@ -13,7 +13,7 @@
 
 /** Characters per token until a server says otherwise: a little under what English prose averages, so the estimate errs safe. */
 export const CHARS_PER_TOKEN = 3.2;
-/** Kept free in every request for the reply, unless the person picks another (Settings › Your models, phase 3). */
+/** Kept free in every request for the reply, unless the person picks another (the Models page, phase 3). */
 export const REPLY_ROOM = 4096;
 /** Never fitted to less than this much history, in characters: a window too small for any of it is said, not sent empty. */
 const MIN_HISTORY = 2_000;
@@ -42,7 +42,7 @@ export function overflowOf(message: string): { window: number | null; asked: num
   return null;
 }
 
-/** What the person set for a model (Settings › Your models, phase 3): what happens when it fills, the reply's room, who summarises. */
+/** What the person set for a model (the Models page, phase 3): what happens when it fills, the reply's room, who summarises. */
 export interface WindowPrefs {
   whenFull: "compact" | "ask" | "drop";
   reply: number;

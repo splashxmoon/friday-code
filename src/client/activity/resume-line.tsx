@@ -5,7 +5,7 @@ import { limitHit } from "../../limit-reset.js";
 import { agentNameFor } from "../agent-name.js";
 import type { Ctx, Ev } from "./fold.js";
 import { Notice } from "./notices.js";
-import { StoppedAgain, clockTime } from "./run-block.js";
+import { clockTime } from "./run-block.js";
 
 /**
  * "Carries on by itself at 3 PM": worded from why the turn stopped. A usage limit resets, but a server error or a killed tool is
@@ -22,7 +22,7 @@ export default function ResumeLine({ ev, ctx }: { ev: Ev<"resume.scheduled">; ct
       {err ? (
         <>
           {name} stopped: {plainError(err)}. Friday tries it again at {clockTime(b.at)}.
-          <StoppedAgain ctx={ctx} lane={lane} seq={end!.seq} label="Retry now" />
+          {/* Retry now is the turn's own, on its card: a second one here said it twice. */}
         </>
       ) : b.auto ? (
         `${name} carries on by itself at ${clockTime(b.at)}, when its usage resets: no other agent here could take it meanwhile.`

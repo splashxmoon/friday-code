@@ -118,6 +118,19 @@ test("idle copies' packages go and node_modules links back; a busy or recent cop
   assert.deepEqual(again, { copies: 0, bytes: 0 });
 });
 
+test("a program running above a copy (a shell in the home folder) doesn't keep its packages; one inside it does (settings-6)", async () => {
+  const above = await repoWithCopy("above");
+  fill(path.join(above.copy, "node_modules", "react"));
+  idleFor(above.copy, 3 * DAY);
+  const inside = await repoWithCopy("inside");
+  fill(path.join(inside.copy, "node_modules", "react"));
+  idleFor(inside.copy, 3 * DAY);
+  const r = await s.freePackages({ inUse: new Set(), procs: [home, path.join(home, ".friday", "worktrees"), path.join(inside.copy, "src")] });
+  assert.ok(r.copies >= 1, "the earlier test's copies may go too");
+  assert.ok(lstatSync(path.join(above.copy, "node_modules")).isSymbolicLink(), "freed under a shell in the home folder");
+  assert.ok(existsSync(path.join(inside.copy, "node_modules", "react")), "a program in the copy keeps it");
+});
+
 test("by itself: only copies Friday made here, only packages and Rust builds; nothing on Windows", async () => {
   const mine = await repoWithCopy("bymyself");
   fill(path.join(mine.copy, "node_modules", "react"));

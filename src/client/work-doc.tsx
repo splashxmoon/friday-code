@@ -60,7 +60,7 @@ function DocEditor({ p, compact, placeholder, onEditor }: { p: KindProps; compac
   const [linking, setLinking] = useState<string | null>(null);
   const layer = useRef<HTMLDivElement>(null);
   const [ticks, setTicks] = useState(0);
-  const items = useMemo<SlashItem[]>(() => [...BLOCKS.filter((b) => !compact || !/^h|table|hr/.test(b.id)), ...mates.slice(0, 5).map((l) => ({ id: `ask-${l}`, label: `Ask ${nameOf(l)}…`, lane: l, run: () => {} }))], [mates, compact]);
+  const items = useMemo<SlashItem[]>(() => [...BLOCKS.filter((b) => !compact || !/^h|table|hr/.test(b.id)), ...mates.map((l) => ({ id: `ask-${l}`, label: `Ask ${nameOf(l)}…`, lane: l, run: () => {} }))], [mates, compact]);
   const shown = slash ? items.filter((i) => i.label.toLowerCase().includes(slash.q.toLowerCase())) : [];
   const shownRef = useRef(shown);
   shownRef.current = shown;
@@ -260,7 +260,7 @@ function DocEditor({ p, compact, placeholder, onEditor }: { p: KindProps; compac
           {mates.length > 0 && (
             <span className="art-bar-ask">
               <span>Ask</span>
-              {mates.slice(0, 4).map((l) => (
+              {mates.map((l) => (
                 <button key={l} type="button" className="art-bar-face" title={`Ask ${nameOf(l)} about this`} aria-label={`Ask ${nameOf(l)} about this`} onMouseDown={(e) => e.preventDefault()} onClick={() => askFromBar(l)} style={{ ["--who" as string]: colourOf(l) }}>
                   <Who lane={l} size={18} />
                 </button>
@@ -341,7 +341,7 @@ export function AskInput({ at, mates, onAsk, onClose }: { at: { x: number; y: nu
       ) : (
         <>
           <span className="art-ask-word">Ask</span>
-          {mates.slice(0, 6).map((l) => (
+          {mates.map((l) => (
             <button key={l} type="button" className="art-ask-face" onClick={() => setWho(l)} aria-label={`Ask ${nameOf(l)}`} style={{ ["--who" as string]: colourOf(l) }}>
               <Who lane={l} size={20} />
             </button>

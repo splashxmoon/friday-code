@@ -6,15 +6,17 @@ import os from "node:os";
 import path from "node:path";
 import { childEnv } from "./adapters.js";
 import { killTree } from "./background.js";
-import { findModelFiles, linkTarget, modelDirs, partsOf, type ModelFile } from "./local-models.js";
-import { contextWarning, failureReason, loadProgress, memoryBudget, memoryNeed, pickPort, serverArgs, suggestContext, type StartOptions } from "./local-plan.js";
+import { findModelFiles, linkTarget, mlxHere, mlxRoot, modelDirs, partsOf, type ModelFile } from "./local-models.js";
+import { contextWarning, failureReason, loadProgress, memoryBudget, memoryNeed, mlxArgs, mlxFailure, mlxProgress, pickPort, serverArgs, suggestContext, type StartOptions } from "./local-plan.js";
 import { downloads } from "./hf.js";
 import { own } from "./owned.js";
+import { availableMemory, memoryParts, thisMachine, type Machine } from "./this-machine.js";
 import { launchedModel, listOwnModels, onLaunchNeeded, removeLaunched, saveOwnModel, upsertLaunched } from "./own-models.js";
 
 /**
  * Local models Friday starts itself (Arun, 2026-12-04: "I want to basically be able to spin up local models within Friday instead
- * doing it manually in terminal"): a model file run by llama-server (or a model Ollama has) as a child of Friday, its log kept,
+ * doing it manually in terminal"): a model file run by llama-server (an MLX model's folder by mlx_lm.server on a Mac with Apple
+ * silicon, or a model Ollama has) as a child of Friday, its log kept,
  * its readiness watched, made one of your own models once it answers, and stopped when you stop it or Friday quits.
  *
  *  - One copy of a file at a time, each on its own port, listening on this computer only.
@@ -29,7 +31,7 @@ export type Phase = "stopped" | "starting" | "running" | "failed";
 
 interface Entry {
   id: string;
-  kind: "llamacpp" | "ollama";
+  kind: "llamacpp" | "ollama" | "mlx";
   name: string;
   /** For a file: the file. */
   file?: ModelFile;
@@ -119,6 +121,8 @@ const home = () => os.homedir();
 export const findLlamaServer = () => findProgram("llama-server", process.env.FRIDAY_LLAMA_SERVER_BIN, ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin", path.join(home(), ".local", "bin"), path.join(home(), "llama.cpp", "build", "bin"), path.join(home(), ".friday", "engines", "llama.cpp")]);
 export const findOllama = () => findProgram("ollama", process.env.FRIDAY_OLLAMA_BIN, ["/opt/homebrew/bin", "/usr/local/bin", "/Applications/Ollama.app/Contents/Resources", path.join(process.env.LOCALAPPDATA ?? "", "Programs", "Ollama")]);
 export const findLms = () => findProgram("lms", process.env.FRIDAY_LMS_BIN, [path.join(home(), ".lmstudio", "bin"), path.join(home(), ".cache", "lm-studio", "bin")]);
+/** MLX LM's server: FRIDAY_MLX_SERVER_BIN (the tests' stand-in), PATH, Homebrew (brew install mlx-lm), or a uv or pip install. */
+export const findMlxServer = () => findProgram("mlx_lm.server", process.env.FRIDAY_MLX_SERVER_BIN, ["/opt/homebrew/bin", "/usr/local/bin", path.join(home(), ".local", "bin")]);
 export const findBrew = () => findProgram("brew", process.env.FRIDAY_BREW_BIN, ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"]);
 
 const run = (cmd: string, args: string[], timeout = 5000) => new Promise<{ ok: boolean; out: string }>((resolve) => execFile(cmd, args, { timeout, windowsHide: true, env: childEnv() }, (e, out, err) => resolve({ ok: !e, out: String(out || err || "") })));
@@ -129,29 +133,39 @@ export interface Engines {
   llama: { path: string; version: string } | null;
   ollama: { path: string } | null;
   lms: { path: string } | null;
+  /** MLX LM, on a Mac with Apple silicon only (null elsewhere, and where it isn't installed). */
+  mlx: { path: string } | null;
   /** How llama.cpp would be installed here: Homebrew with one click, else a command to run or a page to go to. */
   install: { how: "brew"; command: string } | { how: "manual"; command?: string; url: string };
-  installing: { phase: "running" | "done" | "failed"; log: string[] } | null;
+  /** How MLX LM would be: the same. Null where MLX doesn't run. */
+  mlxInstall: { how: "brew"; command: string } | { how: "manual"; command?: string; url: string } | null;
+  /** An install under way or just over, and which engine it is for. */
+  installing: { engine: "llama" | "mlx"; phase: "running" | "done" | "failed"; log: string[] } | null;
 }
 let installing: Engines["installing"] = null;
 export async function engines(fresh = false): Promise<Engines> {
   if (!fresh && engineCache && Date.now() - engineCache.at < 30_000) return { ...engineCache.v, installing };
-  const [llama, ollama, lms, brew] = await Promise.all([findLlamaServer(), findOllama(), findLms(), findBrew()]);
+  const mlxOk = mlxHere();
+  const [llama, ollama, lms, brew, mlx] = await Promise.all([findLlamaServer(), findOllama(), findLms(), findBrew(), mlxOk ? findMlxServer() : null]);
   const version = llama ? /version:?\s*([^\n]+)/i.exec((await run(llama, ["--version"])).out)?.[1]?.trim() ?? "" : "";
   const install: Engines["install"] = brew && process.platform !== "win32" ? { how: "brew", command: "brew install llama.cpp" } : process.platform === "win32" ? { how: "manual", command: "winget install llama.cpp", url: "https://github.com/ggml-org/llama.cpp/releases" } : { how: "manual", url: "https://github.com/ggml-org/llama.cpp/releases" };
-  const v: Engines = { llama: llama ? { path: llama, version } : null, ollama: ollama ? { path: ollama } : null, lms: lms ? { path: lms } : null, install, installing };
+  const mlxInstall: Engines["mlxInstall"] = !mlxOk ? null : brew ? { how: "brew", command: "brew install mlx-lm" } : { how: "manual", command: "pip install mlx-lm", url: "https://github.com/ml-explore/mlx-lm" };
+  const v: Engines = { llama: llama ? { path: llama, version } : null, ollama: ollama ? { path: ollama } : null, lms: lms ? { path: lms } : null, mlx: mlx ? { path: mlx } : null, install, mlxInstall, installing };
   engineCache = { at: Date.now(), v };
   return v;
 }
 
-/** llama.cpp installed with Homebrew, after the person said yes on the page. Its output is shown as it comes. */
-export async function installLlama(): Promise<{ started: boolean }> {
+/** llama.cpp (or MLX LM) installed with Homebrew, after the person said yes on the page. Its output is shown as it comes. */
+export async function installLlama(p: { engine?: "llama" | "mlx" } = {}): Promise<{ started: boolean }> {
   if (installing?.phase === "running") return { started: false };
+  const engine = p.engine === "mlx" ? "mlx" : "llama";
+  const [formula, word] = engine === "mlx" ? ["mlx-lm", "MLX LM"] : ["llama.cpp", "llama.cpp"];
+  if (engine === "mlx" && !mlxHere()) throw new Error("MLX runs on Macs with Apple silicon only.");
   const brew = await findBrew();
-  if (!brew || process.platform === "win32") throw new Error("Homebrew isn't on this computer. Install llama.cpp with the command shown, then come back.");
-  installing = { phase: "running", log: [`$ brew install llama.cpp`] };
+  if (!brew || process.platform === "win32") throw new Error(`Homebrew isn't on this computer. Install ${word} with the command shown, then come back.`);
+  installing = { engine, phase: "running", log: [`$ brew install ${formula}`] };
   const state = installing;
-  const child = spawn(brew, ["install", "llama.cpp"], { env: { ...childEnv(), HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1", NONINTERACTIVE: "1" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const child = spawn(brew, ["install", formula], { env: { ...childEnv(), HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_INSTALL_CLEANUP: "1", NONINTERACTIVE: "1" }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   const off = own({ alive: () => child.exitCode === null && child.signalCode === null, signal: (s) => child.kill(s) });
   const add = (d: Buffer) => {
     for (const l of d.toString("utf8").split(/\r?\n/)) if (l.trim()) state.log.push(l.slice(0, 400));
@@ -163,7 +177,7 @@ export async function installLlama(): Promise<{ started: boolean }> {
   child.on("close", (code) => {
     off();
     state.phase = code === 0 ? "done" : "failed";
-    state.log.push(code === 0 ? "llama.cpp is installed." : `Homebrew stopped (exit ${code}).`);
+    state.log.push(code === 0 ? `${word} is installed.` : `Homebrew stopped (exit ${code}).`);
     engineCache = null;
   });
   return { started: true };
@@ -173,7 +187,7 @@ export async function installLlama(): Promise<{ started: boolean }> {
 
 export interface Outside {
   port: number;
-  kind: "llamacpp" | "ollama" | "lmstudio" | "server";
+  kind: "llamacpp" | "ollama" | "lmstudio" | "mlx" | "server";
   models: string[];
   /** For llama.cpp: the file it runs, and its context. */
   modelPath?: string;
@@ -182,13 +196,19 @@ export interface Outside {
 const KNOWN_PORTS = [8080, 8000, 1234, 11434];
 /** Ports a running llama-server was told to listen on, from this computer's processes (not on Windows). */
 async function llamaPorts(): Promise<number[]> {
+  return (await serverProcs()).filter((x) => x.kind === "llamacpp").map((x) => x.port);
+}
+/** The llama-servers and mlx_lm.servers running here, each with its port and, for MLX, the model it was given (no /props to ask). */
+async function serverProcs(): Promise<{ kind: "llamacpp" | "mlx"; port: number; model?: string }[]> {
   if (process.platform === "win32") return [];
   const ps = await run("ps", ["-axo", "args="], 3000);
-  const out: number[] = [];
+  const out: { kind: "llamacpp" | "mlx"; port: number; model?: string }[] = [];
   for (const line of ps.out.split("\n")) {
-    if (!/llama-server/.test(line)) continue;
+    const kind = /llama-server/.test(line) ? "llamacpp" : /mlx_lm[. ]server/.test(line) ? "mlx" : null;
+    if (!kind) continue;
     const m = /--port[= ]+(\d+)/.exec(line);
-    out.push(m ? Number(m[1]) : 8080);
+    const model = kind === "mlx" ? /--model[= ]+(\S+)/.exec(line)?.[1] : undefined;
+    out.push({ kind, port: m ? Number(m[1]) : 8080, ...(model ? { model } : {}) });
   }
   return out;
 }
@@ -201,15 +221,19 @@ const getJson = async (url: string, ms = 900) => {
  * list) replaces both, which is what the tests use so a real server on this computer is never what they see.
  */
 export async function outsideServers(): Promise<Outside[]> {
-  const ours = new Set([...entries.values()].filter((e) => e.kind === "llamacpp" && e.port && e.phase !== "stopped" && e.phase !== "failed").map((e) => e.port!));
+  const ours = new Set([...entries.values()].filter((e) => e.kind !== "ollama" && e.port && e.phase !== "stopped" && e.phase !== "failed").map((e) => e.port!));
   const env = process.env.FRIDAY_LOCAL_PORTS;
-  const ports = env !== undefined ? env.split(",").map(Number).filter((n) => n > 0) : [...new Set([...KNOWN_PORTS, ...(await llamaPorts())])];
+  const procs = env !== undefined ? [] : await serverProcs();
+  const ports = env !== undefined ? env.split(",").map(Number).filter((n) => n > 0) : [...new Set([...KNOWN_PORTS, ...procs.map((x) => x.port)])];
   const found = await Promise.all(
     ports.filter((p) => !ours.has(p)).map(async (port): Promise<Outside | null> => {
       const base = `http://127.0.0.1:${port}`;
       const list = await getJson(`${base}/v1/models`);
       if (!list) return null;
       const models = ((list.data as { id?: string }[] | undefined) ?? []).map((m) => String(m.id ?? "")).filter(Boolean).slice(0, 50);
+      // An mlx_lm.server: what it runs is what it was started with, a folder or a Hugging Face repo.
+      const mlx = procs.find((x) => x.kind === "mlx" && x.port === port);
+      if (mlx) return { port, kind: "mlx", models, ...(mlx.model ? { modelPath: mlx.model } : {}) };
       const props = port === 11434 || port === 1234 ? null : await getJson(`${base}/props`);
       if (props && (props.model_path || props.default_generation_settings)) {
         const ctx = Number((props.default_generation_settings as { n_ctx?: number } | undefined)?.n_ctx ?? props.n_ctx) || undefined;
@@ -285,6 +309,8 @@ export interface LocalRow {
   logLines: number;
   /** For a server Friday didn't start that runs no file found here: what it serves. */
   models?: string[];
+  /** An MLX model (a folder, run by mlx_lm.server); unset for a GGUF file. */
+  format?: "mlx";
 }
 
 let filesCache: { at: number; files: ModelFile[] } | null = null;
@@ -298,9 +324,21 @@ const memOf = (f: ModelFile, ctx: number) => memoryNeed(f.bytes, ctx, f.kvPerTok
 /** What the models Friday is running take now, besides `except`. */
 const taken = (except?: string) => [...entries.values()].filter((e) => e.id !== except && e.file && (e.phase === "running" || e.phase === "starting")).reduce((n, e) => n + memOf(e.file!, e.ctx ?? 8192), 0);
 
+export interface LocalMemory {
+  total: number;
+  /** The most of it models can have here (local-plan.ts memoryBudget). */
+  budget: number;
+  /** What the models Friday runs take now. */
+  taken: number;
+  /** Everything else in use, what's free, and what of that another model could have (this-machine.ts memoryParts). */
+  apps: number;
+  free: number;
+  forModels: number;
+}
+
 /** Half-done downloads from before Friday last quit, looked for once. */
 let scanned = false;
-export async function listLocal(p: { fresh?: boolean } = {}): Promise<{ rows: LocalRow[]; engines: Engines; memory: { total: number; budget: number; free: number; taken: number }; dirs: string[]; downloads: ReturnType<typeof downloads.list> }> {
+export async function listLocal(p: { fresh?: boolean } = {}): Promise<{ rows: LocalRow[]; engines: Engines; memory: LocalMemory; machine: Machine; dirs: string[]; downloads: ReturnType<typeof downloads.list> }> {
   if (!scanned) {
     scanned = true;
     await downloads.scan().catch(() => {});
@@ -313,7 +351,7 @@ export async function listLocal(p: { fresh?: boolean } = {}): Promise<{ rows: Lo
   const matched = new Set<Outside>();
   fs.forEach((f, i) => {
     const e = entries.get(f.id);
-    const out = !e || e.phase === "stopped" || e.phase === "failed" ? outside.find((o) => o.modelPath && (o.modelPath === f.path || o.modelPath === reals[i])) : undefined;
+    const out = !e || e.phase === "stopped" || e.phase === "failed" ? outside.find((o) => o.modelPath && (o.modelPath === f.path || o.modelPath === reals[i] || (f.format === "mlx" && (o.modelPath === f.from || path.resolve(o.modelPath) === mlxRoot(f.path))))) : undefined;
     if (out) matched.add(out);
     const saved = prefs.opts[f.id] ?? {};
     const ctx = e && e.phase !== "stopped" && e.ctx ? e.ctx : out?.ctx ?? saved.ctx ?? suggestContext({ fileBytes: f.bytes, kvPerToken: f.kvPerToken, trained: f.trained, budget, taken: taken(f.id) });
@@ -329,6 +367,7 @@ export async function listLocal(p: { fresh?: boolean } = {}): Promise<{ rows: Lo
       ...(f.params ? { params: f.params } : {}),
       ...(f.arch ? { arch: f.arch } : {}),
       ...(f.trained ? { trained: f.trained } : {}),
+      ...(f.format ? { format: f.format } : {}),
       phase: out ? "running" : (e?.phase ?? "stopped"),
       ...(e?.phase === "starting" ? { progress: e.progress } : {}),
       ...(out ? { port: out.port, outside: true } : e?.port && e.phase !== "stopped" ? { port: e.port } : {}),
@@ -363,10 +402,13 @@ export async function listLocal(p: { fresh?: boolean } = {}): Promise<{ rows: Lo
   }
   for (const o of outside) {
     if (matched.has(o) || (o.kind === "ollama" && ollama.up)) continue;
-    rows.push({ id: `outside:${o.port}`, kind: "outside", name: o.models[0] ? path.basename(o.models[0]).replace(/\.gguf$/i, "") : `Server on :${o.port}`, from: o.kind === "llamacpp" ? "llama.cpp" : o.kind === "lmstudio" ? "LM Studio" : o.kind === "ollama" ? "Ollama" : "Model server", source: o.kind, phase: "running", port: o.port, outside: true, ...(o.ctx ? { ctx: o.ctx } : {}), models: o.models, logLines: 0 });
+    const shown = o.kind === "mlx" && o.modelPath ? o.modelPath : o.models[0];
+    rows.push({ id: `outside:${o.port}`, kind: "outside", name: shown ? path.basename(shown).replace(/\.gguf$/i, "") : `Server on :${o.port}`, from: o.kind === "llamacpp" ? "llama.cpp" : o.kind === "lmstudio" ? "LM Studio" : o.kind === "ollama" ? "Ollama" : o.kind === "mlx" ? "MLX LM" : "Model server", source: o.kind, phase: "running", port: o.port, outside: true, ...(o.ctx ? { ctx: o.ctx } : {}), models: o.models, logLines: 0 });
   }
   const t = taken();
-  return { rows, engines: eng, memory: { total: os.totalmem(), budget, free: os.freemem(), taken: t }, dirs: modelDirs().map((d) => d.dir), downloads: downloads.list() };
+  const total = os.totalmem();
+  const [machine, available] = await Promise.all([thisMachine(), availableMemory()]);
+  return { rows, engines: eng, memory: { total, budget, taken: t, ...memoryParts({ total, budget, available, models: t }) }, machine, dirs: modelDirs().map((d) => d.dir), downloads: downloads.list() };
 }
 
 /** What the Start options show: what was kept for the model, what's suggested, and a warning for the size asked. */
@@ -468,18 +510,19 @@ async function beginLocal(p: { id: string; opts?: unknown; force?: boolean }): P
   if (e && (e.phase === "starting" || e.phase === "running")) return e;
   if (!p.force) {
     const real = await realpath(f.path).catch(() => f.path);
-    const out = (await outsideServers()).find((o) => o.modelPath === f.path || o.modelPath === real);
+    const out = (await outsideServers()).find((o) => o.modelPath === f.path || o.modelPath === real || (f.format === "mlx" && o.modelPath === f.from));
     if (out) throw Object.assign(new Error(`It's already running on :${out.port}, started outside Friday. Use that one, or start a second copy.`), { code: "running-outside", port: out.port });
   }
-  const bin = await findLlamaServer();
-  if (!bin) throw Object.assign(new Error("llama.cpp isn't installed on this computer. Install it, then start the model."), { code: "no-engine" });
+  const mlx = f.format === "mlx";
+  const bin = mlx ? await findMlxServer() : await findLlamaServer();
+  if (!bin) throw Object.assign(new Error(mlx ? "MLX LM isn't installed on this computer. Install it, then start the model." : "llama.cpp isn't installed on this computer. Install it, then start the model."), { code: "no-engine" });
   const prefs = await loadPrefs();
   const opts = p.opts !== undefined ? cleanOptions(p.opts) : (prefs.opts[f.id] ?? {});
   if (p.opts !== undefined) {
     prefs.opts[f.id] = opts;
     await savePrefs(prefs);
   }
-  e ??= fresh(f.id, "llamacpp", f.name);
+  e ??= fresh(f.id, mlx ? "mlx" : "llamacpp", f.name);
   entries.set(f.id, e);
   e.file = f;
   e.opts = opts;
@@ -495,7 +538,14 @@ async function launch(e: Entry, bin: string): Promise<void> {
   const busy = [...entries.values()].filter((x) => x !== e && x.port && (x.phase === "running" || x.phase === "starting")).map((x) => x.port!);
   const port = e.opts.port ?? (await pickPort(8081, busy));
   const ctx = e.opts.ctx ?? suggestContext({ fileBytes: f.bytes, kvPerToken: f.kvPerToken, trained: f.trained, budget: memoryBudget(), taken: taken(e.id) });
-  const args = serverArgs({ file: f.path, alias: f.name, port, ctx, opts: e.opts, ...(f.mmproj ? { mmproj: f.mmproj } : {}) });
+  let args: string[];
+  try {
+    args = e.kind === "mlx" ? mlxArgs({ folder: f.path, port, opts: e.opts }) : serverArgs({ file: f.path, alias: f.name, port, ctx, opts: e.opts, ...(f.mmproj ? { mmproj: f.mmproj } : {}) });
+  } catch (err) {
+    e.phase = "failed";
+    e.note = (err as Error).message;
+    throw err;
+  }
   Object.assign(e, { phase: "starting" as Phase, progress: 0, port, ctx, tail: "", startedAt: Date.now(), readyAt: null, stoppedByUser: false, child: null, pid: null });
   if (!e.note.startsWith("Restarted after")) e.note = "";
   waitable(e);
@@ -532,7 +582,7 @@ async function launch(e: Entry, bin: string): Promise<void> {
     if (partial.length > 400) (lines.push(partial), (partial = ""));
     if (lines.length) say(e, lines.join("\n"));
     e.tail = (e.tail + s).slice(-64_000);
-    if (e.phase === "starting") e.progress = Math.max(e.progress, loadProgress(e.tail));
+    if (e.phase === "starting") e.progress = Math.max(e.progress, e.kind === "mlx" ? mlxProgress(e.tail) : loadProgress(e.tail));
   };
   child.stdout?.on("data", feed);
   child.stderr?.on("data", feed);
@@ -544,17 +594,35 @@ async function launch(e: Entry, bin: string): Promise<void> {
   void watchReady(e, gen);
 }
 
-/** Its /health answered ok: running. Then it's made one of your own models at its address. */
+/**
+ * Its /health answered ok (an mlx_lm.server: its model list, which it serves only once the model is loaded): running. Then it's
+ * made one of your own models at its address.
+ */
 async function watchReady(e: Entry, gen: number): Promise<void> {
   const base = `http://127.0.0.1:${e.port}`;
   while (e.gen === gen && e.phase === "starting") {
     await new Promise((r) => setTimeout(r, 400));
     if (e.gen !== gen || e.phase !== "starting") return;
-    const r = await fetch(`${base}/health`, { signal: AbortSignal.timeout(1500) }).catch(() => null);
+    const r = await fetch(`${base}${e.kind === "mlx" ? "/v1/models" : "/health"}`, { signal: AbortSignal.timeout(1500) }).catch(() => null);
     if (r?.status === 200) break;
     // llama-server answers 503 while it loads; the log's dots say how far.
   }
   if (e.gen !== gen || e.phase !== "starting") return;
+  if (e.kind === "mlx") {
+    // Asked for by "default_model": the folder it was started with. Its own path would have it load the model again, and refuse one
+    // outside the folder it was started in. Its window is the one Friday planned for, there being no size set on the server.
+    try {
+      await upsertLaunched({ launch: e.id, name: e.file!.name, baseUrl: `${base}/v1`, model: "default_model", provider: "mlx", ...(e.ctx ? { window: e.ctx } : {}) });
+    } catch (err) {
+      say(e, `Friday couldn't add it to your models: ${(err as Error).message}`);
+    }
+    if (e.gen !== gen) return;
+    e.phase = "running";
+    e.progress = 100;
+    e.readyAt = Date.now();
+    say(e, `Friday: ready on :${e.port}.`);
+    return void e.settle?.();
+  }
   const props = await getJson(`${base}/props`, 2000);
   const n = Number((props?.default_generation_settings as { n_ctx?: number } | undefined)?.n_ctx ?? props?.n_ctx);
   if (n > 0) e.ctx = n;
@@ -584,24 +652,26 @@ function exited(e: Entry, gen: number, code: number | null, why?: string): void 
     e.settle?.(new Error("It was stopped."));
     return;
   }
-  const reason = why && /ENOENT|EACCES/.test(why) ? "llama-server couldn't be run. Check that llama.cpp is installed." : failureReason(e.tail || e.log.join("\n"), code);
+  const mlx = e.kind === "mlx";
+  const server = mlx ? "mlx_lm.server" : "llama-server";
+  const reason = why && /ENOENT|EACCES/.test(why) ? (mlx ? "mlx_lm.server couldn't be run. Check that MLX LM is installed." : "llama-server couldn't be run. Check that llama.cpp is installed.") : (mlx ? mlxFailure : failureReason)(e.tail || e.log.join("\n"), code);
   // Fell over after it was answering: started again, twice, each said.
   if (e.readyAt && e.restarts < RESTARTS) {
     e.restarts++;
     // The row says it briefly; the log keeps why.
-    say(e, `Friday: llama-server stopped unexpectedly: ${reason} Starting it again (${e.restarts} of ${RESTARTS}).`);
+    say(e, `Friday: ${server} stopped unexpectedly: ${reason} Starting it again (${e.restarts} of ${RESTARTS}).`);
     e.note = `Restarted after it stopped unexpectedly (${e.restarts} of ${RESTARTS}). Its log says why.`;
     e.phase = "starting";
     e.progress = 0;
     setTimeout(() => {
       if (e.gen !== gen || e.stoppedByUser) return;
-      void findLlamaServer().then((bin) => (bin ? launch(e, bin) : exited(e, gen, null, "ENOENT")));
+      void (mlx ? findMlxServer() : findLlamaServer()).then((bin) => (bin ? launch(e, bin).catch(() => {}) : exited(e, gen, null, "ENOENT")));
     }, 1500);
     return;
   }
   e.phase = "failed";
   e.progress = 0;
-  e.note = e.readyAt ? `llama-server kept stopping: ${reason}` : reason;
+  e.note = e.readyAt ? `${server} kept stopping: ${reason}` : reason;
   say(e, `Friday: ${e.note}`);
   e.settle?.(new Error(e.note));
 }
@@ -745,10 +815,10 @@ export async function useLocal(p: { id: string; start?: boolean; signal?: AbortS
     const o = (await outsideServers()).find((x) => x.port === port);
     if (!o) throw new Error(`Nothing answers on :${port} any more.`);
     const baseUrl = o.kind === "ollama" ? "http://localhost:11434/v1" : `http://localhost:${port}/v1`;
-    const model = o.models[0] ?? "default";
+    const model = o.kind === "mlx" ? "default_model" : (o.models[0] ?? "default");
     const have = (await listOwnModels()).models.find((m) => m.baseUrl === baseUrl && m.model === model);
     if (have) return { ownId: have.id };
-    const saved = await saveOwnModel({ baseUrl, model, name: path.basename(model).replace(/\.gguf$/i, ""), provider: o.kind === "server" ? "custom" : o.kind });
+    const saved = await saveOwnModel({ baseUrl, model, name: path.basename(o.kind === "mlx" && o.modelPath ? o.modelPath : model).replace(/\.gguf$/i, ""), provider: o.kind === "server" ? "custom" : o.kind });
     return { ownId: saved.model.id };
   }
   // A file another server runs: that one.
@@ -756,10 +826,10 @@ export async function useLocal(p: { id: string; start?: boolean; signal?: AbortS
   if (row?.outside && row.port) {
     const o = (await outsideServers()).find((x) => x.port === row.port);
     const baseUrl = `http://localhost:${row.port}/v1`;
-    const model = o?.models[0] ?? row.name;
+    const model = row.format === "mlx" ? "default_model" : (o?.models[0] ?? row.name);
     const have = (await listOwnModels()).models.find((m) => m.baseUrl === baseUrl && m.model === model);
     if (have) return { ownId: have.id };
-    return { ownId: (await saveOwnModel({ baseUrl, model, name: row.name, provider: "llamacpp" })).model.id };
+    return { ownId: (await saveOwnModel({ baseUrl, model, name: row.name, provider: row.format === "mlx" ? "mlx" : "llamacpp" })).model.id };
   }
   if (p.start !== false) await startLocal({ id: p.id, wait: true, ...(p.signal ? { signal: p.signal } : {}) });
   const m = await launchedModel(p.id);
@@ -767,7 +837,7 @@ export async function useLocal(p: { id: string; start?: boolean; signal?: AbortS
   // Never started yet and not asked to: made one of your models now, at the port it will get, so it can be picked and started on use.
   const f = (await files()).find((x) => x.id === p.id);
   if (!f) throw new Error("That model file isn't here any more.");
-  const made = await upsertLaunched({ launch: f.id, name: f.name, baseUrl: `http://127.0.0.1:${(await loadPrefs()).opts[f.id]?.port ?? 8081}/v1`, model: f.name, provider: "llamacpp" });
+  const made = await upsertLaunched({ launch: f.id, name: f.name, baseUrl: `http://127.0.0.1:${(await loadPrefs()).opts[f.id]?.port ?? 8081}/v1`, model: f.format === "mlx" ? "default_model" : f.name, provider: f.format === "mlx" ? "mlx" : "llamacpp" });
   return { ownId: made.id };
 }
 
@@ -794,10 +864,18 @@ export async function removeLocal(p: { id: string }): Promise<{ ok: true; freed:
   if ((await outsideServers()).some((o) => o.modelPath === f.path || o.modelPath === real)) throw new Error("Another server is running it. Stop that server first.");
   const inside = modelDirs().some((d) => !path.relative(path.resolve(d.dir), path.resolve(f.path)).startsWith(".."));
   if (!inside) throw new Error("Friday only removes model files in the folders it looks in.");
-  for (const part of await partsOf(f.path)) {
-    const target = await linkTarget(part);
-    await rm(part, { force: true });
-    if (target) await rm(target, { force: true });
+  if (f.format === "mlx") {
+    // Its whole folder: a Hugging Face download's models--org--repo (snapshots and blobs), else the folder it is. Never one of the
+    // places Friday looks itself.
+    const root = path.resolve(mlxRoot(f.path));
+    if (modelDirs().some((d) => path.resolve(d.dir) === root || !path.relative(root, path.resolve(d.dir)).startsWith(".."))) throw new Error("Friday only removes a model's own folder.");
+    await rm(root, { recursive: true, force: true });
+  } else {
+    for (const part of await partsOf(f.path)) {
+      const target = await linkTarget(part);
+      await rm(part, { force: true });
+      if (target) await rm(target, { force: true });
+    }
   }
   filesCache = null;
   entries.delete(f.id);

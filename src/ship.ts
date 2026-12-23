@@ -24,6 +24,7 @@ export type ShipPhase =
   | "checks" // the pull request's checks running (and fixed when they fail)
   | "ready" // checks pass: waiting on the person's Merge (pr mode, or a guarded change)
   | "merging"
+  | "committed" // committed on this branch, in a folder with no GitHub to push to: Merge into main is the next step
   | "merged" // merged or pushed to main; deploys watched
   | "live" // a production deploy reported success
   | "needs" // stopped for the person: needs says why and what they can do
@@ -34,7 +35,8 @@ export type ShipPhase =
 export type ShipChecks = { pass: number; fail: number; pending: number; total: number; failing: string[] };
 export type ShipDeploy = { env: string; state: "pending" | "success" | "failure"; url?: string };
 export type ShipNeeds = {
-  kind: "conflict" | "running" | "proof" | "checks" | "guard" | "deploy" | "error" | "nothing";
+  /** "merge": git stopped halfway through a merge in the folder, which nothing may be committed over. */
+  kind: "conflict" | "merge" | "running" | "proof" | "checks" | "guard" | "deploy" | "error" | "nothing";
   text: string;
   files?: string[];
 };
@@ -83,9 +85,13 @@ export type ShipRecord = {
 
 const ACTIVE: readonly ShipPhase[] = ["queued", "combining", "committing", "checks", "ready", "merging", "merged"];
 /** Phases the watcher still looks at: the pull request's checks, a merge, the deploys after it. */
-export const isActive = (r: ShipRecord | null | undefined): boolean => !!r && ACTIVE.includes(r.phase);
+export const isActive = (r: ShipRecord | null | undefined): boolean => !!r && ACTIVE.includes(r.phase) && !hereOnly(r);
+/** Shipped in a folder with no GitHub: a commit on the branch it was on, and a merge into main only once that was pressed. */
+const hereOnly = (r: ShipRecord) => !r.prUrl && r.mode !== "main" && (r.phase === "committed" || r.phase === "merged");
+/** Only committed so far. Before 2026-12-22 that was saved as merged, with no branch to merge into: read as what it was. */
+export const onlyCommitted = (r: ShipRecord): boolean => hereOnly(r) && (r.phase === "committed" || !r.base);
 /** A ship the person can start again from: nothing under way, or it ended. */
-export const canStart = (r: ShipRecord | null | undefined): boolean => !r || ["needs", "undone", "closed", "live"].includes(r.phase) || (r.phase === "merged" && !watchingDeploys(r));
+export const canStart = (r: ShipRecord | null | undefined): boolean => !r || ["needs", "undone", "closed", "live", "committed"].includes(r.phase) || (r.phase === "merged" && !watchingDeploys(r));
 const watchingDeploys = (r: ShipRecord) => (r.deploys ?? []).some((d) => d.state === "pending");
 
 /** A ship whose pull request is still open: pressing Ship again adds the new work to it rather than opening another. */
@@ -223,6 +229,8 @@ export const checksWords = (c: ShipChecks) => (c.total ? `${c.pass} of ${c.total
 
 /** The card's title for a ship. */
 export function shipTitle(r: ShipRecord): string {
+  if (onlyCommitted(r)) return "Committed on this branch";
+  if (hereOnly(r)) return `Merged into ${r.base}`;
   switch (r.phase) {
     case "queued": return r.asked ? "The agent is fixing it" : r.update ? "Updates the PR when the agents finish" : "Ships when the agents finish";
     case "combining": return "Bringing the work together";
@@ -230,6 +238,7 @@ export function shipTitle(r: ShipRecord): string {
     case "checks": return r.fixing ? "Fixing a failing check" : r.mode === "green" && !r.guard?.length ? "Merges when checks pass" : "Checks running";
     case "ready": return "Ready to merge";
     case "merging": return "Merging";
+    case "committed": return "Committed on this branch";
     case "merged": return r.mode === "main" && !r.prUrl ? "Pushed to main" : "Merged";
     case "live": return "Live";
     case "needs": return "Needs you";
@@ -251,7 +260,12 @@ export function shipRows(r: ShipRecord): ShipRow[] {
   }
   rows.push({ mark: r.phase === "combining" ? "working" : "done", words: agents > 1 ? `Brought ${agents} agents' work together` : "Your change", right: `${r.files} file${r.files === 1 ? "" : "s"}` });
   if (r.waiting?.length) rows.push({ mark: "queued", words: `${r.waiting.length} agent${r.waiting.length === 1 ? "" : "s"} still working`, right: "ships next" });
-  if (r.phase === "combining") return rows;
+  if (r.phase === "combining" || (r.phase === "needs" && r.needs?.kind === "merge")) return rows;
+  if (hereOnly(r)) {
+    rows.push({ mark: "done", words: r.branch ? `Committed on ${r.branch}` : "Committed", ...(r.sha ? { right: r.sha.slice(0, 7) } : {}) });
+    if (r.base) rows.push({ mark: r.phase === "merged" ? "done" : "queued", words: `${r.phase === "merged" ? "Merged" : "Merge"} into ${r.base}` });
+    return rows;
+  }
   if (r.mode === "main" && !r.prUrl) {
     rows.push({ mark: r.phase === "committing" ? "working" : r.sha ? "done" : "failed", words: "Pushed to main", ...(r.sha ? { right: r.sha.slice(0, 7) } : {}) });
   } else {

@@ -5,7 +5,6 @@ import { numberMark, parseChangeUrl } from "../forge/detect.js";
 import { openSessionWindow } from "./session-window.js";
 import { ChevronRightIcon, FolderGit2Icon, ListFilterIcon, PinIcon, PlusIcon, SearchIcon, SettingsIcon, LogOutIcon, MoonIcon, SunIcon, XIcon } from "lucide-react";
 import "./working-dot.css";
-import "./sidebar-row-width.css";
 import "./live-session.css";
 import "./sidebar-cards.css";
 import "./sidebar-polish.css";
@@ -18,11 +17,11 @@ import "./crew-teams.css";
 import { dragEnds } from "./drag-end.js";
 import { leftFor, markDragging, springCancel, springHover } from "./sidebar-drag.js";
 import { SessionPrBadge } from "./SessionPrs.js";
-import { Fragment, lazy, memo, Suspense, useEffect, useId, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
+import { Fragment, lazy, memo, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Collapsible, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
-import { SidebarGroup, SidebarGroupAction, SidebarGroupContent, SidebarGroupLabel, SidebarProvider } from "@/components/ui/sidebar";
+import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarProvider } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { shortPaths } from "./shortPaths.js";
 import { UpdateRailButton } from "./AppUpdate.js";
@@ -34,7 +33,7 @@ import { Avatar, Icon, type IconName } from "./icons.js";
 import { isDefaultRail, moveInRail, readRail, saveRail, setShown, shownOf, useRailLayout, type RailPlace } from "./rail-layout.js";
 import type { AgentView, PersonListing } from "../agents.js";
 import { useNeedsCount, withCode, type AttentionState } from "./Attention.js";
-import { RepoTile, baseWord, ownFolder, isCopyFolder, keyName, normFolder, repoKeyer, sameNameWord } from "./project-folders.js";
+import { RepoTile, baseWord, ownFolder, isCopyFolder, keyFolder, keyName, normFolder, repoKeyer, sameNameWord, useTileHues } from "./project-folders.js";
 import type { Attention } from "../attention.js";
 import { recordLine, useAgentRecords } from "./useAgentRecords.js";
 import type { Crew, CrewState, Preview, RowFacts, SessionPr, Working } from "../attention.js";
@@ -45,9 +44,10 @@ import { chooseTheme } from "./prefs.js";
 import { applyTheme, readTheme } from "./theme.js";
 import { currentLook, loadRecentFolders, loadSectionOrder, saveSectionOrder } from "./storage.js";
 import { flipGroup, Fold, useGroupOpen } from "./sidebar-fold.js";
+import { ListThumb } from "./sidebar-scroll.js";
 import type { Identity, Project, RecentSession } from "./storage.js";
-import { branchName } from "./branch-names.js";
-import { ContextMenu, InlineEdit, MenuButton, relTime, useConfirm, type Confirmation, type MenuItem } from "./ui.js";
+import { branchName, spareBranch } from "./branch-names.js";
+import { ContextMenu, InlineEdit, MenuButton, agoWords, relTime, useConfirm, type Confirmation, type MenuItem } from "./ui.js";
 import { StatusMark } from "./status-mark.js";
 import type { WorkspaceUsage } from "./workspace-types.js";
 import { isLocal, planLimits, planNow } from "./edition.js";
@@ -56,9 +56,8 @@ import { EngineMark, FridayMark } from "./BrandMarks.js";
 import { backAt, isRawError } from "../activity-line.js";
 import { agentLine, lowerWord } from "../agent-line.js";
 import { agentWord, CrewMark, CrewTools } from "./crew-marks.js";
-import { namedBranch } from "./branch-names.js";
 import { ENGINE_NAMES, type EngineTool } from "../types.js";
-import { liveWords, QUIET_AFTER_MS, quietFor, workingStep } from "../step-words.js";
+import { liveWords, QUIET_AFTER_MS, quietFor, runClock, workingStep } from "../step-words.js";
 import { useSettledOrder } from "./sidebar-order.js";
 import { shortcut } from "./Shortcuts.js";
 import { choosePlace, CodeCrewToggle, isWorkSid, useWorkSessions } from "./WorkMode.js";
@@ -68,7 +67,8 @@ import { Face, isTeamSid, MateRing, mateOn, mateStatus, newTeammate, openRoom, o
 import { roleWord, rowState } from "./team-status.js";
 import { ALL as ALL_AGENTS, useFocusedAgent } from "./agentFocus.js";
 import { checkingTitle, checkingWord, type CheckingNow } from "../checking-words.js";
-import { byState, DoneRing, LiveClock, reducedMotion, StateRing, useFlip, useNow, type Presence } from "./presence.js";
+import { byState, DoneRing, reducedMotion, StateRing, useFlip, useNow, useSecond, type Presence } from "./presence.js";
+import { fitLater, useRowFit } from "./sidebar-fit.js";
 import { Shine } from "./shine.js";
 import { MateLast } from "./MateLast.js";
 import { api } from "./api.js";
@@ -81,10 +81,13 @@ import { threadDrag } from "./tab-open.js";
 import { askFolderMove, carriedThread, lightTarget, litTarget as lit, movePatch, pinnedAtFor, startThreadDrag } from "./thread-drag.js";
 /** A pinned thread carried over a row in Pinned: that drop reorders Pinned (pinZone), so the row's own drop (linking) steps aside. */
 const pinReorder = (row: Element) => !!carriedThread()?.pinned && !!row.closest(".sb-pin-zone");
-import { isCodeChat } from "./ide/code-chats.js";
 
 /** A count of lines as a row says it: exact under ten thousand, then "16k", "1.2M". */
 const lines = (n: number) => (n < 10_000 ? String(n) : n < 1_000_000 ? `${Math.round(n / 1000)}k` : `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`);
+/** The same said short, for a row short of room (sidebar-fit.ts): 4803 is "4.8k". */
+const fewLines = (n: number) => (n < 1000 ? String(n) : n < 10_000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : lines(n));
+/** A side of a diff, with its short form beside it for when the row is short of room; only where the two differ. */
+const diffSide = (sign: string, n: number) => (fewLines(n) === lines(n) ? `${sign}${lines(n)}` : <><span className="sb-n-full">{sign}{lines(n)}</span><span className="sb-n-short">{sign}{fewLines(n)}</span></>);
 
 /** `fresh`: a project just made, whose name box was never confirmed: Escape takes it away again. */
 type Renaming = { kind: "session" | "project" | "branch"; id: string; fresh?: boolean } | null;
@@ -118,7 +121,7 @@ export interface SidebarProps {
   /** On the new-session page opened from a project's "New session here": the project it will go in, shown in the list. */
   draftProject?: string | undefined;
   view:
-    | "home" | "session" | "connections" | "agents" | "automations" | "people" | "library" | "crew" | "board" | "sessions-board" | "deepdive" | "mcp" | "skills" | "review" | "needs" | "settings" | "usage";
+    | "home" | "session" | "connections" | "agents" | "automations" | "people" | "library" | "crew" | "board" | "sessions-board" | "deepdive" | "design" | "mcp" | "skills" | "review" | "needs" | "settings" | "models";
   /** Whether the chat list is showing beside the rail. */
   panelOpen: boolean;
   /** Whether the session list shows beside the rail: false when the sidebar's button folded it and the rail stayed. */
@@ -143,8 +146,9 @@ export interface SidebarProps {
   /** The hosted service's Crew (Teammates.tsx): given, the sidebar has its Code and Crew switch. */
   /** Settings is a page: the gear goes there, where it was last left. */
   onOpenSettings: () => void;
-  /** Every agent's tokens, and what hand-offs saved (UsagePage). */
+  /** What your coding tools have left and used: the Models page's Usage tab (models/ModelsPage.tsx). */
   onOpenUsage: () => void;
+  onOpenModels: () => void;
   /** A rail button the pointer or focus has reached: its page's code can be fetched ahead of the click. */
   onWarm?: (view: SidebarProps["view"]) => void;
   onOpenBoard: () => void;
@@ -152,6 +156,8 @@ export interface SidebarProps {
   onOpenSessionsBoard?: () => void;
   /** Deep Dive: the repos explained (DeepDive.tsx). */
   onOpenDeepDive?: () => void;
+  /** Design: components and screens drawn as real markup, and handed to threads (design/DesignPage.tsx). */
+  onOpenDesign?: () => void;
   /** MCP servers for every coding tool on this computer (McpServers.tsx). */
   onOpenMcp?: () => void;
   onOpenSkills?: () => void;
@@ -280,6 +286,13 @@ function PanelResize({ hidden }: { hidden: boolean }) {
       tabIndex={0}
       title="Drag to resize · double-click to reset"
       onDoubleClick={() => setPanelWidth(PANEL_START)}
+      // It lies over the list's scrollbar (sidebar-scroll.tsx): the wheel there scrolls the list under it, as a system bar's does
+      // (2026-12-22 review: the wheel did nothing with the pointer on the bar).
+      onWheel={(e) => {
+        const list = document.querySelector<HTMLElement>(".sb-scroll.sb-threads");
+        const at = list?.getBoundingClientRect();
+        if (list && at && e.clientY >= at.top && e.clientY <= at.bottom) list.scrollBy({ top: e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? list.clientHeight : 1), left: 0 });
+      }}
       // A press doesn't focus it (Arun, 2026-11-18): focused by the mouse, the next key pressed anywhere made it focus-visible,
       // and its line stayed lit by the list's edge until something else was clicked. Tab still reaches it for the arrow keys.
       onMouseDown={(e) => e.preventDefault()}
@@ -330,20 +343,15 @@ function PanelResize({ hidden }: { hidden: boolean }) {
 
 
 /**
- * How a group stands, said on its own line even folded: how many are working. What waits on you is said once, in Needs you at
- * the top, never again as an amber badge on the group it left (audit CODE-1 B, Arun 2026-11-04).
+ * How a folded group stands, beside its count: "1 needs you" over "2 working". Open, its rows say it. What waits on you is said once, in
+ * Needs you at the top, and here only while a project that has some is folded (audit CODE-1 B, Arun 2026-11-04).
  */
-function GroupState({ working, needs = 0, words }: { working: number; /** On a project's card: "2 working", its chip when folded. */ words?: boolean; /** Its sessions waiting on you (they show under Needs you): said on the folder too, as a project's threads (threads.tsx). */ needs?: number }) {
-  const live = working ? <span className="sb-gstate live" title={`${working} working`}><span className="sb-gspin" aria-hidden />{words ? `${working} working` : working > 1 ? working : ""}</span> : null;
-  if (!needs) return live;
-  return (
-    <>
-      <span className="sb-gstate needs" title={`${needs} waiting on you, under Needs you`}>{needs} needs you</span>
-      {live}
-    </>
-  );
+function GroupState({ working, needs = 0, listed = needs }: { working: number; /** Its sessions waiting on you. */ needs?: number; /** How many of them Needs you lists: not a linked thread, which stays under its parent here, nor one closed there. */ listed?: number }) {
+  // Its tip says where they are (2026-12-22 review: a waiting linked thread was said to be "under Needs you", which never lists it).
+  const where = listed >= needs ? ", under Needs you" : listed > 0 ? `, ${listed} under Needs you, ${needs - listed} in this group` : ", in this group";
+  if (needs) return <span className="sb-gstate needs" title={`${needs} waiting on you${where}`}>{needs} needs you</span>;
+  return working ? <span className="sb-gstate live">{working} working</span> : null;
 }
-
 
 // The same on every draw: a fresh function here made shadcn's sidebar context new each time, and every piece reading it (each row's
 // menu button) was drawn again with the sidebar, on each fold and open of the list too.
@@ -404,7 +412,7 @@ export function Sidebar(p: SidebarProps) {
               waits={railWaits(p.attention)}
               identity={p.identityForApi}
               reviewsWaiting={p.reviewsWaiting}
-              offers={`${!!p.onOpenDeepDive}${!!p.onOpenCustomize}`}
+              offers={`${!!p.onOpenDeepDive}${!!p.onOpenDesign}${!!p.onOpenCustomize}`}
             />
             <OssList p={p} folded={railOnly} />
           </div>
@@ -617,31 +625,28 @@ function Head({ p }: { p: SidebarProps }) {
       {isLocal() && <HostSwitcher />}
       {/* Not in the Crew: its faces end with their own Add (Teammates.tsx, Sidebar B). */}
       {!crewTab && (
-        <div className="sb-new-row">
-          <button
-            type="button"
-            onClick={onNew}
-            className="sb-new group flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-sidebar-border bg-[var(--card)] px-3 text-[13px] font-medium text-sidebar-accent-foreground shadow-xs outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-          >
-            <PlusIcon className="size-4 text-[var(--text-muted)] group-hover:text-sidebar-accent-foreground" />
-            {label}
-            {/* ⌘N, the key that starts one: ⌘K opens the palette (the 2026-12-09 audit's fix 7). */}
-            {kbd && <span className="dass-kbd">{shortcut("⌘N")}</span>}
-          </button>
-          {/* What the list shows, beside it (Arun, 2026-11-19: "make the new thread button above it more cleaner and simpler with a
-              filter button and have these as the dropdown choices"): All, Needs you, Working, Unread, each with how many. */}
-          {!agents && <ListFilter p={p} />}
-          {/* The sessions board, beside the filter: every session as a card by where it stands (the 2026-12-09 audit's fix 5). */}
-          {!agents && isLocal() && p.onOpenSessionsBoard && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button type="button" className="sb-filter-btn sb-board-btn" aria-label="Sessions board" onClick={p.onOpenSessionsBoard}>
-                  <Icon name="board" size={15} />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Sessions board</TooltipContent>
-            </Tooltip>
-          )}
+        <div className="sb-top">
+          {/* New thread, with what narrows the list and the sessions board at its end. Search is the window bar's again, beside the
+              sidebar's button (Arun, 2026-12-22: "move the search button thing back where it was in the header"). */}
+          <div className="sb-new-row">
+            <button type="button" onClick={onNew} className="sb-new">
+              <PlusIcon aria-hidden="true" />
+              <span>{label}</span>
+              {/* ⌘N, the key that starts one: ⌘K opens the palette (the 2026-12-09 audit's fix 7). */}
+              {kbd && <span className="dass-kbd">{shortcut("⌘N")}</span>}
+            </button>
+            {!agents && <ListFilter p={p} />}
+            {!agents && isLocal() && p.onOpenSessionsBoard && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button type="button" className="sb-filter-btn sb-board-btn" aria-label="Sessions board" onClick={p.onOpenSessionsBoard}>
+                    <Icon name="board" size={16} />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Sessions board</TooltipContent>
+              </Tooltip>
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -698,7 +703,7 @@ function PlaceIcons({ p }: { p: SidebarProps }) {
     { icon: "gitPullRequest", label: "Code Review", on: p.view === "review", go: p.onOpenReview, warm: "review", count: p.reviewsWaiting, needs: true },
     ...(team ? [{ icon: "book" as const, label: "Team library", on: p.view === "library", go: p.onOpenLibrary, warm: "library" as const }] : []),
     { icon: "automations", label: "Automations", on: p.view === "automations" || p.view === "agents", go: p.onOpenAutomations, warm: "automations" },
-    { icon: "usage", label: "Usage", on: p.view === "usage", go: p.onOpenUsage, warm: "usage" },
+    { icon: "cpu", label: "Models", on: p.view === "models", go: p.onOpenModels, warm: "models" },
     ...(team ? [{ icon: "users" as const, label: "People", on: p.view === "people", go: p.onOpenPeople, warm: "people" as const, count: requests || undefined, needs: requests > 0 }] : []),
   ];
   return (
@@ -712,7 +717,7 @@ function PlaceIcons({ p }: { p: SidebarProps }) {
         );
         // Usage, with your coding tools' limits a short rest away: "how much have I got left?" needs no page. Not over the Usage page
         // itself, which says it all, and gone when the pointer leaves or the button is pressed (audit REST-10, Arun 2026-11-04).
-        if (x.icon === "usage" && !x.on)
+        if (x.icon === "cpu" && !x.on)
           return (
             <HoverCard key={x.label} openDelay={500} closeDelay={150} open={usageCard} onOpenChange={setUsageCard}>
               <HoverCardTrigger asChild onClick={() => setUsageCard(false)}>
@@ -743,9 +748,9 @@ function PlaceIcons({ p }: { p: SidebarProps }) {
  * and to a screen reader, what waits on you as a count, the place you're on lit. It takes the Code and Crew switch's place and
  * the dock's at the foot.
  */
-const sessionsWaiting = (a: SidebarProps["attention"]) => [...a.needSids].filter((sid) => !isTeamSid(sid) && !isCodeChat(sid)).length;
+const sessionsWaiting = (a: SidebarProps["attention"]) => [...a.needSids].filter((sid) => !isTeamSid(sid)).length;
 /** What else waits on you with no session row to count it (a workflow at its Your OK, a crew mate's ask, a Code chat's ask). */
-const boardWaitsOf = (a: SidebarProps["attention"]) => a.needs.filter((n) => (!n.sid || isTeamSid(n.sid) || isCodeChat(n.sid))).length;
+const boardWaitsOf = (a: SidebarProps["attention"]) => a.needs.filter((n) => (!n.sid || isTeamSid(n.sid))).length;
 /** The counts the rail shows of what waits on you: a new `attention` with the same counts doesn't draw it again. */
 const railWaits = (a: SidebarProps["attention"]) => `${sessionsWaiting(a)}/${boardWaitsOf(a)}`;
 /** What the rail shows, besides `p` (which reads the sidebar's props of now): it is drawn again when one of these changes. */
@@ -753,7 +758,6 @@ type RailShows = { view: SidebarProps["view"]; waits: string; identity: SidebarP
 const OssRail = memo(OssRailView);
 function OssRailView({ p }: { p: SidebarProps } & RailShows) {
   const [crew] = useTeamTab();
-  const [usageCard, setUsageCard] = useState(false);
   const t = useTeam(p.identityForApi);
   const mates = t ? ownOf(t) : [];
   const mateNeeds = mates.filter((m) => m.status === "waiting").length;
@@ -787,19 +791,6 @@ function OssRailView({ p }: { p: SidebarProps } & RailShows) {
         {!o.n && (o.id === "agents" && mates.some((m) => m.status === "working") ? <span className="oss-rail-dot wk" aria-hidden="true" /> : o.dot && <span className="oss-rail-dot" aria-hidden="true" />)}
       </button>
     );
-    // Usage, with your coding tools' limits a short rest away (audit REST-10): not over the Usage page itself.
-    if (o.id === "usage" && !o.on)
-      return (
-        <HoverCard key={o.id} openDelay={500} closeDelay={150} open={usageCard} onOpenChange={setUsageCard}>
-          <HoverCardTrigger asChild onClick={() => setUsageCard(false)}>
-            {button}
-          </HoverCardTrigger>
-          <HoverCardContent side="right" align="end" className="usage-card w-80 p-3">
-            <div className="mb-2 text-xs font-medium text-[var(--text-muted)]">Usage · your coding tools' limits</div>
-            <CodingToolLimits identity={p.identityForApi} />
-          </HoverCardContent>
-        </HoverCard>
-      );
     return (
       <Tooltip key={o.id}>
         <TooltipTrigger asChild>{button}</TooltipTrigger>
@@ -813,11 +804,11 @@ function OssRailView({ p }: { p: SidebarProps } & RailShows) {
   // Your coding tools' limits, a twin ring each, in the Usage icon's place once any has a reading (gauge.tsx RailRing); pressed, the
   // Usage page, and the same card over them as over the Usage icon.
   const rings = useRailLimits(p.identityForApi);
-  const onUsage = p.view === "usage";
+  const onUsage = p.view === "models";
   // Each ring hovered shows that tool's own limits; pressed, the Usage page. Not over the Usage page itself.
   const [ringCard, setRingCard] = useState<string | null>(null);
   // And put away whenever the page changes, however it changed.
-  useEffect(() => (setRingCard(null), setUsageCard(false)), [p.view]);
+  useEffect(() => setRingCard(null), [p.view]);
   // Many tools, three rings at most (Arun, 2026-11-18: "add a design or something to handle alot of coding tool usage limits",
   // picking "Top 3 + more"): the ones nearest their limit first, red then yellow, the rest in the order they always come; the others
   // fold into one "+N" whose card lists every tool's limits. Four or more read as a column taller than the rail's own places.
@@ -835,7 +826,7 @@ function OssRailView({ p }: { p: SidebarProps } & RailShows) {
       ? (() => {
           const label = `${foldedRings.length} more coding tool${foldedRings.length === 1 ? "" : "s"}: ${foldedRings.map((r) => r.label).join("; ")}`;
           const button = (
-            <button type="button" className="oss-rail-btn oss-rail-more" data-active={onUsage || undefined} aria-label={label} onClick={() => (setRingCard(null), p.onOpenUsage())} onPointerEnter={() => p.onWarm?.("usage")} onFocus={() => p.onWarm?.("usage")}>
+            <button type="button" className="oss-rail-btn oss-rail-more" aria-label={label} onClick={() => (setRingCard(null), p.onOpenUsage())} onPointerEnter={() => p.onWarm?.("models")} onFocus={() => p.onWarm?.("models")}>
               <span className="oss-rail-more-n">+{foldedRings.length}</span>
               {foldedHot && <i className={`oss-rail-more-dot ${foldedHot}`} aria-hidden="true" />}
             </button>
@@ -895,7 +886,7 @@ function OssRailView({ p }: { p: SidebarProps } & RailShows) {
     <div className="oss-rail-rings">
       {shownRings.map((r) => {
         const button = (
-          <button type="button" className="oss-rail-btn oss-rail-ring" data-active={onUsage || undefined} aria-current={onUsage ? "page" : undefined} aria-label={r.label} data-tour={r.tool === shownRings[0]!.tool ? "Usage" : undefined} onClick={() => (setRingCard(null), p.onOpenUsage())} onPointerEnter={() => p.onWarm?.("usage")} onFocus={() => p.onWarm?.("usage")}>
+          <button type="button" className="oss-rail-btn oss-rail-ring" aria-label={r.label} data-tour={r.tool === shownRings[0]!.tool ? "Usage" : undefined} onClick={() => (setRingCard(null), p.onOpenUsage())} onPointerEnter={() => p.onWarm?.("models")} onFocus={() => p.onWarm?.("models")}>
             <RailRing tool={r.tool} outer={r.outer} inner={r.inner} />
             {/* More than one account: how many, small at the ring's foot; the ring is the one new sessions use. */}
             {r.accounts > 1 && <span className="oss-rail-accts" aria-hidden="true">{r.accounts}</span>}
@@ -939,6 +930,7 @@ function OssRailView({ p }: { p: SidebarProps } & RailShows) {
   add({ id: "agents", icon: "agent", label: "Crew", go: () => go("team"), on: crew && !onPage, render: () => item({ id: "agents", icon: "agent", label: "Crew", tour: "Crew", on: crew && !onPage, go: () => go("team"), n: mateNeeds || undefined, needs: true, dot: agentsDot }) });
   add({ id: "automations", icon: "automations", label: "Automations", go: p.onOpenAutomations, on: p.view === "automations" || p.view === "agents", render: () => item({ id: "automations", icon: "automations", label: "Automations", on: p.view === "automations" || p.view === "agents", go: p.onOpenAutomations, warm: "automations" }) });
   add({ id: "review", icon: "gitPullRequest", label: "Code Review", go: p.onOpenReview, render: () => item({ id: "review", icon: "gitPullRequest", label: "Code Review", on: p.view === "review", go: p.onOpenReview, warm: "review", n: p.reviewsWaiting || undefined, needs: true }) });
+  if (p.onOpenDesign) add({ id: "design", icon: "design", label: "Design", go: p.onOpenDesign });
   if (p.onOpenDeepDive) add({ id: "deepdive", icon: "puzzle", label: "Deep Dive", go: p.onOpenDeepDive });
   // MCP servers and Skills, one place with a tab each (Arun, 2026-11-20): lit on either.
   if (p.onOpenCustomize) {
@@ -947,12 +939,15 @@ function OssRailView({ p }: { p: SidebarProps } & RailShows) {
     // Named Plugins, as its page and ⌘K call it (it was Customize on the rail, Plugins on the page).
     add({ id: "customize", icon: "plugin", label: "Plugins", go: open, on: here, render: () => item({ id: "customize", icon: "plugin", label: "Plugins", on: here, go: open, warm: "mcp" }) });
   }
+  // What your tools have left, the models on this computer and your API keys (Arun, 2026-12-22). A ring below opens its Usage tab.
+  add({ id: "models", icon: "cpu", label: "Models", go: p.onOpenModels });
   const placeOf = (id: RailPlace) => all.find((x) => x.id === id);
   // Which sit on the rail and in what order: yours to choose (rail-layout.ts), in Customize rail from a right-click anywhere on the
   // rail; the ⋯ that held the rest is gone (Arun, 2026-11-21).
   const layout = useRailLayout();
   const offered = (id: RailPlace) => !!placeOf(id);
   const onRail = shownOf(layout, offered);
+  const lineAt = onRail.slice(0, 3).includes("design") ? 3 : 2;
   const [customize, setCustomize] = useState<DOMRect | null>(null);
   const [railCtx, setRailCtx] = useState<{ x: number; y: number; id?: RailPlace } | null>(null);
   const navRef = useRef<HTMLElement>(null);
@@ -985,7 +980,7 @@ function OssRailView({ p }: { p: SidebarProps } & RailShows) {
       onKeyDown={onKey}
       // Any press on the rail puts the usage cards away: one stayed open over Settings after its gear was pressed (Arun, 2026-12-09;
       // the audit's fix 15).
-      onClickCapture={() => (setRingCard(null), setUsageCard(false))}
+      onClickCapture={() => setRingCard(null)}
       onContextMenu={(e) => {
         e.preventDefault();
         const id = (e.target as HTMLElement).closest<HTMLElement>("[data-place]")?.dataset.place as RailPlace | undefined;
@@ -993,17 +988,18 @@ function OssRailView({ p }: { p: SidebarProps } & RailShows) {
       }}
     >
       <div className="oss-rail-group">
-        {/* One line after the first two places, as the rail always had it (Sessions and Crew, then the pages). */}
+        {/* One line after the first two places, as the rail always had it (Sessions and Crew, then the pages); Design, which sits
+            between them by default, isn't counted. */}
         {onRail.map((s, i) => (
           <span key={s} className="oss-rail-place" data-place={s}>
-            {i === 2 && <span className="oss-rail-sep" aria-hidden="true" />}
+            {i === lineAt && <span className="oss-rail-sep" aria-hidden="true" />}
             {placeOf(s)!.render()}
           </span>
         ))}
       </div>
       <div className="oss-rail-foot">
         <UpdateRailButton />
-        {rings.length ? railRings : item({ id: "usage", icon: "usage", label: "Usage", on: p.view === "usage", go: p.onOpenUsage, warm: "usage" })}
+        {rings.length ? railRings : null}
         {item({ id: "settings", icon: "settings", label: "Settings", on: p.view === "settings", go: p.onOpenSettings })}
       </div>
       {railCtx && <ContextMenu at={railCtx} items={() => railMenu(railCtx.id)} onClose={() => setRailCtx(null)} />}
@@ -1041,7 +1037,7 @@ function CrewIcon({ seeds }: { seeds: string[] }) {
 }
 
 /** Pages of their own, on the rail: none of them is the Sessions or the Agents list. */
-const RAIL_PAGES = ["needs", "board", "sessions-board", "deepdive", "mcp", "skills", "review", "automations", "agents", "usage", "settings"];
+export const RAIL_PAGES = ["needs", "board", "sessions-board", "deepdive", "design", "mcp", "skills", "review", "automations", "agents", "models", "settings"];
 
 /**
  * The list beside the rail: the crew's own on the Agents side (CrewList), New session and your sessions on the other, with no
@@ -1661,86 +1657,46 @@ deleteBody = (r) =>
 
 // ── a group of the list: a label that folds it, an action, and its rows ─────────────────────
 
-function Group({ fold, label, open: held = true, onToggle, count, status, action, drag, children, className = "", facts }: { /** The list's group it is (sidebar-fold.tsx): it folds on its own, drawing nothing else. */ fold?: string; label: ReactNode; open?: boolean; onToggle?: () => void; count?: number; /** How it stands, at the row's end, folded or not. */ status?: ReactNode; action?: ReactNode; drag?: Partial<React.HTMLAttributes<HTMLDivElement>>; children: ReactNode; className?: string; /** A project's card: its facts under its name, folded or not, and its threads on a tree (sidebar-cards.css). */ facts?: ReactNode; }) {
+function Group({ fold, label, open: held = true, onToggle, count, status, action, actionsShown = false, drag, onMenu, children, className = "" }: { /** Its buttons always in sight, beside its count rather than in its place. */ actionsShown?: boolean; /** The list's group it is (sidebar-fold.tsx): it folds on its own, drawing nothing else. */ fold?: string; label: ReactNode; open?: boolean; onToggle?: () => void; count?: number; /** How it stands, beside its count while it is folded. */ status?: ReactNode; /** Its buttons, in its count's place under the pointer. */ action?: ReactNode; drag?: Partial<React.HTMLAttributes<HTMLDivElement>>; /** Right-click on its head. */ onMenu?: (e: ReactMouseEvent) => void; children: ReactNode; className?: string }) {
   const body = useId();
   const listOpen = useGroupOpen(fold ?? "");
   const open = fold ? listOpen : held;
   return (
-    <SidebarGroup className={`sb-tray p-0 ${facts ? "sb-card " : ""}${className}`} data-folded={!open || undefined}>
+    <SidebarGroup className={`sb-tray p-0 ${className}`} data-folded={!open || undefined}>
       <Collapsible open={open} onOpenChange={fold ? () => flipGroup(fold) : onToggle}>
-        <div className="group/label relative flex items-center" {...drag}>
-          <SidebarGroupLabel asChild className="h-7 flex-1 cursor-pointer gap-1 px-2 text-[12px] font-medium normal-case tracking-normal text-[var(--text-muted)] hover:text-sidebar-accent-foreground">
+        <div className={`group/label relative flex items-center${action && !actionsShown ? " sb-has-acts" : ""}`} {...drag} onContextMenu={onMenu}>
+          <SidebarGroupLabel asChild className="sb-head">
             <CollapsibleTrigger aria-controls={body}>
-              <span className="flex min-w-0 items-center gap-1.5 truncate">{label}</span>
+              {label}
               {/* The fold's chevron just after the name (Arun, 2026-11-18: "move the chevron to the right of the text"), and the count
                   at the row's right end, after how it stands (Arun, 2026-11-19: "move the numbers ... on the right of section too"). */}
-              <ChevronRightIcon className={`sb-fold-chev ml-1 size-3 shrink-0 ${open ? "rotate-90" : ""}`} />
-              {(status || !!count) && (
-                <span className={`ml-auto flex items-center gap-2 pl-2${action ? " sb-group-end" : ""}`}>
-                  {status}
-                  {!!count && <span className="sb-group-count font-normal tabular-nums">{count}</span>}
-                </span>
-              )}
+              <ChevronRightIcon className={`sb-fold-chev ${open ? "rotate-90" : ""}`} />
+              <span className="sb-head-end">
+                {!open && status}
+                {!!count && <span className="sb-group-count">{count}</span>}
+              </span>
             </CollapsibleTrigger>
           </SidebarGroupLabel>
-          {action}
+          {action && <span className={`sb-head-acts${actionsShown ? " sb-head-acts-on" : ""}`}>{action}</span>}
         </div>
         <Fold open={open} id={body}>
-          {facts && <div className="sb-card-facts">{facts}</div>}
-          <SidebarGroupContent className={`flex flex-col gap-px${facts ? " sb-tree" : " pt-0.5"}`}>{children}</SidebarGroupContent>
+          <SidebarGroupContent className="sb-rows">{children}</SidebarGroupContent>
         </Fold>
       </Collapsible>
     </SidebarGroup>
   );
 }
 
-/**
- * A project's facts, under its name on its card (Arun, 2026-11-24: "making the project things into cards with info and threads nested
- * in them"): how many threads, the change they carry between them (each row's own +/−, attention.ts rowFactsOf), and its pull
- * requests still open. Never a branch: each thread works on its own.
- */
-function ProjectFacts({ chats, linked = 0, facts, prs }: { chats: readonly RecentSession[]; /** Threads from other repos also working here (linked rows). */ linked?: number; facts: ReadonlyMap<string, RowFacts>; prs: ReadonlyMap<string, SessionPr> }) {
-  let added = 0;
-  let removed = 0;
-  let files = 0;
-  let open = 0;
-  for (const c of chats) {
-    const f = facts.get(c.sid);
-    if (f) (added += f.added, removed += f.removed, files += f.files);
-    const pr = prs.get(c.sid);
-    if (pr && !pr.merged) open++;
-  }
-  const n = chats.length;
-  // Its threads on your other computers, counted once on the card (Arun, 2026-12-18, mock A: "computer on rows"); each row names its
-  // own computer. One computer named, more said as "other computers".
-  const away = chats.filter((c) => c.machine);
-  const awayAt = [...new Set(away.map((c) => c.machine!))];
-  return (
-    <>
-      {/* The count is at the row's end already (kit experiment, "less secondary text"); an empty project still says so. */}
-      {!n && !linked && <span>No threads yet</span>}
-      {away.length > 0 && (
-        <span className="sb-card-fact sb-card-away" title={awayAt.map((m) => `${away.filter((c) => c.machine === m).length} on ${m}`).join(", ")}>
-          <Icon name="monitor" size={12} />
-          {away.length} on {awayAt.length === 1 ? awayAt[0] : "other computers"}
-        </span>
-      )}
-      {/* No lines added and removed under a project (Arun, 2026-11-28: "get rid of the diff thing under the project"). */}
-      {open > 0 && (
-        <span className="sb-card-fact sb-card-prs" title={`${open} pull request${open === 1 ? "" : "s"} open from its threads`}>
-          <Icon name="gitPullRequest" size={12} />
-          {open} open
-        </span>
-      )}
-    </>
-  );
-}
+/** A thread's row, `kid` when it is one of the linked threads under its parent's. */
+type RowOf = (r: RecentSession, kid?: boolean) => ReactNode;
+/** The threads a group counts: not the linked ones, filed under their parent. */
+const tops = (rows: readonly RecentSession[]) => rows.filter((r) => !(r.parent && rows.some((x) => x.sid === r.parent)));
 
 /**
  * A card's threads: five, then "Show N more", which opens the rest in place (Arun, 2026-11-27, the approved mock). The open thread is
  * never hidden behind it.
  */
-function CardRows({ rows: all, row: one, active, stand }: { rows: readonly RecentSession[]; row: (r: RecentSession) => ReactNode; active: string | null; /** Where each stands: a parent's linked threads stay open while one works or waits on you, and their control counts them. */ stand?: (sid: string) => Stand }) {
+function CardRows({ rows: all, row: one, active, stand }: { rows: readonly RecentSession[]; row: RowOf; active: string | null; /** Where each stands: a parent's linked threads stay open while one works or waits on you, and their control counts them. */ stand?: (sid: string) => Stand }) {
   const [more, setMore] = useState<boolean | null>(null);
   const { top: rows, row } = nested(all, one, active, stand);
   // The computer a thread runs on is said on its own row (sb-on-machine), so a card's threads stay in one list.
@@ -1753,11 +1709,11 @@ function CardRows({ rows: all, row: one, active, stand }: { rows: readonly Recen
       {rest.length > 0 && (
         <>
           <Fold open={open}>
-            <div className="sb-more-rows">{rest.map(row)}</div>
+            <div className="sb-rows sb-more-rows">{rest.map(row)}</div>
           </Fold>
           <button type="button" className="sb-more" aria-expanded={open} onClick={() => setMore(!open)}>
-            <ChevronRightIcon className={`sb-fold-chev ${open ? "-rotate-90" : "rotate-90"}`} />
             {open ? "Show fewer" : `Show ${rest.length} more`}
+            <ChevronRightIcon className={`sb-fold-chev ${open ? "-rotate-90" : "rotate-90"}`} />
           </button>
         </>
       )}
@@ -1769,7 +1725,7 @@ function CardRows({ rows: all, row: one, active, stand }: { rows: readonly Recen
  * Linked threads filed under their parent (spec 31 phase 3; T3's thread groups): a parent's row with its linked threads nested under it,
  * one status each, folded to one line when none is working or waiting on you. Only where the parent is in the same list.
  */
-function nested(rows: readonly RecentSession[], row: (r: RecentSession) => ReactNode, active: string | null, stand?: (sid: string) => Stand): { top: RecentSession[]; row: (r: RecentSession) => ReactNode } {
+function nested(rows: readonly RecentSession[], row: RowOf, active: string | null, stand?: (sid: string) => Stand): { top: RecentSession[]; row: (r: RecentSession) => ReactNode } {
   const here = new Set(rows.map((r) => r.sid));
   const kids = new Map<string, RecentSession[]>();
   for (const r of rows) if (r.parent && here.has(r.parent)) kids.set(r.parent, [...(kids.get(r.parent) ?? []), r]);
@@ -1796,7 +1752,7 @@ type Stand = "needs" | "failed" | "working" | "done" | "idle";
  * A parent's linked threads (Orca's agents under their worktree): one line each, a step in under the parent's title, no tree line.
  * Open, each on its own line, whether they work, wait on you or are done.
  */
-function LinkedKids({ kids, planned: queued, row, active, stand }: { kids: RecentSession[]; /** Its queued ones, not started yet: counted, and quiet rows under the started. */ planned: string[]; row: (r: RecentSession) => ReactNode; active: string | null; stand?: ((sid: string) => Stand) | undefined }) {
+function LinkedKids({ kids, planned: queued, row, active, stand }: { kids: RecentSession[]; /** Its queued ones, not started yet: counted, and quiet rows under the started. */ planned: string[]; row: RowOf; active: string | null; stand?: ((sid: string) => Stand) | undefined }) {
   // One that has started is a row, not also a queued one: the list of the queued can lag its start a moment, and "4 linked threads"
   // was read for three (the fast-checks walk).
   const started = new Set(kids.map((k) => k.title.trim().toLowerCase()));
@@ -1824,18 +1780,15 @@ function LinkedKids({ kids, planned: queued, row, active, stand }: { kids: Recen
           <span className="sr-only">{said}</span>
         </button>
       )}
-      {shown ? order.map(row) : null}
+      {shown ? order.map((k) => row(k, true)) : null}
       {shown
         ? planned.map((t, i) => (
-            <div key={`q${i}`} className="dass-row sb-row sb-queued" aria-label={`${t}, queued`}>
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="sb-lead" aria-hidden="true">
-                  <StatusMark state="queued" size="sm" label="" />
-                </span>
-                <span className="dass-row-title">{t}</span>
-                <span className="sb-row-gap" aria-hidden="true" />
-                <span className="sb-age">Queued</span>
-              </div>
+            <div key={`q${i}`} className="dass-row sb-row sb-kid sb-queued" aria-label={`${t}, queued`}>
+              <span className="sb-lead" aria-hidden="true">
+                <StatusMark state="queued" size="sm" label="" />
+              </span>
+              <span className="dass-row-title">{t}</span>
+              <span className="sb-age">Queued</span>
             </div>
           ))
         : null}
@@ -1856,11 +1809,13 @@ function AgentsList({ p }: { p: SidebarProps }) {
         open={open}
         onToggle={() => setOpen((v) => !v)}
         count={p.agents.length || undefined}
+        // The list's only way to import, so always in sight, not only under the pointer (2026-12-22 review).
+        actionsShown
         action={
           p.onImportAgents && (
-            <SidebarGroupAction title="Import agents from Claude Code, Cursor or Codex" onClick={p.onImportAgents} className="top-1">
+            <button type="button" className="icon-btn tiny" title="Import agents from Claude Code, Cursor or Codex" aria-label="Import agents from Claude Code, Cursor or Codex" onClick={p.onImportAgents}>
               <Icon name="download" size={14} />
-            </SidebarGroupAction>
+            </button>
           )
         }
       >
@@ -1986,6 +1941,8 @@ function SessionsList({ p }: { p: SidebarProps }) {
   const [secOver, setSecOver] = useState<{ id: string; after: boolean } | null>(null);
   const [projectCtx, setProjectCtx] = useState<{ id: string; x: number; y: number } | null>(null);
   const [panelCtx, setPanelCtx] = useState<{ x: number; y: number } | null>(null);
+  /** A folder's group right-clicked: the menu its ⋯ opens. */
+  const [groupCtx, setGroupCtx] = useState<{ id: string; x: number; y: number } | null>(null);
   /** The sessions "Needs you" was closed for: hidden from it until they stop waiting and wait again. */
   const [dismissed, setDismissed] = useState<string[]>(() => {
     try {
@@ -2465,12 +2422,20 @@ function SessionsList({ p }: { p: SidebarProps }) {
   const link = (r: RecentSession, child: string) => groupAct(r.sid, r.invite, { action: "adopt", sid: child }).then((x) => (x.ok ? p.updateRecent(child, { parent: r.sid }) : sayNotice(x.error ?? "It didn't link.")));
   const act = useRef({ open: p.onOpen, rename: renameSession, renameBranch, pickWith, pin, chatMenu, link });
   act.current = { open: p.onOpen, rename: renameSession, renameBranch, pickWith, pin, chatMenu, link };
-  const row = (r: RecentSession, compact = false, quiet?: string, group?: string, linkedFrom?: string) => (
+  /** The project a thread is filed under, by a person's name for it: its tile's, where a list holds several projects' threads. */
+  const homeName = (r: RecentSession) => (r.repos?.[0] ? folderName({ name: r.repos[0].name, path: "" }) : undefined);
+  // Cards are keyed by repo and folder, not by name alone: two repos called "web" in different folders are two cards (Arun,
+  // 2026-12-05). One folder by a name keeps the name as its key. The second "web" has a colour of its own, keyed on its folder.
+  const cardOf = repoKeyer(sorted);
+  const homeKey = (r: RecentSession) => (r.repos?.[0] ? cardOf(r.repos[0]) : "");
+  useTileHues(sorted.flatMap((r) => (r.repos ?? []).map((u) => ({ name: folderName({ name: u.name, path: "" }), folder: keyFolder(cardOf(u)), at: u.path && !isCopyFolder(u.path) ? u.path : undefined }))));
+  const row = (r: RecentSession, { compact = false, lane = false, kid = false, linkedFrom }: { compact?: boolean; /** In a list of several projects. */ lane?: boolean; kid?: boolean | undefined; linkedFrom?: string } = {}) => (
     <ChatRow
       key={linkedFrom ? `linked:${r.sid}` : r.sid}
       {...(linkedFrom ? { linkedFrom } : {})}
+      {...(lane && !kid ? { lane: homeName(r), laneFolder: keyFolder(homeKey(r)) } : {})}
       r={r}
-      {...(quiet ? { quiet } : {})}
+      kid={kid}
       me={p.identity.name}
       active={r.sid === p.activeSid}
       renaming={renaming?.kind === "session" && renaming.id === r.sid}
@@ -2501,7 +2466,6 @@ function SessionsList({ p }: { p: SidebarProps }) {
       onPick={(e) => act.current.pickWith(e, r.sid)}
       onPin={() => act.current.pin(r)}
       menu={() => act.current.chatMenu(r)}
-      inCard={!!group}
       {...(isLocal() && !r.parent && !linkedFrom && r.role !== "viewer" ? { onLink: (child: string) => void act.current.link(r, child) } : {})}
       {...((r.parent ? ownAsk(r.sid) : rollupOf(r.sid)) ? { rollup: r.parent ? ownAsk(r.sid) : rollupOf(r.sid) } : {})}
       {...(p.attention.checking.get(r.sid) ? { checking: p.attention.checking.get(r.sid) } : {})}
@@ -2545,10 +2509,6 @@ function SessionsList({ p }: { p: SidebarProps }) {
   // A thread that works in more than one repo (a multi-repo session, or lanes in different folders) is filed under its first, its
   // home, and listed under each of the others too, as a linked row at the end of that repo's card (Arun, 2026-11-30, mock B). Not
   // while it waits in Needs you, where it shows once.
-  // Cards are keyed by repo and folder, not by name alone: two repos called "web" in different folders are two cards (Arun,
-  // 2026-12-05). One folder by a name keeps the name as its key.
-  const cardOf = repoKeyer(sorted);
-  const homeKey = (r: RecentSession) => (r.repos?.[0] ? cardOf(r.repos[0]) : "");
   const linkedBy = new Map<string, RecentSession[]>();
   for (const r of sorted) {
     const home = r.repos?.[0];
@@ -2586,14 +2546,31 @@ function SessionsList({ p }: { p: SidebarProps }) {
   ]);
   const unfiled = loose.filter((r) => !filed.has(r.sid) && !inNeeds.has(r.sid));
 
+  const defaults = [...(p.projects.length ? ["projects"] : []), ...repoGroups.map((g) => `repo:${g.key}`), "recent"];
+  const ids = order.filter((id) => defaults.includes(id));
+  for (const id of defaults) if (!ids.includes(id)) ids.splice(id !== "recent" && ids.includes("recent") ? ids.indexOf("recent") : ids.length, 0, id);
+  // Sessions there are, in a folder's group or waiting in Needs you: an empty Recent is then left out, never "Sessions you start or
+  // join appear here" under three of them (audit e2e, Arun 2026-11-04).
+  const elsewhere = repoGroups.length > 0 || inNeeds.size > 0;
+  const recentHidden = unfiled.length === 0 && elsewhere;
+  const shownIds = ids.filter((id) => id !== "recent" || !recentHidden);
+  const move = (id: string, onto: string, after: boolean) => {
+    if (id === onto) return;
+    const rest = ids.filter((x) => x !== id);
+    rest.splice(rest.indexOf(onto) + (after ? 1 : 0), 0, id);
+    setOrder(rest);
+    saveSectionOrder(rest);
+  };
+
   const blocks = new Map<string, ReactNode>();
+  const groupMenus = new Map<string, MenuItem[]>();
   if (p.projects.length > 0)
     blocks.set(
       "projects",
       // Each project as its own named group, with no "Projects" heading over them (Arun, 2026-11-19: "get rid of this extra
       // projects thing ... since there is already the named project there"). A new one: right-click the list, a session's Move to
       // project, or a session dropped on New project.
-      <div className="flex flex-col gap-px">
+      <>
         {p.projects.map((proj) => {
           const items = sorted.filter((r) => r.projectId === proj.id && !r.pinnedAt && !inNeeds.has(r.sid));
           // The new session about to go in it (its "New session here"): drawn in it, so it's plain where it will go (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
@@ -2601,72 +2578,70 @@ function SessionsList({ p }: { p: SidebarProps }) {
           const open = !proj.collapsed || draft;
           const isRenaming = renaming?.kind === "project" && renaming.id === proj.id;
           const word = dupWord({ name: proj.name, folder: projFolder(proj) });
+          const mixed = new Set(items.flatMap((r) => (r.repos?.[0] ? [homeKey(r)] : []))).size > 1;
           return (
-            <div key={proj.id} className="sb-card sb-proj-card" data-folded={!open || undefined} {...dropZone(proj.id, !open)}>
-              <div
-                data-proj-head={proj.id}
-                className="dass-row flex-row items-center"
-                role="button"
-                tabIndex={0}
-                aria-expanded={open}
-                onClick={() => !isRenaming && p.updateProject(proj.id, { collapsed: !proj.collapsed })}
-                onKeyDown={(e) => activates(e) && !isRenaming && p.updateProject(proj.id, { collapsed: !proj.collapsed })}
-                onDoubleClick={() => setRenaming({ kind: "project", id: proj.id })}
-                onContextMenu={(e) => {
-                  if (isRenaming) return;
-                  e.preventDefault();
-                  setProjectCtx({ id: proj.id, x: e.clientX, y: e.clientY });
-                }}
-              >
-                <span className="sb-proj-mark" aria-hidden>
-                  <Icon name={open ? "folderOpen" : "folder"} size={13} />
-                </span>
-                {isRenaming ? (
-                  <InlineEdit
-                    value={proj.name}
-                    maxLength={40}
-                    onSave={(name) => {
-                      p.updateProject(proj.id, { name });
-                      setRenaming(null);
-                    }}
-                    onCancel={() => {
-                      // Escape on a project just made takes it away again: it had stayed as "New project" (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
-                      if (renaming?.fresh && !items.length) p.deleteProject(proj.id);
-                      setRenaming(null);
-                    }}
-                  />
-                ) : (
-                  <span className="dass-row-title flex-none! max-w-[70%]" title={proj.folder ?? proj.name}>
-                    {proj.name}
+            <div key={proj.id} className="sb-tray sb-card sb-proj-card" data-folded={!open || undefined} {...dropZone(proj.id, !open)}>
+              <div className="group/label sb-has-acts relative flex items-center">
+                <div
+                  data-proj-head={proj.id}
+                  className="sb-head"
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={open}
+                  onClick={() => !isRenaming && p.updateProject(proj.id, { collapsed: !proj.collapsed })}
+                  onKeyDown={(e) => activates(e) && !isRenaming && p.updateProject(proj.id, { collapsed: !proj.collapsed })}
+                  onDoubleClick={() => setRenaming({ kind: "project", id: proj.id })}
+                  onContextMenu={(e) => {
+                    if (isRenaming) return;
+                    e.preventDefault();
+                    setProjectCtx({ id: proj.id, x: e.clientX, y: e.clientY });
+                  }}
+                >
+                  <span className="sb-mark" aria-hidden>
+                    <Icon name={open ? "folderOpen" : "folder"} size={14} />
+                  </span>
+                  {isRenaming ? (
+                    <InlineEdit
+                      className="sb-rename"
+                      value={proj.name}
+                      maxLength={40}
+                      onSave={(name) => {
+                        p.updateProject(proj.id, { name });
+                        setRenaming(null);
+                      }}
+                      onCancel={() => {
+                        // Escape on a project just made takes it away again: it had stayed as "New project" (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
+                        if (renaming?.fresh && !items.length) p.deleteProject(proj.id);
+                        setRenaming(null);
+                      }}
+                    />
+                  ) : (
+                    <span className="sb-head-name" title={proj.folder ?? proj.name}>
+                      {proj.name}
+                    </span>
+                  )}
+                  {word && !isRenaming && <span className="sb-dup-word">{word}</span>}
+                  <ChevronRightIcon className={`sb-fold-chev ${open ? "rotate-90" : ""}`} />
+                  {/* Its count at the right, as every group's (Arun, 2026-11-19: "move the numbers ... on the right of section too"),
+                      after how it stands while it is folded; under the pointer, New thread and ⋯ in their place. */}
+                  {!isRenaming && (
+                    <span className="sb-head-end">
+                      {!open && ((w) => <GroupState working={items.filter((c) => p.attention.working.has(c.sid)).length} needs={w.length} listed={w.filter((r) => inNeeds.has(r.sid)).length} />)(sorted.filter((r) => r.projectId === proj.id && needSet.has(r.sid)))}
+                      {items.length > 0 && <span className="sb-group-count">{tops(items).length}</span>}
+                    </span>
+                  )}
+                </div>
+                {!isRenaming && (
+                  <span className="sb-head-acts">
+                    <button type="button" className="icon-btn tiny" aria-label={`${isLocal() ? "New thread" : "New session"} in ${proj.name}`} title={`${isLocal() ? "New thread" : "New session"} in ${proj.name}`} onClick={() => p.onNew(proj.id)}>
+                      <Icon name="plus" size={14} />
+                    </button>
+                    <MenuButton label={`${proj.name} actions`} items={() => projectMenu(proj, items.length)} />
                   </span>
                 )}
-                {word && !isRenaming && <span className="sb-dup-word">{word}</span>}
-                <ChevronRightIcon className={`sb-fold-chev size-3 shrink-0 ${open ? "rotate-90" : ""}`} />
-                {/* Its count at the right, as every card's (Arun, 2026-11-19: "move the numbers ... on the right of section too"); folded,
-                    the most pressing state as a chip; under the pointer, New thread and ⋯ in their place. */}
-                <span className="sb-proj-end">
-                  {!open && <GroupState words working={items.filter((c) => p.attention.working.has(c.sid)).length} needs={sorted.filter((r) => r.projectId === proj.id && needSet.has(r.sid)).length} />}
-                  {!isRenaming && items.length > 0 && <span className="sb-group-count tabular-nums">{items.length}</span>}
-                <span className="dass-row-act">
-                  <button
-                    type="button"
-                    className="dass-rail-btn size-6"
-                    aria-label={`${isLocal() ? "New thread" : "New session"} in ${proj.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      p.onNew(proj.id);
-                    }}
-                  >
-                    <PlusIcon className="size-3.5" />
-                  </button>
-                  <MenuButton label={`${proj.name} actions`} items={() => projectMenu(proj, items.length)} />
-                </span>
-                </span>
               </div>
               <Fold open={open}>
-                <>
-                {!isRenaming && <div className="sb-card-facts"><ProjectFacts chats={items} facts={p.attention.facts} prs={p.attention.prs} /></div>}
-                {/* Nothing in it yet: one dashed slot with New thread, so the card isn't just a name (Arun, 2026-11-27, the mock). */}
+                {/* Nothing in it yet: one dashed slot with New thread, so the project isn't just a name (Arun, 2026-11-27, the mock). */}
                 {items.length === 0 && !draft ? (
                   <div className="sb-card-empty">
                     <span>Start the first one here</span>
@@ -2676,82 +2651,87 @@ function SessionsList({ p }: { p: SidebarProps }) {
                     </button>
                   </div>
                 ) : (
-                <div className="sb-tree flex flex-col gap-px">
-                  {draft && (
-                    <div className="dass-row" data-active="true" aria-current="page">
-                      <div className="flex items-center gap-2">
-                        <span className="dass-dot" data-state="idle" />
+                  <div className="sb-rows">
+                    {draft && (
+                      <div className="dass-row sb-row" data-active="true" aria-current="page">
+                        <span className="sb-lead">
+                          <IdleRing label={false} />
+                        </span>
                         <span className="dass-row-title">{isLocal() ? "New thread" : "New session"}</span>
-                        <span className="chip-mini">Draft</span>
+                        <div className="sb-row-branch">
+                          <span className="sb-branch">Draft</span>
+                        </div>
                       </div>
-                    </div>
-                  )}
-                  {/* A project you made can hold threads from several folders, so its rows still say theirs. */}
-                  <CardRows rows={items} row={(r) => row(r)} active={p.activeSid} stand={standOf} />
-                </div>
+                    )}
+                    {/* A project you made can hold threads from several folders: then its rows say theirs, by its tile. */}
+                    <CardRows rows={items} row={(r, kid) => row(r, { kid, lane: mixed })} active={p.activeSid} stand={standOf} />
+                  </div>
                 )}
-                </>
               </Fold>
             </div>
           );
         })}
-      </div>,
+      </>,
     );
   for (const g of repoGroups) {
     const id = `repo:${g.key}`;
     const shown = folderName({ name: g.name, path: "" });
     const word = dupWord({ name: shown, folder: ownFolder(g.chats) });
+    // Home's box, in the folder its newest thread works in: the one new-thread screen (the 2026-12-09 audit's fix 7).
+    const at = isLocal() ? [...g.chats].filter((c) => c.repos?.[0]?.path).sort((a, b) => b.openedAt - a.openedAt)[0]?.repos?.[0]?.path : undefined;
+    const newIn = at ? () => newThreadHome(at) : undefined;
+    // Its place among the groups that show, which a drag of its head changes too, for the keyboard: an empty Recent, left out of the
+    // list, is no place to move past (2026-12-22 review: Move down on the last project swapped it with the hidden Recent, seen to do nothing).
+    const nth = shownIds.indexOf(id);
+    groupMenus.set(id, [
+      newIn && { label: "New thread here", icon: "plus", onSelect: newIn },
+      newIn && { heading: "" },
+      { label: "Move up", icon: "arrowUp", disabled: nth < 1, onSelect: () => move(id, shownIds[nth - 1]!, false) },
+      { label: "Move down", icon: "arrowDown", disabled: nth < 0 || nth >= shownIds.length - 1, onSelect: () => move(id, shownIds[nth + 1]!, true) },
+    ]);
     blocks.set(
       id,
       <div className="sb-folder-drop" {...folderZone(g.key, ownFolder(g.chats))}>
       <Group
         label={
           <>
+            <span className="sb-mark"><RepoTile name={shown} folder={keyFolder(g.key)} /></span>
             {/* A coding app's scratch folder by a person's name for it, not "scratch-2026-11-03-c0317b" (Arun's e2e pass, 2026-11-04). */}
-            <RepoTile name={shown} />
-            <span className="truncate normal-case tracking-normal">{shown}</span>
+            <span className="sb-head-name" title={((f) => (f ? `${shown}\n${f}` : shown))(ownFolder(g.chats))}>{shown}</span>
             {word && <span className="sb-dup-word">{word}</span>}
           </>
         }
         fold={id}
-        count={g.chats.length || undefined}
-        status={<GroupState words working={g.chats.filter((c) => p.attention.working.has(c.sid)).length} needs={loose.filter((c) => needSet.has(c.sid) && homeKey(c) === g.key).length} />}
+        className="sb-card"
+        count={tops(g.chats).length}
+        status={((w) => <GroupState working={g.chats.filter((c) => p.attention.working.has(c.sid)).length} needs={w.length} listed={w.filter((c) => inNeeds.has(c.sid)).length} />)(loose.filter((c) => needSet.has(c.sid) && homeKey(c) === g.key))}
         drag={dragSection(id)}
-        facts={<ProjectFacts chats={g.chats} linked={linkedBy.get(g.key)?.length ?? 0} facts={p.attention.facts} prs={p.attention.prs} />}
-        className={isLocal() && g.chats.some((c) => c.repos?.[0]?.path) ? "sb-repo-group" : ""}
+        onMenu={(e) => {
+          e.preventDefault();
+          setGroupCtx({ id, x: e.clientX, y: e.clientY });
+        }}
         action={
-          isLocal() && g.chats.some((c) => c.repos?.[0]?.path) ? (
-            <>
-            <SidebarGroupAction
-              title={`New thread in ${shown} (${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘N" : "Ctrl+N"})`}
-              aria-label={`New thread in ${shown}`}
-              className="sb-thr-add top-1"
-              onClick={() => {
-                // Home's box, in the folder its newest thread works in: the one new-thread screen (the 2026-12-09 audit's fix 7).
-                const to = [...g.chats].filter((c) => c.repos?.[0]?.path).sort((a, b) => b.openedAt - a.openedAt)[0];
-                newThreadHome(to?.repos?.[0]?.path);
-              }}
-            >
-              <Icon name="plus" size={14} />
-            </SidebarGroupAction>
-            </>
-          ) : undefined
+          <>
+            {newIn && (
+              <button type="button" className="icon-btn tiny" title={`New thread in ${shown} (${shortcut("⌘N")})`} aria-label={`New thread in ${shown}`} onClick={newIn}>
+                <Icon name="plus" size={14} />
+              </button>
+            )}
+            <MenuButton label={`${shown} actions`} items={() => groupMenus.get(id)!} />
+          </>
         }
       >
-        <CardRows rows={g.chats} row={(x) => row(x, false, undefined, g.key)} active={p.activeSid} stand={standOf} />
-        {(linkedBy.get(g.key) ?? []).map((x) => row(x, false, undefined, g.key, folderName({ name: x.repos![0]!.name, path: "" })))}
+        <CardRows rows={g.chats} row={(x, kid) => row(x, { kid })} active={p.activeSid} stand={standOf} />
+        {(linkedBy.get(g.key) ?? []).map((x) => row(x, { linkedFrom: homeName(x)! }))}
       </Group>
       </div>,
     );
   }
-  // Sessions there are, in a folder's group or waiting in Needs you: an empty Recent is then left out, never "Sessions you start or
-  // join appear here" under three of them (audit e2e, Arun 2026-11-04).
-  const elsewhere = repoGroups.length > 0 || inNeeds.size > 0;
   blocks.set(
     "recent",
-    <div className="sb-recent-drop rounded-lg" data-idle-hidden={(unfiled.length === 0 && elsewhere) || undefined} {...dropZone(null)}>
-      <Group label="Recent" fold="recent" count={unfiled.length || undefined} status={<GroupState working={unfiled.filter((c) => p.attention.working.has(c.sid)).length} />} drag={dragSection("recent")}>
-        {unfiled.length === 0 && !elsewhere ? <p className="px-3 py-1 text-xs text-[var(--text-muted)]">{isLocal() ? "Threads you start appear here." : "Sessions you start or join appear here."}</p> : ((n) => n.top.map(n.row))(nested(unfiled, (x) => row(x), p.activeSid, standOf))}
+    <div className="sb-recent-drop rounded-lg" data-idle-hidden={recentHidden || undefined} {...dropZone(null)}>
+      <Group label={<><span className="sb-mark"><Icon name="chat" size={14} /></span><span className="sb-head-name">Recent</span></>} fold="recent" count={tops(unfiled).length} status={<GroupState working={unfiled.filter((c) => p.attention.working.has(c.sid)).length} />} drag={dragSection("recent")}>
+        {unfiled.length === 0 && !elsewhere ? <p className="sb-none">{isLocal() ? "Threads you start appear here." : "Sessions you start or join appear here."}</p> : ((n) => n.top.map((r) => n.row(r)))(nested(unfiled, (x, kid) => row(x, { kid }), p.activeSid, standOf))}
       </Group>
     </div>,
   );
@@ -2761,23 +2741,14 @@ function SessionsList({ p }: { p: SidebarProps }) {
       <span>New project</span>
     </div>
   );
-  const defaults = [...(p.projects.length ? ["projects"] : []), ...repoGroups.map((g) => `repo:${g.key}`), "recent"];
-  const ids = order.filter((id) => defaults.includes(id));
-  for (const id of defaults) if (!ids.includes(id)) ids.splice(id !== "recent" && ids.includes("recent") ? ids.indexOf("recent") : ids.length, 0, id);
-  const move = (id: string, onto: string, after: boolean) => {
-    if (id === onto) return;
-    const rest = ids.filter((x) => x !== id);
-    rest.splice(rest.indexOf(onto) + (after ? 1 : 0), 0, id);
-    setOrder(rest);
-    saveSectionOrder(rest);
-  };
 
   // The Team tab (Teammates.tsx): the sidebar is the team, not the sessions.
   if (teamTab && !isLocal()) return <div className="sb-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1"><SidebarTeammates identity={p.identityForApi} onOpen={p.onOpen} activeSid={p.activeSid} needs={p.attention.items} marks={p.attention.needs} /></div>;
   return (
+    <>
     <div
       ref={flip}
-      className="sb-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1"
+      className="sb-scroll sb-threads"
       onPointerEnter={() => setPointerIn(true)}
       // Not as a drag starts: Chromium ends the pointer then (pointercancel, then leave), and the list re-sorted under the thread being
       // carried. Picked up, its button is still down; let go outside the list, the order is let go then.
@@ -2791,6 +2762,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
         setPanelCtx({ x: e.clientX, y: e.clientY });
       }}
     >
+      <div className="flow-root">
       {linkFor && (
         <Suspense fallback={null}>
           <LinkedThreadDialog title={linkFor.alias || linkFor.title} parent={linkFor.sid} identity={p.identityForApi} send={(cmd) => groupAct(linkFor.sid, linkFor.invite, { ...cmd, type: undefined })} onClose={() => setLinkFor(null)} />
@@ -2803,6 +2775,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
           if (!proj) return null;
           return <ContextMenu at={projectCtx} items={() => projectMenu(proj, sorted.filter((r) => r.projectId === proj.id).length)} onClose={() => setProjectCtx(null)} />;
         })()}
+      {groupCtx && groupMenus.has(groupCtx.id) && <ContextMenu at={groupCtx} items={() => groupMenus.get(groupCtx.id)!} onClose={() => setGroupCtx(null)} />}
       {panelCtx && (
         <ContextMenu
           at={panelCtx}
@@ -2825,7 +2798,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
                   Show all
                 </button>
               </div>
-              <div className="flex flex-col gap-px">{shown.map((r) => row(r))}</div>
+              <div className="sb-rows">{shown.map((r) => row(r, { lane: true }))}</div>
             </>
           ) : (
             <p className="sb-filter-none">
@@ -2840,40 +2813,28 @@ function SessionsList({ p }: { p: SidebarProps }) {
       <>
       {needing.length > 0 && (
         <Group
-          label={
-            <>
-              <span className="sb-needs-icon" aria-hidden>
-                <Icon name="clock" size={13} />
-              </span>
-              Needs you
-            </>
-          }
+          label={<><span className="sb-mark sb-needs-icon" aria-hidden><Icon name="clock" size={14} /></span><span className="sb-head-name">Needs you</span></>}
           fold="needs"
           count={needing.length}
           action={
-            <SidebarGroupAction title="Close until something new waits on you" aria-label="Close Needs you" onClick={dismissNeeds} className="top-1">
-              <XIcon />
-            </SidebarGroupAction>
+            <button type="button" className="icon-btn tiny" title="Close until something new waits on you" aria-label="Close Needs you" onClick={dismissNeeds}>
+              <Icon name="x" size={14} />
+            </button>
           }
           className="sb-group-needs"
         >
-          {((n) => n.top.map(n.row))(nested(needingFamily, (r) => row(r, true), p.activeSid, standOf))}
+          {((n) => n.top.map((r) => n.row(r)))(nested(needingFamily, (r, kid) => row(r, { compact: true, lane: true, kid }), p.activeSid, standOf))}
         </Group>
       )}
       {pinnedShown.length > 0 && (
         <Group
-          label={
-            <>
-              <Icon name="pin" size={12} />
-              Pinned
-            </>
-          }
+          label={<><span className="sb-mark" aria-hidden><Icon name="pin" size={14} /></span><span className="sb-head-name">Pinned</span></>}
           fold="pinned"
           count={pinnedShown.length}
           status={<GroupState working={pinnedShown.filter((c) => p.attention.working.has(c.sid)).length} />}
         >
-          <div className="sb-pin-zone flex flex-col gap-px" {...pinZone}>
-            {pinnedShown.map((r) => row(r))}
+          <div className="sb-rows sb-pin-zone" {...pinZone}>
+            {pinnedShown.map((r) => row(r, { lane: true }))}
           </div>
         </Group>
       )}
@@ -2908,7 +2869,10 @@ function SessionsList({ p }: { p: SidebarProps }) {
       </>
       )}
       {picked.size > 0 && <PickBar picked={[...picked].map((sid) => p.recents.find((r) => r.sid === sid)).filter((r): r is RecentSession => !!r)} projects={p.projects} ask={ask} onDone={() => setPicked(new Set())} update={p.updateRecent} remove={p.removeRecent} del={p.deleteSession} createProject={p.createProject} setRenaming={setRenaming} />}
+      </div>
     </div>
+    <ListThumb of={flip} />
+    </>
   );
 }
 
@@ -3056,6 +3020,28 @@ const stateFor = (st: "needs" | "working" | "done", t: string, ended = "Finished
 
 const NO_PRS: string[] = [];
 
+/** How long a turn has run, ticking, as a clock: "2:14", and past the hour "1h 5m" (step-words.ts runClock). */
+// It keeps the room of its widest reading under the hour ("00:00"), so "9:59" to "10:00" moves nothing in its row (2026-12-22 review:
+// the clock left the row at 10:00 and the pull request slid 33px). Past the hour its room grows once, and the row is fitted again.
+function RowClock({ since }: { since: number }) {
+  const s = Math.max(0, Math.floor((useSecond() - since) / 1000));
+  const hours = s >= 3600;
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => void (hours && fitLater(ref.current?.closest(".sb-row-branch"))), [hours]);
+  return (
+    <span ref={ref} className="sb-clock" title="How long it has been at it">
+      <span className="sb-clock-room" aria-hidden="true">{hours ? "00h 00m" : "00:00"}</span>
+      <span>{hours ? runClock(s * 1000) : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`}</span>
+    </span>
+  );
+}
+
+/** What waits on you, as a row says it: "Claude Code wants to run `npm test`" is "Wants to run npm test" beside Claude Code's mark. */
+const askWords = (n: Attention) => {
+  const t = shortPaths(n.text).replace(/`/g, "");
+  return n.agent && t.startsWith(`${n.agent} `) ? t[n.agent.length + 1]!.toUpperCase() + t.slice(n.agent.length + 2) : t;
+};
+
 /**
  * A row drawn again only when what it shows changes, not on every change of the sidebar (opening another session redrew every
  * row, about 1,300 components a switch; Arun, 2026-12-06: "Yes make switching sessions faster"). Its clicks reach the sidebar's
@@ -3102,7 +3088,9 @@ function ChatRowView({
   facts = null,
   picked = false,
   onPick,
-  inCard = false,
+  lane,
+  laneFolder,
+  kid = false,
   linkedFrom,
   onLink,
   rollup,
@@ -3111,12 +3099,16 @@ function ChatRowView({
   rollup?: "needs" | "failed" | undefined;
   /** Another thread dropped on this row: it becomes a linked thread of this one (spec 31 phase 3; the link only groups threads). */
   onLink?: ((child: string) => void) | undefined;
-  /** On its project's card, which names the folder: the row says what differs, not the folder again (Arun, 2026-11-27, the mock). */
-  inCard?: boolean;
+  /** In a list of several projects (Needs you, Pinned, a filter): its own project's name, for its tile. */
+  lane?: string | undefined;
+  /** Its project's folder, when that is the second project shown by its name: its tile's colour is its own. */
+  laneFolder?: string | undefined;
+  /** Under its parent's row, as one of its linked threads: one line. */
+  kid?: boolean;
   /**
    * Shown on the card of a repo it also works in, not its own (Arun, 2026-11-30: "list the multi-repo thread under each project in
    * the sidebar too", mock B in Friday Work HQ/product/designs/2026-11-30-sessions-plus/sidebar-repos.html): its home's name. A
-   * quieter row at the card's end: its live ring, dimmed, the home named at its end with a link; it opens the same thread, but the
+   * quieter row at the card's end: its live ring, dimmed, its home named under it with a link; it opens the same thread, but the
    * row on its home card is the one marked open, carried or scrolled to.
    */
   linkedFrom?: string;
@@ -3176,25 +3168,60 @@ function ChatRowView({
   const tick = useNow(state === "checking" ? 1000 : 3_600_000);
   // Its agents finished while you were elsewhere, and you haven't opened it since (unread.ts).
   const unread = useUnread().has(r.sid) && !active && state === "idle";
-  // The branch chip stays on the row (Arun, 2026-11-03: "keep the branch thing too"), with the room the agents' marks had, so
-  // it is no longer cut to "2026-1…".
-  // Where it works: the folder and a branch somebody named, from the latest read (attention.ts rowFactsOf), else what this list
-  // remembered when the session was last open.
+  // Where it works: the branch its agents are on now (attention.ts rowFactsOf), else what this list remembered when it was last open;
+  // on one of Friday's spare copies, or in a folder with no branch, the folder; in no folder at all, how long ago it was. In a list of several projects, where its project's tile
+  // is beside it, "main" says less than the project's name does. "friday/" is left off, and is in the tooltip.
   const repo = r.repos?.find((u) => u.branch) ?? r.repos?.[0];
-  const place = { folder: inCard ? "" : facts?.folder || repo?.name || "", branch: [facts?.branch, repo?.branch].find((b) => namedBranch(b)) ?? "" };
-  // A branch of its own (not the folder's main line): a linked thread's copy, a feature branch. Said on the row's second line.
   const anyBranch = facts?.branch || repo?.branch || "";
-  const ownBranch = anyBranch && !/^(?:main|master|trunk|HEAD)$/.test(anyBranch) && !/^friday\/spare-/.test(anyBranch) ? anyBranch : "";
+  const folder = facts?.folder || repo?.name || "";
+  const where = !anyBranch || anyBranch === "HEAD" || spareBranch(anyBranch) || (lane && /^(?:main|master|trunk)$/.test(anyBranch)) ? lane || (folder && folderName({ name: folder, path: "" })) : anyBranch.replace(/^friday\//, "");
   const diffN = (facts?.added ?? 0) + (facts?.removed ?? 0);
-  // How long it has stood as it does, short ("4m", "2h"), on a linked thread's row (Orca's agent rows).
-  const age = state === "checking" && checking ? checkingWord(checking, tick) : ((t) => (t === "now" ? "now" : t))(relTime(since ?? r.openedAt));
-  // At work, and not stopped or quiet: the line under its name is its step, the time how long it has been at it, counting.
+  // What it asks, said on its second line: the ring's own words, without its agent's name, which its tool's mark at the end says. A
+  // run stopped on an error keeps its branch and diff, as drawn: its red ring says it failed, and its tip says how.
+  const stopped = needs?.kind === "stopped";
+  const asks = needs && !stopped ? askWords(needs) : short ? crew!.agents.find((x) => x.state === "short")!.word : "";
+  // How long it has stood as it does, short ("4m", "2h"), on a linked thread's row.
+  const age = state === "checking" && checking ? checkingWord(checking, tick) : relTime(since ?? r.openedAt);
+  // At work, and not stopped or quiet.
   const live = !!working && !needs && !quiet && !short;
+  const clock = live && !r.machine && !!working.startedAt;
+  // Its agent works in a Docker sandbox (Arun, 2026-12-01: "what coding sessions are running on a docker sandbox").
+  const boxed = r.sandbox && (
+    <span className="sb-sandbox" title="Runs in a Docker sandbox">
+      <Icon name="box" size={12} />
+      <span className="sr-only">, in a sandbox</span>
+    </span>
+  );
+  // The computer it runs on, by its mark (its name in the tip and to a screen reader), and by name too where the line has room.
+  const onMachine = (named: boolean) =>
+    r.machine && (
+      <span className="sb-running-on" title={`Running on ${r.machine}`}>
+        <Icon name="monitor" size={12} />
+        <span className="sr-only">Running on {r.machine}, </span>
+        {named && <span className="sb-running-on-name" aria-hidden="true">{r.machine}</span>}
+      </span>
+    );
+  const others = also.length > 0 && (
+    <span className="sb-also" title={`Also works in ${also.join(", ")}`}>
+      {also.slice(0, 2).map((n) => <RepoTile key={n} name={n} />)}
+      {also.length > 2 && <span className="sb-also-more">+{also.length - 2}</span>}
+    </span>
+  );
+  const names = crew?.agents.map((x) => agentWord(x.name.replace(/^[^']+'s /, ""), x.tool)) ?? [];
+  // The row's end: its coding tools' marks, up to four and +N, in one column down the list; on hover ⋯ stands in their place.
+  const end = (
+    <span className="sb-row-end">
+      {!!crew?.agents.length && <CrewTools className="sb-where-tools" size={13} agents={(kid ? crew.agents.slice(0, 1) : crew.agents).map((x) => ({ key: x.lane, tool: x.tool, face: x.face }))} names={names} label={crew.agents.map((x, i) => `${names[i]}: ${x.state === "working" ? liveWords(x) : x.word}`).join(", ")} />}
+      {!renaming && <MenuButton className="sb-act sb-row-more" label={`Actions for ${label}`} items={menu} onOpenChange={setMenuOpen} />}
+    </span>
+  );
   // Finished with a pull request: where that stands, from the PR watch's latest read (prWatch.ts), else open or merged.
   // A row new since the list was first drawn rises into place (tm-rise); the rows there at the start just are.
   const [fresh] = useState(() => seenRows.size > 0 && !seenRows.has(r.sid));
   useEffect(() => void seenRows.add(r.sid), [r.sid]);
   const ref = useRef<HTMLDivElement>(null);
+  const line = useRef<HTMLDivElement>(null);
+  useRowFit(line);
   // The open session is scrolled into view when it changes, so the list always shows where you are.
   useEffect(() => {
     if (active && !compact) ref.current?.scrollIntoView({ block: "nearest" });
@@ -3202,7 +3229,7 @@ function ChatRowView({
   return (
     <div
       ref={ref}
-      className={`dass-row sb-row${linkedFrom ? " sb-linked" : ""}`}
+      className={`dass-row sb-row${kid ? " sb-kid" : ""}${linkedFrom ? " sb-linked" : ""}`}
       {...(linkedFrom ? { "data-linked-sid": r.sid } : { "data-sid": r.sid })}
       data-flip={`${linkedFrom ? `k${linkedFrom}` : compact ? "n" : "l"}:${r.sid}`}
       data-active={active}
@@ -3265,111 +3292,75 @@ function ChatRowView({
       title={linkedFrom ? `${label}: started in ${linkedFrom}, works here too` : r.alias ? `${label} (${r.title})` : label}
     >
       {ctx && <ContextMenu at={ctx} items={menu} onClose={() => setCtx(null)} />}
-      <div className="flex min-w-0 items-center gap-2">
-        {/* New since you looked, or marked unread: its check solid and its name in semibold, with no dot of its own (Arun, 2026-12-20:
-            "instead of a blue dot to the left", option A: the solid check already says it finished while you were away). */}
-        {/* How it stands, first and a size up, in a slot of its own so every name starts in one column (Arun, 2026-11-19: "the
-            ring status too the placement of it ... make it slightly bigger"). */}
-        <span className="sb-lead" aria-hidden={renaming || undefined}>
-          {/* With one line a row, what it is on is said on hover of its ring: the step, not the lane's name. */}
-          {!renaming && <SessionRing idleRing state={state} crew={crew} working={working} unread={unread} stopped={needs?.kind === "stopped" || (!needs && rollup === "failed")} quiet={quietRing} title={needs ? `${needs.kind === "stopped" ? "" : "Needs you: "}${shortPaths(needs.detail ?? needs.text)}` : working ? workingTitle(working, crew) : state === "checking" && checking ? checkingTitle(checking) : undefined} />}
-        </span>
-        {/* The whole title line up to the time, opened at the name's start with the caret at its end (audit CODE-25, Arun 2026-11-04:
-            a 135px field in a 260px row, scrolled to "tor the pricing table"). */}
-        {renaming && !linkedFrom ? <InlineEdit className="sb-rename" value={label} onSave={onRename} onCancel={onCancelRename} caretAtEnd /> : <span className="dass-row-title">{label}{linkedFrom && <span className="sr-only">, from {linkedFrom}</span>}{unread && <span className="sr-only">, new since you looked</span>}{picked && <span className="sr-only">, selected</span>}</span>}
-        {/* No count beside the ring (Arun, 2026-11-03: "get rid of the 3 next to the ring"): the line under the name says "3 working". */}
-        {!renaming && <span className="sb-row-gap" aria-hidden="true" />}
-        {/* Its change and its pull request at the right, as Paradev's row (spec 31 phase 3; Arun, 2026-12-14: "take inspiration from Orca
-            and Paradev"): the diff on the first line, the pull request with its number under it beside the branch. */}
-        {!renaming && !linkedFrom && diffN > 0 && !r.parent && (
-          <span className="sb-diff" title={`${facts!.files} ${facts!.files === 1 ? "file" : "files"} changed`} aria-label={`${facts!.added} lines added, ${facts!.removed} taken out`}>
-            {/* Only the sides that moved: "+8 −0" spent a word of the title's room saying nothing. */}
-            {facts!.added > 0 && <span className="sb-add">+{facts!.added}</span>}
-            {facts!.removed > 0 && <span className="sb-del">−{facts!.removed}</span>}
+      {/* The first line is how it stands and its name, nothing else, so a name is cut only by the row's own end (Arun, 2026-12-22, the
+          sidebar he picked). New since you looked, or marked unread: its check solid and its name in semibold, with no dot of its own. */}
+      <span className="sb-lead">
+        {/* What it is on, or what it asks, in full on hover of its ring. */}
+        <SessionRing idleRing state={state} crew={crew} working={working} unread={unread} stopped={stopped || (!needs && rollup === "failed")} quiet={quietRing} title={needs ? `${stopped ? "" : "Needs you: "}${shortPaths(needs.detail ?? needs.text)}` : working ? workingTitle(working, crew) : state === "checking" && checking ? checkingTitle(checking) : undefined} />
+      </span>
+      {renaming && !linkedFrom ? <InlineEdit className="sb-rename" value={label} onSave={onRename} onCancel={onCancelRename} caretAtEnd /> : <span className="dass-row-title">{label}{linkedFrom && <span className="sr-only">, from {linkedFrom}</span>}{unread && <span className="sr-only">, new since you looked</span>}{picked && <span className="sr-only">, selected</span>}</span>}
+      {kid ? (
+        // A linked thread under its parent: one line, its name, then its computer's mark, the other repos it works in, its age, its tool.
+        <>
+          {/* The same width on every row so they line up; the name on hover (Arun, 2026-12-18: "Change…" beside "ArunsMac…"). */}
+          {r.machine && <span className="sb-on-machine" title={`Running on ${r.machine}`}><Icon name="monitor" size={12} /><span className="sr-only">, runs on <span className="sb-on-machine-name">{r.machine}</span></span></span>}
+          {boxed}
+          {others}
+          {/* Being started on another computer: that computer, in the age's place, until its agent is there. */}
+          <span className="sb-age" data-going={facts?.going ? "" : undefined}>{facts?.going || age}</span>
+          {end}
+        </>
+      ) : (
+        // The second line is where it works: its computer, its branch, then its changes, pull request and clock, and its tool at the end.
+        // While it waits on you, what it asks instead: its branch and changes come back once you have answered.
+        <div ref={line} className="sb-row-branch">
+          {lane && <RepoTile name={lane} folder={laneFolder} />}
+          <span className="sb-where">
+            {linkedFrom ? (
+              // Started in another project: its computer and sandbox marks, then that project's name.
+              <>{onMachine(false)}{boxed}<Icon name="link" size={12} /><span className="sb-branch" aria-hidden="true">{linkedFrom}</span></>
+            ) : renamingBranch ? (
+              // Its branch being renamed takes the line, even while it asks: what it asks comes back after.
+              <>{onMachine(true)}<InlineEdit className="sb-rename sb-branch-rename" value={anyBranch} label="Branch name" onSave={(v) => onRenameBranch?.(v)} onCancel={onCancelRename} caretAtEnd /></>
+            ) : asks ? (
+              // Asking: where it would run that, by its marks, then the words.
+              <>{onMachine(false)}{boxed}<span className="sb-branch sb-asks" title={needs ? shortPaths(needs.detail ?? needs.text) : asks}>{asks}</span></>
+            ) : (
+              <>{onMachine(true)}<span className="sb-branch" title={anyBranch || undefined}>{where || agoWords(since ?? r.openedAt)}</span></>
+            )}
+            {/* Over the branch's end as the pointer comes, which fades under it: nothing in the row moves or is cut again. */}
+            {!renaming && !renamingBranch && (
+              <button
+                type="button"
+                className="sb-act sb-row-pin"
+                data-pinned={!!r.pinnedAt || undefined}
+                aria-label={r.pinnedAt ? `Unpin ${label}` : `Pin ${label} to the top`}
+                aria-pressed={!!r.pinnedAt}
+                title={r.pinnedAt ? "Unpin" : "Pin to top"}
+                onClick={(e) => (e.stopPropagation(), onPin())}
+              >
+                <Icon name="pin" size={13} />
+              </button>
+            )}
           </span>
-        )}
-        {!compact && !ownBranch && <SessionPrBadge urls={prs} number mergedUrl={pr?.merged ? pr.url : undefined} landed={pr?.merged ? pr.landed : undefined} />}
-        {/* Its agent works on another of your computers: that computer's name on the row itself (Arun, 2026-12-16: "better
-            identification of the machine it is running on the side bar"), in place of a heading over a card's threads. */}
-        {/* A row with a second line says it there, in words (below); a linked thread's row has only this line. */}
-        {!renaming && r.machine && (linkedFrom || r.parent) && (
-          <span className="sb-on-machine" title={`Running on ${r.machine}`}>
-            <Icon name="monitor" size={11} />
-            <span className="sb-on-machine-name">{r.machine}</span>
-            <span className="sr-only">, runs on {r.machine}</span>
-          </span>
-        )}
-        {/* Its agent works in a Docker sandbox (Arun, 2026-12-01: "what coding sessions are running on a docker sandbox"). */}
-        {!renaming && r.sandbox && (
-          <span className="sb-sandbox" title="Runs in a Docker sandbox">
-            <Icon name="box" size={12} />
-            <span className="sr-only">, in a sandbox</span>
-          </span>
-        )}
-        {!renaming && also.length > 0 && (
-          <span className="sb-also" title={`Also works in ${also.join(", ")}`}>
-            {also.slice(0, 2).map((n) => <RepoTile key={n} name={n} />)}
-            {also.length > 2 && <span className="sb-also-more">+{also.length - 2}</span>}
-          </span>
-        )}
-        {/* How long it has stood as it does (Herdr's per-row timer, 2026-11-01): waiting on you, working, or finished; else when
-            you last opened it. Said in full on hover. */}
-        {/* The time and, on hover, the row's actions share one slot of a fixed width, so the name never changes length as the
-            pointer passes (Arun, 2026-11-04: "the tab shouldnt change in size"). */}
-        {(
-        <span className="sb-row-end">
-          {/* At work: how long, counting up every second on the sidebar's one shared clock (presence.tsx LiveClock), where it said
-              "now" for a minute and then moved a minute at a time (spec 13, "Where it sits still" 1). */}
-          {/* No time on the row (Arun, 2026-11-28: "get rid of the time stamp"): its coding tools in its place, up to four and +N; on
-              hover they give way to the pin and ⋯ in the same slot, as the time did (dass-row-time), never pushed aside. */}
-          {linkedFrom ? (
-            <span className="dass-row-time sb-linked-from" aria-hidden="true">
-              <Icon name="link" size={11} />
-              <span className="truncate">{linkedFrom}</span>
-            </span>
-          ) : crew && crew.agents.length > 0 && r.parent ? (
-            // A linked thread's row end: its tool's mark and its age.
-            <span className="dass-row-time sb-kid-end" aria-hidden="true">
-              {crew.agents[0]!.tool && <EngineMark tool={crew.agents[0]!.tool} size={12} />}
-              {/* Being started on another computer: that computer, in the age's place, until its agent is there. */}
-              <span className="sb-age" data-going={facts?.going ? "" : undefined}>{facts?.going || age}</span>
-            </span>
-          ) : crew && crew.agents.length > 0 && <CrewTools className="dass-row-time sb-where-tools sb-end-tools" agents={crew.agents.map((x) => ({ key: x.lane, tool: x.tool, face: x.face }))} names={crew.agents.map((x) => agentWord(x.name.replace(/^[^']+'s /, ""), x.tool))} label={crew.agents.map((x) => `${agentWord(x.name.replace(/^[^']+'s /, ""), x.tool)}: ${x.state === "working" ? liveWords(x) : x.word}`).join(", ")} />}
-          {!renaming && <span className="dass-row-act shrink-0">
-            <button
-              type="button"
-              className="icon-btn tiny sb-row-pin"
-              data-pinned={!!r.pinnedAt || undefined}
-              aria-label={r.pinnedAt ? `Unpin ${label}` : `Pin ${label} to the top`}
-              aria-pressed={!!r.pinnedAt}
-              title={r.pinnedAt ? "Unpin" : "Pin to top"}
-              onClick={(e) => (e.stopPropagation(), onPin())}
-            >
-              <Icon name="pin" size={13} />
-            </button>
-            <MenuButton label={`Actions for ${label}`} items={menu} onOpenChange={setMenuOpen} />
-          </span>}
-        </span>
-        )}
-      </div>
-      {/* Its own branch, quiet and in mono, on a second line, with its pull request at the right (Paradev's and Orca's rows; spec 31
-          phase 3). Only for a thread on a branch of its own: no second line for one on main, and no status words. */}
-      {/* A linked thread has one line, its title, its tool's mark and its age (Arun, 2026-12-14): no second line of model, change and "shared". */}
-      {/* On another of your computers: "Running on MacM4" first on this line, its branch after it (Arun, 2026-12-16). */}
-      {(ownBranch || r.machine || renamingBranch) && !renaming && !linkedFrom && !r.parent && (
-        <div className="sb-row-branch">
-          {r.machine && (
-            <span className="sb-running-on" title={`Running on ${r.machine}`}>
-              <Icon name="monitor" size={11} />
-              <span className="sb-running-on-name">Running on {r.machine}</span>
+          {!asks && !linkedFrom && !renamingBranch && (!!boxed || !!others || diffN > 0 || prs.length > 0 || clock) && (
+            // What doesn't fit leaves whole, in sidebar-fit.ts's order, and gives its room to the branch: never a cut number.
+            <span className="sb-facts">
+              {others}
+              {boxed}
+              {diffN > 0 && (
+                <span className="sb-diff" title={`${facts!.files} ${facts!.files === 1 ? "file" : "files"} changed, +${facts!.added.toLocaleString("en-US")} −${facts!.removed.toLocaleString("en-US")}`} aria-label={`${facts!.added} lines added, ${facts!.removed} taken out`}>
+                  {/* Only the sides that moved: "+8 −0" spent a word of the line's room saying nothing. */}
+                  {facts!.added > 0 && <span className="sb-add">{diffSide("+", facts!.added)}</span>}
+                  {facts!.removed > 0 && <span className="sb-del">{diffSide("−", facts!.removed)}</span>}
+                </span>
+              )}
+              <SessionPrBadge urls={prs} number mergedUrl={pr?.merged ? pr.url : undefined} landed={pr?.merged ? pr.landed : undefined} />
+              {/* How long its turn has run, on the sidebar's one shared clock; left out where the line says which computer. */}
+              {clock && <RowClock since={working.startedAt!} />}
             </span>
           )}
-          {renamingBranch ? (
-            <InlineEdit className="sb-rename sb-branch-rename" value={anyBranch} label="Branch name" onSave={(v) => onRenameBranch?.(v)} onCancel={onCancelRename} caretAtEnd />
-          ) : (
-            ownBranch && <span className="sb-branch" title={ownBranch}>{ownBranch}</span>
-          )}
-          {!compact && <SessionPrBadge urls={prs} number mergedUrl={pr?.merged ? pr.url : undefined} landed={pr?.merged ? pr.landed : undefined} />}
+          {end}
         </div>
       )}
     </div>

@@ -96,7 +96,7 @@ test("on this computer: a teammate on your own model is made, run by Friday Code
     throw new Error(`timed out: ${what}`);
   };
 
-  // A model set up in Settings › Your models, on this computer.
+  // A model set up on the Models page, on this computer.
   const saved = await call<{ model: { id: string } }>("/api/runner/models.own.save", "POST", { provider: "custom", baseUrl: fake.url, model: "fake-1", name: "Fake Llama" });
   assert.equal(saved.status, 200);
   const model = `own:local:${saved.body.model.id}`;

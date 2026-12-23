@@ -338,7 +338,7 @@ export function AutomationsPage({
           </div>
         ) : isLocal() ? (
           <>
-            <AutoDoors crew={crewSeeds} tools={toolsHere} crewCount={(wf.list?.length ?? 0) + weekItems.filter((i) => i.key.startsWith("r:")).length} toolCount={list.length} onTool={() => start({})} {...(onWorkflow ? { onCrew: () => onWorkflow(null) } : {})} />
+            <AutoDoors crew={crewSeeds} tools={toolsHere} crewCount={(wf.list?.length ?? 0) + weekItems.filter((i) => i.key.startsWith("r:")).length} toolCount={list.filter((a) => a.on && !a.paused).length} onTool={() => start({})} {...(onWorkflow ? { onCrew: () => onWorkflow(null) } : {})} />
             {(list.length > 0 || !!wf.list?.length) && (
               <section className="mb-8" aria-labelledby="auto-list">
                 <h2 id="auto-list" className="auto-label">
@@ -599,10 +599,11 @@ function Row({
           className="auto-row-last hidden shrink-0 items-center gap-1.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--ink)] sm:flex"
           disabled={!last.sid || !last.invite}
           onClick={() => last.sid && last.invite && onOpen(last.sid, last.invite)}
-          title={last.note || RUN_WORD[last.status]}
+          title={last.needs ? `${last.needs}: open its session to answer` : last.note || RUN_WORD[last.status]}
         >
-          <TaskMark state={runMark(last.status)} />
-          {RUN_WORD[last.status]}{last.status === "done" && last.ended ? ` in ${took(last.ended - last.at)}` : ""} · {relTime(last.at)}
+          {/* Waiting on you in its session (pages-18): said, not a spinner and Running. */}
+          <TaskMark state={last.needs ? "review" : runMark(last.status)} />
+          {last.needs ? "Needs you" : RUN_WORD[last.status]}{last.status === "done" && last.ended ? ` in ${took(last.ended - last.at)}` : ""} · {relTime(last.at)}
         </button>
       )}
       <span className="auto-row-acts">
@@ -790,7 +791,8 @@ function flowRunOf(r: AutomationRun, steps: readonly WorkflowStep[]): WorkflowRu
     roomName: "the run's session",
     ...(r.sid ? { sid: r.sid } : {}),
     ...(r.invite ? { invite: r.invite } : {}),
-    steps: r.flow?.steps ?? single,
+    // The step at work waits on you in its session (pages-18): its words say so, where they said "Working on it now".
+    steps: (r.flow?.steps ?? single).map((x) => (r.needs && x.status === "claimed" ? { ...x, report: `${r.needs}. Open the session to answer.` } : x)),
     ...(r.note ? { note: r.note } : {}),
     ...(r.ended ? { ended: r.ended } : {}),
     ...(r.flow ? { stage: r.flow.stage ?? 0, ...(r.flow.asking ? { asking: r.flow.asking } : {}), ...(r.flow.result ? { result: r.flow.result } : {}), ...(r.flow.carry ? { carry: r.flow.carry } : {}) } : {}),
@@ -1190,7 +1192,13 @@ function CodeTriggerForm({ identity, id, d, set, recents, runs, look, onLook, ho
               size="sm"
               fullWidth
               value={sched.every}
-              onChange={(v) => setSched({ every: v, ...(v === "weekly" && !sched.days.length ? { days: WEEKDAYS } : {}) })}
+              // Hourly runs 24 times a day: a limit under that rises to it, or it stopped partway through the day (pages-28).
+              onChange={(v) =>
+                set({
+                  code: { ...c, when: { kind: "schedule", schedule: { ...sched, every: v, ...(v === "weekly" && !sched.days.length ? { days: WEEKDAYS } : {}) } } },
+                  ...(v === "hourly" && d.limits.perDay < 24 ? { limits: { ...d.limits, perDay: 24 } } : {}),
+                })
+              }
               options={[
                 { value: "hourly", label: "Hourly" },
                 { value: "daily", label: "Daily" },

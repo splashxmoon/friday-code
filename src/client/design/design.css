@@ -1,0 +1,101 @@
+/* The Design page: the shelf of designs, the frame the open design's parts sit in, what floats over its board, and Use in a thread.
+   The left panel is in left.css, the right one in inspector.css, the board in board.css. The controls are the kit's. */
+
+/* ── The shelf ── */
+.dz-shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); gap: 24px 20px; margin: 0; padding: 0; list-style: none; }
+.dz-shelf > li { min-width: 0; }
+.dz-card { position: relative; min-width: 0; }
+.dz-card__pic, .dz-wait__pic { aspect-ratio: 16 / 11; overflow: hidden; border-radius: calc(var(--r-lg) - 1px); }
+.dz-card__pic { position: relative; display: grid; place-items: center; background: var(--hover); color: var(--faint); }
+.dz-card__pic svg { position: relative; }
+/* The board's own ground, so what is in the tile sits as it does there. */
+.dz-card__pic::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle, var(--border-strong) 0.75px, transparent 1px) 0 0 / 14px 14px; opacity: .7; }
+.dz-card__draw { position: absolute; inset: 0; display: block; pointer-events: none; contain: strict; }
+.dz-wait { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+
+/* ── Nothing yet ── */
+.dz-nothing { display: flex; flex-direction: column; align-items: center; gap: 28px; width: min(100%, 560px); margin: 0 auto; padding-top: clamp(0px, 14vh - 24px, 132px); }
+.dz-start { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.dz-describe { width: 100%; }
+.dz-describe__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.dz-quiet { color: var(--text-muted); font-size: 13px; line-height: 20px; }
+
+/* ── A design open: the whole page, edge to edge ── */
+.main .page.conns-page.dz-page--open { position: relative; display: flex; flex-direction: column; min-height: 0; max-width: none; height: 100%; padding: 0; overflow: hidden; scrollbar-gutter: auto; }
+/* A browser window this narrow has the list's button in a strip above the page, and still keeps 44px beside the page for it (style.css):
+   taken back here, since on the board that is the room its tools need. */
+@media (min-width: 641px) and (max-width: 1000px) { html:not(.desktop) .shell:not(.with-panel) .main .page.conns-page.dz-page--open { margin-left: -44px; } }
+/* Out of the page's flow: the desktop app gives every page room at its top and a phone gives it at its foot, both marked important (style.css). */
+.dz-open { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.dz-open--not { align-items: center; justify-content: center; padding: 24px; }
+.dz-making { display: grid; flex: 1; place-items: center; min-height: 240px; color: var(--text-muted); }
+.dz-mid__view > .dz-making { height: 100%; }
+.dz-wait-side { display: flex; flex: 1; flex-direction: column; gap: 16px; width: 320px; max-width: 100%; box-sizing: border-box; padding: 18px 14px; border-inline-end: 1px solid var(--border); }
+.dz-group { flex: 1 1 auto; min-width: 0; min-height: 0; }
+.dz-side { display: flex; flex-direction: column; box-sizing: border-box; width: 100%; height: 100%; min-width: 0; min-height: 0; background: var(--bg); }
+.dz-mid { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
+.dz-mid__view { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.dz-mid__view > * { flex: 1 1 auto; min-width: 0; min-height: 0; }
+/* Still laid out and drawn, only not seen: a frame's picture can be asked for while the app is in front. */
+.dz-mid__view[data-off] { opacity: 0; pointer-events: none; }
+html.glass .dz-side { background: transparent; }
+
+/* The first row: back, the name, and what else can be done with it. */
+.dz-first { display: flex; flex: none; align-items: center; gap: 2px; min-width: 0; padding: 8px 8px 6px; }
+.dz-first__name.dz-first__name { flex: 0 1 auto; justify-content: flex-start; min-width: 0; padding-inline: 6px; font-weight: 500; }
+.dz-first__name span { min-width: 0; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dz-first__field { flex: 1 1 auto; min-width: 0; }
+.dz-first__state { flex: 1 0 auto; padding-inline: 4px; text-align: end; font-size: 12px; line-height: 18px; color: var(--text-muted); white-space: nowrap; }
+.dz-first__state span { border-radius: var(--r-sm); }
+.dz-first__state[data-bad] { color: var(--ink); }
+.dz-first__field + .dz-first__state { flex-grow: 0; padding: 0; }
+.dz-tabs { flex: none; padding: 0 10px 6px; }
+/* What goes on in the chat while another tab is open. */
+.dz-tabs__news { display: inline-flex; align-items: center; gap: 6px; }
+.dz-tabs__dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--acc); }
+.dz-tab { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; }
+/* Hidden by React while the other tab is shown: its inline display wins over the line above. */
+
+/* Over the board's top. */
+.dz-floats { position: absolute; z-index: 5; top: 12px; inset-inline: 12px; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; pointer-events: none; }
+.dz-floats__side { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dz-floats__side > * { pointer-events: auto; }
+.dz-floats [aria-disabled="true"] { opacity: .45; cursor: default; }
+/* On the board's dots rather than on a panel: a ground of its own. */
+.dz-floats .ui-segc { --ui-segc-track: color-mix(in srgb, var(--ink) 6%, var(--bg)); }
+
+/* ── On a phone ── */
+.dz-top { flex: none; border-bottom: 1px solid var(--border); }
+.dz-top .dz-first { padding: 6px 8px; }
+.dz-foot { display: flex; flex: none; gap: 4px; padding: 6px 8px max(6px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
+.dz-foot > * { flex: 1 1 0; min-width: 0; }
+.dz-sheet__in { display: flex; flex-direction: column; height: min(68cqh, 560px); min-height: 0; margin-inline: -8px; }
+.dz-sheet__in > * { min-height: 0; }
+.dz-page--open { container: dz-page / size; }
+
+/* What a menu or the folder finder opens beside, when what asked for it can't hold it. */
+.dz-spot { position: fixed; z-index: 90; pointer-events: none; }
+.dz-spot__at { display: block; width: 100%; height: 100%; }
+.dz-spot--mid { top: 22vh; left: 50%; width: 1px; height: 1px; }
+
+/* ── Use in a thread ── */
+.dz-send__in { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.dz-send__what { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.dz-send__what:empty { display: none; }
+.dz-send__pics { display: flex; gap: 10px; height: 116px; box-sizing: border-box; padding: 10px; overflow: auto hidden; border-radius: var(--r-md); background: var(--hover); scrollbar-width: thin; }
+.dz-send__pics[data-one] { justify-content: center; height: 148px; }
+.dz-send__pics img { display: block; flex: none; max-width: 100%; height: 100%; object-fit: contain; border-radius: var(--r-sm); }
+.dz-send__more { align-self: center; padding-inline: 4px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.dz-send__threads { max-height: min(37vh, 262px); margin-inline: -4px; overflow: auto; }
+.dz-send__threads .ui-tvc { --ui-tvc-chev: 0px; --ui-tvc-h: 36px; --ui-tvc-fill: var(--acc-soft); }
+.dz-send__threads[aria-disabled] { opacity: .6; }
+.dz-send__new { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dz-send__new > * { flex: 1 1 140px; min-width: 0; }
+.dz-send__wrong { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink); }
+.dz-send__foot { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding-inline-start: 4px; font-size: 13px; color: var(--text-muted); }
+
+/* ── In the inspector's place: versions, notes ── */
+.dz-beside { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
+.dz-beside > :last-child { flex: 1 1 auto; min-height: 0; }
+.dz-beside__head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 6px 14px; }
+.dz-beside__head h2 { min-width: 0; margin: 0; font-size: 13px; font-weight: 500; line-height: 20px; color: var(--ink); }

@@ -282,7 +282,7 @@ test("a model outage is tried again by itself after 2, 5, 15 and 30 minutes, as 
   const first = await run(0);
   assert.equal(first.length, 1);
   assert.equal(first[0]!.actor.id, ada.id);
-  assert.deepEqual(first[0]!.body, { type: "resume.scheduled", at: NOW + 2 * 60_000, auto: true });
+  assert.deepEqual(first[0]!.body, { type: "resume.scheduled", at: NOW + 2 * 60_000, auto: true, why: "outage" }, "said as an outage, not a usage limit");
   assert.equal(((await run(1))[0]!.body as { at: number }).at, NOW + 5 * 60_000);
   assert.equal(((await run(3))[0]!.body as { at: number }).at, NOW + 30 * 60_000);
   assert.equal((await run(4)).length, 0, "a fifth in a row is left to the person");

@@ -40,8 +40,10 @@
 .ws-cmds li.is-failed::before { content: "✕"; color: var(--red); }
 .ws-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .ws-acts:empty { display: none; }
-.ws-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; width: 100%; }
-.ws-foot-note { margin-right: auto; color: var(--ink-3); font-size: 12px; }
+/* The note gives way and wraps, never the buttons: they were cut to "Ke..." and "Remove ..." (the app pass, panels-31). */
+.ws-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; width: 100%; }
+.ws-foot-note { flex: 1 1 160px; min-width: 0; margin-right: auto; color: var(--ink-3); font-size: 12px; }
+.ws-foot > :not(.ws-foot-note) { flex: none; }
 @media (max-width: 520px) {
   .ws-fact { grid-template-columns: 1fr; gap: 2px; }
   .ws-foot { flex-wrap: wrap; }

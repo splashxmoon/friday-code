@@ -838,7 +838,7 @@ export const namesSomeone = (sid: string, text: string) => namedIn(text, here(si
 
 /**
  * What a teammate runs on, by name: its coding tool, or "Your model" for one of the person's own models through Friday Code
- * (Settings › Your models; Arun, 2026-10-27: "be able to run your own models and stuff for teammates as well").
+ * (the Models page; Arun, 2026-10-27: "be able to run your own models and stuff for teammates as well").
  */
 export const toolName = (tool: MateTool): string => (tool === "friday" ? "Your model" : ENGINE_NAMES[tool]);
 
@@ -881,10 +881,12 @@ export function TeammatePicker({ identity, tool, model, effort, onChange, onEffo
   return (
     <AgentModelPicker
       engine={tool === "friday" ? "" : tool}
-      // Its own coding tools, and Friday Code on one of the person's own models (Settings › Your models), never Friday's: the
+      // Its own coding tools, and Friday Code on one of the person's own models (the Models page), never Friday's: the
       // models are listed beside it, and with none set up yet it says how to add one (Arun, 2026-10-27: "be able to run your own
       // models and stuff for teammates as well").
-      onEngine={(t) => (t ? onChange(t, ENGINE_MODEL_INFO[t].some((m) => m.id === model) ? model : canRoute(t) ? "auto" : "") : onChange("friday", own.some((m) => m.choice === model) ? model : (own[0]?.choice ?? "")))}
+      // A tool pressed only shows its models; a model picked in it moves the mate there, on that model, in one step (crew-19).
+      browseFirst
+      onEngine={(t, id) => (t && id !== undefined ? (onChange(t, id), true) : t ? onChange(t, ENGINE_MODEL_INFO[t].some((m) => m.id === model) ? model : canRoute(t) ? "auto" : "") : onChange("friday", own.some((m) => m.choice === model) ? model : (own[0]?.choice ?? "")))}
       model={tool === "friday" ? "" : model}
       onModel={(id) => onChange(tool, id)}
       fridayModelId={tool === "friday" ? model : ""}
@@ -915,16 +917,15 @@ export function TeammateBoxPicker({ identity, lane, notify }: { identity: Identi
       onEffort={(effort) =>
         void api(identity, `/api/teammates/${m.id}`, { method: "PATCH", body: JSON.stringify({ effort: effort ?? "" }), headers: { "Content-Type": "application/json" } })
           .then(() => refreshTeam(identity))
-          .then(() => notify(`${m.name} thinks at ${effort ? ENGINE_EFFORT_INFO[effort].label : "Auto"} effort now.`))
           .catch((e: Error) => notify(e.message))
       }
       onChange={(tool, model) =>
         // Your models picked with none set up: nothing to put it on yet, so it stays where it is.
         tool === "friday" && !model
-          ? notify("Set up a model of your own first, in Settings › Your models.")
+          ? notify("Set up a model of your own first, on the Models page.")
           : void api(identity, `/api/teammates/${m.id}`, { method: "PATCH", body: JSON.stringify({ tool, model }), headers: { "Content-Type": "application/json" } })
+              // No word when it worked: the pill shows the change (no pop-up for a switch, only a failure).
               .then(() => refreshTeam(identity))
-              .then(() => notify(tool !== m.tool ? `${m.name} runs on ${tool === "friday" ? modelLabel(tool, model) : ENGINE_NAMES[tool]} now: a new ${tool === "friday" || m.tool === "friday" ? "model" : "tool"} starts a new conversation.` : `${m.name} runs on ${modelLabel(tool, model)} now.`))
               .catch((e: Error) => notify(e.message))
       }
     />
@@ -1097,6 +1098,11 @@ export function ToolSwitched({ ev, stamp }: { ev: SessionEvent; stamp: ReactNode
         ) : b.back ? (
           <>
             <b>{b.name}</b> is back on <EngineMark tool={b.to} size={13} /> <b>{ENGINE_NAMES[b.to]}</b>: its usage limit lifted
+          </>
+        ) : b.signedOut && b.from !== b.to ? (
+          // Signed out with no other account of that tool: on to its backup (crew-8).
+          <>
+            <EngineMark tool={b.from} size={13} /> <b>{ENGINE_NAMES[b.from]}</b> isn't signed in, so <b>{b.name}</b> carries on with <EngineMark tool={b.to} size={13} /> <b>{ENGINE_NAMES[b.to]}</b>
           </>
         ) : b.signedOut ? (
           // Its sign-in gone, not its usage: the same tool, as another of your accounts (crew-accounts.ts).

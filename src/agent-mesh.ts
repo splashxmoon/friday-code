@@ -34,13 +34,18 @@ import { BROWSER_TOOL, browserCall, browserDriver } from "./browser-driver.js";
 import { testPage } from "./test-page.js";
 import { COMMIT_KINDS, COMPUTER_ACTIONS, type CommitKind, type ComputerAct, type ComputerAction } from "./runner/computer.js";
 import { APP_INSTRUCTIONS, APP_TOOLS } from "./app-tools.js";
+import { CallLedger } from "./call-ledger.js";
+import { linkedRows, pickRow, rowLine, STATE_WORDS, threadRow, WAIT_AGAIN, WAIT_MS, waitThreads, type ThreadRow } from "./linked-threads.js";
+import { owesAnswer, sleeps, Sleeps } from "./sleep.js";
+import { planHolds } from "./mesh-rules.js";
 import { loopBetween } from "./team-away.js";
 import { SKILL_TOOLS } from "./team-skills.js";
 import { ARTIFACT_TOOLS } from "./artifacts.js";
+import { CODE_SHOW_INSTRUCTIONS, NO_CARDS } from "./gen-ui.js";
 import { CHROME_INSTRUCTIONS, CHROME_TOOL } from "./chrome-safety.js";
 import type { GoAhead } from "./guardrails.js";
 import { proofText, taskProof } from "./team-proof.js";
-import { BACK_CHARS, capBack, driverLane, leadOf, loneDriver, mayWrite, NOT_LINKED, SOLO_INSTRUCTIONS, slimTools, linkedSids, taskState } from "./orchestration.js";
+import { BACK_CHARS, capBack, codeThread, driverLane, groupRole, groupTools, LEAD_INSTRUCTIONS, leadOf, LINKED_INSTRUCTIONS, loneDriver, mayWrite, NOT_LINKED, SOLO_INSTRUCTIONS, slimTools, linkedSids, taskState } from "./orchestration.js";
 import { agreementsOf, agreementsText, outsideRepo, repoPath } from "./agreements.js";
 import { cantAnswer, groupOf } from "./groups.js";
 import { factsOf as threadFacts } from "./group-run.js";
@@ -174,6 +179,8 @@ export interface MeshResult {
   capture?: PreviewCapture;
   /** The answer as MCP content blocks, when it is more than text (the browser's screenshot). */
   content?: unknown[];
+  /** The same answer as facts, for the `friday` command's --json: made only when asked for (AgentMesh.call `data`). */
+  data?: unknown;
   /** computer: the action for the runner on the agent's computer to do there (runner/computer.ts), checked here. */
   computer?: ComputerAct;
   /**
@@ -249,6 +256,7 @@ export const MESH_TOOLS: MeshToolDef[] = [
       {
         agent: { type: "string", description: "The agent you're waiting on: wakes you when its current turn ends." },
         task: { type: "string", description: "A board task's id: wakes you when it is done or stuck." },
+        thread: { type: "string", description: "A linked thread, by title or id: wakes you when its turn ends." },
         minutes: { type: "number", description: "Wake you after this many minutes (1 to 1440, a day): only for something nothing will report, like a command left running or coming back tomorrow. Not with agent or task: while that agent is still working, the time is pushed back. Never for an answer from the person: use person." },
         person: { type: "boolean", description: "Wake you when the person answers: writes to you, in your room, or answers your question. For anything you need from them (a yes, a choice, a login, a file)." },
         ask: { type: "string", description: "With person: what you need from them, as one question they can answer in a word or a line. It is put to them once, as a card." },
@@ -527,14 +535,14 @@ export const MESH_INSTRUCTIONS =
   "You are one of several agents in a Friday session; people watch all of you live. These tools keep an open line to the other agents: list_agents to see who is here and what each is doing, check_messages to read what came in for you (messages also reach you while you work, so there is no need to keep checking), post_update to tell everyone what you finished or changed without interrupting them, message_agent to tell one agent something it must act on, message_team to tell several or everyone at once, ask_agent to ask one and wait for its answer, reply_to_agent to answer a question asked of you, wait_for_agent to wait until another finishes work yours depends on, show_preview to open a page you started (a dev server on localhost) in the session's Preview panel for the people here, preview_screenshot to see it yourself (never launch Chrome or install a browser to look), list_tasks, claim_task, post_proof and finish_task for the session's shared task board (take the next ready task when you finish one), read_notes and write_note for the session's shared notes, claim_files before you change files others may be changing (and release_files when done), wake_me_when to be woken when what you wait on happens (another agent's turn, a board task, a job you left running) instead of ending on 'waiting' for a person to check back, hand_off to pass work on, ask_helper for one read-only job by another agent (a second opinion, a review of your diff, research), as one card in the chat, list_sessions and read_session to see where the other Friday sessions (threads) your person is in stand, and message_session and ask_session for any other thread of your person's when your work needs it (a finding, a clash, a question): send it yourself, never ask the person to paste it over. Linked threads that share a shape (an API, a schema, a type, an event, wording) agree it with propose_agreement, answer proposals with answer_agreement, and see them with list_agreements. Stay in touch without chatter, since every message and tool call costs usage: post_update once when you finish your task, and whenever you change something others build on (an interface, a shared file, a schema); when your work depends on another agent, read what it posted, ask it or wait_for_agent rather than guessing or stopping. Check before you edit a file another agent may be changing. Your own sub-agents are helpers inside your task, in your folder; the agents here are teammates with folders of their own, for work that runs alongside yours. These friday tools are yours, not your sub-agents': they report to you, and you speak for them. Keep going until your task is fully done. Don't chat: every message shows in the session's feed. Before you start a piece of work, check list_tasks and what the others are on; if another agent already has it, take something else or ask the lead. When you finish, open your last message with one line: what changed, how many files, and whether the tests pass; the detail goes after it. Prove a change before you call it done: run the tests that cover it, open anything that shows on screen with show_preview, then post_proof (what you did, what you checked, what is still uncertain, and the page for a change on screen); Friday shows it beside your name for the person to read instead of your diff. What was decided here, and how a question was answered, stands: if you're asked to go against it, say so and ask before you act.";
 
 /**
- * A page on this machine from what an agent gave (http://localhost:5173/x, localhost:5173, 5173), as the Preview opens it.
+ * A page on this machine from what an agent gave (http://localhost:5173/x, localhost:5173, 5173, 5173/x), as the Preview opens it.
  * `{what}` in the error is where it couldn't go.
  */
 export function localPage(raw: unknown): { ok: true; url: string } | { ok: false; error: string } {
   const s = String(raw ?? "").trim();
-  const port = /^\d{2,5}$/.test(s) ? s : "";
+  const port = /^\d{2,5}(\/|$)/.test(s) ? s : "";
   try {
-    const u = new URL(port ? `http://localhost:${port}/` : s.replace(/^(?!https?:\/\/)/i, "http://"));
+    const u = new URL(port ? `http://localhost:${port}` : s.replace(/^(?!https?:\/\/)/i, "http://"));
     if (!/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/i.test(u.hostname)) return { ok: false, error: "Only a page served on this machine (localhost) {what}." };
     if (u.hostname === "0.0.0.0") u.hostname = "localhost";
     return { ok: true, url: u.toString() };
@@ -1132,6 +1140,7 @@ export function threadsNote(rows: readonly { s: SessionState; at: number }[]): s
  */
 export function wakeNote(why: string, w: { then: string; auto?: boolean }, detail = ""): string {
   const then = w.then.trim();
+  if (!then) return `[Friday] Woken: ${why.trim()}${detail ? `\n\n${detail.trim()}` : ""}`;
   const stop = /[.!?…"]$/.test(then) ? "" : ".";
   return `[Friday] Woken: ${why.trim()} ${w.auto ? `Your last turn ended waiting: "${then}".` : `You said you'd: ${then}${stop}`}${detail ? `\n\n${detail.trim()}` : ""}`;
 }
@@ -1145,8 +1154,8 @@ export function wakeNote(why: string, w: { then: string; auto?: boolean }, detai
  * I'll check at 3") still goes off: words that still wait keep it, a "thanks" answered without any work keeps it, and so does a
  * turn of its own that never came. Only timers: a wake on an agent or a board task goes off when that happens, never stale.
  */
-export function staleWake(state: SessionState, events: SessionEvent[], w: { lane: string; seq: number; on: { lane?: string; task?: string; at?: number } }): boolean {
-  if (w.on.lane || w.on.task || !w.on.at) return false;
+export function staleWake(state: SessionState, events: SessionEvent[], w: { lane: string; seq: number; on: { lane?: string; task?: string; at?: number; threads?: unknown } }): boolean {
+  if (w.on.lane || w.on.task || w.on.threads || !w.on.at) return false;
   if (runOf(state, w.lane).status === "running" || pendingFor(state, w.lane).length) return false;
   const bySeq = new Map(events.map((e) => [e.seq, e]));
   const onLane = (e: SessionEvent) => (e.lane ?? MAIN_LANE) === w.lane;
@@ -1303,6 +1312,8 @@ export class AgentMesh {
   appTools: { call(sid: string, lane: string, name: string, args: Record<string, unknown>): Promise<MeshResult> } | null = null;
   /** show_ui, cards drawn in the chat (gen-ui.ts), on this computer's Friday. Set by the app. */
   genUi: { tools: MeshToolDef[]; instructions: string; call(sid: string, lane: string, args: Record<string, unknown>, name?: string): Promise<MeshResult> } | null = null;
+  /** design, the Design page's designs for a thread's agent (design-tool.ts), on this computer's Friday. Set by the app. */
+  designTool: { tool: MeshToolDef; call(sid: string, lane: string, args: Record<string, unknown>): Promise<MeshResult> } | null = null;
   /** The tools for `sid`: meshListing's, with the app's own (app-tools.ts) and manage_teammate where the app offers them. */
   /**
    * Whether the run on `lane` is its computer's owner's own: the person behind it is the one whose agent it is, and so is every
@@ -1320,24 +1331,36 @@ export class AgentMesh {
     return events.every((e) => !given.has(e.seq) || e.body.type !== "instruction" || e.body.approval || [host, null].includes(whoseWork(events, e)));
   }
 
-  async listingFor(sid: string, screenshot: boolean, computerOs?: string): Promise<{ tools: MeshToolDef[]; instructions: string }> {
-    const l = await this.fullListing(sid, screenshot, computerOs);
+  async listingFor(sid: string, screenshot: boolean, computerOs?: string, how: { command?: boolean; full?: boolean; /** A thread not made yet (Runner.ready): as it will be. */ fresh?: SessionState } = {}): Promise<{ tools: MeshToolDef[]; instructions: string }> {
+    const l = await this.fullListing(sid, screenshot, computerOs, how.fresh);
+    // `friday tools`: everything it may call, whatever its own list leaves out.
+    if (how.full) return l;
     // A lone driver (spec 31 F2): no one to talk to, so no tools or instructions for talking. Read as its tool starts: the tool
     // keeps the list it was given for its conversation, and a thread that gains a helper lane or a linked thread later still hears
     // their messages as instructions; the shim looks again while it holds the lone set and tells the tool (tools/list_changed).
-    const [state, events] = await Promise.all([this.store.state(sid).catch(() => null), this.store.events(sid).catch(() => [] as SessionEvent[])]);
+    const [state, events] = how.fresh ? [how.fresh, [] as SessionEvent[]] : await Promise.all([this.store.state(sid).catch(() => null), this.store.events(sid).catch(() => [] as SessionEvent[])]);
     if (!state) return l;
+    const lone = loneDriver(state, events);
+    const started = !lone && groupOf(events).tasks.some((t) => t.sid);
+    // In a group, with the `friday` command in its shell: the few it uses all through, and the rest by command (orchestration.ts).
+    const role = !lone && how.command ? groupRole(state, started) : null;
     // Not in a group of linked threads (no thread started from it, and not one itself): no agreement tools, nor the words for them.
-    if (!loneDriver(state, events)) return state.options.parent || groupOf(events).tasks.some((t) => t.sid) ? l : { tools: l.tools.filter((t) => !(AGREEMENT_TOOLS as readonly string[]).includes(t.name)), instructions: l.instructions.replace(AGREEMENT_SENTENCE, "") };
-    const tools = slimTools(l.tools);
+    if (!lone && !role) return state.options.parent || started ? l : { tools: l.tools.filter((t) => !(AGREEMENT_TOOLS as readonly string[]).includes(t.name)), instructions: l.instructions.replace(AGREEMENT_SENTENCE, "") };
+    const tools = role ? groupTools(l.tools, role) : slimTools(l.tools);
     const extra = l.instructions.includes("The browser tool is Friday's own browser") ? " The browser tool is Friday's own browser, in the thread's Browser panel where the people here watch." : "";
     // What it shows the person (spec 18's cards) keeps its own words.
-    const cards = this.genUi && tools.some((t) => t.name === "show_ui") ? this.genUi.instructions : "";
-    return { tools, instructions: `${SOLO_INSTRUCTIONS}${extra}${tools.some((t) => t.name === "computer") ? " The computer tool sees and uses this computer's screen, mouse and keyboard; the person is asked once and watches." : ""}${tools.some((t) => t.name === "manage_machines") ? MACHINES_INSTRUCTIONS : ""}${cards}` };
+    const cards = !this.genUi ? "" : tools.some((t) => t.name === "show_ui") ? this.genUi.instructions : tools.some((t) => t.name === "show") ? CODE_SHOW_INSTRUCTIONS : "";
+    return { tools, instructions: `${role === "lead" ? LEAD_INSTRUCTIONS : role ? LINKED_INSTRUCTIONS : SOLO_INSTRUCTIONS}${extra}${tools.some((t) => t.name === "computer") ? " The computer tool sees and uses this computer's screen, mouse and keyboard; the person is asked once and watches." : ""}${tools.some((t) => t.name === "manage_machines") ? MACHINES_INSTRUCTIONS : ""}${cards}` };
+  }
+
+  /** A coding thread's chat is plain text, code and pictures: no cards there (gen-ui.ts CODE_SHOW_INSTRUCTIONS). */
+  private async plainChat(sid: string): Promise<boolean> {
+    const state = await this.store.state(sid).catch(() => null);
+    return !!state && codeThread(state);
   }
 
   /** Every tool this session's agents may be offered, before a lone driver's are slimmed (listingFor). */
-  private async fullListing(sid: string, screenshot: boolean, computerOs?: string): Promise<{ tools: MeshToolDef[]; instructions: string }> {
+  private async fullListing(sid: string, screenshot: boolean, computerOs?: string, fresh?: SessionState): Promise<{ tools: MeshToolDef[]; instructions: string }> {
     let l = meshListing(screenshot);
     // The computer, when its owner turned it on there (the runner says, with its OS).
     if (computerOs) l = { tools: [...l.tools, computerTool(computerOs)], instructions: `${l.instructions} The computer tool sees and uses this computer's screen, mouse and keyboard, for desktop apps and what nothing else reaches; the person is asked once and watches.` };
@@ -1351,7 +1374,9 @@ export class AgentMesh {
     if (this.chromeTools && (await this.chromeTools.offered(sid).catch(() => false))) l = { tools: [...l.tools, CHROME_TOOL as MeshToolDef], instructions: `${l.instructions}${CHROME_INSTRUCTIONS}` };
     if (this.lessons) l = { ...l, tools: [...l.tools, ...LESSON_TOOLS] };
     if (this.machinesTool) l = { tools: [...l.tools, MACHINES_TOOL], instructions: `${l.instructions}${MACHINES_INSTRUCTIONS}` };
-    if (this.genUi) l ={ tools: [...l.tools, ...this.genUi.tools], instructions: `${l.instructions}${this.genUi.instructions}` };
+    if (this.designTool) l = { ...l, tools: [...l.tools, this.designTool.tool] };
+    const plain = this.genUi && (fresh ? codeThread(fresh) : await this.plainChat(sid));
+    if (this.genUi) l = { tools: [...l.tools, ...(plain ? this.genUi.tools.filter((t) => t.name === "show") : this.genUi.tools)], instructions: `${l.instructions}${plain ? CODE_SHOW_INSTRUCTIONS : this.genUi.instructions}` };
     // A team's lead steers the others (steer_agent) and puts its board right (manage_task): offered in a team session, answered
     // for its lead only.
     if ((await this.store.state(sid).catch(() => null))?.options.team) l = { tools: [...l.tools, STEER_TOOL, BOARD_TOOL], instructions: `${l.instructions} If you lead the crew, steer_agent stops a teammate's turn or cuts in with new orders that reach it now. manage_task cancels, retries or reassigns a board task: the lead's, the board poster's, or anyone's in a room with no lead.` };
@@ -1429,6 +1454,9 @@ export class AgentMesh {
     public repo: ((sid: string, lane: string, req: RepoCall) => Promise<string | null>) | null = null,
   ) {}
 
+  /** One run for each call its runners pass on, however often it is asked for (call-ledger.ts). */
+  readonly ledger = new CallLedger(() => ({ redis: this.store.redis ?? null, prefix: this.store.prefix }));
+
   /** Whether a session runs Freehand (freehand.ts), its switch over its owner's default: set by the app. */
   freehandAt: ((sid: string) => Promise<boolean>) | null = null;
 
@@ -1494,7 +1522,7 @@ export class AgentMesh {
   }
 
   /** One of MESH_TOOLS, called by the agent on `lane`. Never throws: a failure is the tool's answer. */
-  async call(sid: string, lane: string, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<MeshResult> {
+  async call(sid: string, lane: string, name: string, args: Record<string, unknown>, signal?: AbortSignal, how: { data?: boolean } = {}): Promise<MeshResult> {
     const key = `${sid}|${lane}`;
     const ac = new AbortController();
     const relay = () => ac.abort(signal?.reason);
@@ -1507,8 +1535,9 @@ export class AgentMesh {
     try {
       // Stopped (the agent's own call cancelled, or giving way to a message): answered at once with why; whatever the tool was
       // waiting on finishes or not on its own, unheard.
-      const stopped = new Promise<MeshResult>((resolve) => ac.signal.addEventListener("abort", () => resolve({ output: typeof ac.signal.reason === "string" ? ac.signal.reason : "Stopped.", isError: true }), { once: true }));
-      r = await Promise.race([this.callOne(sid, lane, name, args, ac.signal), stopped]);
+      const stopped = new Promise<MeshResult>((resolve) => ac.signal.addEventListener("abort", () => resolve({ output: typeof ac.signal.reason === "string" ? ac.signal.reason : "Stopped.", isError: true, ...(how.data && typeof ac.signal.reason === "string" ? { data: { gaveWay: true } } : {}) }), { once: true }));
+      r = await Promise.race([this.callOne(sid, lane, name, args, ac.signal, how), stopped]);
+      if (how.data) r = await this.withFacts(r);
     } finally {
       calls.delete(ac);
       if (!calls.size) this.inFlight.delete(key);
@@ -1521,8 +1550,12 @@ export class AgentMesh {
     return waiting ? { ...r, output: `${r.output}\n\n(${waiting} new for you from the other agents: call check_messages.)` } : r;
   }
 
-  private async callOne(sid: string, lane: string, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<MeshResult> {
+  private async callOne(sid: string, lane: string, name: string, args: Record<string, unknown>, signal?: AbortSignal, how: { data?: boolean } = {}): Promise<MeshResult> {
     try {
+      if (name === "manage_threads" && args.action === "wait") return await this.waitForThreads(sid, lane, args, signal, !!how.data);
+      // What Plan holds back, asked here for both ways in: the MCP tools and the `friday` command (mesh-rules.ts).
+      const held = name === "manage_threads" ? planHolds((await this.store.state(sid)).engines[lane]?.mode, name, args) : null;
+      if (held) return { output: held, isError: true };
       switch (name) {
         case "check_messages":
           return { output: await this.checkMessages(sid, lane) };
@@ -1551,9 +1584,10 @@ export class AgentMesh {
         case "make_artifact": case "edit_artifact": case "update_table": case "read_artifact": case "list_artifacts": case "note_artifact": case "room_plan": return this.artifactTools ? await this.artifactTools.call(sid, lane, name, args) : { output: "There's no crew here, so no artifacts.", isError: true };
         case "list_skills": case "use_skill": case "save_skill": return this.skillTools ? await this.skillTools.call(sid, lane, name, args) : { output: "There's no crew here.", isError: true };
         case "search_sessions": case "start_session": case "manage_threads": case "manage_automation": return this.appTools ? await this.appTools.call(sid, lane, name, args) : { output: "That isn't available here.", isError: true };
-        case "show_ui": return this.genUi ? await this.genUi.call(sid, lane, args) : { output: "That isn't available here.", isError: true };
-        case "update_ui": return this.genUi ? await this.genUi.call(sid, lane, args, "update_ui") : { output: "That isn't available here.", isError: true };
+        case "show_ui": return !this.genUi ? { output: "That isn't available here.", isError: true } : (await this.plainChat(sid)) ? { output: NO_CARDS } : await this.genUi.call(sid, lane, args);
+        case "update_ui": return !this.genUi ? { output: "That isn't available here.", isError: true } : (await this.plainChat(sid)) ? { output: NO_CARDS } : await this.genUi.call(sid, lane, args, "update_ui");
         case "show": return this.genUi ? await this.genUi.call(sid, lane, args, "show") : { output: "That isn't available here.", isError: true };
+        case "design": return this.designTool ? await this.designTool.call(sid, lane, args) : { output: "That isn't available here.", isError: true };
         case "ask_helper": return this.helpers ? await this.helpers.call(sid, lane, args, signal) : { output: "Helpers aren't available here.", isError: true };
         case "steer_agent": return await this.steer(sid, lane, args);
         case "manage_task": return await this.manageTask(sid, lane, args);
@@ -1589,7 +1623,7 @@ export class AgentMesh {
         case "wait_for_agent": {
           const secs = Number(args.wait_seconds);
           const wait = Number.isFinite(secs) && secs > 0 ? Math.min(secs * 1000, ASK_WAIT_MAX_MS) : WATCH_WAIT_MS;
-          return await this.watch(sid, lane, str(args.to), wait, signal);
+          return (await this.sleepOn(sid, lane, str(args.to))) ?? (await this.watch(sid, lane, str(args.to), wait, signal));
         }
         case "list_agents":
           return { output: await this.list(sid, lane) };
@@ -1644,7 +1678,7 @@ export class AgentMesh {
         case "read_notes":
           return { output: await this.notes(sid) };
         case "wake_me_when":
-          return await this.wakeMeWhen(sid, lane, { agent: str(args.agent), task: str(args.task), minutes: Number(args.minutes) || 0, then: str(args.then), person: args.person === true, ask: str(args.ask) });
+          return await this.wakeMeWhen(sid, lane, { agent: str(args.agent), task: str(args.task), thread: str(args.thread), minutes: Number(args.minutes) || 0, then: str(args.then), person: args.person === true, ask: str(args.ask) });
         case "claim_files":
           return await this.holdFiles(sid, lane, Array.isArray(args.paths) ? args.paths.filter((p): p is string => typeof p === "string") : [], str(args.why));
         case "release_files":
@@ -1670,9 +1704,23 @@ export class AgentMesh {
    * wake_me_when: wake this agent when what it waits on happens, so a person doesn't have to come back and ask "update?" (Arun,
    * 2026-10-25: "i dont need to keep messaging the agents to ask for stuff at the end of runs and things from other agents").
    */
-  async wakeMeWhen(sid: string, lane: string, req: { agent: string; task: string; minutes: number; then: string; person?: boolean; ask?: string }): Promise<MeshResult> {
+  async wakeMeWhen(sid: string, lane: string, req: { agent: string; task: string; thread?: string; minutes: number; then: string; person?: boolean; ask?: string }): Promise<MeshResult> {
     const state = await this.store.state(sid);
-    const on: { lane?: string; task?: string; at?: number; person?: true } = {};
+    const on: { lane?: string; task?: string; thread?: string; at?: number; person?: true } = {};
+    // A thread linked to this one: the ones it started, or those started beside it.
+    let threadTitle = "";
+    if (req.thread) {
+      const rows = await this.linkedTo(sid);
+      const t = pickRow(rows, req.thread);
+      if (!t) return { output: `There's no linked thread "${req.thread}".${rows.length ? ` There are: ${rows.map((r) => `"${r.title}"`).join(", ")}.` : ""}`, isError: true };
+      if (!t.id) return { output: `"${t.title}" hasn't started yet (${STATE_WORDS[t.state]}). Friday wakes you if it needs you.`, isError: true };
+      if (t.ended) return { output: `"${t.title}" has already ended, so there is nothing to wait for:\n${rowLine(t)}` };
+      // One this thread started, and nothing else beside it: slept on as a wait is (sleep.ts), so its end is told once.
+      if (!req.agent && !req.task && !req.person && sleeps(state, lane) && (await linkedRows(this.store, sid)).some((r) => r.id === t.id))
+        return await this.sleep.wait(sid, lane, [t.id], { then: clip(req.then.trim(), 600), ...(req.minutes ? { at: Date.now() + Math.round(Math.min(WAKE_MAX_MINUTES, Math.max(1, req.minutes)) * 60_000) } : {}) });
+      on.thread = t.id;
+      threadTitle = t.title;
+    }
     if (req.agent) {
       const r = resolveTarget(state, lane, req.agent);
       if (!r.ok || r.how === "suggested") return { output: `There's no agent called "${req.agent}" here.`, isError: true };
@@ -1692,17 +1740,17 @@ export class AgentMesh {
     // hours): after two timer wakes on the same wait found nothing, the timer is dropped and the question goes to them once, as a
     // card; their answer is the wake.
     const people = Object.values(state.members ?? {}).map((m) => (m as { name?: string }).name ?? "").filter(Boolean);
-    const timerOnly = !!minutes && !on.lane && !on.task;
+    const timerOnly = !!minutes && !on.lane && !on.task && !on.thread;
     const escalated = !req.person && timerOnly && (!!req.ask?.trim() || waitsOnPerson(req.then, people)) && idleWaits(events, lane, req.then) >= 2;
     if (req.person || escalated) {
       on.person = true;
       minutes = 0;
     }
-    const floor = minutes && !on.lane && !on.task ? pollFloor(events, lane, req.then) : 0;
+    const floor = minutes && !on.lane && !on.task && !on.thread ? pollFloor(events, lane, req.then) : 0;
     const stretched = floor > minutes;
     if (stretched) minutes = floor;
     if (minutes) on.at = Date.now() + Math.round(minutes * 60_000);
-    if (!on.lane && !on.task && !on.at && !on.person) return { output: "Say what to wake you on: agent, task, person or minutes.", isError: true };
+    if (!on.lane && !on.task && !on.thread && !on.at && !on.person) return { output: "Say what to wake you on: agent, thread, task, person or minutes.", isError: true };
     const then = clip(req.then.trim() || "Carry on with the task.", 600);
     // A newer wake replaces the older ones it repeats (Arun, 2026-12-16: an agent set "wake in 15 min", then "wake in 10 min", and
     // both went off after it had done the work): a timer replaces its lane's earlier timers, its own or one Friday set for it, and a
@@ -1711,12 +1759,14 @@ export class AgentMesh {
     // Waiting on the person drops its timers too: their answer is what it waits on, not the clock.
     for (const old of Object.values(state.wakes ?? {})) {
       if (old.lane !== lane) continue;
-      const timer = !old.on.lane && !old.on.task && !old.on.person;
-      if (((on.at || on.person) && timer) || (on.person && old.on.person) || (on.lane && old.on.lane === on.lane) || (on.task && old.on.task === on.task)) await this.store.append(sid, FRIDAY, { type: "wake.cancelled", id: old.id }, { lane });
+      const timer = !old.on.lane && !old.on.task && !old.on.thread && !old.on.person;
+      if (((on.at || on.person) && timer) || (on.person && old.on.person) || (on.lane && old.on.lane === on.lane) || (on.task && old.on.task === on.task) || (on.thread && old.on.thread === on.thread)) await this.store.append(sid, FRIDAY, { type: "wake.cancelled", id: old.id }, { lane });
     }
     const name = laneName(state, lane);
     const id = randomBytes(5).toString("hex");
-    await this.store.append(sid, agentActor(name), { type: "wake.set", id, on, then }, { lane });
+    await this.store.append(sid, agentActor(name), { type: "wake.set", id, on, then, ...(on.thread && sleeps(state, lane) ? { wait: true as const } : {}) }, { lane });
+    // It may have ended between the look above and the wake being written, with nobody yet to wake.
+    if (on.thread) void this.wakeOnThread(on.thread).catch((e: Error) => console.error("[wake]", e.message));
     // Asked once, as a real question (the crew's ask card, agent.question): not again while one it asked is still open.
     let asked = false;
     if (on.person && state.ownerId && !(state.openQuestions?.[lane] && state.openQuestions[lane]!.answer === undefined)) {
@@ -1724,7 +1774,7 @@ export class AgentMesh {
       await this.store.append(sid, agentActor(name), { type: "agent.question", callId: `wait:${id}`, question, to: state.ownerId, toName: state.members[state.ownerId]?.name ?? "you" }, { lane });
       asked = true;
     }
-    const what = [on.lane ? `${laneName(state, on.lane)} finishes its turn` : "", on.task ? `the board task "${on.task}" lands` : "", on.at ? `${Math.round((on.at - Date.now()) / 60_000)} minutes pass` : "", on.person ? "the person answers you" : ""].filter(Boolean).join(", or ");
+    const what = [on.lane ? `${laneName(state, on.lane)} finishes its turn` : "", on.task ? `the board task "${on.task}" lands` : "", on.thread ? `the thread "${threadTitle}" ends` : "", on.at ? `${Math.round((on.at - Date.now()) / 60_000)} minutes pass` : "", on.person ? "the person answers you" : ""].filter(Boolean).join(", or ");
     const why = escalated
       ? ` No timer: your last ${idleWaits(events, lane, req.then)} timer wakes on this found nothing new, so ${asked ? "your question went to the person as one card" : "the question you already asked stays open"}, and their answer wakes you. Don't set another timer for it.`
       : on.person
@@ -1757,31 +1807,39 @@ export class AgentMesh {
   /** Wakes this process has fired, by session and id (fireWake's claim). */
   private wakesTaken = new Map<string, number>();
 
-  async fireWake(sid: string, id: string, why: string, detail = ""): Promise<void> {
-    if (!(await this.store.exists(sid))) return;
+  async fireWake(sid: string, id: string, why: string, detail = "", as?: { text: string; next?: EventBody }): Promise<boolean> {
+    if (!(await this.store.exists(sid))) return false;
     const state = await this.store.state(sid);
     const w = state.wakes?.[id];
-    if (!w || !lanesOf(state).includes(w.lane)) return;
+    if (!w || !lanesOf(state).includes(w.lane)) return false;
     const events = await this.store.events(sid);
     // Put on hold by a person since it asked: Friday's own wake is spent, and the agent isn't told to carry on (held.ts). One it
     // asked for itself is kept, and goes off once the hold lifts (dueWakes): spent on the hold, what it waited on was never told
     // it (2026-10-27 audit).
     const held = heldByPerson(events, w.lane);
-    if (held && !w.auto) return;
+    if (held && !w.auto) return false;
     // Taken by one caller only: the time and the turn it waits on can both come at once, each reading it as still set, and it
     // went off twice (2026-10-27 audit). Taken here in one step, nothing awaited between looking and taking, and in Redis for
     // another server.
     const claim = `${sid} ${id}`;
-    if (this.wakesTaken.has(claim)) return;
+    if (this.wakesTaken.has(claim)) return false;
     this.wakesTaken.set(claim, Date.now());
-    if (this.store.redis && !(await this.store.redis.set(`${this.store.prefix}{${sid}}:wake-fired:${id}`, "1", "PX", 86_400_000, "NX").catch(() => "OK"))) return;
-    const done = await this.store.append(sid, FRIDAY, { type: "wake.fired", id, why: clip(why.split("\n")[0]!, 300) }, { lane: w.lane });
-    if (!done.ok || held) return;
-    const text = wakeNote(why, w, detail);
+    const taken = `${this.store.prefix}{${sid}}:wake-fired:${id}`;
+    if (this.store.redis && !(await this.store.redis.set(taken, "1", "PX", 60_000, "NX").catch(() => "OK"))) return false;
+    const text = as?.text ?? wakeNote(why, w, detail);
+    const fired: EventBody = { type: "wake.fired", id, why: clip(why.split("\n")[0]!, 300) };
     // A wake starts a chain rather than lengthening one, as the board's hand-outs do (Arun, 2026-10-28: the hop limit stopped a
     // night's work at its fourth wake); agents keeping each other going in circles are caught where they message.
-    const sent = await this.store.append(sid, FRIDAY, { type: "instruction", text, interrupt: false, hop: 1 }, { lane: w.lane });
-    if (sent.ok) void this.bus.wake(sid, w.lane);
+    // In one write: gone from the session and told, or neither. Between two, a Friday that closed there lost the wake.
+    const sent = await this.store.appendAll(sid, FRIDAY, [fired, ...(held ? [] : [{ type: "instruction" as const, text, interrupt: false, hop: 1 }]), ...(as?.next ? [as.next] : [])], { lane: w.lane }).catch(() => ({ ok: false as const }));
+    if (!sent.ok) {
+      // Not told: still set, and free to go off again.
+      this.wakesTaken.delete(claim);
+      void this.store.redis?.del(taken).catch(() => {});
+      return false;
+    }
+    if (!held) void this.bus.wake(sid, w.lane);
+    return true;
   }
 
   /**
@@ -1793,6 +1851,7 @@ export class AgentMesh {
     const mine = Object.values(state.wakes ?? {}).filter((w) => w.lane === lane && !w.auto);
     if (!mine.length || heldByPerson(events, lane)) return;
     for (const w of mine) {
+      if (w.on.threads) await this.sleep.look(sid, w.id);
       const ended = w.on.lane ? events.find((e) => e.seq > w.seq && (e.lane ?? MAIN_LANE) === w.on.lane && e.body.type === "run.ended" && e.body.outcome !== "waiting" && !e.body.cut) : undefined;
       const t = w.on.task ? state.board?.tasks.find((x) => x.id === w.on.task && (x.status === "done" || x.status === "blocked")) : undefined;
       const why = ended
@@ -1801,7 +1860,9 @@ export class AgentMesh {
           ? `The board task "${t.title}" is ${t.status === "done" ? "done" : "stuck"}.`
           : w.on.at && w.on.at <= now
             ? "Your time came while you were on hold."
-            : "";
+            : w.on.thread
+              ? await threadRow(this.store, w.on.thread).then((r) => (r?.ended ? `The thread "${r.title}" ended while you were on hold.` : ""))
+              : "";
       if (why) await this.fireWake(sid, w.id, why);
     }
   }
@@ -1819,7 +1880,82 @@ export class AgentMesh {
     const how = end.body.outcome === "error" ? `stopped with an error: ${clip(end.body.error ?? "", 200)}` : "finished its turn";
     // Its last words cut short, where they were up to 1,500 characters (wakeNote; Arun, 2026-12-16).
     const ended = said ? `It ended: "${clip(said.replace(/\s+/g, " "), 200)}"` : "";
-    for (const w of waiting) await this.fireWake(sid, w.id, `${name} ${how}.`, ended);
+    // One asleep on it (sleepOn) waited for its answer: whole, as wait_for_agent gives it.
+    for (const w of waiting) await this.fireWake(sid, w.id, `${name} ${how}.`, w.wait && said ? `What it said at the end:\n\n${clip(said, 4000)}` : ended);
+  }
+
+  /** The threads linked to this one, as its agent may name them: the ones it started, and those started beside it. */
+  private async linkedTo(sid: string): Promise<ThreadRow[]> {
+    const parent = (await this.store.state(sid)).options.parent;
+    return [...(await linkedRows(this.store, sid)), ...(parent ? (await linkedRows(this.store, parent).catch(() => [])).filter((r) => r.id !== sid) : [])];
+  }
+
+  /** A linked thread's agent ended its turn: whoever in its group waits on it (wake_me_when `thread`) is woken, with where it stands. */
+  private async wakeOnThread(sid: string): Promise<void> {
+    const parent = (await this.store.state(sid)).options.parent;
+    if (!parent || !(await this.store.exists(parent))) return;
+    const group = [parent, ...groupOf(await this.store.events(parent)).tasks.flatMap((t) => (t.sid && t.sid !== sid ? [t.sid] : []))];
+    for (const at of group) {
+      const waiting = Object.values((await this.store.state(at).catch(() => null))?.wakes ?? {}).filter((w) => w.on.thread === sid);
+      if (!waiting.length) continue;
+      const row = await threadRow(this.store, sid);
+      if (!row?.ended) return;
+      for (const w of waiting) await this.fireWake(at, w.id, `The thread "${row.title}" ended: ${STATE_WORDS[row.state]}.`, row.last ? `It said: "${clip(row.last, 200)}"` : "");
+    }
+  }
+
+  /** What each agent's waits have already told it, by lane then thread (linked-threads.ts waitThreads). */
+  private toldEnds = new Map<string, Map<string, string>>();
+  /** Agents that sleep on what they wait for rather than hold their turn (sleep.ts). */
+  readonly sleep: Sleeps = new Sleeps({
+    store: { state: (s) => this.store.state(s), events: (s) => this.store.events(s), append: (...a) => this.store.append(...a), exists: (s) => this.store.exists(s) },
+    fire: (sid, id, why, o) => this.fireWake(sid, id, why, "", o),
+    turnOver: (sid, lane) => this.wakeOnTurn(sid, lane),
+    threadOver: (sid) => this.wakeOnThread(sid),
+    taskOver: (sid, id) => this.wakeOnTask(sid, id),
+    id: () => randomBytes(5).toString("hex"),
+  });
+
+  /** wait_for_agent, for one that sleeps: woken by the end of that agent's turn. Null: it waits in its turn (watch). */
+  private async sleepOn(sid: string, lane: string, to: string): Promise<MeshResult | null> {
+    const state = await this.store.state(sid);
+    const found = resolveTarget(state, lane, to, "", () => true);
+    if (!found.ok || found.how === "suggested" || found.to === lane || !sleeps(state, lane) || runOf(state, found.to).status !== "running" || owesAnswer(state, await this.store.events(sid), lane)) return null;
+    for (const w of Object.values(state.wakes ?? {})) if (w.lane === lane && w.wait && w.on.lane === found.to) await this.store.append(sid, FRIDAY, { type: "wake.cancelled", id: w.id }, { lane });
+    const id = randomBytes(5).toString("hex");
+    await this.store.append(sid, FRIDAY, { type: "wake.set", id, on: { lane: found.to }, then: "", wait: true }, { lane });
+    // Its turn may have ended as this was written, with nobody yet to wake: answered here, unless the wake went off after all.
+    const now = await this.store.state(sid);
+    if (runOf(now, found.to).status !== "running" && now.wakes?.[id]) {
+      await this.store.append(sid, FRIDAY, { type: "wake.cancelled", id }, { lane });
+      return null;
+    }
+    const name = laneName(state, found.to);
+    return { output: `${name} is still working. Do what you can without it, or end your turn now: Friday wakes you with what it says once its turn ends. Don't check on it before.` };
+  }
+
+  /** manage_threads `wait`: until one linked thread ends, or all of them, or the time is up. `script`: asked by \`friday wait\`, which holds. */
+  private async waitForThreads(sid: string, lane: string, args: Record<string, unknown>, signal?: AbortSignal, script = false): Promise<MeshResult> {
+    const state = await this.store.state(sid);
+    const naps = sleeps(state, lane) && !owesAnswer(state, await this.store.events(sid), lane);
+    if (naps && !script) return this.sleep.wait(sid, lane, [...strs(args.threads), str(args.thread)].map((x) => x.trim()).filter(Boolean));
+    const key = `${sid}|${lane}`;
+    const told = this.toldEnds.get(key) ?? this.toldEnds.set(key, new Map()).get(key)!;
+    const secs = Number(args.wait_seconds);
+    const want = [...strs(args.threads), str(args.thread)].map((x) => x.trim()).filter(Boolean);
+    const r = await waitThreads({ store: this.store, bus: this.bus }, sid, { want, all: args.all === true, ms: Number.isFinite(secs) && secs > 0 ? secs * 1000 : WAIT_MS, told, ...(signal ? { signal } : {}) });
+    const d = r.data as { done: boolean; ended: ThreadRow[]; going: ThreadRow[] } | undefined;
+    if (!naps || !d || signal?.aborted) return r;
+    this.sleep.knows(sid, lane, d.ended);
+    if (!d.going.length) await this.sleep.off(sid, lane);
+    return d.done ? r : { ...r, output: r.output!.replace(WAIT_AGAIN, await this.sleep.after(sid, lane, [...d.ended, ...d.going])) };
+  }
+
+  /** The answer's facts for the `friday` command's --json: each thread it names with where it stands, from its own record. */
+  private async withFacts(r: MeshResult): Promise<MeshResult> {
+    const d = r.data as { threads?: { id?: unknown }[] } | undefined;
+    if (!Array.isArray(d?.threads)) return r;
+    return { ...r, data: { ...d, threads: await Promise.all(d.threads.map(async (t) => (typeof t.id === "string" && t.id ? { ...((await threadRow(this.store, t.id).catch(() => null)) ?? {}), ...t } : t))) } };
   }
 
   /** A board task landed (done, or stuck): whoever waits on it is woken. */
@@ -1847,7 +1983,7 @@ export class AgentMesh {
   private async doneWakes(sid: string, lane: string): Promise<void> {
     const state = await this.store.state(sid);
     if (!this.planFinished(state, lane)) return;
-    for (const w of Object.values(state.wakes ?? {}).filter((x) => x.lane === lane)) await this.store.append(sid, FRIDAY, { type: "wake.cancelled", id: w.id }, { lane });
+    for (const w of Object.values(state.wakes ?? {}).filter((x) => x.lane === lane && (!x.wait || x.auto))) await this.store.append(sid, FRIDAY, { type: "wake.cancelled", id: w.id }, { lane });
   }
 
   /**
@@ -1890,10 +2026,13 @@ export class AgentMesh {
     const named = lanesOf(state).filter((l) => l !== lane && new RegExp(`\\b${escapeRe(laneName(state, l))}\\b`, "i").test(waitLine));
     const busy = named.filter((l) => runOf(state, l).status === "running" || pendingFor(state, l).length);
     const task = state.board?.tasks.find((t) => t.status !== "done" && t.status !== "cancelled" && (waitLine.includes(`"${t.id}"`) || waitLine.toLowerCase().includes(t.title.toLowerCase())));
-    const on: { lane?: string; task?: string; at?: number } = { at: now + (statedMinutes(waitLine) || 10 * 3 ** tries) * 60_000 };
+    // One that sleeps (sleep.ts) is woken by what it waits for, or at the time it named: no guess at a time for the rest.
+    const mins = statedMinutes(waitLine) || (sleeps(state, lane) ? 0 : 10 * 3 ** tries);
+    const on: { lane?: string; task?: string; at?: number } = mins ? { at: now + mins * 60_000 } : {};
     if (busy[0]) on.lane = busy[0];
     if (task) on.task = task.id;
-    await this.store.append(sid, FRIDAY, { type: "wake.set", id: randomBytes(5).toString("hex"), on, then: clip(waitLine, 400), auto: true }, { lane });
+    if (!on.at && !on.lane && !on.task) return;
+    await this.store.append(sid, FRIDAY, { type: "wake.set", id: randomBytes(5).toString("hex"), on, then: clip(waitLine, 400), auto: true, ...(sleeps(state, lane) && (on.lane || on.task) ? { wait: true as const } : {}) }, { lane });
   }
 
   /**
@@ -3788,6 +3927,7 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
     await this.answerPeerAsks(sid, lane).catch(said("[peers] answer:"));
     // Whoever waited on this agent's turn is woken; and a turn that itself ended waiting gets its wake (wake_me_when).
     await this.wakeOnTurn(sid, lane).catch(said("[wake]"));
+    await this.wakeOnThread(sid).catch(said("[wake]"));
     // Its task done: the wakes it set for itself are called off, so nothing spends a turn on finished work.
     await this.doneWakes(sid, lane).catch(said("[wake]"));
     await this.autoWake(sid, lane).catch(said("[wake]"));
@@ -3832,7 +3972,7 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
       const tries = events.filter((e) => e.body.type === "run.ended" && e.body.outcome === "error" && (e.lane ?? MAIN_LANE) === lane && e.ts > now - 3 * 3_600_000 && OUTAGE.test(e.body.error ?? "")).length;
       const wait = OUTAGE_WAITS[tries - 1];
       if (wait === undefined) return;
-      await this.store.append(sid, { id: person.id, name: person.name, kind: "human" }, { type: "resume.scheduled", at: now + wait * (Number(process.env.FRIDAY_OUTAGE_SCALE) || 1), auto: true }, { lane });
+      await this.store.append(sid, { id: person.id, name: person.name, kind: "human" }, { type: "resume.scheduled", at: now + wait * (Number(process.env.FRIDAY_OUTAGE_SCALE) || 1), auto: true, why: "outage" }, { lane });
       return;
     }
     // A passing rate limit (a per-minute 429), not the plan's allowance: tried again here in a moment, as the person who asked,

@@ -143,7 +143,7 @@ export function recordedSend(events: readonly SessionEvent[], lane: string, from
     const b = e.body;
     if (b.type === "agent.message") {
       for (const c of b.toolCalls ?? []) if (/^mcp__/i.test(c.name) && SEND_TOOL.test(c.name)) sent.add(c.id);
-    } else if (b.type === "tool.result" && sent.has(b.callId) && !b.isError) return true;
+    } else if (b.type === "tool.result" && sent.has(b.callId) && !b.isError && !b.cut) return true;
   }
   return false;
 }

@@ -8,6 +8,7 @@ import { limitHit } from "./limit-reset.js";
 import { stillLimited } from "./limited.js";
 import { markOf, rankNeeds, type Blocks, type Need, type NeedChoice, type NeedMark, type Suggestion } from "./needs-rank.js";
 import { goalChoices, goalsIn } from "./goals.js";
+import { clashActs, stallActs } from "./groups.js";
 import { HIDDEN } from "./secrets.js";
 import { laneName, type Command } from "./session/core.js";
 import { driverOf, pendingFor, requestsTo, roleOf, runOf, type SessionState } from "./session/projection.js";
@@ -282,7 +283,7 @@ export function needsIn(state: SessionState, events: SessionEvent[], me: string,
     } else if (a.kind === "decision" && !a.lane && Object.values(state.groupAsks ?? {}).some((g) => g.seq === a.seq)) {
       // What a group of linked threads put to the person (group-run.ts): its two choices, as the card in the parent has them.
       const [id, g] = Object.entries(state.groupAsks!).find(([, x]) => x.seq === a.seq)!;
-      const choices = g.kind === "budget" ? [{ label: "Double the budget", value: "raise" }, { label: "Keep it paused", value: "stop" }] : [{ label: "Try another tool", value: "tool" }, { label: "Take it over", value: "takeover" }];
+      const choices = g.kind === "budget" ? [{ label: "Double the budget", value: "raise" }, { label: "Keep it paused", value: "stop" }] : g.kind === "clash" ? clashActs().map((x) => ({ label: x.label, value: x.choice })) : g.kind === "stuck" && g.why ? stallActs(g.why).map((x) => ({ label: x.label, value: x.choice })) : [{ label: "Try another tool", value: "tool" }, { label: "Take it over", value: "takeover" }];
       out.push({ need: { ...base(a, "decision", g.title, g.what), choices, free: false }, act: { do: "group", sid: state.id, id } });
     } else if (a.kind === "ask") {
       // A message from another session, held for someone who steers this agent.
@@ -639,7 +640,7 @@ export class NeedsYou {
     const keep = (v: Suggestion | { none: string }, ttl: number) => this.d.redis.set(key, JSON.stringify(v), "EX", ttl);
     try {
       const m = await this.d.suggester(me, wid, f.tool);
-      if (!m) return (await keep({ none: "No model to suggest with: set one up in Settings › Your models." }, FAILED_TTL), null);
+      if (!m) return (await keep({ none: "No model to suggest with: set one up on the Models page." }, FAILED_TTL), null);
       const { system, prompt } = suggestPrompt(f);
       const r = await m.llm.complete({ system, messages: [{ role: "user", content: prompt }], tools: [], signal: AbortSignal.timeout(30_000), ...(m.model ? { model: m.model } : {}) });
       const s = parseSuggestion(r.text, f);

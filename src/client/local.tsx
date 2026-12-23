@@ -27,6 +27,8 @@ export interface LocalTool {
   app?: boolean;
   /** Installed, but it can't run on this computer, and why (Kilo's ACP on Windows). */
   unavailable?: string;
+  /** Its version there, for a tool whose modes depend on it (OpenCode: types.ts modeRefusal). */
+  toolVersion?: string;
   /** Its look on that computer failed or ran out of time (runner/tool-probe.ts): not known to be there or not. */
   unknown?: true;
   /** Its accounts on that computer, when it has more than one (Claude Code, Codex: runner/accounts.ts). */
@@ -459,6 +461,12 @@ export function useMachine(identity: Identity): { state: MachineState; refresh: 
   }, [identity, n]);
 
   const refresh = useCallback(() => ((maxAge.current = 0), setN((x) => x + 1)), []);
+  // An account signed in or out (Accounts.tsx): every look at the tools reads again, so a badge's "2 ready" or "1 needs you" and the
+  // list's dot change at once, not at the next focus (settings-9).
+  useEffect(() => {
+    addEventListener("friday-accounts-changed", refresh);
+    return () => removeEventListener("friday-accounts-changed", refresh);
+  }, [refresh]);
 
   // In the open-source edition the page's own server is the computer, so none means the page lost it (a restart, a sleep):
   // look again every few seconds until it is back, as Home says it is doing (audit e2e, Arun 2026-11-04).

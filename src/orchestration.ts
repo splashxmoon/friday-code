@@ -28,7 +28,7 @@ export const BACK_CHARS = 1500;
 export function capBack(text: string, n = BACK_CHARS, where = "on its card in the chat"): string {
   const t = text.trim();
   if (t.length <= n) return t;
-  const room = n - 80;
+  const room = Math.max(0, n - 80);
   const head = t.slice(0, room);
   const stop = Math.max(head.lastIndexOf("\n"), head.lastIndexOf(". "));
   const kept = (stop > room * 0.6 ? head.slice(0, stop + 1) : head).trimEnd();
@@ -135,10 +135,10 @@ export function loneDriver(state: SessionState, events: readonly SessionEvent[])
  */
 export const SOLO_TOOLS = ["show_preview", "preview_screenshot", "post_proof", "ask_helper", "start_session", "read_session", "wake_me_when", "search_sessions"] as const;
 /**
- * What a person turned on, or what the driver makes for the person to see (spec 18: show, cards, artifacts): offered alone too,
+ * What a person turned on, or what the driver makes for the person to see (spec 18: show, cards, artifacts, designs): offered alone too,
  * never talk between agents.
  */
-export const SOLO_EXTRAS = ["show", "show_ui", "update_ui", "make_artifact", "edit_artifact", "update_table", "read_artifact", "list_artifacts", "note_artifact", "browser", "computer", "manage_machines"] as const;
+export const SOLO_EXTRAS = ["show", "show_ui", "update_ui", "make_artifact", "edit_artifact", "update_table", "read_artifact", "list_artifacts", "note_artifact", "browser", "computer", "manage_machines", "design"] as const;
 
 /** The instructions a lone driver's `friday` server gives, in place of the long block about other agents (MESH_INSTRUCTIONS). */
 export const SOLO_INSTRUCTIONS =
@@ -167,6 +167,39 @@ const SOLO_WAKE = {
 export function slimTools<T extends { name: string }>(all: readonly T[]): T[] {
   const keep = new Set<string>([...SOLO_TOOLS, ...SOLO_EXTRAS]);
   return all.filter((t) => keep.has(t.name)).map((t) => (t.name === "wake_me_when" ? ({ ...t, ...SOLO_WAKE } as T) : t));
+}
+
+// ── An agent in a group, with the friday command beside its tools (2026-12-22) ─────────────────────────────────────────────────────
+
+/**
+ * What an agent in a group of linked threads is offered over MCP where its shell has the `friday` command (runner/friday-cli.ts): what
+ * it uses all through its work. The rest is one command away (`friday tools`), and how to run a group is in the friday-orchestrate
+ * skill, so neither is carried in every conversation. With no command (Plan, Manual, a tool with no shell) it keeps the full list.
+ */
+export const GROUP_TOOLS = ["read_session", "message_session", "check_messages", "claim_files", "propose_agreement", "answer_agreement", "wake_me_when", "show_preview", "preview_screenshot", "ask_helper", "post_proof"] as const;
+/** On top: for the thread that started the others, and for one of those. */
+export const LEAD_TOOLS = ["start_session", "manage_threads"] as const;
+export const LINKED_TOOLS = ["ask_session"] as const;
+
+/** Which end of a group this Code thread's one agent is at, or null: outside a group, or with other agents in the thread itself. */
+export function groupRole(state: SessionState, started: boolean): "lead" | "linked" | null {
+  if (!codeThread(state) || agentsOf(state).length > 1 || state.lead) return null;
+  if (state.board && state.board.tasks.some((t) => t.status !== "done")) return null;
+  if (state.hub && state.hub.status !== "done" && state.hub.status !== "cancelled") return null;
+  return started ? "lead" : state.options.parent ? "linked" : null;
+}
+
+const GROUP_SHARED =
+  " show_preview opens a page you started in the thread's Preview panel, and preview_screenshot shows it to you (never launch Chrome or install a browser to look). ask_helper gets a read-only second opinion or a review of your diff. post_proof hands in what you did and checked. A shape two threads build against (an API, a type) is agreed with propose_agreement and answer_agreement. Everything else Friday can do here is the friday command in your shell: friday help lists it.";
+export const LEAD_INSTRUCTIONS =
+  `You drive a Friday thread that has linked threads: other agents, each on its own task in its own copy of the code. Before you start, message or bring together threads, read the friday-orchestrate skill (or run friday help orchestrate). Friday wakes you when a thread needs you and brings their work together when the last one ends, so end your turn rather than wait or poll. manage_threads says where each stands, read_session reads one, message_session tells its agent something.${GROUP_SHARED} When you finish, open your last message with one line: what changed, how many files, and whether the tests pass.`;
+export const LINKED_INSTRUCTIONS =
+  `You are one of several linked threads in Friday, working on your own task in your own copy of the code; people watch your turns live. Keep to your task and the files it gives you, and claim_files before you change one another thread may be changing. Tell another thread what affects it with message_session, ask one with ask_session, and read what came in with check_messages when a tool says something has. When you're done, end your turn: Friday tells the thread that started you and brings the work together.${GROUP_SHARED} Keep going until your task is done, then open your last message with one line: what changed, how many files, and whether the tests pass.`;
+
+/** The listing for an agent in a group with the command: its own few, and what the person turned on, of what `all` holds. */
+export function groupTools<T extends { name: string }>(all: readonly T[], role: "lead" | "linked"): T[] {
+  const keep = new Set<string>([...GROUP_TOOLS, ...(role === "lead" ? LEAD_TOOLS : LINKED_TOOLS), ...SOLO_EXTRAS]);
+  return all.filter((t) => keep.has(t.name));
 }
 
 // ── Linked threads (F5) ─────────────────────────────────────────────────────────────────────────────────────────────────────────

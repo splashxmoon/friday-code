@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Artifact, ArtifactSummary } from "../artifacts.js";
-import { canvasOf, slidesOf, tableOf } from "../artifact-model.js";
+import { canvasOf, inWorkOf, slidesOf, tableOf } from "../artifact-model.js";
 import { artifactPresence, refIs, type ArtifactPresence } from "../artifact-presence.js";
 import { draws } from "../live-draft.js";
 import { runOf, type SessionState } from "../session/projection.js";
@@ -204,7 +204,7 @@ export function WorkShelf({ sid, invite, state, events, lane, files, filesFirst 
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
   }, [sid]);
-  const mine = useMemo(() => (all ?? []).filter((a) => !lane || a.hands.some((h) => h.lane === lane)), [all, lane]);
+  const mine = useMemo(() => (all ?? []).filter((a) => !lane || inWorkOf(a, lane)), [all, lane]);
   const kinds = useMemo(() => [...new Set(mine.map((a) => a.kind))], [mine]);
   // A kind no longer here (its last one deleted, or another chat's shelf) shows everything, never an empty shelf.
   const filter: Filter = picked !== "all" && !kinds.includes(picked) ? "all" : picked;
@@ -218,13 +218,13 @@ export function WorkShelf({ sid, invite, state, events, lane, files, filesFirst 
     return (
       <>
         {listeners}
-        <ArtifactView key={open} sid={sid} invite={invite} id={open} state={state} events={events} presence={presence} onBack={() => openArtifact(sid, null)} />
+        <ArtifactView key={open} sid={sid} invite={invite} id={open} state={state} events={events} presence={presence} lane={lane ?? null} onBack={() => openArtifact(sid, null)} />
       </>
     );
   if (view === "new")
     return (
       <Suspense fallback={<div className="art-view art-wait" aria-busy="true" />}>
-        <NewInWork sid={sid} invite={invite} state={state} onBack={() => setView("list")} onMade={(id) => (setView("list"), openArtifact(sid, id))} />
+        <NewInWork sid={sid} invite={invite} state={state} lane={lane} onBack={() => setView("list")} onMade={(id) => (setView("list"), openArtifact(sid, id))} />
       </Suspense>
     );
   if (view === "files")
@@ -345,7 +345,7 @@ export function WorkShelf({ sid, invite, state, events, lane, files, filesFirst 
 
 // ── One artifact, open ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function ArtifactView({ sid, invite, id, state, events, presence, onBack }: { sid: string; invite: string; id: string; state: SessionState; events: SessionEvent[]; presence: ArtifactPresence[]; onBack: () => void }) {
+export function ArtifactView({ sid, invite, id, state, events, presence, lane, onBack }: { sid: string; invite: string; id: string; state: SessionState; events: SessionEvent[]; presence: ArtifactPresence[]; /** The mate whose Work it is: first among those it can ask. */ lane?: string | null; onBack: () => void }) {
   const tick = useMemo(() => artifactTick(events), [events, events.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const { artifact: a, gone, reload } = useArtifact(sid, invite, id, tick);
   const here = useMemo(() => (a ? presence.filter((p) => refIs(p.ref, a)) : []), [a, presence]);
@@ -364,7 +364,11 @@ export function ArtifactView({ sid, invite, id, state, events, presence, onBack 
   const headRef = useCallback((el: HTMLElement | null) => setSlots((s) => (s.head === el ? s : { ...s, head: el })), []);
   const footRef = useCallback((el: HTMLElement | null) => setSlots((s) => (s.foot === el ? s : { ...s, foot: el })), []);
   const footEndRef = useCallback((el: HTMLElement | null) => setSlots((s) => (s.footEnd === el ? s : { ...s, footEnd: el })), []);
-  const mates = useMemo(() => state.lanes.map((l) => l.id).filter((l) => l !== "main" && !!nameOf(l, "")), [state.lanes]);
+  // Every mate, the one whose Work this is first (crew-30: later mates could never be asked, and the first was always the default).
+  const mates = useMemo(() => {
+    const all = state.lanes.map((l) => l.id).filter((l) => l !== "main" && !!nameOf(l, ""));
+    return lane && all.includes(lane) ? [lane, ...all.filter((l) => l !== lane)] : all;
+  }, [state.lanes, lane]);
   // A doc with notes on it opens with its Comments beside it.
   const firstOpen = useRef(true);
   useEffect(() => {

@@ -4,7 +4,7 @@ import { constants } from "node:fs";
 import path from "node:path";
 import { authEnv } from "./github.js";
 import { forgeRepoOf } from "../forge/repo.js";
-import { gitCall, githubSlug, inWorktreeLine, NO_PROMPT, publish, statusOf, toplevel, type Published, type RepoStatus } from "./git.js";
+import { gitCall, githubSlug, inWorktreeLine, markedWords, NO_PROMPT, publish, statusOf, stillMarked, toplevel, type Published, type RepoStatus } from "./git.js";
 
 /**
  * The Changes tab's git flow (Arun, 2026-12-05: "1-5", then "ok looks good", on the approved git-c mocks): commit what is staged,
@@ -157,6 +157,17 @@ export async function midwayOf(root: string): Promise<Midway | null> {
   return null;
 }
 
+/**
+ * What clashed here and was marked resolved, looked at once more before it is committed: a file staged with both sides still in it
+ * went into the merge that way (the 2026-12-22 desktop pass). git keeps which files those were (resolve-undo), so nothing else is read.
+ */
+async function noneMarked(root: string): Promise<void> {
+  const r = await run(root, ["ls-files", "--resolve-undo", "-z"]);
+  const files = r.code === 0 ? [...new Set(r.out.split("\0").map((l) => l.slice(l.indexOf("\t") + 1)).filter(Boolean))] : [];
+  const marked = await stillMarked(root, files);
+  if (marked.length) throw new Error(markedWords(marked));
+}
+
 /** The hook a failed commit ran into, when one is there to run: pre-commit first, as git runs it. */
 async function hookOf(root: string): Promise<string> {
   const custom = (await run(root, ["config", "core.hooksPath"])).out.trim();
@@ -184,6 +195,7 @@ export async function commitStaged(cwd: string, message: string): Promise<{ sha:
   const staged = (await must(root, ["diff", "--cached", "--name-only", "--no-renames", "-z"])).split("\0").filter(Boolean);
   const midway = await midwayOf(root);
   if (!staged.length && midway?.kind !== "merge") throw new Error("Nothing is staged. Stage a file first, or commit the agent's changes.");
+  if (midway) await noneMarked(root);
   // Five minutes: room for a pre-commit hook that runs the tests, not forever for one that waits on a prompt.
   const r = await run(root, ["commit", "-q", "-m", msg], {}, 300_000);
   if (r.code !== 0) throw await commitFailure(root, r.out);
@@ -314,7 +326,8 @@ export async function syncOf(cwd: string): Promise<{ synced: boolean; clashed?: 
     const m = await run(root, ["merge", "--no-edit", "@{u}"], {}, 300_000);
     if (m.code !== 0) {
       const st = await statusOf(root);
-      if (st.conflicted.length) return { synced: false, clashed: st.conflicted, output: tail(m.out) };
+      // Said in plain words, as the thread's line reads it (panels-10): the room was told it synced while git was mid-merge.
+      if (st.conflicted.length) return { synced: false, clashed: st.conflicted, output: syncStopped(st.conflicted) };
       throw new GitFlowError(lastLines(m.out) || "The merge didn't go through.", tail(m.out), "merge");
     }
   }
@@ -322,6 +335,10 @@ export async function syncOf(cwd: string): Promise<{ synced: boolean; clashed?: 
   if (ahead) await pushOf(root);
   return { synced: true };
 }
+
+/** A sync that stopped on clashing files, as the thread says it: "Sync stopped: 2 files clash (a.ts, b.ts)". */
+export const syncStopped = (files: string[]): string =>
+  `Sync stopped: ${files.length} file${files.length === 1 ? " clashes" : "s clash"} (${files.slice(0, 3).join(", ")}${files.length > 3 ? ", …" : ""})`;
 
 /** What git stopped halfway put back as it was before it started. */
 export async function abortOf(cwd: string): Promise<{ aborted: Midway["kind"] }> {
@@ -339,6 +356,7 @@ export async function continueOf(cwd: string): Promise<{ continued: Midway["kind
   if (!m) throw new Error("Nothing is halfway here to finish.");
   const left = (await statusOf(root)).conflicted;
   if (left.length) throw new Error(`${left.length === 1 ? `${left[0]} still clashes` : `${left.length} files still clash`}. Mark ${left.length === 1 ? "it" : "each"} resolved first.`);
+  await noneMarked(root);
   // No editor opens: git's own message for the merge or the commit being carried on is kept.
   const editor = { GIT_EDITOR: "true", GIT_SEQUENCE_EDITOR: "true" };
   const r = m.kind === "merge" ? await run(root, ["commit", "--no-edit", "-q"], editor, 300_000) : await run(root, [m.kind, "--continue"], editor, 300_000);

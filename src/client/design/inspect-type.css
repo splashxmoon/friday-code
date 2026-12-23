@@ -1,0 +1,48 @@
+/* The Type section, its cards, and type styles there and in the Tokens tab. */
+
+.dzt-weight[data-quiet] { --ui-selc-ink: var(--text-muted); }
+
+/* ── The card of the rarer half ── */
+.dzt-card { display: flex; flex-direction: column; gap: 10px; }
+.dzt-sample { display: flex; align-items: center; justify-content: center; box-sizing: border-box; height: 64px; padding: 0 12px; overflow: hidden; border-radius: var(--r-md); background: var(--hover); color: var(--ink); }
+.dzt-sample > span { overflow: hidden; font-size: 24px; line-height: 40px; text-overflow: ellipsis; white-space: nowrap; }
+/* As high whatever tab is open, so the tabs stay where the pointer is. */
+.dzt-body { height: min(376px, calc(100vh - 220px)); margin: 0 -6px 0 -2px; padding: 1px 6px 4px 2px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.dzt-body .dz-row { grid-template-columns: 72px minmax(0, 1fr); }
+.dzt-group { display: flex; flex-direction: column; gap: 7px; margin-top: 3px; padding-top: 10px; border-top: 1px solid var(--border); }
+.dzt-group:empty { display: none; }
+.dzt-switch { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 12px; line-height: 18px; color: var(--ink); cursor: pointer; }
+.dzt-switch > span:first-child { flex: 1 1 auto; min-width: 0; }
+
+/* ── An axis of a variable font ── */
+.dzt-axis { display: grid; grid-template-columns: 72px minmax(0, 1fr) 62px; align-items: center; gap: 8px; }
+.dzt-slide { appearance: none; width: 100%; min-width: 0; height: 20px; margin: 0; background: none; cursor: pointer; touch-action: pan-y; }
+.dzt-slide::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--acc) var(--dzt-at), color-mix(in srgb, var(--ink) 14%, transparent) var(--dzt-at)); }
+.dzt-slide::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: -5px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .16), 0 1px 3px rgb(0 0 0 / .24); }
+.dzt-slide:focus-visible { outline: none; }
+.dzt-slide:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+
+/* ── Type styles ── */
+.dzt-styles, .dzt-form { display: flex; flex-direction: column; gap: 10px; }
+.dzt-list { max-height: 320px; margin: -4px -6px 0; overflow-y: auto; overscroll-behavior: contain; }
+.dzt-style { display: flex; align-items: center; padding-inline-end: 4px; border-radius: var(--r-sm); }
+.dzt-style:hover, .dzt-style:focus-within { background: var(--hover); }
+.dzt-style > button:first-child { display: flex; flex: 1 1 0; align-items: center; gap: 8px; min-width: 0; height: 36px; padding: 0 6px 0 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); font: inherit; text-align: start; cursor: pointer; }
+.dzt-style > button:first-child:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.dzt-style .dzt-ag { flex: 1 1 auto; min-width: 56px; }
+.dzt-style .dz-aside { flex: 0 1 auto; font-size: 11.5px; }
+.dzt-style svg { flex: none; }
+.dzt-style > button:first-child > svg { color: var(--acc); }
+.dzt-ag { overflow: hidden; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+.dzt-name { flex: 1 1 auto; }
+.dzi-open .dzt-name + .dz-aside { flex: none; }
+.dzt-acts { display: flex; flex-direction: column; gap: 6px; }
+.dzt-back { display: flex; align-items: center; justify-content: space-between; margin: -4px -6px -4px; }
+.dzt-tok .dzt-ag { flex: 1 1 auto; min-width: 40%; }
+.dzt-tok .dz-tok__open { height: 32px; }
+@media (pointer: coarse) { .dzt-tok .dz-tok__open { height: 40px; } }
+/* On a phone the card has little height, so all of it scrolls as one. */
+@media (max-width: 640px) {
+  .dzt-sample { height: 44px; }
+  .dzt-body { height: auto; overflow: visible; }
+}

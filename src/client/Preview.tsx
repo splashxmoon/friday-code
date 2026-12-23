@@ -216,7 +216,14 @@ async function shrink(png: string): Promise<{ url: string; w: number; h: number 
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
-  c.getContext("2d")?.drawImage(img, 0, 0, w, h);
+  const g = c.getContext("2d");
+  // JPEG has no see-through: a page with no background of its own came out black (the app pass, panels-21). White under it, as a
+  // browser draws one.
+  if (g) {
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, w, h);
+    g.drawImage(img, 0, 0, w, h);
+  }
   return { url: c.toDataURL("image/jpeg", 0.72), w, h };
 }
 
@@ -491,6 +498,9 @@ function PreviewPanelDrawn({
     setBusy("stop");
     try {
       await ask("stop", { method: "POST", body: JSON.stringify({ cwd }) });
+      // Tabs on the server just stopped show its Start screen, not the dead page under "Running" (panels-12).
+      const port = info ? String(info.port) : "";
+      if (port) setTabs((ts) => ts.map((t) => (portOf(addressOf(t.seen ?? (t.url || src))) === port ? moved(t, "", src) : t)));
       setInfo(null);
       setSrc("");
     } catch (e) {
@@ -630,7 +640,11 @@ function PreviewPanelDrawn({
     if (work && !/^[a-z][\w+.-]*:\/\//i.test(t) && (/\s/.test(t) || !/\.[a-z]{2,}|^localhost|:\d/i.test(t))) return go(`https://duckduckgo.com/?q=${encodeURIComponent(t)}`, target);
     // In Work, a site is https unless it is this computer, an address or a port (w2 #5: example.com loaded as http).
     if (work && !/^[a-z][\w+.-]*:\/\//i.test(t) && !t.startsWith("/") && !/^(localhost|127\.|\d{1,3}(\.\d{1,3}){3}|\[)|:\d+(\/|$)|\.(local|localhost|test)(\/|:|$)/i.test(t)) return go(`https://${t}`, target);
-    const guess = /^[a-z][\w+.-]*:\/\//i.test(t) ? t : t.startsWith("/") && src ? new URL(t, src).toString() : `http://${t}`;
+    // Words with spaces are no address: said plainly, the page left as it was (the app pass, panels-23: "Nothing is running at
+    // not%20a%20url%20at%20all", and "/" after it resolved against that and drew a blank page marked Running).
+    if (!/^[a-z][\w+.-]*:\/\//i.test(t) && !t.startsWith("/") && /\s/.test(t)) return setFlash(`“${t}” isn't an address. Type one like localhost:3000, or a path like /about.`);
+    const base = src && !/%20/.test(((u) => { try { return new URL(u).host; } catch { return "%20"; } })(src)) ? src : ours[0]?.url;
+    const guess = /^[a-z][\w+.-]*:\/\//i.test(t) ? t : t.startsWith("/") && base ? new URL(t, base).toString() : `http://${t}`;
     try {
       const url = new URL(guess).toString();
       setTyped("");
@@ -894,23 +908,26 @@ function PreviewPanelDrawn({
       setFlash(/not found|unknown|404/i.test((e as Error).message) ? "Update Friday to stop servers from here." : (e as Error).message);
     }
   };
-  const serverItem = (s: LocalServer): MenuItem => {
+  // One elsewhere on this computer is somebody else's (another project, Friday's own editor, another window's): opened from here,
+  // never stopped from here, and named by what runs it rather than a bare port (panels-9).
+  const serverItem = (s: LocalServer, here = true): MenuItem => {
     const label = s.url.replace(/^https?:\/\//, "");
+    const what = s.command.length > 28 ? `${s.command.slice(0, 27)}…` : s.command;
     return {
       label,
       title: s.command,
       icon: "server",
-      ...(s.ready ? { live: true } : { hint: "Starting" }),
+      ...(!s.ready ? { hint: "Starting" } : here || !what ? { live: true } : { hint: what }),
       checked: !!shown && (s.preview && !!src ? shown === src : shown.replace(/\/$/, "") === s.url),
       onSelect: () => (s.preview && src ? setUrl(src) : go(s.url)),
-      ...(s.preview || s.stop ? { action: { icon: "stop" as const, label: `Stop ${label}`, disabled: s.preview && busy === "stop", onSelect: () => void stopServer(s) } } : {}),
+      ...(here && (s.preview || s.stop) ? { action: { icon: "stop" as const, label: `Stop ${label}`, disabled: s.preview && busy === "stop", onSelect: () => void stopServer(s) } } : {}),
     };
   };
   const serverItems = (): MenuItem[] =>
     servers.length
       ? [
-          ...(ours.length ? [{ heading: "Running here" } as MenuItem, ...ours.map(serverItem)] : [{ node: <p className="bw-servers-none">Nothing is running in this project yet.</p>, height: 40 } as MenuItem]),
-          ...(others.length ? [{ heading: "Elsewhere on this computer" } as MenuItem, ...others.map(serverItem)] : []),
+          ...(ours.length ? [{ heading: "Running here" } as MenuItem, ...ours.map((x) => serverItem(x))] : [{ node: <p className="bw-servers-none">Nothing is running in this project yet.</p>, height: 40 } as MenuItem]),
+          ...(others.length ? [{ heading: "Elsewhere on this computer" } as MenuItem, ...others.map((x) => serverItem(x, false))] : []),
         ]
       : [{ node: <p className="bw-servers-none">Nothing is running yet.</p>, height: 40 }];
   // Starting and stopping the project's own server, from the same menu that lists what runs.

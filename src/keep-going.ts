@@ -147,9 +147,10 @@ export const CHECK_IN =
 /**
  * Whether Friday may tell the run on `lane` to carry on at all: it is running, not in Plan mode or waiting on its plan's approval, not
  * held by a person, and not told too often with nothing moving. `asking`: it ended on a question, which the caller answers (an away
- * answer, spec 25 item 5), so a question or decision waiting doesn't stop it; a command to approve always does.
+ * answer, spec 25 item 5), so a question or decision waiting doesn't stop it; a command to approve always does. `facts`: whether its linked
+ * threads are still going is asked of them (stop-hook.ts), not guessed from the note that started its turn.
  */
-export function mayKeepGoing(state: SessionState, events: SessionEvent[], lane: string, o: { asking?: boolean } = {}): boolean {
+export function mayKeepGoing(state: SessionState, events: SessionEvent[], lane: string, o: { asking?: boolean; facts?: boolean } = {}): boolean {
   const run = runOf(state, lane);
   if (run.status !== "running") return false;
   // Waiting on a person: a decision it asked for, a question, a command to approve. Theirs to answer, not Friday's.
@@ -161,14 +162,14 @@ export function mayKeepGoing(state: SessionState, events: SessionEvent[], lane: 
   if (heldByPerson(events, lane)) return false;
   // It asked to be woken in the turn that just ended (wake_me_when): waiting is its choice, and the wake brings it back. Telling
   // it to keep going got "still running" for an answer, a turn spent on nothing (Arun, 2026-12-10).
-  const turnFrom = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && (e.body.type === "instructions.delivered" || e.body.type === "run.started"))?.seq ?? run.sinceSeq;
+  const turnFrom = o.facts ? run.sinceSeq : events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && (e.body.type === "instructions.delivered" || e.body.type === "run.started"))?.seq ?? run.sinceSeq;
   if (Object.values(state.wakes ?? {}).some((w) => w.lane === lane && !w.auto && w.seq > turnFrom)) return false;
   // Told its linked threads started or ended (spec 31 phase 3, group-run.ts): waiting for them is right, and Friday wakes it again.
   // The note that started this turn counts too: it is written before the run it starts, so it sits at or before sinceSeq (the
   // Away walk, 2026-12-14: the parent was told to carry on right after "The person started the linked threads", and answered it).
   const delivered = new Set(events.flatMap((e) => (e.seq > run.sinceSeq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "instructions.delivered" ? e.body.seqs : [])));
   const told = events.findLast((e) => (e.seq > run.sinceSeq || delivered.has(e.seq)) && (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && e.actor.kind !== "human");
-  if (told?.body.type === "instruction" && /^\[Friday\] (?:The person started the linked threads|Linked threads? (?:ended|"))/.test(told.body.text)) return false;
+  if (!o.facts && told?.body.type === "instruction" && /^\[Friday\] (?:The person started the linked threads|Linked threads? (?:ended|"))/.test(told.body.text)) return false;
   // It put linked threads to the person as a plan card (spec 31 phase 3): their Start is the next move, not more of this turn.
   if (events.some((e) => e.seq > run.sinceSeq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "split.proposed" && !events.some((x) => x.body.type === "split.answered" && x.body.id === (e.body as { id: string }).id))) return false;
   // A pause another mate passed on (the person told it, or its lead did), or its own words that it holds as told: holding, as the

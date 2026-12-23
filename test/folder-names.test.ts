@@ -1,12 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { namedBranch, spareBranch } from "../src/client/branch-names.js";
+import { spareBranch } from "../src/client/branch-names.js";
 import { byRepo, folderLine, folderName, madeByFriday, ranked } from "../src/client/Workspace.js";
 
-// A row shows only a branch somebody named (audit CODE-15 A); Friday's spares are never offered (audit CODE-16 A).
-test("named branches are told from generated ones", () => {
-  for (const b of ["dev", "fix/export-timeout", "feature/login", "release/1.2"]) assert.equal(namedBranch(b), true, b);
-  for (const b of ["main", "master", "friday/2026-11-04-0519", "2026-11-04-1132", "friday/spare-3", "claude/b37001cc", "codex/fix-it", undefined, ""]) assert.equal(namedBranch(b), false, String(b));
+// Friday's spares are never offered (audit CODE-16 A).
+test("Friday's spare branches are told from a person's", () => {
   assert.equal(spareBranch("friday/spare-ab12"), true);
   assert.equal(spareBranch("feature/spare-parts"), false);
 });

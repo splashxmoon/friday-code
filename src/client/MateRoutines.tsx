@@ -8,6 +8,7 @@ import { parseSchedule } from "../schedule-words.js";
 import { api } from "./api.js";
 import type { Identity } from "./storage.js";
 import { mateOn, refreshTeam } from "./Teammates.js";
+import { useRunNote } from "./run-note.js";
 import { screensOn } from "./screen-store.js";
 import { Switch, useConfirm } from "./ui.js";
 import { TimeField } from "./time-field.js";
@@ -90,6 +91,7 @@ export function MateRoutines({ identity, lane }: { identity: Identity; lane: str
   const [editing, setEditing] = useState<CheckIn | null>(null);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
+  useRunNote(m, note, () => setNote(""));
   // The routine whose Run history is open under the list.
   const [history, setHistory] = useState<string | null>(null);
   if (!m) return null;

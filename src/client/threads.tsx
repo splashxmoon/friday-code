@@ -42,6 +42,34 @@ function saveClosed(v: string[]): void {
   }
 }
 
+/**
+ * Each thread's place in the strip, fixed the first time it is seen (the app pass, tough-6): openedAt moves on every send (for the
+ * sidebar), and tabs sorted by it changed places as you wrote. Kept across launches, the newest 400.
+ */
+const ORDER_KEY = "mpa.threadTabOrder";
+let tabOrder: Record<string, number> | null = null;
+export function tabPlace(sid: string, at: number): number {
+  if (!tabOrder) {
+    try {
+      const v = JSON.parse(localStorage.getItem(ORDER_KEY) ?? "{}") as unknown;
+      tabOrder = v && typeof v === "object" ? (v as Record<string, number>) : {};
+    } catch {
+      tabOrder = {};
+    }
+  }
+  const had = tabOrder[sid];
+  if (typeof had === "number") return had;
+  tabOrder[sid] = at;
+  const keep = Object.entries(tabOrder).sort((a, b) => a[1] - b[1]).slice(-400);
+  tabOrder = Object.fromEntries(keep);
+  try {
+    localStorage.setItem(ORDER_KEY, JSON.stringify(tabOrder));
+  } catch {
+    /* a preference */
+  }
+  return at;
+}
+
 const openSession = (sid: string, invite?: string) => dispatchEvent(new CustomEvent("friday:open-session", { detail: { sid, ...(invite ? { invite } : {}) } }));
 const labelOf = (r: RecentSession) => r.alias || r.title || "Untitled";
 
@@ -169,7 +197,7 @@ export function ThreadTabs({ sid, title, project, identity, tool, running, onRen
   const threads = d.recents
     .filter((r) => r.sid !== sid && r.repos?.[0]?.name === project.name && !isTeamSid(r.sid) && !closed.includes(r.sid) && !bar?.away?.(r.sid))
     .concat(here)
-    .sort((a, b) => a.openedAt - b.openedAt);
+    .sort((a, b) => tabPlace(a.sid, a.openedAt) - tabPlace(b.sid, b.openedAt));
   // As many as fit, each wide enough to read: the open one, one shown beside it in the bar, and the newest others; the rest are
   // in the All threads list (Arun, 2026-12-09: "I need this product to be so easy to use and navigate"; the audit's fix 6: four
   // threads shrank to "SLO…", "A…" and a "4 ▾", a second, unreadable list of what the sidebar already lists).
@@ -191,7 +219,9 @@ export function ThreadTabs({ sid, title, project, identity, tool, running, onRen
   const offStrip = threads.filter((r) => !tabbed.includes(r)).map((r) => r.sid);
   const hiddenNeeds = [...over.hidden, ...offStrip].some((x) => standing(d, x).state === "needs");
   listedNow.current = tabbed.map((r) => r.sid).join(",");
-  tooMany.current = over.any && tabbed.length > 1;
+  // Only a measure of the tabs drawn now: one taken before the last cut still ran past the edge and cut a tab that fitted, leaving two
+  // tabs and "22 ⌄" beside room for a third (the app pass, thread-16).
+  tooMany.current = over.any && tabbed.length > 1 && over.n === tabbed.length;
   return (
     <div className="thr-tabs" data-fits={fits}>
       <div ref={strip} className="thr-strip" role="tablist" aria-label={`Threads in ${name}`} data-l={over.left || undefined} data-r={over.right || undefined}>

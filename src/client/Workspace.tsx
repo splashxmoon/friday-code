@@ -150,7 +150,7 @@ interface Data {
 const CACHE_MS = 60_000;
 const cache = new Map<string, { at: number; value: unknown }>();
 
-async function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
+export async function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value as T;
   const value = await load();
@@ -159,6 +159,18 @@ async function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
 }
 
 export const forgetWorkspaceCache = () => cache.clear();
+
+/**
+ * The repositories on GitHub. The machine's gh first, since it can clone into a real checkout. If it has nothing to say (no machine, no
+ * gh, not signed in), the workspace's own GitHub connection, which knows the same list.
+ */
+export async function githubRepos(identity: Identity): Promise<NonNullable<Data["github"]>> {
+  const none: NonNullable<Data["github"]> = { installed: false, available: false, repos: [] };
+  const here = (await cached("github", () => hostApi<Data["github"]>(identity, "/api/runner/github")).catch(() => none)) ?? none;
+  if (here.repos.length) return here;
+  const c = await api<{ connection: string; repos: GithubRepo[] }>(identity, "/api/github/repos").catch(() => null);
+  return c?.repos.length ? { installed: true, available: true, account: c.connection, repos: c.repos, from: "connection" } : here;
+}
 
 function useWorkspaceData(identity: Identity, tool: EngineTool, open: boolean, nonce = 0): Data {
   const [data, setData] = useState<Data>({ recent: null, github: null, sessions: null });
@@ -177,21 +189,7 @@ function useWorkspaceData(identity: Identity, tool: EngineTool, open: boolean, n
       },
       () => set({ recent: [] }),
     );
-    // The machine's gh first, since it can clone into a real checkout. If it
-    // has nothing to say — no machine, no gh, not signed in — ask the
-    // workspace's own GitHub connection, which knows the same list.
-    void cached("github", () => hostApi<Data["github"]>(identity, "/api/runner/github"))
-      .then(
-        (r) => r,
-        () => ({ installed: false, available: false, repos: [] }) as NonNullable<Data["github"]>,
-      )
-      .then(async (r) => {
-        const fromMachine = r ?? { installed: false, available: false, repos: [] as GithubRepo[] };
-        if (fromMachine.repos.length) return set({ github: fromMachine });
-        const c = await api<{ connection: string; repos: GithubRepo[] }>(identity, "/api/github/repos").catch(() => null);
-        if (!live) return;
-        set({ github: c && c.repos.length ? { installed: true, available: true, account: c.connection, repos: c.repos, from: "connection" } : fromMachine });
-      });
+    void githubRepos(identity).then((github) => set({ github }));
     // Not cached: this one is a local directory read, and a list of "your
     // recent sessions" that is a minute out of date is the list missing the
     // session you just left.
@@ -216,7 +214,7 @@ function useWorkspaceData(identity: Identity, tool: EngineTool, open: boolean, n
  * recognised by shape instead. Wrong only for a folder that genuinely lives
  * two levels under /Users, which is not a folder anybody keeps code in.
  */
-const shortPath = (p: string, home = "") => {
+export const shortPath = (p: string, home = "") => {
   if (home && p.startsWith(home)) return `~${p.slice(home.length)}`;
   return p.replace(/^(\/Users|\/home|[A-Za-z]:\\Users)[\/\\][^\/\\]+/, "~");
 };
@@ -391,6 +389,9 @@ export function WorkspaceCard({
 
   const onDrop = async (e: DragEvent) => {
     e.preventDefault();
+    // The finder is drawn inside the message box: a folder dropped here is the project, never also attached to the message (the
+    // app pass, start-6).
+    e.stopPropagation();
     setDrag(false);
     const file = e.dataTransfer.files[0];
     if (!file) return;
@@ -611,6 +612,7 @@ export function WorkspaceCard({
       style={place}
       onDragOver={(e) => {
         e.preventDefault();
+        e.stopPropagation();
         setDrag(true);
       }}
       onDragLeave={() => setDrag(false)}
@@ -755,11 +757,12 @@ export function WorkspaceCard({
           <kbd>tab</kbd> completes
         </span>
       ),
-      items: [
-        ...typedRows.map((f): PickItem => ({ key: `path:${f.path}`, kind: f.isRepo && !plain ? "repo" : "folder", title: f.name, ...(f.isRepo && !plain && f.branch ? { branch: f.branch } : {}), sub: shortPath(f.path, data.home), busy: busy === f.path, complete: shortPath(f.path, data.home), run: () => choose(f) })),
-        // The path as typed, for a folder the list can't show (a hidden one, or one typed whole).
+      items: ((rows: PickItem[], use: PickItem) => (/[\\/]$/.test(query) ? [use, ...rows] : [...rows, use]))(
+        typedRows.map((f): PickItem => ({ key: `path:${f.path}`, kind: f.isRepo && !plain ? "repo" : "folder", title: f.name, ...(f.isRepo && !plain && f.branch ? { branch: f.branch } : {}), sub: shortPath(f.path, data.home), busy: busy === f.path, complete: shortPath(f.path, data.home), run: () => choose(f) })),
+        // The path as typed, for a folder the list can't show (a hidden one, or one typed whole). A path typed whole (Tab completes
+        // it to "…/name/") puts it first, so Enter takes that folder and not the first one inside it (the app pass, start-7).
         { key: "use", kind: "use", title: `Use ${query.split(/[\\/]/).filter(Boolean).pop() ?? query}`, sub: shortPath(query), busy: busy === query, run: () => void byPath(query) },
-      ],
+      ),
     });
   } else if (searching && !scoped) {
     // A name searches every source at once, the recent ones first; a folder already listed isn't listed again under another.
@@ -814,7 +817,8 @@ export function WorkspaceCard({
     if (e.key === "Tab") {
       e.preventDefault();
       // A path completes like a terminal; anything else steps to the next source.
-      const done = looksLikePath ? flat[at]?.complete : undefined;
+      // On the typed path's own row (first once it ends in "/"), Tab goes on into its first folder.
+      const done = looksLikePath ? (flat[at]?.complete ?? (flat[at]?.kind === "use" ? flat.find((x) => x.complete)?.complete : undefined)) : undefined;
       if (done) return setQ(`${done}/`);
       return cycle(e.shiftKey ? -1 : 1);
     }
@@ -916,6 +920,7 @@ export function WorkspaceCard({
       style={place}
       onDragOver={(e) => {
         e.preventDefault();
+        e.stopPropagation();
         setDrag(true);
       }}
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDrag(false)}
@@ -1431,6 +1436,7 @@ export function useExtraDirs(identity: Identity, folder: string, value: string[]
     let live = true;
     setKept([]);
     setErr("");
+    if (!folder) return;
     void hostApi<{ folder: FolderInfo }>(identity, `/api/runner/describe?path=${encodeURIComponent(folder)}&dirs=1`).then(
       (r) => live && setKept(r.folder.dirs ?? []),
       () => {},

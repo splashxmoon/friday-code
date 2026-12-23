@@ -1,4 +1,6 @@
 import type { Redis } from "ioredis";
+import { isOwnModel, ownModelParts } from "./own-model-id.js";
+import { plainModel } from "./plain-model.js";
 import { ENGINE_TOOLS, MAIN_LANE, type EngineTool, type SessionEvent } from "./types.js";
 
 /**
@@ -24,9 +26,23 @@ export interface Tokens {
   output: number;
 }
 
+/** One model's part of a day: which tool ran it, and what it used there. */
+export interface ModelUse extends Tokens {
+  tool: UsageTool;
+  /** As its tool reports it, plain ("claude-opus-5-6"); `own:<id>` for one of your own models; "" when the tool never said. */
+  model: string;
+  /** Of `input`, what was written to a cache, which some providers charge more for. */
+  write: number;
+  turns: number;
+  /** What it comes to at the model's list price (usage-cost.ts); null when Friday knows no price for it. Absent until priced. */
+  usd?: number | null;
+}
+
 export interface UsageDay {
   day: string;
   tools: Partial<Record<UsageTool, Tokens & { turns: number }>>;
+  /** The same by model, from the day Friday began counting them (2026-12-22): empty before it. */
+  models?: ModelUse[];
   carried: { spent: number; sent: number; count: number };
 }
 
@@ -111,6 +127,15 @@ export function lastRunStart(events: SessionEvent[], lane: string, before: numbe
   return 0;
 }
 
+/** A model's name as a field of the day's record holds it: plain, no separator in it, one of your own by its entry alone. */
+const modelField = (model: string | undefined) => {
+  if (!model || model === "auto") return "";
+  if (isOwnModel(model)) return `own:${ownModelParts(model)?.entry ?? ""}`;
+  return plainModel(model).replaceAll("|", "").slice(0, 120);
+};
+/** "m|claude|claude-opus-5-6|input" */
+const MODEL_FIELD = /^m\|([^|]+)\|([^|]*)\|(input|cached|output|write|turns)$/;
+
 export class ToolUsage {
   constructor(
     private redis: Redis,
@@ -125,24 +150,39 @@ export class ToolUsage {
     return `${this.prefix}tooldays:${ws}:${d}`;
   }
 
-  /** One turn's tokens for a tool. Never throws: a lost count must not cost the work. */
-  async record(ws: string, tool: UsageTool, t: Tokens): Promise<void> {
+  private modelsKey(ws: string) {
+    return `${this.prefix}toolmodels:${ws}`;
+  }
+
+  /**
+   * One turn's tokens for a tool, and for the model that did it (`model`, as the tool said it, else the one it was set to). Friday
+   * Code reports each step of a turn on its own: `turn: false` on all but its first, so a turn counts once. Never throws: a lost
+   * count must not cost the work.
+   */
+  async record(ws: string, tool: UsageTool, t: Tokens & { cacheWrite?: number; model?: string }, turn = true): Promise<void> {
     if (!ws || n(t.input) + n(t.cached) + n(t.output) === 0) return;
     const k = this.key(ws);
     const daily = this.dailyKey(ws);
+    const m = `m|${tool}|${modelField(t.model)}`;
     try {
-      await this.redis
+      const tx = this.redis
         .multi()
         .hincrby(k, `${tool}:input`, n(t.input))
         .hincrby(k, `${tool}:cached`, n(t.cached))
         .hincrby(k, `${tool}:output`, n(t.output))
-        .hincrby(k, `${tool}:turns`, 1)
-        .expire(k, KEEP_S)
-        .hincrby(daily, tool, 1)
-        // And by the hour it came in (UTC), so the year can be told in the person's own days (daily).
-        .hincrby(daily, `h:${new Date().getUTCHours()}`, 1)
-        .expire(daily, DAILY_KEEP_S)
-        .exec();
+        .hincrby(k, `${m}|input`, n(t.input))
+        .hincrby(k, `${m}|cached`, n(t.cached))
+        .hincrby(k, `${m}|output`, n(t.output));
+      if (n(t.cacheWrite)) tx.hincrby(k, `${m}|write`, Math.min(n(t.cacheWrite), n(t.input)));
+      if (turn)
+        tx.hincrby(k, `${tool}:turns`, 1)
+          .hincrby(k, `${m}|turns`, 1)
+          .hincrby(daily, tool, 1)
+          // And by the hour it came in (UTC), so the year can be told in the person's own days (daily).
+          .hincrby(daily, `h:${new Date().getUTCHours()}`, 1)
+          .expire(daily, DAILY_KEEP_S);
+      // The first day counted by model: a range that starts before it says so.
+      await tx.expire(k, KEEP_S).set(this.modelsKey(ws), dayOf(), "NX").exec();
     } catch {
       // Counting is not the work.
     }
@@ -169,6 +209,11 @@ export class ToolUsage {
     }
   }
 
+  /** The day counting by model began, or null before any turn was. */
+  async modelsSince(ws: string): Promise<string | null> {
+    return this.redis.get(this.modelsKey(ws)).catch(() => null);
+  }
+
   /** The last `days` days, oldest first. */
   async history(ws: string, days = 30): Promise<UsageDay[]> {
     const dates = Array.from({ length: days }, (_, i) => dayOf(Date.now() - (days - 1 - i) * 86_400_000));
@@ -179,7 +224,16 @@ export class ToolUsage {
         const get = (f: string) => Number(h[`${tool}:${f}`] ?? 0);
         if (get("turns") || get("input") || get("output")) tools[tool] = { input: get("input"), cached: get("cached"), output: get("output"), turns: get("turns") };
       }
-      return { day: dates[i]!, tools, carried: { spent: Number(h["carried:spent"] ?? 0), sent: Number(h["carried:sent"] ?? 0), count: Number(h["carried:count"] ?? 0) } };
+      const models = new Map<string, ModelUse>();
+      for (const [f, v] of Object.entries(h)) {
+        const at = MODEL_FIELD.exec(f);
+        if (!at) continue;
+        const key = `${at[1]}|${at[2]}`;
+        const m = models.get(key) ?? { tool: at[1] as UsageTool, model: at[2]!, input: 0, cached: 0, output: 0, write: 0, turns: 0 };
+        m[at[3] as "input"] = Number(v) || 0;
+        models.set(key, m);
+      }
+      return { day: dates[i]!, tools, models: [...models.values()], carried: { spent: Number(h["carried:spent"] ?? 0), sent: Number(h["carried:sent"] ?? 0), count: Number(h["carried:count"] ?? 0) } };
     });
   }
 

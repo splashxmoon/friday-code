@@ -422,11 +422,15 @@ function markBubble(block: HTMLElement | null) {
   };
 }
 
+type LiveBlockProps = CustomRendererProps & { /** Only its large view, over the window, and what closing it does. */ onClose?: () => void };
+
 /** A fenced ```html, ```svg or ```mermaid block, drawn instead of printed (AnswerParts routes them here). */
-function LiveBlockDrawn({ code, language, isIncomplete }: CustomRendererProps) {
+function LiveBlockDrawn({ code, language, isIncomplete, onClose }: LiveBlockProps) {
   const kind = (language.toLowerCase() === "svg" ? "svg" : language.toLowerCase() === "mermaid" ? "mermaid" : "html") as LiveKind;
   const [showCode, setShowCode] = useState(false);
-  const [big, setBig] = useState(false);
+  // Asked for from its code (AnswerParts DrawnOnAsk): its large view alone, there until closed.
+  const [big, setBigNow] = useState(!!onClose);
+  const setBig = (v: boolean) => (v || !onClose ? setBigNow(v) : onClose());
   const [copied, setCopied] = useState(false);
   const meta = KINDS[kind];
   const exporter = useRef<(() => Promise<string>) | null>(null);
@@ -468,10 +472,12 @@ function LiveBlockDrawn({ code, language, isIncomplete }: CustomRendererProps) {
       </span>
       {!isIncomplete && (
         <span className="live-acts">
-          <button type="button" className={`live-btn ${showCode ? "on" : ""}`} aria-pressed={showCode} onClick={() => setShowCode((v) => !v)}>
-            <Icon name="code" size={13} />
-            Code
-          </button>
+          {!onClose && (
+            <button type="button" className={`live-btn ${showCode ? "on" : ""}`} aria-pressed={showCode} onClick={() => setShowCode((v) => !v)}>
+              <Icon name="code" size={13} />
+              Code
+            </button>
+          )}
           <button type="button" className="icon-btn tiny" title={copied ? "Copied" : "Copy the code"} aria-label="Copy the code" onClick={copy}>
             <Icon name={copied ? "check" : "copy"} size={13} />
           </button>
@@ -527,10 +533,12 @@ function LiveBlockDrawn({ code, language, isIncomplete }: CustomRendererProps) {
   }
   return (
     <>
-      <div ref={own} className="live-block">
-        {head(false)}
-        {showCode ? <pre className="live-code"><code>{code}</code></pre> : <LiveFrame kind={kind} code={code} exporter={exporter} />}
-      </div>
+      {!onClose && (
+        <div ref={own} className="live-block">
+          {head(false)}
+          {showCode ? <pre className="live-code"><code>{code}</code></pre> : <LiveFrame kind={kind} code={code} exporter={exporter} />}
+        </div>
+      )}
       {big &&
         createPortal(
           <div className="overlay live-overlay" onClick={(e) => e.target === e.currentTarget && setBig(false)}>
@@ -598,7 +606,7 @@ export function LiveImage(props: React.ImgHTMLAttributes<HTMLImageElement> & { /
 }
 
 /** A drawing that can't be drawn is one quiet line in the answer, the rest of the answer as it was (guard.tsx). */
-export function LiveBlock(props: CustomRendererProps) {
+export function LiveBlock(props: LiveBlockProps) {
   return (
     <Guard where="live block" reset={props.code} fallback={(c) => <GuardLine caught={c} label="This drawing couldn't be shown" />}>
       <LiveBlockDrawn {...props} />

@@ -7,6 +7,9 @@ import { PinnedLine, useDocked } from "../decision-dock-store.js";
 import { Suspense, lazy, useContext, useEffect, useRef, useState } from "react";
 import { agentNameFor } from "../agent-name.js";
 import { api } from "../api.js";
+import { argsOf } from "../args.js";
+import { editCounts } from "../../rich-steps.js";
+import { type Step, stepFor } from "../Response.js";
 import { approvers } from "../../agent-state.js";
 import { cn } from "@/lib/utils";
 import { headlineClass } from "../../command-class.js";
@@ -25,6 +28,33 @@ import { KitApprovalCard } from "./shared.js";
 const MatePermission = lazy(() => import("./mate-permission.js").then((m) => ({ default: m.MatePermission })));
 const ExpiredCard = lazy(() => import("./mate-permission.js").then((m) => ({ default: m.ExpiredCard })));
 export const RuleSavedLine = lazy(() => import("./mate-permission.js").then((m) => ({ default: m.RuleSavedLine })));
+
+// The change an edit asks to make, drawn as its card in the turn draws it.
+const StepBody = lazy(() => import("../RichSteps.js").then((m) => ({ default: m.StepBody })));
+
+/**
+ * The change a live ask is about: the one edit its agent has sent and had no answer to, to the very file the ask names. Two of them to
+ * that file, or an ask that names more than one thing: none, so a yes is never to a change that isn't the one in sight.
+ */
+export function askedEdit(events: readonly SessionEvent[], lane: string, before: number, items: readonly string[]): Step | null {
+  // "Edit /a/file.ts", as the runner words it (adapters.ts askedItem).
+  const named = items.length === 1 ? items[0]!.slice(items[0]!.indexOf(" ") + 1) : "";
+  const answered = new Set<string>();
+  const found: Step[] = [];
+  for (let i = named ? events.length - 1 : -1; i >= 0; i--) {
+    const e = events[i]!;
+    if ((e.lane ?? MAIN_LANE) !== lane) continue;
+    if (e.body.type === "run.started") break;
+    if (e.body.type === "tool.result") answered.add(e.body.callId);
+    if (e.body.type !== "agent.message" || e.seq > before + 5) continue;
+    for (const call of e.body.toolCalls) {
+      const args = argsOf(call);
+      if (answered.has(call.id) || !editCounts(args) || (args.file_path ?? args.path) !== named) continue;
+      found.push({ id: call.id, ...stepFor(call, args), state: "waiting", call: { name: call.name, args, output: "", startedAt: e.ts } });
+    }
+  }
+  return found.length === 1 ? found[0]! : null;
+}
 
 /**
  * A permission request once answered: one quiet line where the card was, saying who said what to which command, and when
@@ -215,12 +245,17 @@ export function useAskKeys(on: boolean): { card: React.RefObject<HTMLDivElement 
   const escOff = useContext(AskEscOff);
   useEffect(() => {
     if (!on) return;
+    const OVER = '[role="dialog"], [role="menu"], [role="listbox"]';
+    // Whether something was open over the page as the key went down, seen before anything handles it: the palette closes itself on
+    // the same Esc, and by the time it reaches here it is gone, so the Esc that closed it answered the ask no too (tough-2).
+    let overAtStart = false;
+    const onStart = () => void (overAtStart = !!document.querySelector(OVER));
     const onKey = (e: KeyboardEvent) => {
       const yes = e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
-      if ((e.key !== "Escape" && !yes) || (escOff && !yes) || e.defaultPrevented || e.isComposing) return;
+      if ((e.key !== "Escape" && !yes) || (escOff && !yes) || e.defaultPrevented || e.isComposing || overAtStart) return;
       // The kit's card too (.apv-kit, the one in use since 2026-11-28): left out, Esc and ⌘↵ from the feed never reached it.
       const cards = document.querySelectorAll(".apv[data-needs], .mp[data-needs], .apv-kit[data-needs]");
-      if (cards[cards.length - 1] !== card.current || document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
+      if (cards[cards.length - 1] !== card.current || document.querySelector(OVER)) return;
       const at = document.activeElement as HTMLElement | null;
       if (at && card.current?.contains(at)) return;
       if (at && (at.matches("input, select, [contenteditable='true']") || (at instanceof HTMLTextAreaElement && at.value.trim() !== ""))) return;
@@ -228,8 +263,9 @@ export function useAskKeys(on: boolean): { card: React.RefObject<HTMLDivElement 
       if (yes) keys.current?.yes();
       else keys.current?.no();
     };
+    window.addEventListener("keydown", onStart, true);
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    return () => (window.removeEventListener("keydown", onStart, true), document.removeEventListener("keydown", onKey));
   }, [on, escOff]);
   return { card, keys };
 }
@@ -327,6 +363,8 @@ export function PermissionCard({ ev, ctx, docked = false }: { ev: Ev<"engine.app
   // not a sentence that says the kind again), else what a careful command means for you ("can't be brought back from here").
   const plain = b.scope === "commands" && !b.guard ? plainRisk(b.items) : null;
   const note = b.why && !(b.scope === "commands" && !b.guard && restatesKind(b.why, b.items)) ? (b.guard ? b.why.replace(/^[^:]+:\s*/, "") : b.why) : plain?.careful ? plain.risk : "";
+  // An edit asked about mid-turn shows the change itself before the yes.
+  const asked = waiting && b.live && b.scope === "turn" ? askedEdit(ctx.events, lane, ev.seq, b.items) : null;
   // A go-ahead you can answer, as the kit's Approval Card (affectUI Pro, rebuilt; kit experiment 2026-11-28): who and what, the
   // risk in its colour, the command, Always allow as its box, Don't and Run it with their keys. The keys from the feed (⌘J, an
   // empty box) still reach it through the wrapper. Read-only, someone else's computer in Manual, or answered: the card below.
@@ -399,18 +437,25 @@ export function PermissionCard({ ev, ctx, docked = false }: { ev: Ev<"engine.app
         )}
       </div>
       {/* What will run, as a terminal shows it, and what it touches under it. */}
-      <ul className="apv-items">
-        {b.items.map((i) => (
-          <li key={i}>
-            {b.scope === "commands" && (
-              <span className="apv-prompt" aria-hidden="true">
-                $
-              </span>
-            )}
-            <code>{i}</code>
-          </li>
-        ))}
-      </ul>
+      {!asked && (
+        <ul className="apv-items">
+          {b.items.map((i) => (
+            <li key={i}>
+              {b.scope === "commands" && (
+                <span className="apv-prompt" aria-hidden="true">
+                  $
+                </span>
+              )}
+              <code>{i}</code>
+            </li>
+          ))}
+        </ul>
+      )}
+      {asked && (
+        <Suspense fallback={null}>
+          <div className="apv-change"><StepBody s={asked} /></div>
+        </Suspense>
+      )}
       {note && <p className="apv-note">{note}</p>}
       {b.scope === "turn" && !b.live && <p className="apv-note">{b.tool ? ENGINE_NAMES[b.tool] : "This tool"} asks for the whole turn at once: a yes runs it again, able to change files and run commands.</p>}
       {waiting &&

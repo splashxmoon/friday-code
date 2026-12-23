@@ -31,6 +31,8 @@ const tools = ENGINE_TOOLS.filter((t) => t !== "acp");
 export function PrCommandsSettings({ identity }: { identity: Identity }) {
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState("");
+  /** The setting that didn't save, so its row says so and shows what's really kept (settings-7: the switch stayed flipped). */
+  const [failed, setFailed] = useState<keyof PrCommandSettings | null>(null);
   const load = useCallback(() => api<Data>(identity, "/api/pr-commands").then((d) => (setData(d), setErr("")), (e: Error) => setErr(e.message)), [identity]);
   useEffect(() => {
     void load();
@@ -39,14 +41,24 @@ export function PrCommandsSettings({ identity }: { identity: Identity }) {
   }, [load]);
   const put = async (change: Partial<PrCommandSettings>) => {
     if (!data) return;
+    const before = data;
     setData({ ...data, settings: { ...data.settings, ...change } });
     try {
       setData(await api<Data>(identity, "/api/pr-commands", { method: "PATCH", body: JSON.stringify(change) }));
       setErr("");
+      setFailed(null);
     } catch (e) {
+      setData(before);
       setErr((e as Error).message);
+      setFailed(Object.keys(change)[0] as keyof PrCommandSettings);
     }
   };
+  const didntSave = (k: keyof PrCommandSettings) =>
+    failed === k && err ? (
+      <span className="prc-status" data-trouble="" role="alert">
+        Didn't save: {err}
+      </span>
+    ) : undefined;
   if (!data) return err ? <SetSection id="pr-commands" title="/friday in PR comments"><SetRow label="Couldn't load" sub={err} /></SetSection> : null;
   const s = data.settings;
   const looks = Object.values(data.looks).filter((l): l is NonNullable<Look> => !!l);
@@ -60,9 +72,11 @@ export function PrCommandsSettings({ identity }: { identity: Identity }) {
         setting="pr-commands"
         help="A comment on a pull request that starts /friday starts work here, on the pull request's branch, in a copy of your clone. Friday reacts 👀, replies once when it's done, and never merges."
         sub={
+          didntSave("on") ?? (
           <span className="prc-status" data-trouble={trouble ? "" : undefined}>
             {trouble ? trouble : s.on ? `Looks every 2 min while Friday runs on this computer${last ? ` · last look ${relTime(last)}` : ""}` : "Off"}
           </span>
+          )
         }
       >
         <Switch aria-label="Answer /friday in PR comments" checked={s.on} onCheckedChange={(on) => void put({ on })} />
@@ -79,7 +93,7 @@ export function PrCommandsSettings({ identity }: { identity: Identity }) {
           ))}
         </dl>
       </SetRow>
-      <SetRow label="Who can start work" help="Work runs on your plans, so it's yours by default. Nobody without write access is ever answered." stack>
+      <SetRow label="Who can start work" sub={didntSave("who")} help="Work runs on your plans, so it's yours by default. Nobody without write access is ever answered." stack>
         <div className="prc-who" role="radiogroup" aria-label="Who can start work">
           {(
             [
@@ -97,7 +111,7 @@ export function PrCommandsSettings({ identity }: { identity: Identity }) {
           ))}
         </div>
       </SetRow>
-      <SetRow label="Repositories" sub={s.repos.length ? undefined : "None yet"} stack>
+      <SetRow label="Repositories" sub={didntSave("repos") ?? (s.repos.length ? undefined : "None yet")} stack>
         <TagInput
           className="prc-repos"
           aria-label="Repositories"
@@ -108,10 +122,10 @@ export function PrCommandsSettings({ identity }: { identity: Identity }) {
           onChange={(repos) => void put({ repos })}
         />
       </SetRow>
-      <SetRow label="Fixes and tasks by" help="The agent that wrote the PR, if it's here; otherwise this one.">
+      <SetRow label="Fixes and tasks by" sub={didntSave("fixTool")} help="The agent that wrote the PR, if it's here; otherwise this one.">
         <Select aria-label="Fixes and tasks by" value={s.fixTool} onChange={(v) => void put({ fixTool: v as EngineTool | "auto" })} options={toolOptions("The first one ready")} />
       </SetRow>
-      <SetRow label="Reviews by" help="Never the tool that wrote the PR: a review is a second pair of eyes.">
+      <SetRow label="Reviews by" sub={didntSave("reviewTool")} help="Never the tool that wrote the PR: a review is a second pair of eyes.">
         <Select aria-label="Reviews by" value={s.reviewTool} onChange={(v) => void put({ reviewTool: v as EngineTool | "auto" })} options={toolOptions("Another tool than the author's")} />
       </SetRow>
       <SetRow label="Replies" help="👀 when it starts, then one reply when it's done, posted through your own gh login. No progress posts." />
@@ -131,7 +145,7 @@ export function PrCommandsSettings({ identity }: { identity: Identity }) {
           </ul>
         </SetRow>
       )}
-      {err && <SetRow label="Didn't save" sub={err} />}
+      {err && !failed && <SetRow label="Couldn't refresh" sub={err} />}
     </SetSection>
   );
 }

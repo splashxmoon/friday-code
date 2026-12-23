@@ -497,6 +497,7 @@ export class ThreadCombine {
       await this.show(j);
       if (j.auto) await this.deps.stuck?.(j.sid, j.view.error).catch(() => {});
     }
+    await clearSame(j.target, j.base, sha);
     await git(j.target, ["merge", "-q", "--ff-only", sha]);
     j.view.sha = sha;
     j.view.state = "done";
@@ -554,6 +555,8 @@ const verifiedTrees = new Map<string, { ok: boolean; note: string; command?: str
 const treeKey = (target: string, tree: string) => `${((p) => { try { return realpathSync.native(p); } catch { return p; } })(path.resolve(target))}\n${tree}`;
 /** A rehearsal per target at a time: the next waits for the one going, then runs on what is finished by then. */
 const rehearsing = new Map<string, Promise<unknown>>();
+/** The last rehearsal per repository: off which HEAD, its merged tip, and each thread's tree as it was merged, in order. */
+const rolled = new Map<string, { base: string; tip: string; parts: { cwd: string; tree: string }[]; branch?: true }>();
 /** The newest rehearsal asked for, per target: an older one still waiting its turn steps aside. */
 const latest = new Map<string, number>();
 
@@ -622,16 +625,34 @@ export async function rehearse(
       const ok = await git(dir, ["update-ref", "-m", "Friday: finished threads merged", `refs/heads/${branch}`, "HEAD"]).then(() => true, () => false);
       return ok ? { branch } : {};
     };
+    // Each thread's work as a commit, and its tree: what is compared with the last rehearsal's (workCommit makes a new commit each time).
+    const refs: string[] = [];
+    const trees: string[] = [];
+    for (const t of threads) {
+      const ref = await workCommit(t.cwd);
+      refs.push(ref);
+      trees.push(await line(top, ["rev-parse", `${ref}^{tree}`]).catch(() => ""));
+    }
+    // Merged on from the last one's tip when the opener's HEAD hasn't moved and the threads it merged come first, unchanged: forty
+    // threads finishing one by one were 820 merges, each finish merging all the finished ones afresh (2026-12-22).
+    const was = rolled.get(top);
+    const from = was && was.base === base && was.parts.length <= threads.length && was.parts.every((p, i) => p.cwd === threads[i]!.cwd && !!trees[i] && p.tree === trees[i]) && (await line(top, ["rev-parse", "--verify", "-q", `${was.tip}^{commit}`]).catch(() => "")) ? was : null;
+    const skip = from ? from.parts.length : 0;
+    if (from && skip === threads.length && !run) {
+      const tree = await line(top, ["rev-parse", `${from.tip}^{tree}`]);
+      return { ok: true, tree, note: `${threads.length} merged`, ...(branch && from.branch ? { branch } : {}) };
+    }
     const id = randomBytes(4).toString("hex");
     const dir = path.join(worktreeRoot(), `combine-roll-${path.basename(top).toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 20) || "repo"}-${id}`);
-    await inWorktreeLine(top, () => git(top, ["worktree", "add", "-q", "--detach", dir, base], { timeout: 300_000 }));
+    await inWorktreeLine(top, () => git(top, ["worktree", "add", "-q", "--detach", dir, from ? from.tip : base], { timeout: 300_000 }));
     try {
       const modules = path.join(top, "node_modules");
       if (await exists(modules)) await symlink(await realpath(modules).catch(() => modules), path.join(dir, "node_modules"), "junction").catch(() => {});
       const id2 = await who(dir);
-      let lastGood = "";
+      let lastGood = skip > 0 && skip === threads.length - 1 ? await line(dir, ["rev-parse", "HEAD^{tree}"]) : "";
       for (const [i, t] of threads.entries()) {
-        const ref = await workCommit(t.cwd);
+        if (i < skip) continue;
+        const ref = refs[i]!;
         await git(dir, [...id2, "merge", "--no-ff", "--no-commit", ref], { ok: [1] });
         const conflicted = (await git(dir, ["diff", "--name-only", "--diff-filter=U"])).split("\n").filter(Boolean);
         if (conflicted.length) {
@@ -644,6 +665,7 @@ export async function rehearse(
       }
       const tree = await line(dir, ["rev-parse", "HEAD^{tree}"]);
       const kept = await keep(dir);
+      rolled.set(top, { base, tip: await line(dir, ["rev-parse", "HEAD"]), parts: threads.map((t, i) => ({ cwd: t.cwd, tree: trees[i]! })), ...(kept.branch ? { branch: true } : {}) });
       if (!run) return { ok: true, tree, note: `${threads.length} merged`, ...kept };
       const had = verifiedTrees.get(treeKey(top, tree));
       if (had) return had.ok ? { ok: true, tree, note: had.note, cached: true } : { ok: false, tree, note: had.note, ...(had.out ? { out: had.out } : {}), ...(had.command ? { command: had.command } : {}) };
@@ -669,6 +691,36 @@ export async function rehearse(
     .then((r) => (broken.length && !replaced ? { ...r, note: [r.note, ...broken].join("\n") } : r));
 }
 
+/**
+ * Before the merged commit goes onto the opener's folder: a file it brings that is already there, uncommitted, with the very same
+ * content (the opener's agent finished a thread's task itself, and a thread started after carried that work along) is cleared, so the
+ * fast-forward isn't refused ("untracked working tree files would be overwritten") while nothing of the person's is lost. One that
+ * differs is said by name, never overwritten: Bring together stopped on it again and again (2026-12-22, never-stuck case 7).
+ */
+export async function clearSame(target: string, base: string, sha: string): Promise<void> {
+  const brings = new Set((await git(target, ["diff", "--name-only", "--no-renames", base, sha])).split("\n").filter(Boolean));
+  if (!brings.size) return;
+  const here = (await git(target, ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"])).split("\0").filter(Boolean);
+  const touched = here.map((l) => ({ code: l.slice(0, 2), file: l.slice(3) })).filter((x) => brings.has(x.file));
+  if (!touched.length) return;
+  const differ: { code: string; file: string }[] = [];
+  const same: { code: string; file: string }[] = [];
+  for (const t of touched) {
+    const want = await line(target, ["rev-parse", "--verify", "-q", `${sha}:${t.file}`]).catch(() => "");
+    const have = (await exists(path.join(target, t.file))) ? await line(target, ["hash-object", "--", t.file]).catch(() => "?") : "";
+    (want === have && !t.code.includes("U") ? same : differ).push(t);
+  }
+  if (differ.length) {
+    const names = differ.map((t) => t.file);
+    throw new Error(`${names.slice(0, 5).join(", ")}${names.length > 5 ? "…" : ""} ${names.length === 1 ? "has" : "have"} changes in your folder that differ from the threads' work, so nothing was put on top of ${names.length === 1 ? "it" : "them"}. Commit or move ${names.length === 1 ? "it" : "them"}, then bring the threads together again.`);
+  }
+  // Untracked: the same file comes with the commit. Tracked: put back as committed, then the commit brings the same content.
+  const untracked = same.filter((t) => t.code === "??").map((t) => t.file);
+  const tracked = same.filter((t) => t.code !== "??").map((t) => t.file);
+  for (const f of untracked) await rm(path.join(target, f), { force: true });
+  if (tracked.length) await git(target, ["checkout", "-q", "HEAD", "--", ...tracked]);
+}
+
 /** What a test run leaves behind, never a thread's work: not counted when asking whether its work is in. */
 const RUN_LEFTOVERS = ["test-results", "playwright-report", "coverage", ".nyc_output"].flatMap((d) => [`:(exclude)${d}`, `:(exclude,glob)**/${d}/**`]);
 
@@ -678,8 +730,10 @@ const RUN_LEFTOVERS = ["test-results", "playwright-report", "coverage", ".nyc_ou
  * closed only then (manage_threads close), so closing never loses work.
  */
 export async function workIn(cwd: string, target: string): Promise<{ in: boolean; why?: string }> {
-  const top = await line(cwd, ["rev-parse", "--show-toplevel"]).catch(() => "");
-  if (!top) return { in: true };
+  // In only when its folder is really gone (deleted on purpose, or such a thread could never be closed). A git call that failed on a
+  // busy computer read as "in" and dropped the thread from Bring together without a word (2026-12-22): it is tried once more, then said.
+  const top = (await line(cwd, ["rev-parse", "--show-toplevel"]).catch(() => "")) || (await exists(cwd) ? await line(cwd, ["rev-parse", "--show-toplevel"]).catch(() => "") : "");
+  if (!top) return (await exists(cwd)) ? { in: false, why: "its folder couldn't be read" } : { in: true };
   const ref = await workCommit(top, RUN_LEFTOVERS);
   const head = await line(target, ["rev-parse", "HEAD"]);
   const out = await git(target, ["merge-tree", "--write-tree", head, ref], { ok: [1] }).catch((e: Error) => `error ${e.message}`);

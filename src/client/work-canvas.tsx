@@ -44,6 +44,9 @@ export function CanvasKind(p: KindProps) {
   const [view, setView] = useState({ x: 40, y: 30, z: 1 });
   const [snap, setSnap] = useState(true);
   const [imageAt, setImageAt] = useState<{ x: number; y: number; url: string } | null>(null);
+  /** A drag lives in a ref; letting go redraws, so the picked item's bar shows at once (crew-22). */
+  const [, redraw] = useState(0);
+  const pressFrom = useRef<Element | null>(null);
   // Open unless the person closed it (remembered), on a board wide enough for it; on a narrow one, only once opened there.
   const [palette, setPalette] = useState<boolean | null>(() => {
     try {
@@ -124,6 +127,8 @@ export function CanvasKind(p: KindProps) {
       }
       setSel(null);
       setSelLink(null);
+      // Its words are kept as its box loses focus: taken away first, the box never said it had (2026-12-22 desktop pass).
+      if (editing) (document.activeElement as HTMLElement | null)?.blur();
       setEditing(null);
       drag.current = { kind: "pan", sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y, moved: false };
     } else {
@@ -179,6 +184,7 @@ export function CanvasKind(p: KindProps) {
   const up = () => {
     const d = drag.current;
     drag.current = null;
+    redraw((n) => n + 1);
     if (d?.kind === "wire") {
       const w = wire;
       setWire(null);
@@ -370,6 +376,19 @@ export function CanvasKind(p: KindProps) {
       <div
         className={`art-canvas-vp tool-${tool}${snap ? " snap" : ""}${wire ? " wiring" : ""}`}
         ref={vp}
+        tabIndex={-1}
+        // A press on the board keeps the keys here, so its shortcuts work (crew-23), and leaves a new note's box where typing
+        // goes rather than moving to the page around it (crew-24). Boxes and buttons in it take their press as usual.
+        onPointerDownCapture={() => (pressFrom.current = document.activeElement)}
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest("input, textarea, select, button, a, [contenteditable='true']")) return;
+          e.preventDefault();
+          const now = document.activeElement;
+          // A box this press opened (a new note) keeps the cursor; one open before it closes, as a click away does.
+          if (now !== pressFrom.current && vp.current?.contains(now)) return;
+          if (now instanceof HTMLElement && now !== vp.current && vp.current?.contains(now)) now.blur();
+          vp.current?.focus({ preventScroll: true });
+        }}
         onPointerDown={(e) => down(e)}
         onPointerMove={move}
         onPointerUp={up}

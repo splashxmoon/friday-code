@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -9,8 +8,6 @@ import { addRule, detectRule, editRule, parseRules, removeRule, rulesNote, setRu
 import { commitAll, diffSince } from "../src/runner/git.js";
 import { mainFolderOf, readRules, repoOf, rulesNoteFor, rulesRoot, writeRules } from "../src/runner/repo-rules.js";
 
-const twin = createRequire(import.meta.url)("../src/vscode-ext/friday/rules.js");
-const view = createRequire(import.meta.url)("../src/vscode-ext/friday/rules-view.js");
 
 const FILE = `# Rules for this repo
 
@@ -63,16 +60,6 @@ test("the note holds the rules that are on and for the tool, and is empty withou
   assert.equal(rulesNote("- [ ] off one\n"), "");
 });
 
-test("the extension's twin answers the same as the page's parser", () => {
-  assert.deepEqual(twin.parseRules(FILE), parseRules(FILE));
-  assert.equal(twin.setRuleOn(FILE, 2, false), setRuleOn(FILE, 2, false));
-  assert.equal(twin.editRule(FILE, 0, "Use bun"), editRule(FILE, 0, "Use bun"));
-  assert.equal(twin.removeRule(FILE, 3), removeRule(FILE, 3));
-  const a = { text: "No default exports", from: "Chat", at: "2026-11-19", tools: "claude" };
-  assert.equal(twin.addRule(FILE, a), addRule(FILE, a));
-  assert.equal(twin.addRule("", a), addRule("", a));
-});
-
 test("detects a stated convention, and only that", () => {
   const yes: [string, string][] = [
     ["We use pnpm here, not npm. Please don't create a package-lock.", "Use pnpm here, not npm"],
@@ -120,7 +107,6 @@ test("the escape: a chat's title or a rule can't pose as another field or end th
   assert.equal(r.tools, "all");
   assert.equal(r.at, "2026-11-19");
   assert.equal(r.text, "a->b");
-  assert.equal(twin.addRule("", { text: "a-->b", from: "x, at: 2020-01-01, tools: codex", at: "2026-11-19" }), out);
 });
 
 test("a switch changes only its box: a hand-written line keeps its comment and its words, and indented items are not rules", () => {
@@ -128,15 +114,11 @@ test("a switch changes only its box: a hand-written line keeps its comment and i
   assert.equal(parseRules(hand).length, 2);
   assert.equal(setRuleOn(hand, 0, false), "- [ ] Use bun  <!-- hand note -->\n  - [x] nested thing\n- [ ] Other   rule\n");
   assert.equal(setRuleOn(hand, 1, true), "- [x] Use bun  <!-- hand note -->\n  - [x] nested thing\n- [x] Other   rule\n");
-  assert.equal(twin.setRuleOn(hand, 0, false), setRuleOn(hand, 0, false));
 });
 
 test("the day is the person's own, not UTC's", () => {
-  const evening = new Date(2026, 10, 19, 23, 30);
   const out = addRule("", { text: "Use pnpm" }).replace(/at: \d{4}-\d\d-\d\d/, "at: X");
   assert.match(out, /at: X/);
-  assert.equal(view.when("2026-11-19", evening.getTime()), "today");
-  assert.equal(view.when("2026-11-18", evening.getTime()), "yesterday");
 });
 
 async function repo(): Promise<string> {
@@ -152,13 +134,12 @@ async function repo(): Promise<string> {
   return r;
 }
 
-test("a worktree's rules are its repository's: saved from the copy, read from the main folder and the IDE", async () => {
+test("a worktree's rules are its repository's: saved from the copy, read from the main folder", async () => {
   const main = await repo();
   const copy = path.join(await realpath(await mkdtemp(path.join(tmpdir(), "friday-rules-wt-"))), "copy");
   execFileSync("git", ["worktree", "add", "-q", "-b", "lane", copy], { cwd: main });
   assert.equal(repoOf(copy), main);
   assert.equal(rulesRoot(path.join(copy)), main);
-  assert.equal(view.rulesRoot(copy), main, "the IDE finds the same folder");
   await writeRules(copy, { op: "add", text: "Use pnpm, never npm", from: "a lane" });
   assert.match(await readFile(path.join(main, ".friday", "rules.md"), "utf8"), /Use pnpm/);
   assert.match(await rulesNoteFor(main, "codex"), /Use pnpm/);
@@ -182,7 +163,7 @@ test("a .git file with a Windows gitdir resolves to the repository's folder", as
 
 test("a worktree's main folder is spelled as Windows spells it, though git writes the gitdir with forward slashes", () => {
   const w = path.win32;
-  for (const of of [mainFolderOf, view.mainFolderOf as typeof mainFolderOf]) {
+  for (const of of [mainFolderOf]) {
     assert.equal(of("C:\\t\\copy", "gitdir: C:/Users/runneradmin/AppData/Local/Temp/rules-repo/.git/worktrees/lane\n", w), "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\rules-repo");
     assert.equal(of("C:\\t\\copy", "gitdir: C:\\repo\\.git\\worktrees\\lane\r\n", w), "C:\\repo");
     assert.equal(of("C:\\t\\copy", "gitdir: ../../repo/.git/worktrees/lane\n", w), "C:\\repo");

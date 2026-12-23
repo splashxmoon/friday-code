@@ -120,7 +120,7 @@ export function ChecksSettings({ identity }: { identity: Identity }) {
               ? "After green checks on a change you can see, Friday records the changed flow being used, with a caption per step, and keeps the walk's video too. Uses this computer, not your coding tools' usage."
               : p.record === "never"
                 ? "Nothing is recorded. Checks and walks still run."
-                : "After green checks on a change you can see, one quiet line offers Record a test: in IDE chats, and in agent sessions where the project turns it on. Say “show me” or “record it” in your message to have it recorded."
+                : "After green checks on a change you can see, one quiet line offers Record a test in sessions where the project turns it on. Say “show me” or “record it” in your message to have it recorded."
           }
         >
           <RecordClipsControl identity={identity} />

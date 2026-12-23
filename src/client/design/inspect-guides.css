@@ -1,0 +1,8 @@
+/* Guides in the right panel (inspect-guides.tsx). */
+.dzg-head { display: flex; align-items: center; }
+.dzg-art { flex: none; }
+.dzg-lines { display: grid; grid-template-columns: 60px minmax(0, 1fr); column-gap: 8px; }
+.dzg-lines__all { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.dzg-line { display: flex; align-items: center; gap: 4px; width: 100%; }
+.dzg-line > :first-child { flex: 1 1 0; }
+.dzg-lines__all > .ui-buttonc { margin-inline-start: -4px; font-weight: 400; }

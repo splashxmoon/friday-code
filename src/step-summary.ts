@@ -50,5 +50,7 @@ export function stepsSummary(all: StepLike[], thoughtSecs = 0): string {
   const shown = parts.length > 3 ? [...parts.slice(0, 3), `${parts.length - 3} more`] : parts;
   const line = shown.map((p, i) => (i === 0 ? p : p.charAt(0).toLowerCase() + p.slice(1))).join(", ");
   const failed = steps.filter((s) => s.state === "failed").length;
-  return [line, failed ? `${failed} failed` : "", notRun ? `stopped before ${notRun} more` : ""].filter(Boolean).join(" · ");
+  // Cut short by a person's message (Send now): said, without counting as a failure.
+  const cut = steps.some((s) => s.state === "cut") ? "cut short" : "";
+  return [line, failed ? `${failed} failed` : "", cut, notRun ? `stopped before ${notRun} more` : ""].filter(Boolean).join(" · ");
 }

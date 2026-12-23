@@ -322,7 +322,9 @@ export interface MakeWorkspace {
   /** The thread's title: the branch and the shown name. */
   title?: string;
   carry?: boolean;
-  on?: { branch: string; base?: string };
+  on?: { branch: string; base?: string; at?: string };
+  /** The folder whose work it starts from, when that isn't `cwd` (WorktreeHow.from). */
+  from?: string;
   kind?: Exclude<WorkspaceKind, "folder">;
   boxed?: { network: boolean };
   /** The other computer's name, when it is one (another of yours made it here for that one). */
@@ -336,7 +338,7 @@ export interface MakeWorkspace {
 export async function makeWorkspace(o: MakeWorkspace): Promise<{ made: Awaited<ReturnType<typeof addWorktree>>; ws: WorkspaceInfo }> {
   const t0 = Date.now();
   let step: WorkspaceInfo["step"] = { name: "make", state: "running", since: t0 };
-  const how: WorktreeHow = { ...(o.title ? { title: o.title } : {}), onStep: (name) => (step = { name, state: "running", since: Date.now() }) };
+  const how: WorktreeHow = { ...(o.title ? { title: o.title } : {}), ...(o.from ? { from: o.from } : {}), onStep: (name) => (step = { name, state: "running", since: Date.now() }) };
   const made = await addWorktree(o.cwd, o.name, o.carry === true, o.on, how);
   const top = made.repo?.root ?? made.path;
   const id = path.basename(top).match(/([0-9a-f]{8})$/)?.[1] ?? createHash("sha1").update(top).digest("hex").slice(0, 8);

@@ -5,9 +5,7 @@
  *
  * The file is a markdown list people can read and edit by hand:
  *   - [x] Use pnpm, never npm or yarn  <!-- from: Fix refunds.spec.ts, at: 2026-11-19, tools: all -->
- * [ ] is off. Lines that aren't rules (a heading, a note) are kept as they are. The IDE's extension keeps a twin of this
- * parser (src/vscode-ext/friday/rules.js: it is plain CommonJS and can't import this); test/repo-rules.test.ts holds them to
- * the same answers.
+ * [ ] is off. Lines that aren't rules (a heading, a note) are kept as they are.
  */
 export interface Rule {
   text: string;
@@ -144,6 +142,9 @@ const NO_THING = /^no\s+(?!(?:problem|problems|thanks|thank|worries|idea|way|nee
  */
 export function detectRule(message: string): string | null {
   if (message.length > 600) return null;
+  // A message carrying a block of output is Friday's Fix it or a pasted log, never a rule of yours: Friday offered its own "Don't skip
+  // or disable anything to get there" as your rule (the app pass, thread-20).
+  if (message.includes("```")) return null;
   const sentences = message.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+|\n+/);
   for (const raw of sentences) {
     let s = raw.trim().replace(/[.!\s]+$/, "");

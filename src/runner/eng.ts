@@ -134,9 +134,10 @@ async function pushDiff(top: string): Promise<string> {
   const def = await defaultBranch(top);
   const base = upstream || ((await git(top, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${def}`]).catch(() => "")).trim() ? `origin/${def}` : "");
   const from = base ? (await git(top, ["merge-base", base, "HEAD"]).catch(() => "")).trim() : "";
-  const tracked = await git(top, ["diff", "-U0", "--no-color", "--no-ext-diff", from || "HEAD"]).catch(() => "");
+  // Names as written (panels-28): git's own quoting turned "é.txt" into "\303\251.txt", which the key check then couldn't open.
+  const tracked = await git(top, ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", from || "HEAD"]).catch(() => "");
   // New files nobody added yet: read as all-added.
-  const untracked = (await git(top, ["ls-files", "--others", "--exclude-standard"]).catch(() => "")).split("\n").filter(Boolean).slice(0, 200);
+  const untracked = (await git(top, ["ls-files", "-z", "--others", "--exclude-standard"]).catch(() => "")).split("\0").filter(Boolean).slice(0, 200);
   const extra: string[] = [];
   for (const f of untracked) {
     const text = await readFile(path.join(top, f), "utf8").catch(() => "");

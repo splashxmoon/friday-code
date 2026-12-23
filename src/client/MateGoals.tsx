@@ -11,6 +11,7 @@ import { scheduleWords } from "./MateRoutines.js";
 import type { Identity } from "./storage.js";
 import { teamColour } from "../teammate-look.js";
 import { mateOn, refreshTeam } from "./Teammates.js";
+import { useRunNote } from "./run-note.js";
 import type { TeammateView } from "../teammates.js";
 import { TimeField } from "./time-field.js";
 import { MenuButton, Switch, useConfirm, type MenuItem } from "./ui.js";
@@ -48,6 +49,7 @@ export function MateGoals({ identity, lane }: { identity: Identity; lane: string
   const [editing, setEditing] = useState<Draft | null>(null);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
+  useRunNote(m, note, () => setNote(""));
   const [ask, confirmUI] = useConfirm();
   if (!m) return null;
   const goals = m.goals ?? [];

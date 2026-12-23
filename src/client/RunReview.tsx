@@ -1,13 +1,13 @@
-import { lazy, Suspense, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { CARD_ASK, takeCardAsk } from "./card-ask.js";
-import { commandFailed, keyOf as commandKey, TEST_CMD, type Receipt } from "../receipt.js";
+import { commandFailed, keyOf as commandKey, testFailed, TEST_CMD, type Receipt } from "../receipt.js";
 import type { DiffFile, ReviewFinding, SessionEvent } from "../types.js";
 import { driverOf, type SessionState } from "../session/projection.js";
 import { MAIN_LANE, type Member } from "../types.js";
 import { argsOf } from "./args.js";
 import { Icon } from "./icons.js";
 import { openTab } from "./tab-open.js";
-import { MenuButton, SkeletonLines, useConfirm } from "./ui.js";
+import { MenuButton, type MenuItem, SkeletonLines, useConfirm } from "./ui.js";
 import { useFullFiles } from "./patchSource.js";
 import { ShipDialog } from "./ShipLazy.js";
 import type { Dest } from "./Ship.js";
@@ -17,18 +17,14 @@ const SHIP_OPEN = new Map<string, Dest>();
 import type { Send } from "./useSession.js";
 import { prefillComposer } from "./prefill.js";
 import { isLocal } from "./edition.js";
-import { IdeChatContext, openInCode } from "./ide/mode.js";
-import { isBig } from "../stack-big.js";
 import type { AskLane } from "./Activity.js";
-import { hasUiChange } from "../preview-check.js";
-import { IdeLink } from "./ide/IdeLink.js";
 import "./review-card.css";
 import { MODE_CHIP, MODE_WORDS, shipAct, shipNotice, shipRead } from "./ship-api.js";
 import { shipButton } from "../ship-plan.js";
+import { useNotRepo } from "./Branches.js";
 import type { ShipMode } from "../ship.js";
 
 // Only a Code chat's changes card has it, and only after a run that changed what a page draws: out of the first load.
-const PreviewCheck = lazy(() => import("./ide/PreviewCheck.js"));
 export { prefillComposer };
 
 /**
@@ -83,7 +79,7 @@ export function testsIn(calls: CallLike[], failed: (callId: string) => boolean |
 /** The newest test result anywhere in the session, for the dot in the header. */
 export function latestTests(events: SessionEvent[]): TestRun | null {
   const results = new Map<string, boolean | null>();
-  for (const e of events) if (e.body.type === "tool.result") results.set(e.body.callId, commandFailed(e.body));
+  for (const e of events) if (e.body.type === "tool.result") results.set(e.body.callId, testFailed(e.body));
   let found: TestRun | null = null;
   for (const e of events) {
     if (e.body.type !== "agent.message") continue;
@@ -367,6 +363,14 @@ export function miniDiff(patch: string, max = MINI_LINES): { lines: { kind: "add
 
 const LETTER: Record<DiffFile["status"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
 
+/** A lane's worktree removed from the workspace sheet (spec 32): no folder is left to commit, undo, rewind or bring over from. */
+export function folderGone(state: SessionState, lane: string): boolean {
+  const gonePath = state.workspaceGone?.path;
+  // The lane's own record first: one made again from its branch says so, whatever the thread remembered of its removal.
+  const ws = state.engines[lane]?.workspace;
+  return ws ? ws.state === "gone" : !!gonePath && (!state.engines[lane] || state.engines[lane]!.cwd === gonePath);
+}
+
 /**
  * What a reply changed, under it (Arun, 2026-11-03: "how herdr, devin, etc show their files changed in the chat … make this more
  * refined and nicer", then "Build it"): one card per reply with this turn's own files, not the folder's running total (Codex's card
@@ -378,6 +382,7 @@ const LETTER: Record<DiffFile["status"], string> = { added: "A", modified: "M", 
  */
 export function ReviewCard({
   files,
+  moreFiles,
   tests,
   receipt,
   explain = [],
@@ -402,6 +407,8 @@ export function ReviewCard({
   onFix,
   fixLabel,
   listed = false,
+  quiet = false,
+  failSaid = false,
 }: {
   /** Needs you: ask the agent to fix what its check found, the card's first button (Activity fixIt). */
   onFix?: (() => void) | undefined;
@@ -409,6 +416,12 @@ export function ReviewCard({
   fixLabel?: string | undefined;
   /** The foot of the reply's one card (Activity turn-card): its files listed from the start, its line and buttons under them. */
   listed?: boolean;
+  /**
+   * A coding thread's one row under its finished answer (quiet-turn.ts): "2 files +24 −6 … Review  Ship". Open in Code goes into the
+   * menu at its end, and how the tests went into the row once opened, unless they failed and nothing else says so (`failSaid`).
+   */
+  quiet?: boolean;
+  failSaid?: boolean;
   /** Whether this is the lane's newest finished run: a check in the preview is offered only there. */
   latest?: boolean;
   /** Files here another agent changed too, by path, and who (Activity contendedPaths). */
@@ -420,6 +433,8 @@ export function ReviewCard({
   notify?: (m: string) => void;
   /** This turn's files. */
   files: DiffFile[];
+  /** Files past the ones the diff lists (git.ts MAX_FILES), by count: "109 files", not "80" (thread-17). */
+  moreFiles?: number;
   tests: TestRun | null;
   receipt?: Receipt;
   /** The diff in three sentences: what changed, why, and what to look at first. */
@@ -442,8 +457,6 @@ export function ReviewCard({
   /** The Changes panel, at this file when one is said. */
   onReview?: (path?: string) => void;
 }) {
-  // In Code's column the head's count opens Review changes in the IDE, not a list here (Arun, 2026-11-19: "make it more streamlined for code").
-  const inColumn = useContext(IdeChatContext) !== null;
   const [applying, setApplying] = useState(false);
   const [applyErr, setApplyErr] = useState("");
   const [more, setMore] = useState(false);
@@ -467,8 +480,6 @@ export function ReviewCard({
     return () => removeEventListener(CARD_ASK, take);
   }, [latest, lastCommitSeq, endSeq, sid, lane, onReview, setShip]);
   const [, redraw] = useState(0);
-  // "Split into a stack" (Arun, 2026-11-19, wave 3): asked of this chat's agent, and what came of the press.
-  const [stackSaid, setStackSaid] = useState("");
   const [ask, confirmUI] = useConfirm();
   const adds = files.reduce((n, f) => n + f.additions, 0);
   const dels = files.reduce((n, f) => n + f.deletions, 0);
@@ -476,11 +487,13 @@ export function ReviewCard({
   const undone = undoneRun ?? lastRestoreSeq > endSeq;
   const may = me.role === "owner" || driverOf(state, lane)?.id === me.id;
   const eng = state.engines[lane];
-  const canPush = !!eng?.online && eng.mode !== "plan";
+  // A folder without git: nothing to commit to, push or open a pull request from (thread-13, panels-15).
+  const noGit = useNotRepo(sid, invite, lane);
+  const canPush = !!eng?.online && eng.mode !== "plan" && !noGit;
   // Ship lives on the session's own card: on this computer, with an invite to act by, once nothing is shipping.
   const [shipping, setShipping] = useState(false);
   const [shipMode, setShipMode] = useState<ShipMode>("pr");
-  const shipHere = isLocal() && !inColumn && !!invite && canPush;
+  const shipHere = isLocal() && !!invite && canPush;
   // What a press would do now (ship-plan.ts): Ship, Update PR while its pull request is open, or Ship when done while agents work.
   const sb = shipHere ? shipButton(state, shipMode) : null;
   const canShip = !!sb?.label;
@@ -521,18 +534,9 @@ export function ReviewCard({
   const copyOf = state.engines[lane]?.copyOf;
   const into = copyOf?.split(/[\\/]/).filter(Boolean).pop() ?? "your folder";
   const applied = !!copyOf && lastApplySeq > endSeq;
-  // A racer's copy in Code's column has one way into the folder, Keep on the race card (ide/race-column.tsx): Apply here moved the
-  // copy's base, so Keep then found nothing new, and Apply on two racers merged both (Arun, 2026-11-19, wave 2: "Race the tools").
-  // A lane that is gone (a race's copies put away by Keep or End race) has nothing left to commit or bring over: its card is a
-  // record, with no actions (2026-12-08 race rework: the removed racers' cards still offered Commit on copies that were deleted).
-  const gone = inColumn && lane !== MAIN_LANE && !state.lanes.some((l) => l.id === lane);
-  // Its worktree removed from the workspace sheet (spec 32): no folder is left to commit, undo or bring over from, so its card is a record
-  // too (the walk: after Remove workspace it still offered Apply to scratch and Undo on a folder that was gone).
-  const gonePath = state.workspaceGone?.path;
-  // The lane's own record first: one made again from its branch says so, whatever the thread remembered of its removal.
-  const laneWs = state.engines[lane]?.workspace;
-  const removed = laneWs ? laneWs.state === "gone" : !!gonePath && (!state.engines[lane] || state.engines[lane]!.cwd === gonePath);
-  const racing = gone || removed || (inColumn && !!copyOf && !!state.lanes.find((l) => l.id === lane)?.name.startsWith("Race · "));
+  // Its worktree removed (folderGone): its card is a record too (the walk: after Remove workspace it still offered Apply to scratch
+  // and Undo on a folder that was gone).
+  const racing = folderGone(state, lane);
   // A linked thread's work goes into its parent by Bring together (spec 31), where the merge order and the end check are: Apply into the
   // folder beside it would bring it in a second way, and again after the group had (the walk: Totals offered Apply to scratch after
   // "Landed as one commit").
@@ -571,18 +575,16 @@ export function ReviewCard({
     redraw((n) => n + 1);
   };
 
-  // A big change in Code's column is offered a split into small pull requests, each based on the last (the agent proposes, the card makes it).
-  const splitOffer = inColumn && may && !outcome && !racing && !copyOf && files.length > 0 && isBig(files);
-  const splitIntoStack = async () => {
-    setStackSaid("…");
-    const { STACK_ASK } = await import("../stack-plan.js");
-    const reply = (r: { ok: boolean; error?: string }) => setStackSaid(r.ok ? "Asked for a split" : r.error || "That didn't send");
-    const ask: AskLane = { lane, text: STACK_ASK, reply, sid };
-    window.dispatchEvent(new CustomEvent("friday:ask-lane", { detail: ask }));
-    if (!ask.handled) setStackSaid("Open the chat to send that");
-  };
-  const warns = (receipt?.flags.length ?? 0) + (second?.findings?.length ?? 0);
-  const footShows = !outcome && (!tests || (!second && state.lanes.length > 0));
+  // Whether it can go anywhere from here: not while a pull request is open, when the Changes panel is the one place to ship and merge
+  // it (the Changes mock, 2026-12-13).
+  const canGo = may && !noGit && !(isLocal() && state.pr && !state.pr.merged && !(state.ship && ["merged", "live", "undone", "closed"].includes(state.ship.phase)) && !sb?.label?.startsWith("Update"));
+  const reviewBtn = onReview && (
+    <button type="button" className="cc-btn line" title="Read them in the Changes panel" onClick={() => onReview()}>
+      Review
+    </button>
+  );
+  // What a quiet row's own menu holds when there is no Ship to have one.
+  const rowRest = (): MenuItem[] => [!outcome && !!copyOf && !!undo && { label: "Undo this turn's changes", icon: "rewind", danger: true, onSelect: confirmUndo }];
   const fileRows = (
     <ul className="cc-files">
           {shown.map((f) => {
@@ -625,8 +627,6 @@ export function ReviewCard({
                             Open in Changes <Icon name="arrowRight" size={12} />
                           </button>
                         )}
-                        {/* The file itself, in the IDE at its first changed line (Arun, 2026-11-20: "Every file mention opens in the IDE"). */}
-                        {f.status !== "deleted" && isLocal() && <IdeLink className="link-btn" arrow file={{ path: f.path, lane, line: mini?.lines.find((l) => l.kind === "add")?.n }} />}
                       </span>
                     </div>
                   </div>
@@ -644,18 +644,18 @@ export function ReviewCard({
     </ul>
   );
   return (
-    <div className={`change-card${outcome ? " settled" : ""}${folded ? " folded" : ""}${listed ? " listed" : ""}`}>
+    <div className={`change-card${outcome ? " settled" : ""}${folded ? " folded" : ""}${listed ? " listed" : ""}${quiet ? " is-quiet" : ""}`}>
       {confirmUI}
       <div className="cc-head">
-        <button type="button" className="cc-toggle" {...(inColumn ? { title: "Review the changes in the IDE", onClick: () => window.dispatchEvent(new CustomEvent("friday:vsc-command", { detail: "reviewChanges" })) } : { "aria-expanded": !folded, title: folded ? "Show the files" : "Fold it away", onClick: fold })}>
+        <button type="button" className="cc-toggle" aria-expanded={!folded} title={folded ? "Show the files" : "Fold it away"} onClick={fold}>
           <Icon name="chevronRight" size={13} className="cc-fold" />
           <b>
-            {files.length} file{files.length === 1 ? "" : "s"}
-            <span className="cc-long"> changed</span>
+            {files.length + (moreFiles ?? 0)} file{files.length + (moreFiles ?? 0) === 1 ? "" : "s"}
+            <span className="cc-long"> changed{moreFiles ? `, ${files.length} shown` : ""}</span>
           </b>
           {adds > 0 && <span className="diff-add">+{adds}</span>}
           {dels > 0 && <span className="diff-del">−{dels}</span>}
-          {tests &&
+          {tests && !(quiet && (failSaid || tests.status === "pass" || failedWords(tests).pre)) &&
             (tests.status === "pass" ? (
               <span className="cc-tests pass" title={tests.command}>
                 Tests passed
@@ -672,92 +672,58 @@ export function ReviewCard({
               })()
             ))}
           {/* Folded, what wants looking at is still said on its line, so folding never hides a warning. */}
-          {folded && !inColumn && (receipt?.flags.length || second?.findings?.length) ? (
+          {folded && (receipt?.flags.length || second?.findings?.length) ? (
             <span className="cc-warn" title={`${(receipt?.flags.length ?? 0) + (second?.findings?.length ?? 0)} to look at`}>
               {(receipt?.flags.length ?? 0) + (second?.findings?.length ?? 0)}
               <span className="cc-long"> to look at</span>
             </span>
           ) : null}
         </button>
-        {/* In the column the count above goes to the IDE, so what wants looking at is its own button that opens the findings, flags and
-            the foot under the head (no file list: the files are in the IDE's review). */}
-        {inColumn && (warns > 0 || footShows) && (
-          <button type="button" className={warns > 0 ? "cc-warn cc-detail" : "cc-detail quiet"} aria-expanded={!folded} title={folded ? "Show what needs looking at" : "Fold it away"} onClick={fold}>
-            {warns > 0 ? (
-              <>
-                {warns}
-                <span className="cc-long"> to look at</span>
-              </>
-            ) : (
-              "Details"
-            )}
-          </button>
-        )}
         <span className="cc-sp" />
-        {/* The first changed file, in the Code view's editor (⌘E): its own button so it is the same in every state below. */}
-        {isLocal() && files.length > 0 && !files.every((f) => f.status === "deleted") && (
-          // Narrow, its mark alone (style.css .cc-code), so Commit stays whole beside it at phone width (spec 13 polish).
-          <button type="button" className="cc-btn line cc-code" aria-label="Open in Code" title={`Open the changes in Code (${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘E" : "Ctrl+E"})`} onClick={() => openInCode((files.find((f) => f.status !== "deleted") ?? files[0]!).path, undefined, { review: true })}>
-            <Icon name="code" size={13} className="cc-code-ic" />
-            <span className="cc-code-word">Open in Code</span> <kbd className="cc-code-word" aria-hidden="true">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘E" : "Ctrl+E"}</kbd>
-          </button>
-        )}
         {outcome ? (
           <>
             <span className="cc-outcome">
               {!undone && <Icon name="check" size={13} />} {outcome}
             </span>
-            {onReview && (
-              <button type="button" className="cc-btn line" title="Read them in the Changes panel" onClick={() => onReview()}>
-                Review
-              </button>
-            )}
+            {reviewBtn}
           </>
         ) : racing ? null : copyOf ? (
           <>
-            {undo && (
+            {undo && !quiet && (
               <button type="button" className="cc-btn quiet" title="Put these files back as they were before this turn" onClick={confirmUndo}>
                 <Icon name="rewind" size={13} /> Undo
               </button>
             )}
+            {quiet && reviewBtn}
             {!linked && (
               <button type="button" className="cc-btn pri" disabled={!may || applying} title={may ? `Bring these changes into ${into}` : "Only the driver or an owner can bring changes over"} onClick={() => void apply()}>
                 {applying ? "Applying…" : `Apply to ${into}`}
               </button>
             )}
-            {onReview && (
-              <button type="button" className="cc-btn line" title="Read them in the Changes panel" onClick={() => onReview()}>
-                Review
-              </button>
-            )}
+            {!quiet && reviewBtn}
           </>
         ) : (
           <>
             {/* The reply's one card (2026-12-05 mock): Review, then Commit with the other ways to commit and Undo under
                 its arrow; when its check needs you, Fix it leads and Commit steps back. Outside the one card, Review B as before
                 (Arun, 2026-11-05: "commit menu B"): Commit. Ask is gone (Arun, 2026-12-08: "get rid of the ask button"): the box below is where you ask. */}
-            {listed && onReview && (
-              <button type="button" className="cc-btn line" title="Read them in the Changes panel" onClick={() => onReview()}>
-                Review
-              </button>
-            )}
+            {listed && reviewBtn}
             {onFix && may && (
               <button type="button" className="cc-btn pri cc-fix" onClick={onFix}>
                 <Icon name={fixLabel === "Write tests" ? "plus" : "wrench"} size={13} /> {fixLabel ?? "Fix it"}
               </button>
             )}
-            {/* While a pull request is open the Changes panel is the one place to ship and merge it (the Changes mock, 2026-12-13). */}
-            {may && !(isLocal() && state.pr && !state.pr.merged && !(state.ship && ["merged", "live", "undone", "closed"].includes(state.ship.phase)) && !sb?.label?.startsWith("Update")) ? (
+            {canGo ? (
               <span className={`cc-split${onFix ? " second" : ""}`}>
                 {/* Ship (ship-run.ts): every agent's work in one change, committed, its pull request opened and watched. Without a
-                    session to ship from (a column in the IDE), Commit as before. */}
+                    session to ship from, Commit as before. */}
                 {canShip ? (
                   <button type="button" className={`cc-btn ${onFix ? "line" : "pri"}`} title={sb!.tip} disabled={shipping} onClick={() => void doShip({})}>
-                    <Icon name={sb!.label!.startsWith("Update") ? "gitPullRequest" : "rocket"} size={13} /> {shipping ? (sb!.label!.startsWith("Update") ? "Updating…" : "Shipping…") : sb!.label}
+                    {!quiet && <Icon name={sb!.label!.startsWith("Update") ? "gitPullRequest" : "rocket"} size={13} />} {shipping ? (sb!.label!.startsWith("Update") ? "Updating…" : "Shipping…") : sb!.label}
                   </button>
                 ) : (
                   <button type="button" className={`cc-btn ${onFix ? "line" : "pri"}`} title="Commit these changes" onClick={() => setShip("here")}>
-                    <Icon name="commit" size={13} /> Commit
+                    {!quiet && <Icon name="commit" size={13} />} Commit
                   </button>
                 )}
                 <MenuButton
@@ -786,31 +752,18 @@ export function ReviewCard({
             )}
           </>
         )}
+        {quiet && (outcome || racing || copyOf || !canGo) && rowRest().some(Boolean) && <MenuButton end label="More for these changes" items={rowRest} />}
       </div>
-      {splitOffer && (
-        <div className="cc-stack">
-          <span>{files.length} files, {adds + dels} lines: a lot to review at once.</span>
-          <button type="button" className="cc-btn line" disabled={stackSaid === "…" || stackSaid === "Asked for a split"} title="Ask the agent to split this into a stack of small pull requests, each based on the last" onClick={() => void splitIntoStack()}>
-            Split into a stack
-          </button>
-          {stackSaid && stackSaid !== "…" && <span className="cc-stack-said" role="status">{stackSaid}</span>}
-        </div>
-      )}
-      {/* Preview checks (Arun, 2026-11-19, wave 3): after a run that changed what a page draws, the app's pages in pictures and its console. */}
-      {inColumn && isLocal() && !racing && !undone && !!eng?.cwd && invite && hasUiChange(files) && (
-        <Suspense fallback={null}>
-          <PreviewCheck files={files} cwd={eng.cwd} sid={sid} invite={invite} lane={lane} endSeq={endSeq} send={send} via={via ?? null} offer={latest} />
-        </Suspense>
-      )}
       {/* Folded to its one line until pressed, the files then opening under it (Arun, 2026-12-07: "bring back the old one where it is
           like the one card thing with the files changed appear below when you click on it"). */}
-      {!inColumn && listed && !folded && fileRows}
+      {listed && !folded && fileRows}
       {!folded && (
         <>
+      {quiet && tests && <p className="cc-explain">{tests.status === "pass" ? "Tests passed" : failedWords(tests).text}: <code>{tests.command}</code></p>}
       {said.length > 0 && <p className="cc-explain">{said.join(" ")}</p>}
       {second && <SecondReviewView r={second} via={via ?? null} lane={lane} sid={sid} endSeq={endSeq} send={send} {...(notify ? { notify } : {})} />}
       {receipt && receipt.flags.length > 0 && <ReceiptView receipt={receipt} />}
-      {!inColumn && !listed && fileRows}
+      {!listed && fileRows}
       {!outcome && (!tests || (!second && state.lanes.length > 0)) && (
         <div className="cc-foot">
           {!tests && (

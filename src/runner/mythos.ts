@@ -13,7 +13,7 @@ import { execCli } from "./spawn-cli.js";
  * Mythos is offered per verified organization, through Anthropic's Cyber Verification Program, and nothing documents what an
  * account without it is told. So it is asked the only honest way: Claude Code itself, signed in as the person, runs one tiny turn
  * on it, the way Friday always runs Claude Code (its token is never read here: own-plan.ts). When that can't tell, and the person
- * gave Friday an Anthropic key of their own (Settings › Models), that key is asked. "Couldn't tell" is never said as "no".
+ * gave Friday an Anthropic key of their own (the Models page), that key is asked. "Couldn't tell" is never said as "no".
  *
  * The answer is kept a day in ~/.friday/mythos-access.json: a check spends a few tokens of the person's own usage, so it runs when
  * they press Check access (the model menu, searching "mythos"). Never on its own. A yes opens Mythos 5.2 and the earlier ones.

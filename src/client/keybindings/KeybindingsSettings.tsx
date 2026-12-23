@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { saveJson, savedWords } from "../save-file.js";
 import { DownloadIcon, UploadIcon } from "lucide-react";
 import { IconButton } from "@/components/affect";
 import { Button, Input } from "../settings-kit.js";
 import { Icon } from "../icons.js";
+import { useConfirm } from "../ui.js";
 import { SetRow, SetSection, Status } from "../settings/kit.js";
 import type { KeyRule } from "./model.js";
-import { ACTION_INFO, GROUPS, INFO_BY_ID, conflictsWith, findConflicts, keepChanges, readFile, recordShortcut, shortcutLabels, shortcutText, type ActionInfo } from "./edit.js";
-import { displayRules, getRules, onMac, pauseKeys, setUserRules, useUserRules } from "./runtime.js";
-import { parseWhen, CONTEXT_KEYS } from "./when.js";
+import { ACTION_INFO, GROUPS, INFO_BY_ID, conflictsWith, findConflicts, keepChanges, keyQuery, readFile, recordShortcut, shortcutLabels, shortcutText, shortcutTokens, type ActionInfo } from "./edit.js";
+import { displayRules, getRules, onMac, rulesHere, pauseKeys, setUserRules, useUserRules } from "./runtime.js";
+import { parseWhen, CONTEXT_KEYS, CONTEXT_WORDS, whenWords } from "./when.js";
 import "./keybindings.css";
 
 /**
@@ -29,6 +31,7 @@ const PLAIN = /^[^+]+$/;
 const needsFocusGuard = (key: string) => PLAIN.test(key) || /^shift\+[^+]+$/.test(key);
 
 export function KeybindingsPanel() {
+  const [ask, confirmUI] = useConfirm();
   const mine = useUserRules();
   const mac = onMac();
   const [q, setQ] = useState("");
@@ -36,7 +39,7 @@ export function KeybindingsPanel() {
   const [editing, setEditing] = useState<string | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const file = useRef<HTMLInputElement>(null);
-  const conflicts = useMemo(() => findConflicts(getRules(), mac), [mine, mac]); // eslint-disable-line react-hooks/exhaustive-deps
+  const conflicts = useMemo(() => findConflicts(rulesHere(), mac), [mine, mac]); // eslint-disable-line react-hooks/exhaustive-deps
   const changed = new Set(mine.map((r) => r.command));
 
   // Listening for a key: nothing else answers to it meanwhile (runtime.ts pauseKeys), and the key is the one the person means.
@@ -66,30 +69,33 @@ export function KeybindingsPanel() {
       const next = at >= 0 ? current.map((r, i) => (i === at ? rule : r)) : [...current, rule];
       save(mine, command, next);
       setRecording(null);
-      const taken = conflictsWith(rule, getRules(), mac);
+      const taken = conflictsWith(rule, rulesHere(), mac);
       setNote(taken.length ? { ok: false, text: `${shortcutText(key, mac)} is also ${taken.map((t) => INFO_BY_ID.get(t)?.label ?? t).join(", ")}.` } : null);
     };
+    // A press anywhere else ends the listening, so typing in the search box after it types there (settings-10).
+    const away = () => setRecording(null);
     addEventListener("keydown", on, true);
+    addEventListener("pointerdown", away, true);
     return () => {
       removeEventListener("keydown", on, true);
+      removeEventListener("pointerdown", away, true);
       pauseKeys(false);
     };
   }, [recording]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  // "cmd k", "⌘⇧P", "ctrl+shift+p": the shortcuts with those keys (settings-28).
+  const keys = keyQuery(q.trim());
   const matches = (a: ActionInfo) => {
+    if (keys) return displayRules(a.id).some((r) => { const t = shortcutTokens(r.key, mac); return keys.every((k) => t.has(k)); });
     const hay = `${a.label} ${a.words ?? ""} ${a.id} ${a.group} ${displayRules(a.id).map((r) => shortcutText(r.key, mac)).join(" ")}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   };
 
-  const download = () => {
+  const download = async () => {
     const rules = ACTION_INFO.flatMap((a) => { const r = rulesOf(a.id); return r.length ? r : [{ command: a.id, key: "" }]; });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(rules, null, 2)], { type: "application/json" }));
-    a.download = "friday-keybindings.json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    setNote({ ok: true, text: "Saved friday-keybindings.json." });
+    setNote(null);
+    setNote(savedWords("friday-keybindings.json", await saveJson("friday-keybindings.json", JSON.stringify(rules, null, 2))));
   };
   const upload = async (f: File | undefined) => {
     if (!f) return;
@@ -117,7 +123,15 @@ export function KeybindingsPanel() {
               <Button variant="outline" size="sm" onClick={download}>
                 <DownloadIcon /> Export
               </Button>
-              <Button variant="outline" size="sm" disabled={!mine.length} onClick={() => (setUserRules([]), setNote({ ok: true, text: "Every shortcut is back to its own key." }))}>
+              <Button variant="outline" size="sm" disabled={!mine.length} onClick={() =>
+                // Asked first: every change goes at once (settings-27: no question and no Undo).
+                ask({
+                  title: "Reset every shortcut?",
+                  body: `Your ${mine.length} change${mine.length === 1 ? "" : "s"} go, and every shortcut is back to its own key. Export first to keep them in a file.`,
+                  action: "Reset all",
+                  onConfirm: () => (setUserRules([]), setNote({ ok: true, text: "Every shortcut is back to its own key." })),
+                })
+              }>
                 Reset all
               </Button>
             </div>
@@ -153,7 +167,8 @@ export function KeybindingsPanel() {
                         </button>
                       );
                     })}
-                    {!shown.length && (
+                    {/* Also while Add a key listens on a row that has keys: it showed nothing, so the next key was taken unseen (settings-11). */}
+                    {(!shown.length || (recording?.command === a.id && recording.index === "new")) && (
                       <button type="button" className="kb-chip kb-chip-empty" data-recording={(recording?.command === a.id && recording.index === "new") || undefined} data-kb-chip="" onClick={() => setRecording({ command: a.id, index: "new" })}>
                         {recording?.command === a.id && recording.index === "new" ? <span className="kb-press">Press the new keys</span> : "Not set"}
                       </button>
@@ -174,6 +189,7 @@ export function KeybindingsPanel() {
           No shortcut matches "{q}".
         </div>
       )}
+      {confirmUI}
     </div>
   );
 }
@@ -198,10 +214,15 @@ function WhenEditor({ command, mine }: { command: string; mine: KeyRule[] }) {
       </label>
       <Input id={`kbw-${command}`} className="kb-when-input font-mono" value={text} placeholder="Always. For example: !terminalFocus" spellCheck={false} aria-invalid={!ok} onChange={(e) => apply(e.target.value)} />
       {!ok && <Status tone="bad">Can't read this</Status>}
+      {ok && text.trim() && (
+        <p className="kb-when-words" data-kb-when-words="">
+          {whenWords(parseWhen(text)!)}
+        </p>
+      )}
       <div className="kb-names" role="group" aria-label="Names you can use">
         {CONTEXT_KEYS.map((n) => (
-          <button key={n} type="button" className="kb-name" onClick={() => apply(text.trim() ? `${text.trim()} && ${n}` : n)}>
-            {n}
+          <button key={n} type="button" className="kb-name" title={`Adds ${n}`} onClick={() => apply(text.trim() ? `${text.trim()} && ${n}` : n)}>
+            {CONTEXT_WORDS[n]}
           </button>
         ))}
       </div>

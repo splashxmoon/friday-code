@@ -5,7 +5,7 @@ import type { ContextInfo, WindowChange } from "../runner/own-context.js";
 import "./own-context.css";
 
 /**
- * A local model's Context, in Settings › Your models (HANDOFF-local-models-2026-11-28, phase 3; the mock's section 2A): the window
+ * A local model's Context, on the Models page (HANDOFF-local-models-2026-11-28, phase 3; the mock's section 2A): the window
  * it runs at, what each size would take in memory here against what the GPU may use, what happens when it fills, which model
  * writes its summaries, and the room kept for its reply. A new window is shown before it's applied (the change, in the file it's
  * made in), and applied only where Friday can do it cleanly (runner/own-context.ts).

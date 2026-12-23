@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { taskTitle } from "./task-title.js";
 import { shortPaths } from "./shortPaths.js";
 import type { BoardCard, BoardColumn, WeekStats } from "../board.js";
 import type { Need, NeedMark } from "../needs-rank.js";
@@ -20,10 +21,6 @@ import { shortTokens } from "../tool-usage.js";
 import { QuickHeader, RiskChip, approveTogether, type Approvable } from "./reviewRisk.js";
 import { ChartLineIcon, CheckIcon, ChevronRightIcon, CopyIcon, GitPullRequestIcon, LayoutGridIcon, SearchIcon, XIcon } from "lucide-react";
 import { isLocal } from "./edition.js";
-import { codeForBoard } from "../vscode-board.js";
-import { useCodeChats } from "./ide/code-chats.js";
-import { foldersOf, useIdeRoot } from "./ide/mode.js";
-import { codeWhere, folderName, openWaiting } from "./ide/waiting.js";
 import { cn } from "@/lib/utils";
 import { CLASS_LABEL, commandRisk, headlineClass } from "../command-class.js";
 import "./board.css";
@@ -95,8 +92,7 @@ const COLUMNS: { id: Exclude<BoardColumn, "idle" | "needs">; title: string; hint
 const POLL_MS = 5000;
 const FILTERS = "mpa.board.filters";
 
-function useBoard(identity: Identity, recents: RecentSession[], extra: string[] = []) {
-  // `extra` (Code's chats) is sent apart from Agents' sessions: the cards are read for both, the week counts Agents' alone.
+function useBoard(identity: Identity, recents: RecentSession[]) {
   const [cards, setCards] = useState<BoardCard[] | null>(null);
   const [week, setWeek] = useState<Week | null>(null);
   // Why the last reading failed ("" when it didn't): with nothing read yet, the board says so instead of loading forever.
@@ -109,8 +105,7 @@ function useBoard(identity: Identity, recents: RecentSession[], extra: string[] 
   // A retry in flight, so Try again says it is trying and a second failure doesn't look like nothing happened.
   const [trying, setTrying] = useState(false);
   const [hidden, setHidden] = useState(document.hidden);
-  const sids = [...recents.map((r) => r.sid), ...extra].join(",");
-  const codeIds = extra.join(",");
+  const sids = recents.map((r) => r.sid).join(",");
 
   useEffect(() => {
     if (!sids) {
@@ -121,7 +116,7 @@ function useBoard(identity: Identity, recents: RecentSession[], extra: string[] 
     const ask = async (): Promise<boolean> => {
       if (document.hidden) return false;
       try {
-        const got = await api<{ cards: BoardCard[]; week?: Week }>(identity, "/api/board", { method: "POST", body: JSON.stringify({ sids: sids.split(","), ...(codeIds ? { code: codeIds.split(",") } : {}) }) });
+        const got = await api<{ cards: BoardCard[]; week?: Week }>(identity, "/api/board", { method: "POST", body: JSON.stringify({ sids: sids.split(",") }) });
         if (live) (setCards(got.cards), setWeek(got.week ?? null), setFailed(""), setAt(Date.now()));
         return true;
       } catch (e) {
@@ -203,7 +198,7 @@ export { runClock };
  * stands, with a dot only when that means something: running, failing, ready); who and which branch, how big its change is, and
  * at most one action. `solo`: every agent here is yours and nobody else is in the room, so names lose their "Arun's".
  */
-export function Card({ card, onOpen, solo, focused, onFocus, action, where }: { card: BoardCard; onOpen: (sid: string) => void; solo: boolean; focused: boolean; onFocus: () => void; action?: CardAction | null; /** One of Code's chats: marked "Code" and read-only here, opening in Code. */ where?: { folder: string } }) {
+export function Card({ card, onOpen, solo, focused, onFocus, action }: { card: BoardCard; onOpen: (sid: string) => void; solo: boolean; focused: boolean; onFocus: () => void; action?: CardAction | null }) {
   const agent = solo ? card.agent.replace(/^[^']+'s /, "") : card.agent;
   const el = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(false);
@@ -213,7 +208,7 @@ export function Card({ card, onOpen, solo, focused, onFocus, action, where }: { 
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   const needsYou = card.you && card.column === "needs";
   // Up for review or ready to ship: the reason it sits where it does in its column. The quick ones say it in their heading.
-  const risk = !where && (card.column === "review" || card.column === "ready") && card.risk && !card.risk.quick ? card.risk : null;
+  const risk = (card.column === "review" || card.column === "ready") && card.risk && !card.risk.quick ? card.risk : null;
   const failing = card.gh?.checks === "failing" && card.gh.state === "open";
   // The mark's ring and the lane already say running or ready; a dot on the line is kept for what the lane can't say: failing.
   const lineDot: DotState | null = failing ? "bad" : null;
@@ -227,11 +222,11 @@ export function Card({ card, onOpen, solo, focused, onFocus, action, where }: { 
   const whenTitle = running ? `Working since ${new Date(card.since!).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : new Date(card.at).toLocaleString();
   const pct = running && card.ctx && card.ctx.window > 0 ? Math.min(100, Math.round((card.ctx.used / card.ctx.window) * 100)) : null;
   // The pull request's checks, as GitHub has them, said on the card while it is open (the failing ones have their own button).
-  const checks = !where && card.pr && card.gh?.state === "open" && card.gh.checks !== "none" && !(card.gh.checks === "failing" && action) ? card.gh.checks : null;
+  const checks = card.pr && card.gh?.state === "open" && card.gh.checks !== "none" && !(card.gh.checks === "failing" && action) ? card.gh.checks : null;
   const quick: CardAction[] =
     card.column === "working"
       ? [{ label: "Open", title: "Open the session", run: () => onOpen(card.sid) }]
-      : card.column === "ready" && !where && !action && !card.pr && card.files > 0 && (card.mine || solo)
+      : card.column === "ready" && !action && !card.pr && card.files > 0 && (card.mine || solo)
         ? [
             { label: "Review", title: "Open the session at its changes", run: () => (askCard(card.sid, card.lane, "review"), onOpen(card.sid)) },
             { label: "Commit", title: "Commit these changes: the session's commit, its message drafted", primary: true, run: () => (askCard(card.sid, card.lane, "commit"), onOpen(card.sid)) },
@@ -271,8 +266,8 @@ export function Card({ card, onOpen, solo, focused, onFocus, action, where }: { 
           className="bd-card-title outline-none after:absolute after:inset-0 after:rounded-[10px] after:content-[''] focus-visible:shadow-none!"
           onFocus={onFocus}
           onClick={(e) => (e.stopPropagation(), onOpen(card.sid))}
-          title={card.task && card.task !== card.title ? card.task : card.title}
-          aria-label={`${where ? "Code chat, " : ""}${card.title}, ${agent}: ${card.status}${card.you ? ", waiting on you" : ""}`}
+          title={taskTitle(card.task, card.title)}
+          aria-label={`${card.title}, ${agent}: ${card.status}${card.you ? ", waiting on you" : ""}`}
         >
           {card.title}
         </button>
@@ -297,14 +292,8 @@ export function Card({ card, onOpen, solo, focused, onFocus, action, where }: { 
         </span>
       )}
       <div className="bd-card-meta">
-        {where && (
-          <Badge title={`${codeWhere(where)}: opens in Code`} data-where="code">
-            Code
-          </Badge>
-        )}
         {/* On a narrow card with buttons, the name gives way: the card's mark already says which tool it is. */}
         <span className={cn("min-w-0 truncate", quick.length > 1 && "hidden @min-[22rem]:inline")} title={`${agent}${card.branch ? ` · ${card.branch}` : ""}`}>
-          {where && where.folder ? `${folderName(where.folder)} · ` : ""}
           {agent}
           {card.branch && (
             <>
@@ -464,7 +453,7 @@ function NeedQuestion({ text }: { text: string }) {
  * branch, Reply for words of your own, and the answers, the main one last on the right. A go-ahead reads as the thread's
  * permission card does: Don't a quiet button (Esc), Run it the main one (⌘↵), the keys shown while the card has the keyboard.
  */
-export function NeedCard({ need, card, busy, error, solo, onAnswer, onOpen, onDismiss, where }: { need: Need; card?: BoardCard; busy: boolean; error: string; solo: boolean; onAnswer: (value: string, edited?: boolean, always?: boolean) => void; onOpen: () => void; /** Off this list without an answer (Arun, 2026-12-02: "be able to dimiss needs you too"). */ onDismiss?: () => void; /** One of Code's chats: marked "Code" as its card is, opening in Code. */ where?: { folder: string } | undefined }) {
+export function NeedCard({ need, card, busy, error, solo, onAnswer, onOpen, onDismiss }: { need: Need; card?: BoardCard; busy: boolean; error: string; solo: boolean; onAnswer: (value: string, edited?: boolean, always?: boolean) => void; onOpen: () => void; /** Off this list without an answer (Arun, 2026-12-02: "be able to dimiss needs you too"). */ onDismiss?: () => void; }) {
   const [replying, setReplying] = useState(false);
   const [draft, setDraft] = useState("");
   const agent = card ? (solo ? card.agent.replace(/^[^']+'s /, "") : card.agent) : need.who;
@@ -509,12 +498,6 @@ export function NeedCard({ need, card, busy, error, solo, onAnswer, onOpen, onDi
         <span className="bd-need-when" title={need.why || undefined}>
           <span aria-hidden>· </span>waited {relTime(need.since)}
         </span>
-        {/* A Code chat's wait says so, as the Needs you page said "in Code · folder" (2026-11-23, before v0.4.1). */}
-        {where && (
-          <Badge title={`${codeWhere(where)}: opens in Code`} data-where="code">
-            Code
-          </Badge>
-        )}
         {risk ? (
           <Badge tone={risk.tone === "bad" || risk.tone === "warn" ? "warning" : "neutral"}>{risk.label}</Badge>
         ) : holds ? (
@@ -647,16 +630,8 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
 }
 
 export function Board({ identity, recents, projects, onOpen: openAgents, onNew, onReview, solo = false, needs = [], off, onBack }: { identity: Identity; recents: RecentSession[]; projects: Project[]; onOpen: (sid: string) => void; onNew: () => void; /** A pull request asked of you: Code Review. */ onReview?: () => void; solo?: boolean; /** What the Needs you page lists, not put off (Attention.tsx). */ needs?: NeedMark[]; off?: Set<string>; onBack?: () => void }) {
-  // Code's chats in the folders these sessions work in (and the one Code has open), beside them, each marked "Code" and opening in
-  // Code, never as a page of Agents (Arun, 2026-11-20: "Agents' own board shows Code chats for the same folder, read-only rows
-  // that open in Code"). They are listed here only: App keeps them out of Agents' sidebar and its own list.
-  const codeChats = useCodeChats();
-  const ideRoot = useIdeRoot();
-  const codeHere = useMemo(() => (isLocal() ? codeForBoard(codeChats, recents.flatMap((r) => [...foldersOf(r), ...(r.repos ?? []).flatMap((x) => [x.path, x.cwd]).filter((f): f is string => !!f)]), ideRoot) : []), [codeChats, recents, ideRoot]);
-  const codeBySid = useMemo(() => new Map(codeHere.map((c) => [c.sid, c])), [codeHere]);
-  const codeSids = useMemo(() => codeHere.map((c) => c.sid), [codeHere]);
-  const onOpen = (sid: string) => (codeBySid.has(sid) ? openWaiting(sid) : openAgents(sid));
-  const board = useBoard(identity, recents, codeSids);
+  const onOpen = openAgents;
+  const board = useBoard(identity, recents);
   // What waits on you, in full, to be answered on the board's strip (design A).
   const { items: needItems, load: loadNeeds } = useNeedItems(identity, recents);
   /**
@@ -782,7 +757,6 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
   const approvable = (list: BoardCard[]): Approvable[] =>
     linked
       ? list
-          .filter((c) => !codeBySid.has(c.sid))
           .filter((c) => c.pr && c.column === "review" && c.gh?.state !== "merged" && c.gh?.state !== "closed" && c.gh?.review !== "approved" && !c.gh?.draft)
           .filter((c) => (prs ? !yours.has(c.pr!.url) : !c.mine))
           .map((c) => ({ url: c.pr!.url, title: c.title }))
@@ -864,7 +838,8 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
   };
   const idle = by("idle");
   // What the board shows: in the open-source edition, without the idle ones it no longer lists.
-  const active = isLocal() ? found.length - idle.length : found.length;
+  // Of what the search leaves, not of what Needs you shows, so All keeps its number when Needs you is pressed (pages-21).
+  const active = isLocal() ? found.filter((c) => c.column !== "idle").length : found.length;
   const usedProjects = projects.filter((p) => recents.some((r) => r.projectId === p.id));
 
   // Keys: the board is a grid of cards.
@@ -1005,7 +980,7 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
         {view === "timeline" && (cards === null ? !failed : cards.length > 0) ? (
           // Nothing drawn while the first reading is out: the lanes' placeholders are the Board view's, not this one's.
           cards === null ? null : <Suspense fallback={null}>
-            <BoardTimeline rangeSlot={rangeSlot} identity={identity} cards={shown.filter((c) => c.sid)} sids={[...recents.map((r) => r.sid), ...codeSids]} projectOf={projectOf} projects={projects} needs={open} onOpen={onOpen} onAnswer={(n, v) => void answer(n, v)} solo={solo} query={query} />
+            <BoardTimeline rangeSlot={rangeSlot} identity={identity} cards={shown.filter((c) => c.sid)} sids={recents.map((r) => r.sid)} projectOf={projectOf} projects={projects} needs={open} onOpen={onOpen} onAnswer={(n, v) => void answer(n, v)} solo={solo} query={query} />
           </Suspense>
         ) : cards === null && failed ? (
           // Nothing read yet and the reading failed: say so, with the way to try again, rather than placeholders forever.
@@ -1033,7 +1008,8 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
         ) : (
           <>
             {/* A filter that matches nothing is said once, across the board, with the way back; not four boxes that each say it. */}
-            {cards !== null && shown.length === 0 && cards.length > 0 && filtered && (
+            {/* Needs you alone says its own "Nothing is waiting on you" below: not twice. */}
+            {cards !== null && shown.length === 0 && cards.length > 0 && filtered && !(onlyYou && !query.trim() && !project) && (
               <div className="flex items-center gap-3 border-b border-[var(--border)] px-1 pb-3 text-[13px] text-[var(--ink-2)]" role="status">
                 Nothing on the board matches{query ? ` “${query.trim()}”` : " these filters"}.
                 <Button variant="secondary" className="ml-auto" onClick={() => (setQuery(""), setFilter({ project: "", onlyYou: false }))}>
@@ -1062,11 +1038,11 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
                 ) : (
                   <div className="grid grid-cols-1 items-start gap-3 @min-[720px]:grid-cols-2 @min-[1180px]:grid-cols-3">
                     {open.map((n) => (
-                      <NeedCard key={n.id} need={n} card={cardOf(n.where.sid)} solo={solo} busy={answering === n.id} error={needError?.id === n.id ? needError.text : ""} onAnswer={(v, edited, always) => void answer(n, v, edited, always)} onOpen={() => openWait(n.id, n.where.sid)} onDismiss={() => void dismissNeed(n)} where={codeBySid.get(n.where.sid ?? "")} />
+                      <NeedCard key={n.id} need={n} card={cardOf(n.where.sid)} solo={solo} busy={answering === n.id} error={needError?.id === n.id ? needError.text : ""} onAnswer={(v, edited, always) => void answer(n, v, edited, always)} onOpen={() => openWait(n.id, n.where.sid)} onDismiss={() => void dismissNeed(n)} />
                     ))}
                     {rest.map((c) => (
                       // A need card (need|<id>) has no session of its own: the wait it stands for is opened instead.
-                      <Card key={c.id} card={c} onOpen={c.sid ? onOpen : () => openWait(c.id.slice(5), needs.find((n) => c.id === `need|${n.id}`)?.sid)} solo={solo} focused={focus === c.id} onFocus={() => setFocus(c.id)} action={codeBySid.has(c.sid) ? null : actionOf(c)} where={codeBySid.get(c.sid)} />
+                      <Card key={c.id} card={c} onOpen={c.sid ? onOpen : () => openWait(c.id.slice(5), needs.find((n) => c.id === `need|${n.id}`)?.sid)} solo={solo} focused={focus === c.id} onFocus={() => setFocus(c.id)} action={actionOf(c)} />
                     ))}
                   </div>
                 )}
@@ -1090,7 +1066,7 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
                     </Tip>
                     <div className={wide ? "grid grid-cols-1 gap-1.5 @min-[480px]:grid-cols-2 @min-[720px]:grid-cols-4" : "flex flex-col gap-1.5"}>
                       {list.filter((c) => !isQuick(c)).map((c) => (
-                        <Card key={c.id} card={c} onOpen={onOpen} solo={solo} focused={focus === c.id} onFocus={() => setFocus(c.id)} action={codeBySid.has(c.sid) ? null : actionOf(c)} where={codeBySid.get(c.sid)} />
+                        <Card key={c.id} card={c} onOpen={onOpen} solo={solo} focused={focus === c.id} onFocus={() => setFocus(c.id)} action={actionOf(c)} />
                       ))}
                       {(() => {
                         const quick = list.filter(isQuick);
@@ -1108,7 +1084,7 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
                               )}
                             </QuickHeader>
                             {quick.map((c) => (
-                              <Card key={c.id} card={c} onOpen={onOpen} solo={solo} focused={focus === c.id} onFocus={() => setFocus(c.id)} action={codeBySid.has(c.sid) ? null : actionOf(c)} where={codeBySid.get(c.sid)} />
+                              <Card key={c.id} card={c} onOpen={onOpen} solo={solo} focused={focus === c.id} onFocus={() => setFocus(c.id)} action={actionOf(c)} />
                             ))}
                           </div>
                         );
@@ -1147,7 +1123,7 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
               <CollapsibleContent>
                 <div className="grid grid-cols-1 gap-1.5 pt-2 @min-[480px]:grid-cols-2 @min-[720px]:grid-cols-4">
                   {idle.map((c) => (
-                    <Card key={c.id} card={c} onOpen={onOpen} solo={solo} focused={focus === c.id} onFocus={() => setFocus(c.id)} where={codeBySid.get(c.sid)} />
+                    <Card key={c.id} card={c} onOpen={onOpen} solo={solo} focused={focus === c.id} onFocus={() => setFocus(c.id)} />
                   ))}
                   {!idle.length && <div className="px-2 text-[13px] text-[var(--text-muted)]">Nothing idle</div>}
                 </div>

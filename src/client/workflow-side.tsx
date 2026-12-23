@@ -197,7 +197,7 @@ export function RunDock({ run, steps, open, onToggle, onOpen, toolOf }: { run: W
   const busy = !!cur && (cur.status === "claimed" || cur.status === "review");
   const words = cur?.verdict
     ? `${cur.verdict.pass ? (cur.kind === "approve" ? "OK'd" : "Passed") : cur.kind === "approve" ? "Said no" : "Didn't pass"}${cur.verdict.why ? `: ${cur.verdict.why}` : ""}`
-    : cur?.report?.trim() || (cur && !ended(cur) ? (cur.status === "open" ? "It hasn't started yet: it goes when the steps before it are through." : cur.kind === "approve" ? "Waiting for your OK." : "Working on it now. What it comes to shows here when it's through.") : run.result?.trim() || run.note || "Nothing came back from this step.");
+    : cur?.report?.trim() || (cur && !ended(cur) ? (cur.status === "open" ? "It hasn't started yet: it goes when the steps before it are through." : cur.kind === "approve" ? "Waiting for your OK." : "Working on it now. What it comes to shows here when it's through.") : run.result?.trim() || run.note || (steps.length === 1 && run.sid && run.status === "done" ? "Its answer is in the run's session: Open the session shows it." : "Nothing came back from this step."));
   const tone = run.status === "failed" ? "fail" : run.status === "done" ? "pass" : going ? "run" : "";
   const doneN = rows.filter((s) => s.status === "done" && !failed(s)).length;
   const how = startedBy(run.trigger);

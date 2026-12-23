@@ -10,7 +10,7 @@ import { MAIN_LANE } from "../types.js";
  * sends the full history again, which only helps once the window is bigger.
  */
 
-/** How full the window may get before a turn compacts first (Settings › Your models, "Compact at 75%"). */
+/** How full the window may get before a turn compacts first (the Models page, "Compact at 75%"). */
 export const COMPACT_AT = 0.75;
 /** The newest turns kept whole: what the model is in the middle of. At most this many, fewer when they are big (keepChars). */
 export const KEEP_TURNS = 4;

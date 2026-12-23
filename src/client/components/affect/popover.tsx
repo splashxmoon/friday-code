@@ -79,13 +79,17 @@ export function Popover({
       if (a) place(el, a.getBoundingClientRect(), side, align, offset);
     };
     update();
+    // Its own scrolling moves nothing it stands beside.
+    const scrolled = (e: Event) => {
+      if (!(e.target instanceof Node && el.contains(e.target))) update();
+    };
     window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
+    window.addEventListener("scroll", scrolled, true);
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
     ro?.observe(el);
     return () => {
       window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("scroll", scrolled, true);
       ro?.disconnect();
       hideLayer(el);
     };
@@ -229,6 +233,8 @@ function place(el: HTMLElement, r: DOMRect, side: "top" | "bottom" | "left" | "r
   const pad = 8;
   const vw = document.documentElement.clientWidth || window.innerWidth;
   const vh = window.innerHeight;
+  // Measured at its full height, where there is nothing to scroll: put back at the end.
+  const scrolledTo = el.scrollTop;
   el.style.maxHeight = "";
   const w = el.offsetWidth;
   const h = el.offsetHeight;
@@ -259,6 +265,7 @@ function place(el: HTMLElement, r: DOMRect, side: "top" | "bottom" | "left" | "r
   }
   el.style.top = `${Math.round(top)}px`;
   el.style.left = `${Math.round(left)}px`;
+  if (scrolledTo) el.scrollTop = scrolledTo;
   el.dataset.side = s;
   el.dataset.align = a;
 }

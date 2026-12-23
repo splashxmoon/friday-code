@@ -79,6 +79,8 @@ export function DiffCard({
   const readers = useMemo(() => Object.entries(others).flatMap(([id, o]) => (o.at.path && o.at.line ? [{ id, name: o.name, path: o.at.path, line: o.at.line }] : [])), [others]);
   // Keyed by file and line. Drafts and saved comments share the map; `editing` tells them apart.
   const [notes, setNotes] = useState<Record<string, Note>>({});
+  /** What is typed in each open draft, kept here so a shift-click that stretches it to a range keeps the words (panels-25). */
+  const typedIn = useRef(new Map<string, string>());
   const viewed = useViewed();
   const [filter, setFilter] = useState("");
   const [hideViewed, setHideViewed] = useState(false);
@@ -335,8 +337,10 @@ export function DiffCard({
               initial={n.comment.text}
               where={n.comment.endLine ? `on lines ${n.comment.line}–${n.comment.endLine}` : `on line ${n.comment.line}`}
               {...(via === "instruct" ? { agent: review?.agent ?? "the agent" } : {})}
-              onCancel={() => put(key, null)}
+              onText={(t) => typedIn.current.set(key, t)}
+              onCancel={() => (typedIn.current.delete(key), put(key, null))}
               onSave={(text, now) => {
+                typedIn.current.delete(key);
                 put(key, null);
                 if (text.trim()) void postComment(n.comment, text.trim(), false, now);
               }}
@@ -377,9 +381,10 @@ export function DiffCard({
                       const removed = range.every((r) => r.type === "removed");
                       const ids = new Set(range.map((r) => r.id));
                       const typed = Object.entries(notes).find(([k, x]) => x.editing && (JSON.parse(k) as [string, string])[0] === f.path && ids.has((JSON.parse(k) as [string, string])[1]));
-                      if (typed) put(typed[0], null);
+                      const words = typed ? (typedIn.current.get(typed[0]) ?? typed[1].comment.text) : "";
+                      if (typed) (typedIn.current.delete(typed[0]), put(typed[0], null));
                       const num = (r: DiffLine) => (removed ? r.oldLine : (r.newLine ?? r.oldLine)) ?? 0;
-                      put(key, { comment: { path: f.path, line: num(first), endLine: num(line), removed, code: range.map((r) => r.content).join("\n").slice(0, 1600), text: typed?.[1].comment.text ?? "" }, editing: true });
+                      put(key, { comment: { path: f.path, line: num(first), endLine: num(line), removed, code: range.map((r) => r.content).join("\n").slice(0, 1600), text: words }, editing: true });
                       return;
                     }
                     put(key, had ? { ...had, editing: true } : { comment: { path: f.path, line: line.newLine ?? line.oldLine ?? 0, removed: line.type === "removed", code: line.content, text: "" }, editing: true });

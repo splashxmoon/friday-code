@@ -93,7 +93,7 @@ export function ConnectDialog({
   const [moreTools, setMoreTools] = useState(false);
   const [model, setModel] = useState(existing?.model ?? "");
   /**
-   * One of your own models (Settings › Models), picked as the agent: Friday's agent on that model, working in the folder, as Add an
+   * One of your own models (the Models page), picked as the agent: Friday's agent on that model, working in the folder, as Add an
    * agent's "Your models" rows have it (model-lane-add.tsx). The message box offered these, this dialog didn't (splashxmoon/friday-code#32).
    * Only the session owner's, as the runtime runs no one else's; "" when a coding tool (or Friday Code) is the agent.
    */
@@ -512,7 +512,7 @@ export function ConnectDialog({
                 <span className="cd-seg" role="radiogroup" aria-labelledby="cd-access">
                   {MODES.map((m) => (
                     // A mode the tool can't be held to is shown, greyed, with why (types.ts TOOL_MODES), never picked and then refused.
-                    <button key={m.id} type="button" role="radio" aria-checked={mode === m.id} aria-label={m.label} title={modeRefusal(tool || undefined, m.id) ?? blurbFor(m, tool ?? "")} disabled={!!modeRefusal(tool || undefined, m.id)} data-risky={(m.id === "full" && shares) || undefined} className={mode === m.id ? "on" : ""} onClick={() => setMode(m.id)}>
+                    <button key={m.id} type="button" role="radio" aria-checked={mode === m.id} aria-label={m.label} title={modeRefusal(tool || undefined, m.id, found?.toolVersion) ?? blurbFor(m, tool ?? "")} disabled={!!modeRefusal(tool || undefined, m.id, found?.toolVersion)} data-risky={(m.id === "full" && shares) || undefined} className={mode === m.id ? "on" : ""} onClick={() => setMode(m.id)}>
                       {m.id === "full" && <Icon name="shield" size={11} />}
                       {m.id === "plan" ? "Read" : m.id === "full" ? "Full" : m.label}
                     </button>

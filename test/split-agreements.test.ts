@@ -5,12 +5,12 @@ import test from "node:test";
 import { agreementsOf, agreementsText } from "../src/agreements.js";
 import { GroupWatch, type GroupDeps } from "../src/group-run.js";
 import { project } from "../src/session/projection.js";
-import { cleanAgreements, draftedMade, draftsWaiting, type SplitThread } from "../src/thread-split.js";
+import { ASK_MAX, cleanAgreements, draftedMade, draftsWaiting, type SplitThread } from "../src/thread-split.js";
 import { MAIN_LANE, type ActorRef, type EventBody, type SessionEvent } from "../src/types.js";
 
 const titles = ["Server", "Client", "Docs"];
 
-test("cleanAgreements keeps one naming two of the split's threads, drops one naming one, caps at 6", () => {
+test("cleanAgreements keeps one naming two of the split's threads, drops one naming one, and keeps as many as a split may have threads", () => {
   const out = cleanAgreements(
     [
       { title: "Apply response", terms: "POST /apply returns { ok, total }", files: ["./src/api.ts", "web\\checkout\\"], between: ["Server", "Client"] },
@@ -24,9 +24,10 @@ test("cleanAgreements keeps one naming two of the split's threads, drops one nam
   // Paths made relative to the thread's own copy; ones still absolute or up out of the repo are dropped.
   const paths = cleanAgreements([{ title: "T", terms: "x", files: ["/work/repo/src/a.ts", "/etc/passwd", "../other/b.ts", "C:\\x\\y.ts"], between: ["Server", "Docs"] }], titles, ["/work/repo"]);
   assert.deepEqual(paths[0]!.files, ["src/a.ts"]);
-  // Limits: title 80, terms 1,500, at most 6.
-  const many = cleanAgreements(Array.from({ length: 9 }, (_, i) => ({ title: `A${i} ${"t".repeat(100)}`, terms: "x".repeat(2000), files: ["src/a.ts"], between: ["Server", "Client"] })), titles);
-  assert.equal(many.length, 6);
+  // Limits: title 80, terms 1,500, at most ASK_MAX: ten threads' worth were cut to six (Arun, 2026-12-22: "WHY ARE WE CAPPING").
+  assert.equal(cleanAgreements(Array.from({ length: 10 }, (_, i) => ({ title: `A${i}`, terms: "x", files: ["src/a.ts"], between: ["Server", "Client"] })), titles).length, 10);
+  const many = cleanAgreements(Array.from({ length: ASK_MAX + 3 }, (_, i) => ({ title: `A${i} ${"t".repeat(100)}`, terms: "x".repeat(2000), files: ["src/a.ts"], between: ["Server", "Client"] })), titles);
+  assert.equal(many.length, ASK_MAX);
   assert.equal(many[0]!.title.length, 80);
   assert.equal(many[0]!.terms.length, 1500);
   assert.deepEqual(cleanAgreements("nope", titles), []);

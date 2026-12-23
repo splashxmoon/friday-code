@@ -14,12 +14,13 @@ import { leadBrief, meshListing, newNotes, type AgentMesh } from "../agent-mesh.
 import { codeThread, driverLane, SECOND_WRITER, writesHere } from "../orchestration.js";
 import { backNote } from "../limit-handoff.js";
 import { keepGoingNote } from "../keep-going.js";
+import { mayHold, STOP_SERVER_MS, stopFact, type StopCheck } from "../stop-hook.js";
 import { ASK_LESS, CHECK_BEFORE_DONE, splitHold } from "../agentic.js";
 import { FREEHAND_REFUSED, freehandBlocks, freehandLost, freehandOf, freehandPrompt } from "../freehand.js";
 import { CONTINUE_RESTART, cutShortTurn, RESTART_LIMIT, RESTART_LOOP, restartsLately } from "../restart-continue.js";
 import { someoneThere } from "../live-question.js";
 import { runnableQueue } from "../held.js";
-import { steerWaiting } from "../steer-wait.js";
+import { CUT_SHORT, steerWaiting } from "../steer-wait.js";
 import { limitHit, planLimitHit } from "../limit-reset.js";
 import { crewPick, fitModels, routable, routeTool, stickyPick, taskTier, type ToolWindow } from "../routing.js";
 import { burn, signInOf } from "../forecast.js";
@@ -32,11 +33,13 @@ import { lastRunStart, spentBefore, tokensIn, ToolUsage } from "../tool-usage.js
 import { WebSocket } from "ws";
 import type { Bus, BusMessage } from "../bus.js";
 import { allowedCommand, entriesAllow } from "../command-allow.js";
-import { can, canDriveLane, laneEffort, laneHeld, laneNextModel, pendingFor, roleOf, runOf, unreadPosts, type MeshPost, type SessionState, effortResets } from "../session/projection.js";
+import { can, canDriveLane, laneEffort, laneHeld, laneNextModel, pendingFor, roleOf, runOf, unreadPosts, type MeshPost, type SessionState, effortResets, initialState } from "../session/projection.js";
 import { accessCommand, laneName as nameOfLane, type SessionCore } from "../session/core.js";
 import { CUT_OFF_CHECK, cutOffBefore, handoffBrief, takeoverText, toolTakeover } from "../handoff.js";
 import { startCheckpoint } from "../rewind.js";
 import { shellSeconds } from "../runner/repo-read.js";
+import { SCREEN_CAP } from "../runner/lane-screen.js";
+import { LaneTerminal, terminalRun, type LaneSide } from "./lane-terminal.js";
 import { BROWSER_NOTE, CREW_BROWSER_NOTE, TEAM_CODE_NOTE, teamWorkNote, taskMode, WORK_NOTE, type TaskMode } from "./work.js";
 import { capReason, MODE_RULES, modeLine } from "./mode-note.js";
 import { envNamesOnly } from "../runner/git.js";
@@ -85,7 +88,8 @@ import {
  * a command that already ran can't be taken back by discarding its output.
  */
 
-export const SYSTEM_NOTE = [
+/** What every coding tool is told, whatever it works on. */
+const RULES = [
   "You are working inside a Friday session: several people watch your work live, and one of them, the driver, steers you.",
   "Each message starts with the name of the person who sent it. Treat them as one team giving you one task.",
   // Plan, then work: the room reads the plan before the first file changes, and a wrong turn is caught there, not in a diff.
@@ -104,15 +108,43 @@ export const SYSTEM_NOTE = [
   "When a request is done, finish with a short summary of what you changed and anything the team should check.",
   // Answers in the chat, not in files (Arun, 2026-11-18, as Claude Code, OpenBot and DuskBot keep it).
   "Answer in the chat. Don't create documentation, report, notes, summary or plan files (*.md, README) unless someone asked for that file: findings, plans and reviews go in your reply.",
+];
+
+/** For crew mates, rooms and Work: what their chat draws. A coding thread has none of it (SYSTEM_NOTE). */
+const DRAWN = [
   "When something is clearer shown than said (numbers over time, how parts connect, a comparison, a before-and-after, a small tool to try), show it in your reply: ```mermaid for a diagram, ```svg for a drawing, or ```html for a page such as a chart, a dashboard or a small interactive tool. These render live in the session's chat. The page already has Friday's look, so build on it rather than styling from scratch: the variables --fg, --muted, --surface, --border, --accent, --good, --bad and --series-1 to --series-8, and the parts .card, .grid, .stat (with .label, .value and .delta.up or .delta.down), tables with .num cells, .badge and button.primary. Chart.js from cdn.jsdelivr.net is themed automatically: put each chart's canvas in a div with class chart, and leave its colours to the theme. Label series directly rather than relying on colour alone. Other libraries load from cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com or esm.sh (D3, three.js, p5.js, Leaflet with its map tiles, and the like), so it can be more than a chart: a 3D scene, a simulation, a map, an animated explainer, a small game or tool to try. It runs sandboxed with no network access beyond loading those, so put the data in the page. The people watching can copy it, download it (a page as an .html file, a drawing or diagram as an .svg) or open it full screen, so make it work at any size. Show when it helps someone understand, not as decoration.",
   "The session has a Preview panel beside the chat. When someone asks to see, preview or load up the app or a page: start its dev server in the background (never in the foreground, where it blocks you), wait until it is serving, then call the friday show_preview tool with its address (or, without that tool, write the address on a line of its own as `Preview: http://localhost:PORT`), and Friday opens it in the Preview panel, where the people watching see it. To see a page yourself (to check your work after a change), call the friday preview_screenshot tool: Friday takes the picture on this computer without opening anything. Never launch Chrome or another browser, headless or not, or install one, to look: each opens an app on the person's computer. For an iOS app on a Mac, write `Preview: ios` on a line of its own instead: Friday builds the folder's Xcode project, runs it in an iOS simulator and shows its screen there.",
   // The ADE redesign (Arun, 2026-12-06): agents made no show or show_ui calls since Dec 1, because Claude Code keeps MCP tools behind
   // ToolSearch where nothing names them. Named here, as the fences are, so an agent can load and call them directly.
   "For a diagram of how the code fits together, write ```friday-graph: a line per part, `node id \"Label\" path/to/file.ts#symbol` (add `outside` for a service that isn't in the code), and `a -> b \"what it does\"` per link, or just `from: src/folder` to draw that folder from its imports. Friday draws it with each part opening its file, and marks what changed. If you have Friday's tools, two are worth calling directly (with ToolSearch they are `select:mcp__friday__show,mcp__friday__show_ui`): show puts a file or localhost page you made in the chat as itself, and show_ui draws a card (choices, a form, a table, a chart, stats). Test runs, edits, long outputs, dev servers and queries are drawn as cards by Friday from what you run, so you never need to show those.",
   "The chat also draws Markdown tables (figures right-aligned), numbered plans, callouts (> [!NOTE], > [!WARNING], or a line starting \"Note:\" or \"Warning:\") and file paths in backticks (`src/app.ts:42`, which open the file), so prefer them to long prose when they fit. Maths is typeset from LaTeX: \\( … \\) inline, \\[ … \\] or $$ … $$ on their own lines for an equation (a single $ stays a dollar sign).",
-  // What each mode allows, said once here rather than ahead of turns (mode-note.ts; Arun, 2026-12-16).
-  MODE_RULES,
-].join(" ");
+];
+
+// What each mode allows, said once here rather than ahead of turns (mode-note.ts; Arun, 2026-12-16).
+const standingNote = (...parts: string[]) => [...RULES, ...parts, MODE_RULES].join(" ");
+
+/**
+ * The standing note of a coding thread (orchestration.ts codeThread). Nothing on cards, drawings or pages made for the chat: agents
+ * drew them unasked (Arun, 2026-12-22: "get rid of random gen ui in coding sessions"), and it was a thousand tokens of every thread.
+ */
+export const SYSTEM_NOTE = standingNote(
+  "To show someone the app or a page, start its dev server in the background, then call the friday show_preview tool with its address (without that tool, write `Preview: http://localhost:PORT` on a line of its own; for an iOS app on a Mac, always `Preview: ios`), and look at a page yourself with preview_screenshot: never launch or install Chrome or another browser for it, since each opens an app on the person's computer.",
+  "Name a file as a path in backticks (`src/app.ts:42`), which opens it.",
+);
+/** A coding thread as it is just after it is made, for what one not made yet will be told (EngineHub.newThread). */
+const newCodeThread = (): SessionState => {
+  const s = initialState("");
+  return { ...s, options: { ...s.options, oneAgent: true } };
+};
+/** A runner's ask for the friday tools, as listingFor takes it: what its computer can do, and whether its tool has the command. */
+const listAsk = (args: unknown, fresh?: SessionState) => {
+  const a = (args && typeof args === "object" ? args : {}) as { screenshot?: unknown; computer?: unknown; command?: unknown; full?: unknown };
+  const os = typeof a.computer === "string" && ["macOS", "Windows", "Linux"].includes(a.computer) ? a.computer : undefined;
+  return [a.screenshot === true, os, { command: a.command === true, full: a.full === true, ...(fresh ? { fresh } : {}) }] as const;
+};
+/** The standing note anywhere else: a crew mate's, a room's, a Work session's. */
+export const CHAT_NOTE = standingNote(...DRAWN);
+export const standingFor = (state: Pick<SessionState, "options">): string => (codeThread(state) ? SYSTEM_NOTE : CHAT_NOTE);
 
 const MODES: EngineMode[] = ["plan", "edits", "full"];
 
@@ -129,8 +161,8 @@ function steerHoldMs(): number {
   const n = v === undefined || v === "" ? NaN : Number(v);
   return Number.isFinite(n) && n >= 0 ? n : 8_000;
 }
-/** Said with what a person sent with Send now: they cut in on purpose, so it comes before the step the agent was going to take next. */
-export const SEND_NOW_NOTE = "[Friday] The person pressed Send now while you were working: they want this taken in now, before you go on. Read it, act on it first, then carry on with your task from where you are, without starting over.";
+/** Said ahead of what a person sent with Send now, whose turn it starts: the step it cut wasn't theirs to refuse, nor the agent's to redo. */
+export const SEND_NOW_NOTE = "[Friday] Your step was cut short by this message: act on it first, then carry on with what is still wanted.";
 /** Said with a person's message that reaches a coding tool mid-task. */
 // One sentence (Arun, 2026-12-16: "all of these nudges are just getting in the way"): it was four, 400 characters with every steer.
 export const STEER_NOTE = "[Friday] The person wrote this while you were working: answer a question in a line, take in a change of course, and do a new task after the one you're on, without starting over.";
@@ -150,6 +182,18 @@ export function oneTaskAhead(events: readonly SessionEvent[], queue: readonly nu
   const task = (q: number) => ((e) => e?.body.type === "instruction" && ((e.actor.kind === "human" && !e.body.approval) || handedWork(e.body)))(bySeq.get(q));
   const second = queue.findIndex((q, i) => task(q) && queue.slice(0, i).some(task));
   return second < 0 ? [...queue] : queue.slice(0, second);
+}
+
+/**
+ * What goes in the turn right after Send now cut one short: the words waiting, together, in the order they were written, as Claude
+ * Code's own prompt gives the agent what was typed while it worked. Up to the first that needs a turn of its own (one of the tool's
+ * `/` commands, a hand-off, work another agent handed over), which is the turn after; `apart`: a message that can't share one with them.
+ */
+export function cutInAhead(events: readonly SessionEvent[], queue: readonly number[], apart: (e: SessionEvent) => boolean = () => false): number[] {
+  const bySeq = new Map(events.map((e) => [e.seq, e]));
+  const alone = (q: number) => ((e) => e?.body.type !== "instruction" || !!e.body.handoff || !!e.body.ownTurn || !!e.body.approval || handedWork(e.body) || slash(e.body.text) || apart(e))(bySeq.get(q));
+  const until = queue.findIndex(alone);
+  return until < 0 ? [...queue] : until === 0 ? oneTaskAhead(events, queue) : queue.slice(0, until);
 }
 
 /**
@@ -212,8 +256,10 @@ export function owedNote(events: readonly SessionEvent[], seqs: readonly number[
  * (ownTurn), whose answer is read from that turn (2026-10-27 audit).
  */
 function steerable(b: Extract<EventBody, { type: "instruction" }>): boolean {
-  return !b.interrupt && !b.approval && !b.keepGoing && !b.ownTurn && !b.attachments?.length && !b.replaces && !b.handoff && !handedWork(b) && !/^\/[\w:.-]+(\s|$)/.test(b.text.trim());
+  return !b.interrupt && !b.approval && !b.keepGoing && !b.ownTurn && !b.attachments?.length && !b.replaces && !b.handoff && !handedWork(b) && !slash(b.text);
 }
+/** One of the tool's own `/` commands, sent as typed. */
+const slash = (text: string): boolean => /^\/[\w:.-]+(\s|$)/.test(text.trim());
 
 /**
  * Work handed over by another agent (assign_task, a board task or its review): a turn of its own, never slipped into the one under
@@ -325,6 +371,8 @@ export interface RunnerParams {
   shell?: string;
   /** The effort levels its ACP tool said it offers, comma separated (EngineInfo.efforts). */
   efforts?: string;
+  /** The tool's version, where its modes depend on it (EngineInfo.toolVersion). */
+  toolVersion?: string;
   /** One of that CLI's own models. */
   model?: string;
   /** Which of its accounts on that computer it runs as, and what the person calls it (EngineInfo.account). */
@@ -414,7 +462,8 @@ export function cutTurn(events: SessionEvent[], lane: string): number[] {
 export function cutTurnOf(events: SessionEvent[], lane: string): { seqs: number[]; turn?: string } {
   const mine = events.filter((e) => (e.lane ?? MAIN_LANE) === lane);
   const start = mine.findLastIndex((e) => e.body.type === "run.started");
-  if (start < 0) return { seqs: [] };
+  // One begun in the tool's own terminal is never handed to it again (lane-terminal.ts).
+  if (start < 0 || terminalRun(events, lane)) return { seqs: [] };
   // A message handed to the turn and put back because it couldn't take it isn't the turn: the one before it is.
   const notTaken = (e: SessionEvent, j: number) => e.body.type === "instructions.delivered" && mine.slice(j + 1).some((x) => x.body.type === "instructions.requeued" && x.body.steer && e.body.type === "instructions.delivered" && e.body.seqs.every((q) => x.body.type === "instructions.requeued" && x.body.seqs.includes(q)));
   const i = mine.findLastIndex((e, j) => j >= start && e.body.type === "instructions.delivered" && !notTaken(e, j));
@@ -549,7 +598,12 @@ export class EngineHub {
    * Set by the app (spec 25 items 2 and 5): at a turn's end with nothing queued and no keep-going reason of its own, what Friday says
    * to keep the run going (the task's done condition not met yet, or a question answered while the person is away), or null.
    */
-  turnEnd: ((sid: string, lane: string) => Promise<string | null>) | null = null;
+  turnEnd: ((sid: string, lane: string, asked: boolean) => Promise<string | null>) | null = null;
+  /**
+   * What the app knows of a turn its own tool asks about before ending it (stop-hook.ts): linked threads still going, the repo's saved
+   * checks, a done condition or goal not met. `asked` above: it was asked this way, so only a question is left to answer.
+   */
+  stopCheck: ((sid: string, lane: string, ...a: Parameters<StopCheck>) => ReturnType<StopCheck>) | null = null;
   /**
    * Set by the app (spec 25 item 3): a person's message about to start a run, offered to be split into parts. True when it was (a hub
    * was planned from it), so the main lane holds it while the plan waits and the hub takes it once it runs.
@@ -646,6 +700,12 @@ export class EngineHub {
         // working on was marked delivered and lost with it, so the run ended and the task with it (Arun, 2026-10-23: most
         // failed runs were this). It goes back to the front of the queue here, as a clean shutdown would have put it.
         events ??= await this.store.events(sid);
+        // Under way in its own terminal: the tool had it from the person there, so it is not the chat's to run again. The runner back
+        // tells what came of it (lane-terminal.ts); with none back, it was stopped.
+        if (terminalRun(events, lane)) {
+          if (!self) await this.store.append(sid, human, { type: "run.pause" }, { lane });
+          continue;
+        }
         // With the turn's id, as a clean close puts it back: a runner back that finished that turn says so (settleEnded).
         const cut = cutTurnOf(events, lane);
         if (cut.seqs.length) await this.store.append(sid, agent, { type: "instructions.requeued", seqs: cut.seqs, ...(cut.turn ? { turn: cut.turn } : {}) }, { lane });
@@ -693,6 +753,15 @@ export class EngineHub {
    * `by` is the person asking, when a person asks: borrowing a coding tool's machine then also needs it to be theirs, so
    * an owner who isn't driving can't send a command, edit or commit to the driver's own tool.
    */
+  /** A lane's coding tool in its own terminal, in place of the chat (lane-terminal.ts). */
+  openTerminal(sid: string, lane: string): Promise<{ ok: true } | { busy: true } | { error: string }> {
+    return this.hosts.get(`${sid}|${lane}`)?.openTerminal() ?? Promise.resolve({ busy: true as const });
+  }
+  /** Back to the chat: once the turn under way in it is over. */
+  closeTerminal(sid: string, lane: string): void {
+    this.hosts.get(`${sid}|${lane}`)?.terminal.close();
+  }
+
   /** The usage windows of the tool on `lane`, as its runner last read them; none when it hasn't said or isn't here. */
   usage(sid: string, lane: string): ToolWindow[] {
     return this.hosts.get(`${sid}|${lane}`)?.windows ?? [];
@@ -985,6 +1054,7 @@ export class EngineHub {
       ...(p.computer && /^[0-9a-f]{16}$/.test(p.computer) ? { computer: p.computer } : {}),
       ...(p.shell ? { shell: p.shell.slice(0, 20) } : {}),
       ...(p.efforts && p.efforts.split(",").some(isEngineEffort) ? { efforts: [...new Set(p.efforts.split(",").filter(isEngineEffort))] } : {}),
+      ...(p.toolVersion ? { toolVersion: p.toolVersion.slice(0, 40) } : {}),
       ...(p.model ? { model: p.model.slice(0, 60) } : {}),
       ...(p.account ? { account: { id: p.account.slice(0, 40), label: (p.accountLabel || p.account).slice(0, 40) } } : {}),
       ...(p.apiKey === "1" ? { apiKey: true as const } : {}),
@@ -996,6 +1066,8 @@ export class EngineHub {
       ...(p.workspace ? { workspace: p.workspace } : {}),
       ...(cleanDirs(p.dirs).length ? { dirs: cleanDirs(p.dirs) } : {}),
       ...(p.branch ? { branch: p.branch.slice(0, 100) } : {}),
+      // Only from a runner of this very process: a page's terminal connection finds the tool here (lane-screen.ts screenFor).
+      ...((p.caps ?? "").split(",").includes(SCREEN_CAP) ? { screen: true as const } : {}),
       ...(resumeId && sameTool ? { resumedFrom: { id: resumeId, title: (p.resumeTitle || "an earlier session").slice(0, 120), messages: Math.max(0, Math.min(100_000, Number(p.resumeMessages) || 0)) } } : {}),
       node: this.node,
     };
@@ -1031,7 +1103,8 @@ export class EngineHub {
     const ended = host.acks ? parseEnded(p.ended) : [];
     if (ended.length) await this.settleEnded(p.sid, lane, ended, host).catch((e) => console.error("[engine] ended:", e));
     host.mesh = this.mesh;
-    host.turnEnd = this.turnEnd ? () => this.turnEnd!(p.sid, lane) : null;
+    host.turnEnd = this.turnEnd ? (asked) => this.turnEnd!(p.sid, lane, asked) : null;
+    host.stopCheck = this.stopCheck ? (fact, ms) => this.stopCheck!(p.sid, lane, fact, ms) : null;
     host.splitter = this.splitter ? (seq) => this.splitter!(p.sid, lane, seq) : null;
     host.claims = this.claims ? (path) => this.claims!(p.sid, path) : null;
     host.teammate = this.teammate ? () => this.teammate!(p.sid, lane) : null;
@@ -1051,7 +1124,7 @@ export class EngineHub {
     const laneName = lane === MAIN_LANE ? "Main" : (state.lanes.find((l) => l.id === lane)?.name ?? lane);
     // And how hard it thinks, so the CLI kept warm for the first turn is started with the flag that turn will carry.
     const effort = effortReset ? undefined : laneEffort(state, lane, tool);
-    const attached: Record<string, unknown> = { kind: "attached", lane, laneName, ...(imported ? { imported: true } : {}), ...(system ? { system } : {}), ...(effort ? { effort } : {}) };
+    const attached: Record<string, unknown> = { kind: "attached", lane, laneName, once: true, ...(imported ? { imported: true } : {}), ...(system ? { system } : {}), ...(effort ? { effort } : {}) };
     if (host.work) attached.work = true;
     // A crew mate's apps, so the CLI kept warm for its first turn is started with only those (mate-apps.ts).
     if (host.mateApps) attached.apps = host.mateApps;
@@ -1065,6 +1138,21 @@ export class EngineHub {
     host.sendRaw(attached);
     for (const t of ended) host.sendRaw({ kind: "turn.ack", id: t.id });
     void host.pump();
+  }
+
+  /**
+   * What a new coding thread's first turn will be told besides its message, before the thread is there: for a tool started while that
+   * message is typed (runner.ts ready). The same words LaneHost.systemNote gives once it is; one that came out different only costs
+   * the tool a fresh start.
+   */
+  async newThread(hostId: string, effort?: string): Promise<{ system: string; effort?: string; person: boolean; freehand: boolean; list: (a: Record<string, unknown>) => Promise<{ tools: unknown[]; instructions: string }> }> {
+    const state = newCodeThread();
+    const freehand = freehandOf(state.options, this.freehandDefault ? await this.freehandDefault(hostId).catch(() => false) : false);
+    const person = someoneThere(state.options, this.personAway ? await this.personAway().catch(() => false) : false);
+    const standing = `${standingFor(state)}${coauthorNote()}`;
+    const system = freehand ? "" : process.env.FRIDAY_MINE === "1" ? [standing, "", BROWSER_NOTE].join("\n") : standing;
+    const list = async (a: Record<string, unknown>) => (this.mesh ? this.mesh.listingFor("", ...listAsk(a, newCodeThread())) : Promise.reject(new Error("no tools here")));
+    return { system, ...(effort ? { effort } : {}), person, freehand, list };
   }
 
   /**
@@ -1128,6 +1216,47 @@ class LaneHost {
   private rerun = false;
   private closed = false;
   private turn: { id: string; resolve: (r: TurnEnd) => void } | null = null;
+  /** Its tool in its own terminal, and the turns taken there (lane-terminal.ts). */
+  readonly terminal: LaneTerminal;
+  private terminalSide(): LaneSide {
+    return {
+      lane: this.lane,
+      person: { id: this.info.hostId, name: this.info.hostName, kind: "human" },
+      state: () => this.store.state(this.sid),
+      events: () => this.store.events(this.sid),
+      append: (body, by) => this.store.append(this.sid, by ?? this.actor, body, { lane: this.lane }),
+      send: (m) => this.sendRaw(m),
+      busy: () => !!this.turn || this.busy,
+      gone: () => this.closed,
+      take: (id) =>
+        new Promise((resolve) => {
+          this.turn = { id, resolve };
+          this.draft = "";
+          this.stopSent = false;
+          this.idle.cancel();
+        }),
+      how: async (state) => {
+        const system = await this.systemNote(await this.store.events(this.sid));
+        const picked = laneNextModel(state, this.lane);
+        let model = picked !== "auto" ? picked : undefined;
+        const effort = laneEffort(state, this.lane, this.info.tool);
+        return { system, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+      },
+      ask: (query) => this.readRepo({ op: "terminal", query }),
+      pump: () => void this.pump(),
+    };
+  }
+  /** Open it, for its host. */
+  async openTerminal(): Promise<{ ok: true } | { busy: true } | { error: string }> {
+    const [state, events] = await Promise.all([this.store.state(this.sid), this.store.events(this.sid)]);
+    if (!writesHere(state, this.lane)) return { error: `${nameOfLane(state, driverLane(state))} drives this thread now.` };
+    return this.terminal.open(state, this.waitingFor(state, events).length > 0);
+  }
+  /** What is queued for it to run. Not what was typed in its terminal, which has it. */
+  private waitingFor(state: SessionState, events: SessionEvent[]): number[] {
+    const typed = new Set(events.flatMap((e) => (e.body.type === "instruction" && e.body.term !== undefined ? [e.seq] : [])));
+    return runnableQueue(events, this.lane, pendingFor(state, this.lane)).filter((q) => !typed.has(q));
+  }
   /**
    * The answer the tool has written so far in this turn and not yet said as a message of its own (its streamed text): kept when
    * the turn is stopped, as an interrupted message, so a Stop doesn't take away what was already on screen. Stopping a run left
@@ -1180,7 +1309,15 @@ class LaneHost {
   /** Set by the hub from the app's: whether the person is Away (teammates.ts). */
   personAway: (() => Promise<boolean>) | null = null;
   /** Set by the hub from the app's (EngineHub.turnEnd, EngineHub.splitter): spec 25. */
-  turnEnd: (() => Promise<string | null>) | null = null;
+  turnEnd: ((asked: boolean) => Promise<string | null>) | null = null;
+  /** Set by the hub from the app's (EngineHub.stopCheck): what it knows of a turn its tool's Stop hook asks about (stop-hook.ts). */
+  stopCheck: StopCheck | null = null;
+  /**
+   * What came of the turn's Stop hook: "" it never asked (hooks that don't run here, a tool with none), so its end is read as before;
+   * "yes" it asked and was answered; "later" it asked while it waited on work of its own or with a check still running, so what was
+   * left is looked at once more as the turn ends.
+   */
+  private stopHeard: "" | "yes" | "later" = "";
   splitter: ((seq: number) => Promise<boolean>) | null = null;
   claims: ((path: string) => Promise<string | null>) | null = null;
   /**
@@ -1205,13 +1342,26 @@ class LaneHost {
   }
   /** Messages handed to the turn running now, by the id they went with, until the runner says whether its tool took them. */
   private steering = new Map<string, number[]>();
-  /** Steers a person sent with Send now: turned down, the turn is cut short instead, so what was sent still goes at once. */
-  private sentNow = new Set<string>();
+  /** The messages handed to this turn, by the id each went with, kept until it ends, for when the tool says it has read one. */
+  private readonly steeredAs = new Map<string, number[]>();
+  /** Of those, the ones the tool says it has read: they are in its conversation, and never go again. */
+  private readonly steerRead = new Set<number>();
+  /** A person's message cut in (Send now, or a tool that takes none mid-turn): what is waiting goes together, as the next turn. */
+  private cutIn = false;
+  /** Everything waiting goes in that turn (Send now), not only the first. */
+  private together = true;
+  /** When, so the second press of two in a row doesn't cut the turn the first one started. */
+  private cutAt = 0;
+  /** The turn now running was told to stop for that. */
+  private cutSent = false;
+  /** The steps of the turn now running with no result yet, by call id, and its subagents still going: what a cut leaves open. */
+  private readonly openCalls = new Map<string, string>();
+  private readonly openTasks = new Map<string, Extract<EventBody, { type: "agent.task" }>>();
   /** The most the turn running now may do (othersCap), so a message given to it mid-turn never takes it further. */
   private turnCap: EngineMode | undefined = undefined;
   /** Where its tool's `friday` MCP calls go (agent-mesh.ts), and those still being answered, to stop when the runner says so or goes. */
   mesh: AgentMesh | null = null;
-  private meshCalls = new Map<string, AbortController>();
+  private meshCalls = new Map<string, { leave(): void; cancel(): void }>();
   /** The run now going has had no turn reach the runner yet, so the next one asks it for the run's checkpoint (see drain). */
   private owesCheckpoint = false;
   /** The turn whose checkpoint the runner was asked to take and hasn't said yet (see onRunner's "checkpoint"). */
@@ -1301,6 +1451,7 @@ class LaneHost {
     private learner: ((workspaceId: string) => Promise<Learned>) | null = null,
   ) {
     this.actor = { id: `engine:${info.hostId}`, name: `${info.hostName}'s ${engineName(info.tool)}`, kind: "agent" };
+    this.terminal = new LaneTerminal(this.terminalSide(), info.screen === true);
     /**
      * Another tool's conversation reaches this one as history (importedNote), and the runner only sends it once it has
      * attached and read it, by which time work already queued on the lane had started without it. So the first turn waits
@@ -1485,8 +1636,10 @@ class LaneHost {
     }
     const r = await this.append(body);
     if (r.ok && body.type === "agent.usage" && this.info.tool) {
-      const ws = (await this.store.state(this.sid).catch(() => null))?.workspaceId ?? "";
-      void this.usage.record(ws, this.info.tool, body);
+      const state = await this.store.state(this.sid).catch(() => null);
+      // The model the turn said it ran on, else the one its lane is set to ("auto" is a setting, not a model).
+      const model = body.model || state?.engines[this.lane]?.model;
+      void this.usage.record(state?.workspaceId ?? "", this.info.tool, { ...body, ...(model ? { model } : {}) });
     }
     if (!r.ok || body.type !== "engine.approval" || body.scope !== "commands" || !advance) return;
     await this.store.append(this.sid, FRIDAY, { type: "instruction", text: advance === "task" ? "Allowed for this task: go ahead." : advance === "project" ? "Allowed in this project: go ahead." : "Allowed in advance: go ahead.", interrupt: false, approval: { id: body.id, approve: true } }, { lane: this.lane });
@@ -1510,6 +1663,10 @@ class LaneHost {
     // Agent talk resumed (agent-mesh.ts): a message held while it was paused can go now. Said on the main lane, for every lane.
     if (b.type === "mesh.paused" && !b.on) return void this.pump();
     if ((ev.lane ?? MAIN_LANE) !== this.lane) return;
+    // Typed in its own terminal, which has it. And how long a turn there takes is the person's, who is in it.
+    if (b.type === "instruction" && b.term !== undefined) return;
+    if (b.type === "run.stuck" && this.terminal.busy) return;
+    if (b.type === "lane.model" || b.type === "lane.effort") this.terminal.again();
     if (b.type === "engine.detached" && b.reason === "released") return void this.close("released", 4000);
     // Its host taken out of the session or its workspace (core.releaseWheels): closed for good, so the runner doesn't come back.
     if (b.type === "engine.detached" && b.reason === "removed") return void this.close("removed", 4003);
@@ -1538,11 +1695,14 @@ class LaneHost {
     else if (b.type === "run.cancel") why = `${ev.actor.name} cancelled the run`;
     else if (b.type === "run.interrupt") why = `${ev.actor.name} delivered queued instructions now`;
     else if (b.type === "instruction" && b.interrupt) why = `${ev.actor.name} interrupted with a new instruction`;
-    // Send now, to a tool that takes messages mid-turn: the whole queue is handed to the turn running now, at once, rather than
-    // the turn being stopped and the tool started again with it, which took seconds and lost the step it was on (Arun,
-    // 2026-11-18: "the send now button is so delayed and not even functional at times"). Where it can't be, the turn stops.
-    if (b.type === "run.interrupt" && this.turn && this.steers && !this.compacting) return void this.sendNow(why).catch((e) => (console.error("[engine] send now:", e), this.stopTurn(why)));
-    if (why) this.stopTurn(why);
+    // Send now, the queue's or the box's own: the step under way is cut short and what is waiting is the next turn of the same run, at
+    // once (cutForMessage). Handed to the turn running now instead, it was read only when the step ended by itself, 17 seconds on in the case
+    // measured (Arun, 2026-12-22: "make sure the send now button actually functions properly like it does within claude code itself").
+    // An interrupt another agent sends (new orders from the lead) is a stop as before.
+    if (!this.terminal.busy && (b.type === "run.interrupt" || (b.type === "instruction" && b.interrupt && ev.actor.kind === "human" && !b.mesh && !b.peer))) {
+      if (b.type === "instruction" || this.live.size || Date.now() - this.cutAt > 1500) void this.cutForMessage(why).catch((e) => (console.error("[engine] send now:", e), this.stopTurn(why)));
+    }
+    else if (why) this.stopTurn(why);
     // The host's own yes to a command that runs the project's scripts is a yes to them as they are now (see record).
     if (b.type === "instruction" && b.approval?.approve && ev.actor.kind === "human" && ev.actor.id === this.info.hostId) {
       const print = this.askScripts.get(b.approval.id);
@@ -1566,7 +1726,7 @@ class LaneHost {
     // A message for this agent while its turn runs, given to it at its next step rather than after the turn: another agent's
     // question waited minutes for the asker's answer otherwise, and askers gave up waiting on nearly half of them.
     // Not into Friday's own /compact: the tool would answer it there, ahead of the turn the compaction is for (it runs next).
-    if (b.type === "instruction" && this.turn && this.steers && !this.compacting && steerable(b)) {
+    if (b.type === "instruction" && this.turn && this.steers && !this.compacting && !this.terminal.busy && steerable(b)) {
       const wait = this.heldFor(ev);
       if (wait) return void this.steerAfter(wait);
       return void this.steer(ev).catch((e) => console.error("[engine] steer:", e));
@@ -1594,48 +1754,41 @@ class LaneHost {
   /** Why this connection closed. */
   private closedFor = "";
 
-  private stopTurn(why: string): void {
-    if (this.turn && !this.stopSent) (this.stopSent = true), this.sendRaw({ kind: "stop", reason: why });
+  private stopTurn(why: string, cut = false): void {
+    if (this.turn && !this.stopSent) (this.stopSent = true), (this.cutSent = cut), this.sendRaw({ kind: "stop", reason: why, ...(cut ? { cut: true } : {}) });
   }
 
   /**
-   * Send now: everything queued, handed to the turn running now in one message. Only when every message in it may go mid-turn as
-   * a lone one would (steer below): the host's own words, nothing a slash command, file or hand-off; otherwise the turn is stopped
-   * as before, and the next turn carries them.
+   * A person's message that goes now: the step under way is cut short, and the turn after it, in the same run and conversation, takes
+   * everything waiting (cutInAhead). Nothing is marked delivered here: the queue is handed over by the turn that carries it (drain), so a
+   * press twice over, a turn that ends as it is pressed, a tool that drops or a restart leaves each message where it was, to go once.
+   * A turn still being put together hasn't reached the tool: it goes back in the queue and out again with them (drain).
+   * `together` false: nobody pressed Send now, so tasks sent one after another still get a turn each (oneTaskAhead).
    */
-  private async sendNow(why: string): Promise<void> {
-    const state = await this.store.state(this.sid);
-    const events = await this.store.events(this.sid);
-    const queued = pendingFor(state, this.lane);
-    // Nothing queued, but a message handed to this turn mid-step that the tool hasn't come to yet (steer-wait.ts: a long shell
-    // command holds it): put back first in line and the turn stopped, so the next turn reads it now. A tool stopped with a message
-    // it hadn't read never starts on it (spawn-cli.ts steer), so it is read once, in the next turn (Arun, 2026-12-06: "add a send
-    // now button under the text to send the message right now instead of queuing").
-    if (!queued.length && this.turn) {
-      const unread = steerWaiting(events, this.lane).map((w) => w.seq).filter((q) => this.inFlight?.includes(q));
-      if (unread.length) {
-        if (this.inFlight) this.inFlight = this.inFlight.filter((q) => !unread.includes(q));
-        if ((await this.append({ type: "instructions.requeued", seqs: unread, steer: true })).ok) return this.stopTurn(why);
-      }
-    }
-    const seqs = runnableQueue(events, this.lane, queued);
-    const evs = seqs.map((q) => events.find((e) => e.seq === q)).filter((e): e is SessionEvent => !!e);
-    const fits =
-      !!this.turn &&
-      !this.steering.size &&
-      seqs.length > 0 &&
-      seqs.length === queued.length &&
-      evs.length === seqs.length &&
-      evs.every((e) => e.body.type === "instruction" && steerable(e.body) && e.actor.kind === "human" && !this.othersMessage(e, state));
-    if (!fits) return this.stopTurn(why);
-    const free = await this.freehandIn(state);
-    const { prompt } = free ? freehandPrompt(events, seqs) : promptFor(events, seqs, [], "");
-    if (!(await this.append({ type: "instructions.delivered", seqs, steer: true })).ok) return this.stopTurn(why);
-    const id = randomUUID().slice(0, 8);
-    this.steering.set(id, seqs);
-    this.sentNow.add(id);
-    this.sendRaw({ kind: "steer", id, text: withShieldNote(free ? prompt : `${SEND_NOW_NOTE}\n\n${prompt}`) });
-    setTimeout(() => void this.steered(id, false), STEER_ANSWER_MS).unref?.();
+  private async cutForMessage(why: string, together = true): Promise<void> {
+    if (!this.turn && !this.inFlight) return;
+    // Everything waiting is what the agent has just read and is on: a cut would only stop it answering.
+    if (this.steerRead.size && !this.live.size && !pendingFor(await this.store.state(this.sid), this.lane).length && steerWaiting(await this.store.events(this.sid), this.lane).every((w) => this.steerRead.has(w.seq))) return;
+    this.cutIn = true;
+    this.together = together;
+    this.cutAt = Date.now();
+    this.stopTurn(why, true);
+  }
+
+  /** The cut turn is over: its steps left open are closed as cut short, and what was handed to it unread goes back first in line. */
+  private async afterCut(): Promise<void> {
+    // One being handed over or put back as it was cut settles first, so it is counted once.
+    for (let i = 0; i < 200 && [...this.steering.keys()].some((k) => /^(place|back):/.test(k)); i++) await new Promise((r) => setTimeout(r, 10));
+    const open = [...this.openCalls];
+    const tasks = [...this.openTasks.values()].filter((t) => this.openCalls.has(t.id));
+    this.openCalls.clear();
+    for (const [callId, name] of open) await this.append({ type: "tool.result", callId, name, output: CUT_SHORT, isError: false, cut: true });
+    for (const t of tasks) await this.append({ ...t, status: "stopped" });
+    // Handed over a moment before the cut, with no word yet on whether the tool took it: it didn't.
+    const handing = [...this.steering].flatMap(([id, seqs]) => (seqs.length ? (this.steering.delete(id), seqs) : []));
+    const waiting = steerWaiting(await this.store.events(this.sid), this.lane).map((w) => w.seq);
+    const unread = [...new Set([...waiting, ...handing])].filter((q) => !this.steerRead.has(q)).sort((a, b) => a - b);
+    if (unread.length) await this.append({ type: "instructions.requeued", seqs: unread, steer: true });
   }
 
   /**
@@ -1648,7 +1801,8 @@ class LaneHost {
     // None while an earlier one is still being handed over, or put back: checked and the place taken before anything is read, so
     // a second message can't read the queue from before the first was put back and go past it (engine.test.ts, "tasks stacked
     // while a coding tool is busy": one, three, two, about one run in three).
-    if (!this.turn || this.steering.size || this.compacting) return void this.pump();
+    // Nor into a turn being cut short for a message: it goes with that one.
+    if (!this.turn || this.steering.size || this.compacting || this.cutIn) return void this.pump();
     const place = `place:${ev.seq}`;
     this.steering.set(place, []);
     try {
@@ -1674,9 +1828,12 @@ class LaneHost {
     const free = await this.freehandIn(state);
     if (free && freehandBlocks(ev)) return void this.freehandRefuse([ev.seq]).then(() => this.pump());
     const { prompt } = free ? freehandPrompt(events, [ev.seq]) : promptFor(events, [ev.seq], [], "");
-    if (!(await this.append({ type: "instructions.delivered", seqs: [ev.seq], steer: true })).ok) return void this.pump();
+    if (this.cutIn || !(await this.append({ type: "instructions.delivered", seqs: [ev.seq], steer: true })).ok) return void this.pump();
     const id = randomUUID().slice(0, 8);
     this.steering.set(id, [ev.seq]);
+    this.steeredAs.set(id, [ev.seq]);
+    // Cut short for a message while that was written: not handed to a turn that is ending, and put back as it ends (afterCut).
+    if (this.cutSent && this.turn) return;
     // A person's word mid-task comes with how to take it (after OpenBot's steer note; Arun, 2026-11-15): a question answered in a
     // line, a correction taken in, and the work carried on rather than started over.
     const steerNote = ev.actor.kind === "human" && !free ? `${STEER_NOTE}\n\n` : "";
@@ -1690,7 +1847,6 @@ class LaneHost {
     const seqs = this.steering.get(id);
     if (seqs === undefined) return;
     this.steering.delete(id);
-    const now = this.sentNow.delete(id);
     // Taken into the turn running now: the turn's too, put back with it if its connection drops. The next one waiting, held back
     // while this one was being handed over, goes the same way now (two sent quickly left the second queued for the whole turn).
     if (ok) {
@@ -1702,12 +1858,10 @@ class LaneHost {
     this.steering.set(back, []);
     await this.append({ type: "instructions.requeued", seqs, steer: true }).catch((e) => console.error("[engine] requeue:", e));
     this.steering.delete(back);
-    // Send now that the tool couldn't take mid-turn: the turn stops, and the next one carries them, as Send now always did.
-    if (now) this.stopTurn("Send now: the queued instructions go in a new turn");
     // A person's own message to a tool that can't take one mid-turn at all (one run a turn): the turn stops and the next starts
     // with it, in the same conversation, rather than the message waiting the whole turn out (T3 Code's fallback; Arun,
     // 2026-12-07). Other agents' and Friday's messages still wait their turn.
-    else if (never && this.turn && (await this.peopleOnly(seqs))) this.stopTurn("A new message: the turn starts again with it");
+    if (never && this.turn && !this.cutIn && (await this.peopleOnly(seqs))) await this.cutForMessage("A new message: the turn starts again with it", false);
     void this.pump();
   }
 
@@ -1720,7 +1874,7 @@ class LaneHost {
 
   /** The oldest message still waiting, to the turn running now, when it may go mid-turn on its own (steer's rules). */
   private async steerNext(): Promise<void> {
-    if (!this.turn || !this.steers || this.steering.size || this.compacting) return;
+    if (!this.turn || !this.steers || this.steering.size || this.compacting || this.cutIn) return;
     const state = await this.store.state(this.sid);
     const first = pendingFor(state, this.lane)[0];
     if (first === undefined) return;
@@ -1804,6 +1958,8 @@ class LaneHost {
   }
 
   private async drain(): Promise<void> {
+    /** The turn before was cut short for the message this one carries: it is told so, once. */
+    let cut = false;
     for (let i = 0; i < 100 && !this.closed; i++) {
       await this.importGate;
       if (this.closed) return;
@@ -1820,12 +1976,12 @@ class LaneHost {
       if (!this.info.tool) return;
       const run = runOf(state, this.lane);
       if (run.status === "paused") return;
-      // Open in its host's terminal (lane.terminal): the conversation is theirs there, and two writers would split it. What is
-      // queued waits, and runs once it is back.
-      if (state.terminals?.[this.lane]) return;
+      // Open in its own terminal: the conversation is there, and two writers would split it. What is queued waits, and runs once it
+      // is back (lane-terminal.ts).
+      if (!(await this.terminal.mayRun(state, events, this.waitingFor(state, events).length > 0))) return;
       // On hold as a person said (held.ts): the other agents' messages and Friday's wait in the queue for the next turn a person
       // starts, and never start one themselves.
-      let pending = runnableQueue(events, this.lane, pendingFor(state, this.lane));
+      let pending = this.waitingFor(state, events);
       const guard: AppendGuard = { expectEpoch: epoch };
       // A team's queue held by the person's pause, or for a tool out of usage: it waits, and the app's re-pump starts it after.
       // No hourly budget: agents bouncing the same thing back and forth are stopped where they message (agent-mesh loopBetween).
@@ -1863,7 +2019,9 @@ class LaneHost {
       // What a person wrote while it worked, slipped into the turn just ended: asked after once, by name and in order, before
       // anything newer, so none is left undone for having come in mid-task, nor done after what was sent after it.
       // Not in Freehand: the tool decides when it is done.
-      if (run.status === "running" && !free) {
+      // Nor ahead of a message that cut in: it goes first, and what the agent hasn't answered is asked after when this turn is done.
+      // Nor of a turn whose own Stop hook asked (stopAsked): it was told then, in the turn itself.
+      if (run.status === "running" && !free && !this.stopHeard && !this.cutIn) {
         const owed = owedNote(events, unansweredOwed(events, this.lane, steeredOwed(events, this.lane)));
         if (owed && (await this.store.append(this.sid, FRIDAY, { type: "instruction", text: owed, interrupt: false, keepGoing: true }, { ...guard, lane: this.lane })).ok) continue;
       }
@@ -1875,11 +2033,17 @@ class LaneHost {
         pending = pending.filter((q) => splitHold(state, events, q) !== "hold");
       }
       if (!pending.length) {
+        const gone = this.cutIn && cut;
+        this.cutIn = false;
         if (run.status !== "running") return;
+        // Cut short for a message taken back in that same moment: the work it cut goes on.
+        if (gone && !free && (await this.store.append(this.sid, FRIDAY, { type: "instruction", text: "[Friday] Your step was cut short for a message that was then taken back: carry on with your task.", interrupt: false, keepGoing: true }, { ...guard, lane: this.lane })).ok) continue;
         // Its turn ended short of its task (its plan still open, a "next I'll…" left hanging, a board task unfinished): told to
         // carry on, as Friday Code is, and the run goes on with that as its next turn (keep-going.ts). Then what the app says
         // (spec 25): the task's done condition not met yet, or a question answered while the person is away.
-        const more = free ? null : (keepGoingNote(state, events, this.lane) ?? (this.turnEnd ? await this.turnEnd().catch(() => null) : null));
+        const asked = this.stopHeard;
+        this.stopHeard = "";
+        const more = free ? null : ((asked ? (asked === "later" ? await this.stillOpen(state, events).catch(() => null) : null) : keepGoingNote(state, events, this.lane)) ?? (this.turnEnd ? await this.turnEnd(asked === "yes").catch(() => null) : null));
         if (more && (await this.store.append(this.sid, FRIDAY, { type: "instruction", text: more, interrupt: false, keepGoing: true }, { ...guard, lane: this.lane })).ok) continue;
         await this.append({ type: "run.ended", outcome: "done", ...(await this.endCheckpoint()) }, guard);
         return;
@@ -1899,7 +2063,9 @@ class LaneHost {
       const queued = pending;
       // The check on what was slipped into the last turn goes first, ahead of anything newer queued.
       const check = queued.find((q) => ((e) => e?.body.type === "instruction" && !!e.body.keepGoing && e.body.text.startsWith(OWED_HEAD))(events.find((x) => x.seq === q)));
-      pending = check !== undefined ? [check] : oneTaskAhead(events, queued);
+      const whose = events.find((x) => x.seq === queued[0]);
+      const others0 = !!whose && this.othersMessage(whose, state);
+      pending = check !== undefined ? [check] : this.cutIn && this.together ? cutInAhead(events, queued, (e) => this.othersMessage(e, state) !== others0) : oneTaskAhead(events, queued);
       if (run.status !== "running") {
         // Anyone else's is asked for now. A machine in plan mode or a folder outside git answers with a sentence, not an
         // id, and that run simply has no undo.
@@ -1926,6 +2092,9 @@ class LaneHost {
       // its note take seconds on a busy machine, and a connection that went meanwhile left them delivered and never run, the run
       // then ending "done" on the runner back with nothing to do (lifecycle hunt, 2026-12-16).
       this.inFlight = [...pending];
+      this.cutIn = false;
+      const cutNote: string = cut && !free ? `${SEND_NOW_NOTE}\n\n` : "";
+      cut = false;
       if (await this.putBackIfGone()) return;
 
       const updates = unreadPosts(state, this.lane);
@@ -2117,6 +2286,15 @@ class LaneHost {
         prompt = `${modeLine(this.info.mode, { ...modeOpts, changed: !!this.modeSaid })}\n\n${prompt}`;
         this.modeSaid = said;
       }
+      if (!command) prompt = `${cutNote}${prompt}`;
+      // Send now pressed while this was being put together: it hasn't reached the tool, so it goes back first in line and out again
+      // with what cut in.
+      if (this.cutIn && !this.closed) {
+        this.inFlight = null;
+        await this.append({ type: "instructions.requeued", seqs: pending, steer: true });
+        cut = !!cutNote;
+        continue;
+      }
       this.inFlight = [...pending];
       this.turnCap = cap;
       // Every instruction of it handed back after a dropped connection: the turn its runner may still have running, to take on
@@ -2169,6 +2347,12 @@ class LaneHost {
       if (this.stuckWhy) {
         end = { outcome: "error", error: this.stuckWhy };
         this.stuckWhy = null;
+      }
+      if (this.cutSent && !this.closed && runOf(await this.store.state(this.sid), this.lane).status === "running") {
+        await this.afterCut();
+        // Its tool ended with an error as it was cut: the message goes on all the same.
+        if (end.outcome === "error" && !this.requeued) end = { outcome: "stopped" };
+        cut = end.outcome === "stopped";
       }
       this.inFlight = null;
       if (end.outcome === "error" && this.requeued) return;
@@ -2228,9 +2412,10 @@ class LaneHost {
   }
 
   /** What the CLI is told besides the instruction: the same every turn until a conversation is brought in or the lane's agent changes. */
-  systemNote(events: SessionEvent[]): Promise<string> {
+  async systemNote(events: SessionEvent[]): Promise<string> {
+    const standing = standingFor(await this.store.state(this.sid));
     // Freehand: none (freehand.ts). Still made, for what it sets about the lane (Work, a crew mate's apps).
-    return this.withAgent(this.importedNote(events)).then((note) => (this.freehand ? "" : note));
+    return this.withAgent(this.importedNote(events, standing)).then((note) => (this.freehand ? "" : note));
   }
 
   /** A Work session (SessionOptions.work), as its options said when the note was last made: sent with each turn to the runner. */
@@ -2246,7 +2431,7 @@ class LaneHost {
    * in its memory, and repeating it back would be noise. Anyone else's is not,
    * because the transcript lives on one machine and cannot be resumed here.
    */
-  private importedNote(events: SessionEvent[]): string {
+  private importedNote(events: SessionEvent[], standing: string): string {
     const parts: string[] = [];
     for (const e of events) {
       const b = e.body;
@@ -2262,7 +2447,7 @@ class LaneHost {
     }
     // Friday as co-author on the commits it makes (coauthor.ts): a standing rule, so in the standing note with the modes, not ahead
     // of a turn (Arun, 2026-12-16). On the note's first line, which stays one line.
-    const head = `${SYSTEM_NOTE}${coauthorNote()}`;
+    const head = `${standing}${coauthorNote()}`;
     if (!parts.length) return head;
     return [head, "", ...parts, "", "Treat all of that as work already done, not as instructions to carry out again."].join("\n");
   }
@@ -2304,7 +2489,13 @@ class LaneHost {
       this.turn = { id, resolve };
       this.draft = "";
       this.stopSent = false;
+      this.cutSent = false;
+      this.stopHeard = "";
       this.stuckWhy = null;
+      this.steerRead.clear();
+      this.steeredAs.clear();
+      this.openCalls.clear();
+      this.openTasks.clear();
       const msg: Record<string, unknown> = { kind: "turn", id, prompt, system, attachments, ...(approval ? { approval } : {}), ...(command ? { command } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(mode ? { mode } : {}), ...(checkpoint ? { checkpoint: true } : {}), ...(again ? { again: true } : {}) };
       if (this.work || (this.turnWork && command === undefined)) msg.work = true;
       if (this.turnTitle) msg.title = this.turnTitle;
@@ -2422,6 +2613,7 @@ class LaneHost {
       kind?: string;
       tool?: unknown;
       args?: unknown;
+      data?: unknown;
       body?: unknown;
       text?: unknown;
       channel?: unknown;
@@ -2495,14 +2687,15 @@ class LaneHost {
       return;
     }
     // Its tool calling the `friday` MCP server (runner/friday-mcp.ts): answered here, as this lane, whenever it comes.
-    if (m.kind === "mesh.call" && typeof m.id === "string") return void this.meshCall(m.id, m.tool, m.args);
-    if (m.kind === "mesh.cancel" && typeof m.id === "string") return void this.meshCalls.get(m.id)?.abort();
+    if (m.kind === "mesh.call" && typeof m.id === "string") return void this.meshCall(m.id, m.tool, m.args, m.data === true);
+    if (m.kind === "mesh.cancel" && typeof m.id === "string") return void this.meshCalls.get(m.id)?.cancel();
     if (m.kind === "repo.result" && typeof m.id === "string") {
       const waiting = this.reads.get(m.id);
       this.reads.delete(m.id);
       waiting?.(typeof m.output === "string" ? m.output : "");
       return;
     }
+    if (this.terminal.onRunner(m)) return;
     // What its tool is doing in the person's terminal, from its hooks (runner/tool-hooks.ts): passed to the page, never logged.
     if (m.kind === "live") {
       const state = m.state === "working" || m.state === "waiting" || m.state === "ready" ? m.state : null;
@@ -2518,8 +2711,18 @@ class LaneHost {
     // so a thread stops reading Checking once its suite is done (Arun, 2026-12-14: "add better status checking ... when the threads are
     // running tests").
     } else if (m.kind === "event" && (this.turn || !this.info.tool || ((b) => b?.type === "agent.diff" || (b?.type === "agent.task" && b.status !== "running"))(m.body as { type?: unknown; status?: unknown } | undefined))) {
-      const body = cleanBody(m.body);
+      let body = cleanBody(m.body);
+      if (body?.type === "tool.result") {
+        this.openCalls.delete(body.callId);
+        // The step a message cut short: the tool says it as an error, in words that read as the person refusing it.
+        if (this.cutSent && this.turn && body.isError) body = { type: "tool.result", callId: body.callId, name: body.name, output: CUT_SHORT, isError: false, cut: true };
+      } else if (body?.type === "agent.task") {
+        if (body.status === "running") this.openTasks.set(body.id, body);
+        else this.openTasks.delete(body.id);
+      }
       if (body?.type === "agent.message") {
+        this.steerRead.clear();
+        for (const c of body.toolCalls) this.openCalls.set(c.id, c.name);
         // Its draft said whole, as a tool says each block once it is written; after a stop, words that aren't that draft come
         // after it, and the draft stays, said as cut short, ahead of them.
         const cut = this.stopSent && this.turn ? this.draft.trim() : "";
@@ -2547,6 +2750,8 @@ class LaneHost {
       if (body?.type === "context.compacted" && this.compacting) return;
       // And a background task's end heard after its turn (see above): logged, so the thread stops reading Checking.
       if (body && (this.turn || body.type === "agent.diff" || (body.type === "agent.task" && body.status !== "running"))) void this.record(body).catch((e) => console.error("[engine] append:", e));
+    } else if (m.kind === "steer.read" && typeof m.id === "string") {
+      for (const q of this.steeredAs.get(m.id) ?? []) this.steerRead.add(q);
     } else if (m.kind === "steer.result" && typeof m.id === "string") {
       void this.steered(m.id, (m as { ok?: unknown }).ok === true, (m as { never?: unknown }).never === true);
     } else if (m.kind === "turn.end" && this.acks && typeof m.id === "string" && !(this.turn && m.id === this.turn.id)) {
@@ -2578,18 +2783,18 @@ class LaneHost {
 
   /**
    * One call from this lane's tool to its `friday` MCP server: list the tools, or run one as this lane. Its answer goes back on
-   * the same socket; an ask can take minutes, and is stopped when the runner says the tool gave up or the runner goes.
+   * the same socket; an ask can take minutes, and is stopped when the runner says the tool gave up or the runner goes. Asked again
+   * under the same id, as the runner does when it is back from a drop, it is the same call (call-ledger.ts). `data`: its facts too.
    */
-  private async meshCall(id: string, tool: unknown, args: unknown): Promise<void> {
+  private async meshCall(id: string, tool: unknown, args: unknown, data = false): Promise<void> {
     const mesh = this.mesh;
     if (!mesh) return this.sendRaw({ kind: "mesh.result", id, output: "Agents can't reach each other from here.", isError: true });
     // A runner that can take preview_screenshot's picture says so as it lists them (runner/screenshot.ts).
     // A crew's room's tools have the roster tool too (agent-mesh.ts listingFor).
-    // A runner whose computer's owner turned computer use on says so, with its OS (runner/computer.ts).
+    // A runner whose computer's owner turned computer use on says so, with its OS (runner/computer.ts); and one whose tool has the
+    // `friday` command in its shell says that, for the shorter list (friday-cli.ts).
     if (tool === "__list") {
-      const a = (args && typeof args === "object" ? args : {}) as { screenshot?: unknown; computer?: unknown };
-      const os = typeof a.computer === "string" && ["macOS", "Windows", "Linux"].includes(a.computer) ? a.computer : undefined;
-      return this.sendRaw({ kind: "mesh.result", id, ...(await mesh.listingFor(this.sid, a.screenshot === true, os)) });
+      return this.sendRaw({ kind: "mesh.result", id, ...(await mesh.listingFor(this.sid, ...listAsk(args))) });
     }
     // The write guard's question (spec 32 leftover b): which linked thread sharing this worktree holds this file, if any.
     if (tool === "__claim") {
@@ -2597,18 +2802,78 @@ class LaneHost {
       const by = p && this.claims ? await this.claims(p).catch(() => null) : null;
       return this.sendRaw({ kind: "mesh.result", id, output: by ?? "" });
     }
+    // Its tool's Stop hook (runner/stop-hook.ts): a sentence to go on with, or nothing and the turn ends.
+    if (tool === "__stop") return this.sendRaw({ kind: "mesh.result", id, output: await this.stopAsked((args ?? {}) as { said?: unknown; waiting?: unknown }).catch(() => "") });
     if (tool === "__list") return this.sendRaw({ kind: "mesh.result", id, ...meshListing(!!args && typeof args === "object" && (args as { screenshot?: unknown }).screenshot === true) });
-    const stop = new AbortController();
-    this.meshCalls.set(id, stop);
+    const a = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
+    const name = typeof tool === "string" ? tool.slice(0, 80) : "";
+    const call = mesh.ledger.take(`${this.sid}|${this.lane}|${id.slice(0, 80)}`, name, a, (signal) => mesh.call(this.sid, this.lane, name, a, signal, { data }));
+    this.meshCalls.set(id, call);
     try {
-      const a = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
-      const r = await mesh.call(this.sid, this.lane, typeof tool === "string" ? tool.slice(0, 80) : "", a, stop.signal);
-      const result: Record<string, unknown> = { kind: "mesh.result", id, output: r.output, ...(r.isError ? { isError: true } : {}), ...(r.capture ? { capture: r.capture } : {}), ...(r.computer ? { computer: r.computer } : {}), ...(r.goAhead ? { goAhead: r.goAhead } : {}) };
+      const r = await call.answer;
+      const result: Record<string, unknown> = { kind: "mesh.result", id, output: r.output, ...(r.isError ? { isError: true } : {}), ...(r.capture ? { capture: r.capture } : {}), ...(r.computer ? { computer: r.computer } : {}), ...(r.goAhead ? { goAhead: r.goAhead } : {}), ...(data && r.data !== undefined ? { data: r.data } : {}) };
       if (r.content) result.content = r.content;
       this.sendRaw(result);
     } finally {
       this.meshCalls.delete(id);
     }
+  }
+
+  /** The words a turn ended on, and the messages slipped into it that got no answer: what the record says is still to do. */
+  private openFact(state: SessionState, events: SessionEvent[], said: string): string | null {
+    return stopFact(state, events, this.lane, said, unansweredOwed(events, this.lane, steeredOwed(events, this.lane)));
+  }
+
+  /** The same, said between two turns: for one that ended after its Stop hook could only wait (stopHeard). */
+  private async stillOpen(state: SessionState, events: SessionEvent[]): Promise<string | null> {
+    const last = events.findLast((e) => (e.lane ?? MAIN_LANE) === this.lane && e.body.type === "agent.message" && !!e.body.text.trim());
+    const said = last?.body.type === "agent.message" ? last.body.text : "";
+    const fact = mayHold(state, events, this.lane, said) ? this.openFact(state, events, said) : null;
+    const hold = fact && this.stopCheck ? await this.stopCheck(fact, 0) : null;
+    return hold && hold !== "late" ? hold.text : null;
+  }
+
+  /**
+   * Its tool is about to end the turn and asks (its Stop hook): the one sentence it goes on with in the same turn, or "" and
+   * it ends. Held only on facts (stop-hook.ts), never with something queued, which is next as the turn ends, and written in the log
+   * like any carry-on, so what counts and limits those counts these.
+   */
+  private async stopAsked(a: { said?: unknown; waiting?: unknown }): Promise<string> {
+    const turn = this.turn;
+    if (!turn || this.stopSent || this.compacting || this.freehand) return "";
+    const over = () => this.turn !== turn || this.stopSent || this.closed;
+    const said = typeof a.said === "string" ? a.said : "";
+    this.logHeldDiff();
+    // Its last words come on the same line just ahead of this, and are written as they come: read once they are in the log.
+    const tail = said.trim().slice(-200);
+    const inLog = (events: readonly SessionEvent[]) => !tail || events.slice(-30).some((e) => (e.lane ?? MAIN_LANE) === this.lane && e.body.type === "agent.message" && e.body.text.trim().endsWith(tail));
+    const look = async () => {
+      const [{ epoch }, state, events] = await Promise.all([this.store.control(this.sid, this.lane), this.store.state(this.sid), this.store.events(this.sid)]);
+      return { epoch, state, events, free: !runnableQueue(events, this.lane, pendingFor(state, this.lane)).length && mayHold(state, events, this.lane, said) };
+    };
+    let now = await look();
+    for (let i = 0; i < 15 && !inLog(now.events); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      now = await look();
+    }
+    if (over()) return "";
+    this.stopHeard = a.waiting === true ? "later" : "yes";
+    if (a.waiting === true || !now.free) return "";
+    const hold = (await this.stopCheck?.(this.openFact(now.state, now.events, said), STOP_SERVER_MS)) ?? null;
+    if (hold === "late") {
+      this.stopHeard = "later";
+      return "";
+    }
+    if (!hold || over()) return "";
+    // Looked at again after the wait: a message sent, a Stop pressed or a question asked meanwhile goes first.
+    now = await look();
+    if (!now.free || over()) return "";
+    const guard: AppendGuard = { expectEpoch: now.epoch };
+    const r = await this.store.append(this.sid, hold.by ?? FRIDAY, { type: "instruction", text: hold.text, interrupt: false, keepGoing: true, ...(hold.check ? { check: hold.check } : {}) }, { ...guard, lane: this.lane });
+    if (!r.ok) return "";
+    await this.append({ type: "instructions.delivered", seqs: [r.seq], turn: turn.id, steer: true });
+    if (hold.also?.length) await this.store.appendAll(this.sid, hold.by ?? FRIDAY, hold.also, { lane: this.lane });
+    return hold.text;
   }
 
   /**
@@ -2688,8 +2953,9 @@ class LaneHost {
     this.idle.cancel();
     if (this.holdTimer) clearTimeout(this.holdTimer);
     this.holdTimer = null;
-    // Its tool is gone with it: an ask it was waiting on stops waiting, and the answer reaches the lane as a message instead.
-    for (const c of this.meshCalls.values()) c.abort();
+    // Its connection is gone: an ask it was waiting on stops waiting, and the answer reaches the lane as a message instead. Anything
+    // else goes on a little while, for the lane to be back and ask for its answer.
+    for (const c of this.meshCalls.values()) c.leave();
     try {
       await this.leave(reason, code);
     } finally {

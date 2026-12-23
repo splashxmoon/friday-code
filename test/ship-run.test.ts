@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Redis } from "ioredis";
 import { shipRun } from "../src/ship-run.js";
-import type { ShipRecord } from "../src/ship.js";
+import { project } from "../src/session/projection.js";
+import { canStart, isActive, shipRows, shipTitle, type ShipRecord } from "../src/ship.js";
 
 // ship-run.ts on its own: a stand-in session (state, events), a stand-in core that applies copies and commits, a stand-in GitHub.
 // Covers what the single-agent e2e (local-ship.spec.ts) doesn't: several agents in one change, one still working, two agents
@@ -225,12 +226,53 @@ test("no GitHub remote: committed here and said plainly; nothing shipping is not
   const { r } = await setup(t, w);
   const out = await r.start("s1", ada);
   assert.ok(out.ok);
-  assert.equal(out.ship.phase, "merged");
+  assert.equal(out.ship.phase, "committed", "nothing was merged, so nothing says it was");
+  assert.equal(out.ship.merged, undefined);
   assert.match(out.ship.note!, /no GitHub remote/);
+  assert.equal(shipTitle(out.ship), "Committed on this branch");
+  assert.ok(!shipRows(out.ship).some((x) => /Pull request|Checks|Merge/.test(x.words)), "no failed pull request, no checks turning, and on main already nothing to merge");
+  assert.ok(canStart(out.ship) && !isActive(out.ship));
+  assert.equal((await r.undo("s1", ada)).ok, false);
   const none = world([{ id: "main", name: "Lead", files: [] }], { github: "o/r" });
   const n = await setup(t, none);
   const e = await n.r.start("s1", ada);
   assert.equal(e.ok, false);
+});
+
+test("no remote, on a branch of its own: committed there, Merge into main is the next step, and only that says merged", async (t) => {
+  const w = world([{ id: "main", name: "Lead", files: ["a.ts"] }], { branch: "friday/search", status: { branch: "friday/search", origin: false, base: "main", midway: null, conflicted: [], staged: [], unstaged: [], untracked: [] } });
+  const { r } = await setup(t, w);
+  const out = await r.start("s1", ada);
+  assert.ok(out.ok);
+  assert.deepEqual([out.ship.phase, out.ship.branch, out.ship.base], ["committed", "friday/search", "main"]);
+  assert.deepEqual(shipRows(out.ship).map((x) => `${x.mark} ${x.words}`), ["done Your change", "done Committed on friday/search", "queued Merge into main"]);
+  const m = await r.merge("s1", ada);
+  assert.ok(m.ok);
+  assert.deepEqual(w.calls.core.at(-1), { type: "folder.git", action: "merge" });
+  assert.equal(m.ship.phase, "merged");
+  assert.equal(shipTitle(m.ship), "Merged into main");
+  // A card saved before this said Merged for a commit: it reads as what it was.
+  assert.equal(shipTitle({ ...m.ship, base: undefined, merged: { sha: "abc1234", at: 1, by: "Ada" } }), "Committed on this branch");
+});
+
+test("a merge git stopped halfway: Ship commits nothing, says so, and the agent can be asked to settle it", async (t) => {
+  const status = { branch: "main", origin: false, base: "main", midway: { kind: "merge", what: "other" } as unknown, conflicted: ["README.md"], staged: [], unstaged: [], untracked: [] };
+  const w = world([{ id: "main", name: "Lead", files: ["README.md"] }], { status });
+  const { r } = await setup(t, w);
+  const out = await r.start("s1", ada);
+  assert.ok(out.ok);
+  assert.deepEqual([out.ship.phase, out.ship.needs!.kind, out.ship.needs!.files], ["needs", "merge", ["README.md"]]);
+  assert.match(out.ship.needs!.text, /The merge of other isn't finished in this folder: README\.md still clashes/);
+  assert.ok(!w.calls.core.some((c) => c.type === "folder.commit"));
+  assert.equal((await r.asks())[0]!.choices[0]!.label, "Ask the agent");
+  assert.ok((await r.askAgent("s1", ada)).ok);
+  assert.match(String(w.calls.core.at(-1)!.text), /README\.md.*Don't commit or continue the merge/);
+  // Settled and finished in Changes: the same card ships.
+  status.midway = null;
+  status.conflicted = [];
+  const again = await r.start("s1", ada);
+  assert.ok(again.ok);
+  assert.equal(again.ship.phase, "committed");
 });
 
 test("two looks at once merge once: the route's look after a press and the watcher's tick share one", async (t) => {
@@ -363,4 +405,12 @@ test("after the merge the folder goes back to main, up to date; with unshipped c
   assert.ok(!dirty.calls.core.some((x) => x.type === "folder.switch"), "never switched with unshipped work in it");
   assert.equal(dirty.state.ship!.folder!.back, false);
   assert.match(dirty.state.ship!.folder!.text, /changes not shipped/);
+});
+
+test("a ship committed here, its branch merged into main from Details: the card says merged, and another merge doesn't touch it", () => {
+  const ship = { id: "a", mode: "pr", phase: "committed", at: 1, by: { id: "u", name: "Ada" }, lanes: ["main"], files: 1, sha: "abc1234", branch: "friday/search", base: "main" } as unknown as ShipRecord;
+  const ev = (seq: number, body: Record<string, unknown>) => ({ v: 1, id: String(seq), seq, ts: seq, sessionId: "s1", actor: { id: "u", name: "Ada", kind: "human" }, body }) as never;
+  const after = (note: string) => project("s1", [ev(1, { type: "ship", ship }), ev(2, { type: "folder.git", action: "merge", note })]).ship!;
+  assert.equal(shipTitle(after("main moved forward to friday/search (1 commit).")), "Merged into main");
+  assert.equal(shipTitle(after("Merged friday/other into main.")), "Committed on this branch");
 });

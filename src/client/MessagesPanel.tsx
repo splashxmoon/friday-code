@@ -22,9 +22,9 @@ const matches = (m: SentMessage, q: string) => {
   return !t || String(m.n) === t || m.text.toLowerCase().includes(t);
 };
 
-/** A scroll box the list's current row is kept in view in: the nearest that scrolls, never the page. */
+/** A scroll box the list's current row is kept in view in: the list itself or the nearest that scrolls, never the page. */
 function scroller(el: HTMLElement | null): HTMLElement | null {
-  for (let n = el?.parentElement ?? null; n; n = n.parentElement) {
+  for (let n = el; n; n = n.parentElement) {
     const y = getComputedStyle(n).overflowY;
     if ((y === "auto" || y === "scroll") && n.scrollHeight > n.clientHeight) return n;
   }
@@ -85,6 +85,15 @@ export default function MessagesPanel({ slot, state, onClose }: { /** The chat c
     return () => (io?.disconnect(), mo.disconnect(), sc.removeEventListener("scroll", ask), cancelAnimationFrame(frame));
   }, [slot, seqKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Opened at the newest message (Arun, 2026-12-22: "make sure messages load on the most recent one"); the row in view in the chat
+  // is then brought into view by the effect below.
+  const opened = useRef(false);
+  useEffect(() => {
+    const ol = listRef.current;
+    if (opened.current || !ol) return;
+    opened.current = true;
+    ol.scrollTop = ol.scrollHeight;
+  }, [seqKey]);
   // The current row kept in view in the list, unless the person is moving through the list themselves.
   useEffect(() => {
     const ol = listRef.current;

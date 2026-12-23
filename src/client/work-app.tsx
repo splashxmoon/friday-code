@@ -124,7 +124,7 @@ export function AppKind(p: KindProps) {
               >
                 <code>{picked.name}</code>
                 <span>Ask</span>
-                {p.mates.slice(0, 4).map((l) => (
+                {p.mates.map((l) => (
                   <button key={l} type="button" className={`art-who-pick${target === l ? " on" : ""}`} onClick={() => setWho(l)} style={{ ["--who" as string]: colourOf(l) }} aria-pressed={target === l} aria-label={`Ask ${nameOf(l)}`}>
                     <Who lane={l} size={16} />
                   </button>

@@ -126,7 +126,8 @@ export function ConsoleDrawer({
   useEffect(() => setOpen((o) => o ?? newestErr), [newestErr]);
   const failedNet = net.filter((r) => r.failed || (r.status ?? 0) >= 400).length;
   const logEnd = useRef<HTMLDivElement | null>(null);
-  useEffect(() => logEnd.current?.scrollIntoView({ block: "end" }), [tab, serverLog?.length]);
+  // Returns nothing: Chrome's scrollIntoView gives back a promise now, and React called it as the effect's clean-up.
+  useEffect(() => void logEnd.current?.scrollIntoView({ block: "end" }), [tab, serverLog?.length]);
   return (
     <section className="bp-drawer" aria-label="Console">
       <div className="bp-dr-h" role="tablist">
@@ -264,15 +265,26 @@ export function CompareView({ older, now, view, onPos, width }: { older: PageVer
 /** The bar while comparing: which version, slider or side by side, Done. */
 export function CompareBar({ versions, older, onOlder, view, onView, onDone }: { versions: readonly PageVersion[]; older: PageVersion; onOlder: (n: number) => void; view: "slider" | "side"; onView: (v: "slider" | "side") => void; onDone: () => void }) {
   const latest = versions.at(-1);
+  // Esc leaves, as Done does (panels-22); a menu or box that took the key first keeps it.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest("input, textarea, [contenteditable='true'], [role='menu'], [role='dialog']")) return;
+      onDone();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onDone]);
   return (
     <div className="bp-under bp-cbar">
       <Icon name="splitView" size={13} />
-      <span>Compare</span>
+      <span className="bp-cbar-w">Compare</span>
       <MenuButton label="Which version" className="bp-pick" width={240} items={() => versions.slice(0, -1).map((v) => ({ label: `v${v.n} · ${v.name}`, hint: when(v.at), checked: v.n === older.n, onSelect: () => onOlder(v.n) }))}>
         v{older.n}
         <Icon name="chevronDown" size={11} />
       </MenuButton>
-      <span className="bp-mu">with v{latest?.n} (now)</span>
+      <span className="bp-mu bp-cbar-w">with v{latest?.n} (now)</span>
       <span className="bp-sp" />
       <span className="bp-seg2" role="radiogroup" aria-label="Compare as">
         <button type="button" role="radio" aria-checked={view === "slider"} className={view === "slider" ? "on" : ""} onClick={() => onView("slider")}>
@@ -282,7 +294,7 @@ export function CompareBar({ versions, older, onOlder, view, onView, onDone }: {
           Side by side
         </button>
       </span>
-      <button type="button" className="btn ghost small" onClick={onDone}>
+      <button type="button" className="btn ghost small bp-cbar-done" onClick={onDone}>
         Done
       </button>
     </div>

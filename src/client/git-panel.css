@@ -121,8 +121,8 @@
 .gx-acts .gx-icon { width: 24px; height: 24px; border-radius: var(--r-sm); color: var(--ink); }
 .gx-file .gitp-hunks { padding: 4px 6px 10px; }
 /* A clash: how it clashes in a red badge, Mark resolved beside it while pointed at, U at the end (mock git-c5). */
-.gx-clash .gx-resolve { display: none; height: 24px; border-radius: var(--r-sm); font-size: 12px; }
-.gx-clash:hover .gx-resolve, .gx-clash:focus-within .gx-resolve { display: inline-flex; }
+/* Always there: Continue waits on it, and a button that shows only under the pointer was missed (the app pass, panels-11). */
+.gx-clash .gx-resolve { display: inline-flex; height: 24px; border-radius: var(--r-sm); font-size: 12px; }
 .gx-clash:hover .gx-letter, .gx-clash:focus-within .gx-letter { display: none; }
 .gx-clean { margin: 4px 14px 0; padding: 10px 12px; gap: 10px; border-radius: var(--r-md); }
 .gx-clean b { font-weight: 500; }
@@ -149,3 +149,5 @@
 .gx-sec-head h3 .gx-source:hover { color: var(--ink); background: none; }
 .gx-sec-acts [data-slot="button"], .gx-sec-acts .ui-btn { height: 24px; padding: 0 8px; border-radius: var(--r-sm); color: var(--text-muted); font-size: 12px; font-weight: 500; }
 .gx-viewed { margin: 2px 0 8px; padding-left: 10px; }
+/* More rows of a long list, a few hundred at a time (tough-11). */
+.gx-more { align-self: flex-start; margin: 6px 4px 0; }

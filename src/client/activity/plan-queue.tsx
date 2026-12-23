@@ -21,6 +21,7 @@ import { registerQueue, takeBack } from "../queue-take-back.js";
 import { Ctx, Ev, jumpTo } from "./fold.js";
 import { parseArgs, planSteps, queueHolds, stillPending, waitsOnPerson } from "./messages.js";
 import { QuestionForm } from "./shared.js";
+import { useSendNow } from "../use-send-now.js";
 import "../queued-foot.css";
 
 // ── above the composer ────────────────────────────────────────────────
@@ -330,7 +331,9 @@ queuedBy = (text, name) => (text.startsWith("[Friday] ") ? "Friday" : name);
 
 export function QueuedInstructions({ ctx, events, lane = MAIN_LANE }: { ctx: Ctx; events: SessionEvent[]; lane?: string }) {
   const { state, me, send } = ctx;
-  const [sendingNow, setSendingNow] = useState(false);
+  // Pressed, it says so at once, and says why when it couldn't (Arun, 2026-11-18: "the send now button is so delayed and not even
+  // functional at times").
+  const now = useSendNow(send, lane);
   // Folds to its header line, and stays folded until it is opened again (Arun, 2026-10-24: "make the instructions/queued panel
   // collapsable"): the count, what it waits for and Send now stay in sight.
   const [folded, setFolded] = useState(() => {
@@ -392,21 +395,6 @@ export function QueuedInstructions({ ctx, events, lane = MAIN_LANE }: { ctx: Ctx
     const r = relTime(ts);
     return r === "now" ? "just now" : `${r} ago`;
   };
-  // Pressed, it says so at once, and says why when it couldn't (Arun, 2026-11-18: "the send now button is so delayed and not even
-  // functional at times"): it went quiet either way, and a refusal (the step had just ended, it was already on its way) was lost.
-  const sendNow = async () => {
-    if (sendingNow) return;
-    setSendingNow(true);
-    const r = await send({ type: "run.interrupt", ...(lane !== MAIN_LANE ? { lane } : {}) });
-    if (!r.ok) {
-      setSendingNow(false);
-      // Already gone or no step left to cut short: what was queued is being delivered anyway, and saying "failed" would be wrong.
-      if (!/isn't running|Nothing is queued/i.test(r.error ?? "")) ctx.notify(r.error ?? "Couldn't send it now. It's still queued and goes when this step finishes.");
-      return;
-    }
-    // A tool that takes a minute to stop: the button comes back if the queue is still here, so it can be pressed again.
-    window.setTimeout(() => setSendingNow(false), 20_000);
-  };
   return (
     <section ref={queueEl} className={`qi dock-queue ${folded ? "folded" : ""}`} aria-label="Instructions waiting">
       <header className="qi-head">
@@ -419,15 +407,15 @@ export function QueuedInstructions({ ctx, events, lane = MAIN_LANE }: { ctx: Ctx
           </span>
           <Icon name="chevronDown" size={14} className="qi-caret" />
         </button>
-        <span className="qi-hint" data-everyday={(!away && !state.approvals?.[lane] && !why && !(state.openQuestions?.[lane]) && runOf(state, lane).status !== "waiting_for_human" && running) || undefined}>
-          {waitWords(ctx, lane, why, pending.some((e) => !!state.openQuestions?.[lane] && e.seq > state.openQuestions[lane]!.seq))}
+        <span className="qi-hint" data-everyday={(!now.sending && !now.why && !away && !state.approvals?.[lane] && !why && !(state.openQuestions?.[lane]) && runOf(state, lane).status !== "waiting_for_human" && running) || undefined}>
+          {now.sending ? "Cutting this step short" : now.why || waitWords(ctx, lane, why, pending.some((e) => !!state.openQuestions?.[lane] && e.seq > state.openQuestions[lane]!.seq))}
         </span>
         {/* Cutting the step short delivers the whole queue, so it is one button for the queue, not one on each message that
             each sent all of them. */}
         {/* Not while it waits on an answer: cutting a turn short that is waiting for you only drops its question. */}
         {driving && running && !away && !waitsOnPerson(state, lane) && (
-          <button type="button" className="qi-send" disabled={sendingNow} aria-busy={sendingNow} title="Give it to the agent now, without waiting for this step to finish" onClick={() => void sendNow()}>
-            {sendingNow ? "Sending…" : `Send ${many ? "all " : ""}now`}
+          <button type="button" className="qi-send" disabled={now.sending} aria-busy={now.sending} title="Give it to the agent now, without waiting for this step to finish" onClick={() => void now.press()}>
+            {now.sending ? "Sending…" : `Send ${many ? "all " : ""}now`}
           </button>
         )}
         {/* What it waits for, a press away: the Reconnect in the feed had scrolled out of view behind this card. */}
@@ -502,7 +490,7 @@ function waitWords(ctx: Ctx, lane: string, why: string | null, answer: boolean):
  */
 export function QueuedFoot({ ctx, ev, lane, mine }: { ctx: Ctx; ev: Ev<"instruction">; lane: string; mine: boolean }) {
   const { state, me, send } = ctx;
-  const [sending, setSending] = useState(false);
+  const now = useSendNow(send, lane);
   const [taking, setTaking] = useState(false);
   const el = useRef<HTMLDivElement>(null);
   const driving = driverOf(state, lane)?.id === me.id;
@@ -515,25 +503,15 @@ export function QueuedFoot({ ctx, ev, lane, mine }: { ctx: Ctx; ev: Ev<"instruct
     setTaking(true);
     await takeBack({ seq: ev.seq, lane, text: ev.body.text, attachments: ev.body.attachments, edit, from: el.current, send, fileUrl: (id) => fileUrl(ctx.sid, ctx.invite, id), notify: ctx.notify }).finally(() => setTaking(false));
   };
-  // As the queue's Send now: said at once, and why when it couldn't; back after a while if the tool is slow to stop.
-  const sendNow = async () => {
-    if (sending) return;
-    setSending(true);
-    const r = await send({ type: "run.interrupt", ...(lane !== MAIN_LANE ? { lane } : {}) });
-    if (!r.ok) {
-      setSending(false);
-      if (!/isn't running|Nothing is queued/i.test(r.error ?? "")) ctx.notify(r.error ?? "Couldn't send it now. It's still queued and goes when this step finishes.");
-      return;
-    }
-    window.setTimeout(() => setSending(false), 20_000);
-  };
   return (
     <div ref={el} className={cn("delivery queued qd", mine && "justify-end")}>
       <ClockIcon className="size-3 qd-ico" aria-hidden />
-      <span className="qd-words">Queued · {waitWords(ctx, lane, null, !!q && ev.seq > q.seq)}</span>
+      <span className="qd-words" role="status">
+        {now.sending ? "Cutting this step short" : `Queued · ${now.why || waitWords(ctx, lane, null, !!q && ev.seq > q.seq)}`}
+      </span>
       {driving && running && !away && !waitsOnPerson(state, lane) && (
-        <button type="button" className="qd-send" disabled={sending} aria-busy={sending} title="Give it to the agent now, without waiting for this step to finish" onClick={() => void sendNow()}>
-          {sending ? "Sending…" : "Send now"}
+        <button type="button" className="qd-send" disabled={now.sending} aria-busy={now.sending} title="Give it to the agent now, without waiting for this step to finish" onClick={() => void now.press()}>
+          {now.sending ? "Sending…" : "Send now"}
         </button>
       )}
       {away && away.hostId === me.id && away.cwd && (

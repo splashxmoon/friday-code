@@ -9,7 +9,6 @@ import { EngineMark } from "./BrandMarks.js";
 import { Icon } from "./icons.js";
 import { MenuButton, type MenuItem } from "./ui.js";
 import { shortcut } from "./Shortcuts.js";
-import { getMode } from "./ide/mode.js";
 import "./split-layout.css";
 
 // While a press is held, a message box that has the keyboard stays unfolded (split-layout.css): it folds once the button is let go.
@@ -250,11 +249,27 @@ export function useSplit(a: SplitArgs): Split {
   };
   // Kept to the preset as the window and the threads in view change: dropped to one that fits, back once there is room.
   const shapeKey = `${chosen}|${prefs.pinned}|${drawn?.shown}|${count}|${sides.length}|${hiddenSide}|${L.groupOrder(layout.root).join(",")}`;
-  const lastKey = useRef("");
+  // Kept per thread across views and launches: starting empty on every mount, the preset was laid again over the width the panel
+  // was dragged to, on a thread switch, a reload or a restart (the app pass, panels-13).
+  const lastKey = useRef<string | null>(null);
+  const keyFor = useRef(sid);
+  if (keyFor.current !== sid) (keyFor.current = sid), (lastKey.current = null);
+  if (lastKey.current === null) {
+    try {
+      lastKey.current = localStorage.getItem(`mpa.splitShape.${sid}`) ?? "";
+    } catch {
+      lastKey.current = "";
+    }
+  }
   useLayoutEffect(() => {
     if (chosen === "custom" || !size.w || !drawn) return;
     if (lastKey.current === shapeKey) return;
     lastKey.current = shapeKey;
+    try {
+      localStorage.setItem(`mpa.splitShape.${sid}`, shapeKey);
+    } catch {
+      /* a preference */
+    }
     change((l) => {
       const n = S.applyPreset(l, drawn.shown, { pinned: prefs.pinned, sideW: drawn.sideW });
       return S.samePlacement(n, l) ? l : n;
@@ -345,7 +360,7 @@ export function useSplit(a: SplitArgs): Split {
   // brings the others back. Ctrl off a Mac. Before the session's own ⌘1 to ⌘3 (its panels), which a split has no use for.
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyRef.current = (e) => {
-    if (getMode() !== "agents" || !root.current?.getClientRects().length || document.querySelector("[role=dialog][aria-modal=true]")) return;
+    if (!root.current?.getClientRects().length || document.querySelector("[role=dialog][aria-modal=true]")) return;
     const mod = mac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
     if (!mod || e.altKey) return;
     const digit = /^Digit([1-4])$/.exec(e.code)?.[1];

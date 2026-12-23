@@ -5,7 +5,8 @@ import path from "node:path";
 import { childPath } from "./adapters.js";
 import { authEnv, ghBin, githubGraphql, machineToken } from "./github.js";
 import { cloneFailure } from "./clone-failure.js";
-import { canonicalUrl, parseRepo } from "./repo.js";
+import { canonicalUrl, parseRepo, remoteKey } from "./repo.js";
+import type { StartBranch, StartFacts } from "./start-plan.js";
 import { ISSUE_QUERY, issueSearches, issuesFromGraphql, type GithubIssues } from "../issues.js";
 
 /**
@@ -34,7 +35,11 @@ export interface FolderInfo {
    * Its branches, when asked for them (`branches`): this checkout's, newest first, with the other folder any is checked out in
    * (git keeps a branch in one at a time); then origin's that aren't here (`remote`), as last fetched.
    */
-  branches?: { name: string; elsewhere?: string; remote?: true }[];
+  branches?: StartBranch[];
+  /** With `branches`: main's name, what the folder stands on and what is changed in it, for where a new thread starts. */
+  start?: StartFacts;
+  /** In a worktree: the repository's own folder, its main checkout, by git's link. The project is one, however many worktrees it has. */
+  home?: string;
 }
 
 export interface GithubRepo {
@@ -147,6 +152,7 @@ export async function describe(dir: string): Promise<FolderInfo> {
       const config = await readFile(path.join(common, "config"), "utf8").catch(() => "");
       const origin = config.match(/\[remote "origin"\][^[]*?url\s*=\s*([^\n]+)/);
       if (origin) info.remote = gitValue(origin[1]!).replace(/\/\/[^/@]+@/, "//");
+      if (path.basename(common) === ".git") info.home = path.dirname(common);
       info.mtime = (await stat(path.join(own, "index")).catch(() => s)).mtimeMs;
     }
   }
@@ -230,7 +236,7 @@ export async function recentRepos(limit = 24, home = homedir(), budgetMs = 1500)
   });
   // Reading HEAD and config costs a few file reads each, so only for what's shown.
   const had = new Set(first.map((f) => f.path));
-  const found = await Promise.all(repos.filter((d) => !had.has(d)).slice(0, 60).map((d) => soon(describe(d), 600, null)));
+  const found = await Promise.all(repos.filter((d) => !had.has(d)).map((d) => soon(describe(d), 600, null)));
   const rest = found.filter((f): f is FolderInfo => !!f).sort((a, b) => (b.mtime ?? 0) - (a.mtime ?? 0));
   return [...first, ...rest].slice(0, limit);
 }
@@ -243,10 +249,28 @@ const CACHE_MS = 30_000;
  * The same list, but instant after the first time: a stale answer is served
  * while a fresh scan runs behind it. Opening the picker shouldn't ever wait.
  */
-export function recentReposCached(home = homedir()): Promise<FolderInfo[]> {
+export const recentReposCached = (home = homedir()): Promise<FolderInfo[]> => everyRepo(home).then((all) => all.slice(0, 24));
+
+/**
+ * The projects on this computer, the one worked in last first: one row a repository, however many worktrees and clones it has
+ * (Arun, 2026-12-22). Worktrees join by git's own link, clones by their origin's address however it is written, never by name. It is
+ * the main checkout of the one used last, never a worktree. Every one found: with 24, the others couldn't be found by typing either.
+ */
+export async function projectsCached(home = homedir()): Promise<FolderInfo[]> {
+  const rows = new Map<string, FolderInfo>();
+  for (const f of await everyRepo(home)) {
+    const key = f.remote ? remoteKey(f.remote) : f.home || f.path;
+    if (rows.has(key)) continue;
+    const main = f.home && f.home !== f.path ? await soon(describe(f.home), 600, null) : null;
+    rows.set(key, main?.isRepo ? main : f);
+  }
+  return [...rows.values()];
+}
+
+function everyRepo(home: string): Promise<FolderInfo[]> {
   const stale = !repoCache || repoCache.home !== home || Date.now() - repoCache.at > CACHE_MS;
   if (stale && !refreshing) {
-    refreshing = recentRepos(24, home).then(
+    refreshing = recentRepos(Infinity, home).then(
       (value) => {
         repoCache = { at: Date.now(), value, home };
         refreshing = null;

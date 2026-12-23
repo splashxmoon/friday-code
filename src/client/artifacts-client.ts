@@ -94,7 +94,7 @@ export function kindLabel(a: Pick<Artifact, "kind" | "meta">): string {
 }
 
 /** A new artifact of the person's own (New in Work: a kind, a template, a file brought in). */
-export async function makeArtifact(sid: string, invite: string, a: { kind: string; title: string; body: string; meta?: Record<string, unknown> }): Promise<{ ok: true; artifact: Artifact } | { ok: false; error: string }> {
+export async function makeArtifact(sid: string, invite: string, a: { kind: string; title: string; body: string; meta?: Record<string, unknown>; lane?: string }): Promise<{ ok: true; artifact: Artifact } | { ok: false; error: string }> {
   const r = await fetch(`${base(sid)}?invite=${encodeURIComponent(invite)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(a) }).catch(() => null);
   if (!r) return { ok: false, error: "Couldn't reach Friday." };
   const j = (await r.json().catch(() => ({}))) as { artifact?: Artifact; error?: string };

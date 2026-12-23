@@ -21,6 +21,8 @@ export interface AdeCall {
   args: Record<string, unknown>;
   output?: string;
   failed?: boolean;
+  /** Cut short by a person's message (Send now). */
+  cut?: true;
   /** Still under way. */
   running?: boolean;
   /** When it was made, and how long it took (from the call to its answer). */
@@ -236,7 +238,7 @@ const EDIT_CALL = /^(edit|edit_file|multiedit|write|write_file|create_file|str_r
 export function storyEdits(calls: readonly AdeCall[], maxLines = 14): StoryEdit[] {
   const out: StoryEdit[] = [];
   for (const c of calls) {
-    if (!EDIT_CALL.test(c.name) || c.failed) continue;
+    if (!EDIT_CALL.test(c.name) || c.failed || c.cut) continue;
     const patch = str(c.args.patch) || str(c.args.input) || (str(c.args.diff).includes("@@") ? str(c.args.diff) : "");
     if (patch && /^(\*\*\* |@@|--- |\+\+\+ )/m.test(patch)) {
       for (const f of patchHunks(patch)) {
@@ -972,12 +974,12 @@ export function cardText(c: { kind: "test"; card: TestCard } | { kind: "log"; ca
 
 /** A lane's calls between two points of the log, each with its result, as the cards read them (the server's notes use this too). */
 export function callsOf(events: readonly { seq: number; ts: number; lane?: string; body: { type: string } }[], lane: string, from: number, to: number): AdeCall[] {
-  const results = new Map<string, { output: string; isError: boolean; ts: number; full?: FullOutput }>();
+  const results = new Map<string, { output: string; isError: boolean; ts: number; cut?: true; full?: FullOutput }>();
   const calls: AdeCall[] = [];
   for (const e of events) {
     if (e.seq < from || e.seq > to || (e.lane ?? "main") !== lane) continue;
-    const b = e.body as { type: string; toolCalls?: { id: string; name: string; arguments: string }[]; callId?: string; output?: string; isError?: boolean; full?: FullOutput };
-    if (b.type === "tool.result" && b.callId) results.set(b.callId, { output: b.output ?? "", isError: !!b.isError, ts: e.ts, ...(b.full ? { full: b.full } : {}) });
+    const b = e.body as { type: string; toolCalls?: { id: string; name: string; arguments: string }[]; callId?: string; output?: string; isError?: boolean; cut?: boolean; full?: FullOutput };
+    if (b.type === "tool.result" && b.callId) results.set(b.callId, { output: b.output ?? "", isError: !!b.isError, ts: e.ts, ...(b.cut ? { cut: true } : {}), ...(b.full ? { full: b.full } : {}) });
     if (b.type === "agent.message")
       for (const c of b.toolCalls ?? []) {
         let args: Record<string, unknown> = {};
@@ -991,7 +993,7 @@ export function callsOf(events: readonly { seq: number; ts: number; lane?: strin
   }
   return calls.map((c) => {
     const r = results.get(c.id);
-    return r ? { ...c, output: r.output, failed: r.isError, ms: Math.max(0, r.ts - (c.at ?? r.ts)), ...(r.full ? { full: r.full } : {}) } : { ...c, running: true };
+    return r ? { ...c, output: r.output, failed: r.isError, ms: Math.max(0, r.ts - (c.at ?? r.ts)), ...(r.cut ? { cut: true } : {}), ...(r.full ? { full: r.full } : {}) } : { ...c, running: true };
   });
 }
 

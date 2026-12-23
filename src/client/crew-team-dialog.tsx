@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { TEAM_COLORS, type CrewFolders, type TeamColor } from "../crew-folders.js";
 import type { TeammateView } from "../teammates.js";
@@ -15,6 +15,9 @@ export function NewTeamDialog({ folders, mates, first, onSave, onClose }: { fold
   const [who, setWho] = useState<string[]>(first ? [first] : []);
   const [lead, setLead] = useState<string | null>(first ?? null);
   const [err, setErr] = useState("");
+  // One team per press: a double click made two (crew-21). A ref, as the second click lands before a re-render.
+  const saving = useRef(false);
+  const [busy, setBusy] = useState(false);
   const flip = (key: string) => {
     const on = who.includes(key);
     const next = on ? who.filter((k) => k !== key) : [...who, key];
@@ -26,6 +29,9 @@ export function NewTeamDialog({ folders, mates, first, onSave, onClose }: { fold
     e.preventDefault();
     const n = name.replace(/\s+/g, " ").trim();
     if (!n) return setErr("Give it a name.");
+    if (saving.current) return;
+    saving.current = true;
+    setBusy(true);
     const id = Math.random().toString(36).slice(2, 10);
     const place = { ...folders.place };
     for (const k of who) place[k] = id;
@@ -34,6 +40,8 @@ export function NewTeamDialog({ folders, mates, first, onSave, onClose }: { fold
       onClose();
     } catch (x) {
       setErr(x instanceof Error ? x.message : String(x));
+      saving.current = false;
+      setBusy(false);
     }
   };
   return (
@@ -83,7 +91,7 @@ export function NewTeamDialog({ folders, mates, first, onSave, onClose }: { fold
             <button type="button" className="btn ghost" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn primary">
+            <button type="submit" className="btn primary" disabled={busy}>
               Make team
             </button>
           </div>

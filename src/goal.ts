@@ -58,8 +58,8 @@ export function goalEvidence(events: SessionEvent[], state: SessionState, lane: 
   const diff = run.findLast((e) => e.body.type === "agent.diff");
   const files = diff?.body.type === "agent.diff" ? diff.body.files : [];
   const calls = run.flatMap((e) => (e.body.type === "agent.message" ? e.body.toolCalls : []));
-  const results = new Map<string, boolean>();
-  for (const e of run) if (e.body.type === "tool.result") results.set(e.body.callId, e.body.isError);
+  const results = new Map<string, boolean | null>();
+  for (const e of run) if (e.body.type === "tool.result") results.set(e.body.callId, e.body.cut ? null : e.body.isError);
   const receipt = receiptOf({ calls, failed: (id) => (results.has(id) ? results.get(id)! : null), files });
   return {
     answer: said?.body.type === "agent.message" ? said.body.text.trim() : "",

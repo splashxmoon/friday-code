@@ -5,7 +5,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { displayName, isProjector, quantFromName, shardOf } from "./local-models.js";
-import { memoryBudget, memoryNeed } from "./local-plan.js";
+import { fitOf, memoryBudget, memoryNeed } from "./local-plan.js";
 
 /**
  * Get a model (Settings › Coding tools › Models): Hugging Face's GGUF repositories searched by name through its public API, no
@@ -45,7 +45,9 @@ export interface HfQuant {
   name: string;
   quant?: string;
   bytes: number;
-  /** Whether it fits this computer at 8k of context: ok, tight, or no. */
+  /** About what it takes in memory, at 8k of context. */
+  need: number;
+  /** Whether that fits this computer: ok, tight, or no. */
   fit: "ok" | "tight" | "no";
   /** Already in ~/models. */
   have: boolean;
@@ -74,7 +76,7 @@ export async function hfFiles(p: { repo: string }): Promise<{ repo: string; quan
     const bytes = parts.reduce((n, x) => n + x.bytes, 0);
     const need = memoryNeed(bytes, 8192);
     const quant = quantFromName(first.path);
-    quants.push({ file: first.path, parts: parts.map((x) => x.path), name: displayName(first.path), ...(quant ? { quant } : {}), bytes, fit: need > budget ? "no" : need > budget * 0.85 ? "tight" : "ok", have: await exists(path.join(target(p.repo), path.basename(first.path))) });
+    quants.push({ file: first.path, parts: parts.map((x) => x.path), name: displayName(first.path), ...(quant ? { quant } : {}), bytes, need, fit: need > budget ? "no" : need > budget * 0.85 ? "tight" : "ok", have: await exists(path.join(target(p.repo), path.basename(first.path))) });
   }
   return { repo: p.repo, quants: quants.sort((a, b) => a.bytes - b.bytes) };
 }
@@ -83,7 +85,7 @@ const exists = (p: string) => stat(p).then(() => true, () => false);
 /** Where a repository's files go: ~/models/<org>/<repo>/. */
 export const target = (repo: string) => path.join(os.homedir(), "models", ...repo.split("/"));
 
-/** Coding models worth trying, with a typical Q4 size: the ones that fit this computer are offered under Get a model. */
+/** Coding models worth trying, with a typical Q4 size, offered under Get a model. */
 export const RECOMMENDED: { repo: string; name: string; bytes: number; blurb: string }[] = [
   { repo: "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF", name: "Qwen2.5 Coder 7B", bytes: 4.7e9, blurb: "Small and quick, good at everyday code" },
   { repo: "Qwen/Qwen2.5-Coder-14B-Instruct-GGUF", name: "Qwen2.5 Coder 14B", bytes: 9.0e9, blurb: "Stronger, still light" },
@@ -92,9 +94,15 @@ export const RECOMMENDED: { repo: string; name: string; bytes: number; blurb: st
   { repo: "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF", name: "Qwen3 Coder 30B A3B", bytes: 18.6e9, blurb: "Fast for its size: 3B active" },
   { repo: "Qwen/Qwen2.5-Coder-32B-Instruct-GGUF", name: "Qwen2.5 Coder 32B", bytes: 19.9e9, blurb: "The strongest of these, needs room" },
 ];
-export function recommended(): { models: (typeof RECOMMENDED[number] & { fit: "ok" | "tight" | "no" })[] } {
+/** All of them, each with whether it fits: one that won't is shown as that, so the list doesn't change shape from one computer to the next. */
+export function recommended(): { models: (typeof RECOMMENDED[number] & { need: number; fit: "ok" | "tight" | "no" })[] } {
   const budget = memoryBudget();
-  return { models: RECOMMENDED.map((m) => ({ ...m, fit: (memoryNeed(m.bytes, 16_384) > budget ? "no" : memoryNeed(m.bytes, 16_384) > budget * 0.85 ? "tight" : "ok") as "ok" | "tight" | "no" })).filter((m) => m.fit !== "no") };
+  return {
+    models: RECOMMENDED.map((m) => {
+      const need = memoryNeed(m.bytes, 8192);
+      return { ...m, need, fit: fitOf(need, budget) };
+    }),
+  };
 }
 
 // ── Downloads ────────────────────────────────────────────────────────────────

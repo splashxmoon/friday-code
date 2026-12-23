@@ -1,9 +1,12 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { PassThrough, Writable } from "node:stream";
 import { heardCodexVersion, type AcpKept } from "./adapters.js";
+import { hearOpenCode } from "./opencode-mode.js";
+import { HOOK_LIST_MS, vouchFor } from "./codex-hook.js";
 import { mcpForAgent, type AcpMcpServer } from "./mcp-servers.js";
 import { own as listOwned } from "./owned.js";
 
@@ -192,6 +195,27 @@ const IDLE_MS = 15 * 60_000;
  */
 const UNUSED_MS = 3 * 60_000;
 
+/**
+ * Kept tools sitting idle on this computer, the longest idle first. Past KEEP_IDLE_MAX the longest idle is ended: a group of 64 linked
+ * threads kept 68 tools for 15 minutes after all were done, about 45 MB a pair with stand-ins and a few hundred MB each for real (2026-12-22).
+ * One ended starts again with --resume when its thread is sent something, at the cost of one tool start. A turn running, or held for its
+ * background tasks, is never idle here.
+ */
+const KEEP_IDLE_MAX = Number(process.env.FRIDAY_KEEP_IDLE) || 6;
+const idleKept = new Map<object, () => void>();
+function resting(who: object, end: () => void): void {
+  idleKept.delete(who);
+  idleKept.set(who, end);
+  while (idleKept.size > KEEP_IDLE_MAX) {
+    const [first, drop] = idleKept.entries().next().value!;
+    idleKept.delete(first);
+    drop();
+  }
+}
+const working = (who: object): void => void idleKept.delete(who);
+/** How many kept tools sit idle now (tests). */
+export const idleKeptCount = (): number => idleKept.size;
+
 /** How a turn is started, less the conversation it resumes: a kept process is in that conversation already. */
 /**
  * The model to switch a kept Claude Code to, when that is all two of its keys (keyOf, with its account after a "|") differ in:
@@ -244,6 +268,42 @@ export function noteBackground(running: Set<string>, m: Record<string, any> | nu
   else if (m.subtype === "task_notification" || (m.subtype === "task_updated" && m.patch?.status && m.patch.status !== "running")) running.delete(id);
 }
 
+/**
+ * The MCP servers its command line would name (--mcp-config), and that line without them, for a kept Claude Code to be given just
+ * after it starts instead (`mcp_set_servers`, as the Agent SDK's setMcpServers).
+ *
+ * Named on the command line, Claude Code reads its first message only once every server it has is connected, the person's own with
+ * them: with 48 it was 1.5 s from starting to its first model call rather than 0.4, and one slow server held it for as long as that
+ * server took (Arun, 2026-12-22: "why does it take some time for first like response like when i was using paradev it was almost
+ * instant?"). Given after, only these are waited for, and the rest join as they connect, as they do in a terminal.
+ *
+ * Null leaves the line as it is: no servers on it, only those on it wanted (--strict-mcp-config), or one that can't be read here
+ * (a sandbox's own file) or has a variable for Claude Code to fill in.
+ */
+export function serversAside(args: string[]): { args: string[]; servers: Record<string, unknown> } | null {
+  if (process.env.FRIDAY_MCP_BY_FLAG || args.includes("--strict-mcp-config")) return null;
+  const rest: string[] = [];
+  const servers: Record<string, unknown> = {};
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] !== "--mcp-config") {
+      rest.push(args[i]!);
+      continue;
+    }
+    const v = args[++i] ?? "";
+    try {
+      const text = v.trimStart().startsWith("{") ? v : readFileSync(v, "utf8");
+      if (text.includes("${")) return null;
+      Object.assign(servers, (JSON.parse(text) as { mcpServers: Record<string, unknown> }).mcpServers);
+    } catch {
+      return null;
+    }
+  }
+  return Object.keys(servers).length ? { args: rest, servers } : null;
+}
+
+/** How long a message waits to hear that a kept Claude Code took its servers: past it, it is sent and read once they connect. */
+const SERVERS_MS = 5000;
+
 /** One of Claude Code's `/` commands, as its `initialize` answer gives it. */
 export interface ClaudeCommand {
   name: string;
@@ -289,9 +349,9 @@ class KeptTurn extends EventEmitter {
  * A user message as Claude Code takes it on stdin (--input-format stream-json): its words, and the pictures attached to it as
  * content blocks of their own after them, so it sees them as it does a screenshot pasted at its own prompt.
  */
-const userLine = (text: string, pictures: Record<string, unknown>[] = []) => {
+const userLine = (text: string, pictures: Record<string, unknown>[] = [], uuid?: string) => {
   const content = pictures.length ? [{ type: "text", text }, ...pictures] : text;
-  return `${JSON.stringify({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: "" })}\n`;
+  return `${JSON.stringify({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: "", ...(uuid ? { uuid } : {}) })}\n`;
 };
 
 /** One turn on a kept Claude Code. */
@@ -299,14 +359,20 @@ class ClaudeTurn extends KeptTurn {
   readonly stdin: Writable;
   /** The instruction, once all of it has been written to stdin. */
   prompt: string | null = null;
+  /** Its instruction has gone to the kept process: until then there is nothing for an interrupt to stop (WarmClaude.send). */
+  sent = false;
   /** Its `result` came while background tasks still ran: it is over at the one after they finish (see noteBackground). */
   held = false;
   /** The kept process running this turn, for telling whether it is still doing anything (hung.ts). */
   pid: number | undefined = undefined;
   /** Messages sent to it while it runs (WarmClaude.steer) that it hasn't read yet: until it has, its turn isn't over. */
-  steering: string[] = [];
+  steering: { text: string; uuid: string; read?: () => void }[] = [];
   /** Asked to stop (Ctrl-C's interrupt): a message sent mid-turn that it hasn't read by its result is not to be started on. */
   stopping = false;
+  /** Cut short for a message, Send now (WarmClaude.cut): the process stays for it, as Claude Code's own does after Esc. */
+  cut = false;
+  /** Its `result` is in and only its background tasks go on: nothing for an interrupt to end until it speaks again. */
+  waiting = false;
   /** How a kill reaches whatever is running this turn. */
   onKill: (signal: NodeJS.Signals | number) => boolean = () => false;
 
@@ -369,6 +435,10 @@ export class WarmClaude {
   private shut = false;
   /** The kept process has said something: it is running this way, whatever happens to it later. */
   private spoke = false;
+  /** The kept process has been given its MCP servers (serversAside), or not taken them in time; false when it won't be given any. */
+  private given: Promise<boolean> | null = null;
+  /** This Claude Code takes its servers only on its command line: each start names them there from now on. */
+  private byFlag = false;
   /** Its `/` commands, as the kept process gave them when it started (see `commands`). */
   private known: Promise<ClaudeCommand[] | null> | null = null;
   /** Control requests sent to the kept process, waiting for their answer, by request id. */
@@ -381,8 +451,8 @@ export class WarmClaude {
    */
   onIdleTask: ((m: Record<string, any>) => void) | null = null;
 
-  /** `silentMs`: how long a kept process that has never said a word gets to answer its first instruction (see send). */
-  constructor(private readonly silentMs = 60_000) {}
+  /** `silentMs`: how long a kept process that has never said a word gets to answer its first instruction (see send). `serversMs`: SERVERS_MS. */
+  constructor(private readonly silentMs = 60_000, private readonly serversMs = SERVERS_MS) {}
 
   /** Start it now, as the first turn will start it, so that turn finds it ready. */
   prepare(command: string, args: string[], opts: CliSpawnOptions = {}): void {
@@ -395,6 +465,7 @@ export class WarmClaude {
   start(command: string, args: string[], opts: CliSpawnOptions = {}, pictures: Record<string, unknown>[] = []): CliProcess {
     if (this.cold || this.shut) return spawnCli(command, withoutAsking(args), opts);
     clearTimeout(this.idle);
+    working(this);
     const t = new ClaudeTurn({ command, args, opts, pictures }, (t) => this.send(t));
     this.turn = t;
     this.used = true;
@@ -429,6 +500,13 @@ export class WarmClaude {
     if (!this.turn) this.drop();
   }
 
+  /** Let the kept process go as `release` does, and wait until it has: it still writes to its conversation as it exits. */
+  async gone(): Promise<void> {
+    const proc = this.proc;
+    this.release();
+    if (proc && !this.turn && proc.exitCode === null && proc.signalCode === null) await new Promise<void>((r) => void proc.once("exit", () => r()));
+  }
+
   /** End the kept process, and a turn running on it, for good. */
   close(): void {
     this.shut = true;
@@ -444,6 +522,13 @@ export class WarmClaude {
     const proc = this.ensure(t.how.command, t.how.args, t.how.opts);
     t.pid = proc.pid;
     t.onKill = (signal) => {
+      if (signal === "SIGINT" && !t.sent) {
+        // Stopped before it was handed over: it never is, and the process stays for the next.
+        this.turn = null;
+        t.end(0, null);
+        this.rest();
+        return true;
+      }
       if (signal === "SIGINT") {
         // Claude Code's own way of stopping a turn: what Ctrl-C does at its prompt, and the process stays for the next.
         t.stopping = true;
@@ -455,7 +540,18 @@ export class WarmClaude {
       t.end(null, typeof signal === "string" ? signal : null);
       return true;
     };
-    proc.stdin!.write(userLine(t.prompt ?? "", t.how.pictures));
+    const hand = () => {
+      t.sent = true;
+      proc.stdin!.write(userLine(t.prompt ?? "", t.how.pictures));
+    };
+    if (!this.given) hand();
+    else
+      void this.given.then((ok) => {
+        if (this.turn !== t || t.over || this.proc !== proc) return;
+        if (ok) return hand();
+        this.drop();
+        this.send(t);
+      });
     // A build that takes the flag but not the turns may neither speak nor exit, and every turn would wait for Stop. One
     // that hasn't said a word a minute after its first instruction is given up on, and the turn run the old way. Only for
     // this turn: a slow start (a long list of MCP servers) is no reason to stop keeping it for good.
@@ -474,12 +570,44 @@ export class WarmClaude {
    * the result, and the echo of what it read (--replay-user-messages) says which: the turn here is over only once every
    * message sent to it has been read and the last result after that is in. False when there is no turn to take it.
    */
-  steer(text: string): boolean {
+  steer(text: string, read?: () => void): boolean {
     const proc = this.proc;
     const t = this.turn;
-    if (!proc || !t || t.over || t.prompt === null || !this.spoke) return false;
-    t.steering.push(text);
-    proc.stdin!.write(userLine(text));
+    if (!proc || !t || t.over || t.stopping || t.prompt === null || !t.sent || !this.spoke) return false;
+    const uuid = randomUUID();
+    t.steering.push({ text, uuid, ...(read ? { read } : {}) });
+    proc.stdin!.write(userLine(text, [], uuid));
+    return true;
+  }
+
+  /**
+   * The turn running now, cut short because a person's message goes next (Send now): interrupted as a Stop is, but the process stays,
+   * and what it left running in the background with it. A message sent mid-turn that it hasn't read is taken back first, since it
+   * goes again with the next turn (engine/hub.ts); one it won't give back ends the process at the result, as a Stop does.
+   * False when the turn isn't on a kept process: it is stopped as any other tool's.
+   */
+  cut(): boolean {
+    const proc = this.proc;
+    const t = this.turn;
+    if (!proc || !t || t.over || t.prompt === null) return false;
+    // Waiting on its background tasks with nothing of its own under way: there is no step to interrupt, and they carry on.
+    if (t.waiting && !t.steering.length) {
+      t.stopping = true;
+      this.turn = null;
+      t.end(0, null);
+      this.rest();
+      return true;
+    }
+    t.cut = true;
+    for (const m of t.steering) {
+      const rid = `friday-back-${randomUUID().slice(0, 8)}`;
+      this.asks.set(rid, (r) => {
+        if (r?.cancelled === true) t.steering = t.steering.filter((x) => x !== m);
+      });
+      setTimeout(() => this.asks.delete(rid), 30_000).unref?.();
+      proc.stdin!.write(`${JSON.stringify({ type: "control_request", request_id: rid, request: { subtype: "cancel_async_message", message_uuid: m.uuid } })}\n`);
+    }
+    t.kill("SIGINT");
     return true;
   }
 
@@ -507,9 +635,11 @@ export class WarmClaude {
     }
     this.drop();
     // Each message it reads is said back as it reads it (--replay-user-messages), for steer: when a message sent mid-turn was read.
-    const proc = spawnCli(command, [...args, "--input-format", "stream-json", "--replay-user-messages"], opts);
+    const aside = this.byFlag ? null : serversAside(args);
+    const proc = spawnCli(command, [...(aside?.args ?? args), "--input-format", "stream-json", "--replay-user-messages"], opts);
     this.proc = proc;
     this.key = key;
+    this.given = null;
     this.spoke = false;
     proc.stdin!.on("error", () => {});
     // What it answers to with `/`, asked before anything else as the Agent SDK does. Kept from the last process meanwhile.
@@ -527,6 +657,25 @@ export class WarmClaude {
     this.known = known.then((list) => list ?? (before ? before : null));
     proc.stdin!.write(`${JSON.stringify({ type: "control_request", request_id: rid, request: { subtype: "initialize" } })}
 `);
+    if (aside) {
+      const id = `friday-mcp-${randomUUID().slice(0, 8)}`;
+      this.given = new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(true), this.serversMs);
+        timer.unref?.();
+        this.asks.set(id, (r) => {
+          clearTimeout(timer);
+          if (r === null) this.byFlag = true;
+          resolve(r !== null);
+        });
+      });
+      // Refused with no turn waiting on it: started again as it takes them, before one comes.
+      void this.given.then((ok) => {
+        if (this.proc !== proc) return;
+        if (ok) this.given = null;
+        else if (!this.turn) this.drop(), this.prepare(command, args, opts);
+      });
+      proc.stdin!.write(`${JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "mcp_set_servers", servers: aside.servers } })}\n`);
+    }
     const background = new Set<string>();
     let settle: ReturnType<typeof setTimeout> | undefined;
     /**
@@ -573,13 +722,16 @@ export class WarmClaude {
         if (m?.subtype === "task_started" && typeof m.task_id === "string") mine.started.add(m.task_id);
         else if (m?.subtype === "task_notification" && typeof m.task_id === "string" && !mine.started.has(m.task_id)) mine.notice = true;
       }
-      if ((l.includes('"assistant"') || l.includes('"text_delta"') || l.includes('"thinking_delta"') || l.includes('"input_json_delta"')) && !l.includes('"parent_tool_use_id":"')) mine.said = true;
+      if ((l.includes('"assistant"') || l.includes('"text_delta"') || l.includes('"thinking_delta"') || l.includes('"input_json_delta"')) && !l.includes('"parent_tool_use_id":"')) (mine.said = true), (t.waiting = false);
       // What it read, said back (--replay-user-messages): Friday's own words, not the turn's output. One sent mid-turn is read now.
       if (l.includes('"type":"user"')) {
         const m = parse(l);
         if (m?.type === "user" && typeof m.message?.content === "string") {
-          const i = t.steering.indexOf(m.message.content);
-          if (i >= 0) t.steering.splice(i, 1);
+          // Two waiting are read as one message, their words a line apart, so what it read holds each rather than being it.
+          const said = `\n${m.message.content}\n`;
+          const read = t.steering.filter((x) => said.includes(`\n${x.text}\n`));
+          t.steering = t.steering.filter((x) => !read.includes(x));
+          for (const x of read) x.read?.();
           return;
         }
       }
@@ -615,6 +767,7 @@ export class WarmClaude {
       if (m?.type !== "result") return;
       if (background.size && !m.is_error) {
         t.held = true;
+        t.waiting = true;
         return;
       }
       // Closed only for word of an earlier session's task: its answer to the message is still to come. Held for it, and ended as
@@ -636,8 +789,9 @@ export class WarmClaude {
       clearTimeout(settle);
       this.turn = null;
       t.end(0, null);
-      // A failed turn may have left it unable to carry on (a conversation it couldn't resume): the next starts a new one.
-      if (m.is_error) this.drop();
+      // A failed turn may have left it unable to carry on (a conversation it couldn't resume): the next starts a new one. One cut
+      // short for a message (cut) says it as an error too, and is as able as ever.
+      if (m.is_error && !(t.cut && m.subtype === "error_during_execution")) this.drop();
       else this.rest();
     });
     proc.stderr!.on("data", (d: Buffer) => {
@@ -673,6 +827,7 @@ export class WarmClaude {
   /** A turn run as a process of its own, the way every turn used to be. `learn`: if that works, every later turn is run so. */
   private alone(t: ClaudeTurn, learn: boolean): void {
     const child = spawnCli(t.how.command, withoutAsking(t.how.args), t.how.opts);
+    t.sent = true;
     t.onKill = (signal) => child.kill(signal);
     child.stdin!.on("error", () => {});
     child.stdin!.end(t.prompt ?? "");
@@ -691,15 +846,17 @@ export class WarmClaude {
     child.once("close", finish);
   }
 
-  /** Nothing to do for now: ended if that lasts. */
+  /** Nothing to do for now: ended if that lasts, or sooner when too many sit idle on this computer. */
   private rest(): void {
     clearTimeout(this.idle);
     this.idle = setTimeout(() => this.turn || this.drop(), this.used ? IDLE_MS : UNUSED_MS);
     this.idle.unref?.();
+    if (this.proc) resting(this, () => this.turn || this.drop());
   }
 
   /** End the kept process. A turn on it is the caller's to end. */
   private drop(): void {
+    working(this);
     clearTimeout(this.idle);
     const proc = this.proc;
     this.proc = null;
@@ -738,6 +895,8 @@ export interface AcpHow {
    * or `thread/resume` for the conversation (see `codex` in adapters.ts). The turns on it are shaped the same.
    */
   dialect?: "acp" | "codex";
+  /** Codex's Stop hook as it was given on the command line: vouched for as the conversation opens (codex-hook.ts). */
+  codexHook?: string;
   /** The project's MCP servers, passed as the conversation opens (see mcp-servers.ts): a change starts it afresh. */
   mcpServers?: AcpMcpServer[];
 }
@@ -839,6 +998,7 @@ export class WarmAcp {
     const kept = await this.opening;
     if (!kept || !proc || this.proc !== proc || this.turn || this.shut) return null;
     clearTimeout(this.idle);
+    working(this);
     const t: AcpTurn = new AcpTurn(
       proc,
       () => {
@@ -878,9 +1038,9 @@ export class WarmAcp {
     this.proc = proc;
     this.key = keyOfAcp(how);
     proc.stdin!.on("error", () => {});
-    const call = (id: string, line: string) =>
+    const call = (id: string, line: string, ms = this.quietMs) =>
       new Promise<Record<string, any> | null>((resolve) => {
-        const timer = setTimeout(() => this.asks.delete(id) && resolve(null), this.quietMs);
+        const timer = setTimeout(() => this.asks.delete(id) && resolve(null), ms);
         timer.unref?.();
         this.asks.set(id, (m) => {
           clearTimeout(timer);
@@ -948,16 +1108,18 @@ export class WarmAcp {
         heardCodexVersion(init.result);
         proc.stdin!.write(`${JSON.stringify({ method: "initialized", params: {} })}\n`);
         const kept: AcpKept = { caps: {} };
+        const cwd = how.opts.cwd ?? process.cwd();
+        if (how.codexHook) kept.vouched = vouchFor((await call("friday-hooks", `${JSON.stringify({ id: "friday-hooks", method: "hooks/list", params: { cwds: [cwd] } })}\n`, HOOK_LIST_MS))?.result, how.codexHook);
         // A new conversation is the turn's to start, with Friday's note as its developer instructions (adapters.ts openThread),
         // which isn't known here: started here, without it, the note led the first message and named the conversation.
         if (!how.resumeId) return kept;
-        const cwd = how.opts.cwd ?? process.cwd();
-        const s = await call("friday-open", `${JSON.stringify({ id: "friday-open", method: "thread/resume", params: { threadId: how.resumeId, cwd } })}\n`);
+        const s = await call("friday-open", `${JSON.stringify({ id: "friday-open", method: "thread/resume", params: { threadId: how.resumeId, cwd, ...(kept.vouched ? { config: kept.vouched } : {}) } })}\n`);
         const threadId = typeof s?.result?.thread?.id === "string" ? s.result.thread.id : "";
         if (s?.result && threadId) Object.assign(kept, { sessionId: threadId, res: s.result, fresh: false });
         return kept;
       }
-      const kept: AcpKept = { caps: init.result.agentCapabilities ?? {} };
+      const kept: AcpKept = { caps: init.result.agentCapabilities ?? {}, agentInfo: init.result.agentInfo };
+      hearOpenCode(init.result);
       const load = !!how.resumeId && !!kept.caps.loadSession;
       if (how.resumeId && !load) return kept;
       const params = { cwd: how.opts.cwd ?? process.cwd(), mcpServers: mcpForAgent(how.mcpServers, kept.caps) };
@@ -970,15 +1132,18 @@ export class WarmAcp {
     this.rest();
   }
 
-  /** Nothing to do for now: ended if that lasts. */
+  /** Nothing to do for now: ended if that lasts, or sooner when too many sit idle on this computer. */
   private rest(): void {
     clearTimeout(this.idle);
     this.idle = setTimeout(() => this.turn || this.drop(), this.used ? IDLE_MS : UNUSED_MS);
     this.idle.unref?.();
+    if (this.proc) resting(this, () => this.turn || this.drop());
+    else working(this);
   }
 
   /** End the kept tool. A turn on it is the caller's to end. */
   private drop(): void {
+    working(this);
     clearTimeout(this.idle);
     const proc = this.proc;
     this.proc = null;

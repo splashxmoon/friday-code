@@ -282,12 +282,15 @@ export function readTheme(): CustomTheme | null {
 }
 
 const ACC_ROLES = ["--acc", "--acc-text", "--on-acc", "--acc-hover", "--acc-soft", "--acc-line"];
+/** The variables the last theme put on the page, kept or only previewed: taken off with it (settings-4: a preview's stayed). */
+let onPage = new Set<string>();
 
 /** Put a theme on the page (and keep it), or take one off (`null`). The light/dark class follows the theme's own darkness. */
 export function applyTheme(theme: CustomTheme | null, keep = true): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  for (const k of [...root.style].filter((p) => p.startsWith("--"))) if (k in (readTheme()?.vars ?? {}) || k in (theme?.vars ?? {}) || ACC_ROLES.includes(k)) root.style.removeProperty(k);
+  for (const k of [...root.style].filter((p) => p.startsWith("--"))) if (onPage.has(k) || k in (readTheme()?.vars ?? {}) || k in (theme?.vars ?? {}) || ACC_ROLES.includes(k)) root.style.removeProperty(k);
+  onPage = new Set(theme ? Object.keys(theme.vars) : []);
   if (theme) {
     for (const [k, v] of Object.entries(theme.vars)) root.style.setProperty(k, v);
     // The colour pass's accent roles (style.css --acc...) from the theme's accent, for themes saved before them too: a theme's

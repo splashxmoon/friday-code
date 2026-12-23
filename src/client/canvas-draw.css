@@ -26,6 +26,7 @@ html.dark :is(.art-canvas-vp, .art-world, .wl) { --cv-line: color-mix(in srgb, v
 /* The board. */
 .art-canvas { position: relative; display: flex; flex-direction: column; min-height: 0; }
 .art-canvas-vp, .cv-board { background-color: color-mix(in srgb, var(--bg) 60%, var(--card)); background-image: radial-gradient(circle, color-mix(in srgb, var(--ink) 17%, transparent) 1px, transparent 1.3px); }
+.art-canvas-vp:focus { outline: none; }
 .art-canvas-vp { position: relative; flex: 1; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; container-type: inline-size; }
 .art-canvas-vp:active { cursor: grabbing; }
 .art-canvas-vp:not(.tool-select) { cursor: crosshair; }

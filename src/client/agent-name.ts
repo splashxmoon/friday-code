@@ -1,6 +1,6 @@
 // One name per agent, everywhere it is named: the header's tabs, the feed, the sidebar, the terminal view and the Tasks label
 // (audit C-14: one agent read "Rio", "Friday Code · done", "Friday", "to agent" and "Test session" in five places).
-import { ENGINE_NAMES, MAIN_LANE, type SessionEvent } from "../types.js";
+import { ENGINE_NAMES, MAIN_LANE, type EngineTool, type SessionEvent } from "../types.js";
 import { givenName, possessive, type SessionState } from "../session/projection.js";
 import { logFold } from "./log-memo.js";
 
@@ -41,6 +41,26 @@ export function agentNameFor(state: SessionState, lane: string): string {
   // A lane since taken away (a teammate taken out of a room) keeps the name it had, from the log: "You made Agent the lead"
   // rewrote what was said once it went (2026-10-27 audit).
   return l?.agent?.name ?? l?.name ?? laneNamesSeen.get(lane) ?? "Agent";
+}
+
+/**
+ * The name for something the agent did earlier, on the tool it was on then (the app pass, thread-5: after a switch to Codex, Claude
+ * Code's old turns and its usage limit read "Codex"). A name somebody gave the agent stays, as it does everywhere.
+ */
+export function agentNameAsRan(state: SessionState, lane: string, tool: string | undefined): string {
+  const now = state.engines[lane]?.tool;
+  if (!tool || !now || tool === now || givenName(state, lane)) return agentNameFor(state, lane);
+  return ENGINE_NAMES[tool as EngineTool] ?? agentNameFor(state, lane);
+}
+
+/** The coding tool on `lane` at `seq`: its last engine.attached at or before it ("" for Friday Code, undefined for none). */
+export function toolAt(events: readonly SessionEvent[], lane: string, seq: number): string | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.seq > seq || (e.lane ?? MAIN_LANE) !== lane || e.body.type !== "engine.attached") continue;
+    return e.body.engine?.tool ?? "";
+  }
+  return undefined;
 }
 
 /** Every lane's name as the logs drawn here last gave it (laneNamesFrom), lane ids being unique: kept after the lane goes. */

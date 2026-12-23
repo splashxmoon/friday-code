@@ -24,6 +24,23 @@ export function parseRepo(input: string): { url: string; name: string; slug?: st
   return null;
 }
 
+/** One word for a repository's address, whatever the spelling: ssh or https, a login in it, a trailing .git, a file:// address's encoded spaces. */
+export function remoteKey(u: string): string {
+  const key = u
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z+]+:\/\/([^@/]+@)?/, "")
+    .replace(/^[^@/]+@/, "")
+    .replace(/:(?!\d)/, "/")
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "");
+  try {
+    return decodeURI(key);
+  } catch {
+    return key;
+  }
+}
+
 /**
  * One spelling of a repo URL, for deciding whether two point at the same
  * place. git rewrites backslashes to forward slashes when it stores a remote,

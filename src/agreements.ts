@@ -167,19 +167,26 @@ export function agreementsText(list: readonly Agreement[], titleOf: (sid: string
   ].join("\n");
 }
 
-/** Agreement checks one group may make in a day (cost-optimization rules), counted apart from Friday's other cheap calls. */
+/**
+ * Agreement checks one group may make in a day (cost-optimization rules), counted apart from Friday's other cheap calls: thirty, or
+ * six a thread in a group of more than five. Thirty whatever its size was one or two turns of a large one (Arun, 2026-12-22).
+ */
 export const AGREEMENT_CHECKS_PER_DAY = 30;
+const CHECKS_PER_THREAD = 6;
 
 /** The day's counter of a group's agreement checks, by its root and the UTC date. */
 export const agreementCheckKey = (root: string, now = new Date()): string => `agreement-checks:${root}:${now.toISOString().slice(0, 10)}`;
 
 /**
  * Counts one agreement check against its group's day (`incr`: the store's counter, returning the new count) and says whether it is
- * within AGREEMENT_CHECKS_PER_DAY. A counter that fails counts as spent.
+ * within what a group of `threads` may make. A counter that fails counts as spent. `spent` is called at the day's first refusal, so it
+ * can be said once.
  */
-export async function agreementCheckAllowed(incr: (key: string) => Promise<number>, root: string, now = new Date()): Promise<boolean> {
+export async function agreementCheckAllowed(incr: (key: string) => Promise<number>, root: string, now = new Date(), threads = 0, spent?: (most: number) => void): Promise<boolean> {
+  const most = Math.max(AGREEMENT_CHECKS_PER_DAY, CHECKS_PER_THREAD * threads);
   const n = await incr(agreementCheckKey(root, now)).catch(() => Number.MAX_SAFE_INTEGER);
-  return n <= AGREEMENT_CHECKS_PER_DAY;
+  if (n === most + 1) spent?.(most);
+  return n <= most;
 }
 
 /** The most patch text one agreement check sends (cost-optimization rules: the cheap model sees a small prompt). */

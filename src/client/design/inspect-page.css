@@ -1,0 +1,11 @@
+/* A frame (inspect-frame.tsx) and the design itself (inspect-page.tsx) in the right panel. */
+/* A field with one button after it: the rows under each other end in the same place whether they have the button or not. */
+.dzp-side { display: flex; align-items: center; gap: 2px; margin-inline-end: -5px; }
+.dzp-side > :first-child { flex: 1 1 0; min-width: 0; }
+.dzp-side[data-bare] { margin-inline-end: 21px; }
+.dzp-size.dzi-fonts__one > span:first-child { font-size: 12.5px; }
+.dzp-switch { display: flex; align-items: center; justify-content: space-between; min-height: 28px; }
+.dzp-count { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 24px; margin: 0; font-size: 12.5px; line-height: 22px; }
+.dzp-count > div { display: flex; justify-content: space-between; gap: 8px; }
+.dzp-count dt { color: var(--text-muted); }
+.dzp-count dd { margin: 0; font-variant-numeric: tabular-nums; }

@@ -6,6 +6,7 @@ import { ENGINE_NAMES, ENGINE_TOOLS } from "../types.js";
 import { ADAPTERS, findBin, forgetLoginStatus, isClaudeAppBundled, loginStatusCached, loginStatusQuick } from "./adapters.js";
 import { callHost, machineInfo, type HostContext, type MachineInfo } from "./local-api.js";
 import { isUnknown, orElse, probeTool } from "./tool-probe.js";
+import { openCodeVersion } from "./tool-version.js";
 import { RunnerError } from "./runner.js";
 import type { Runner } from "./runner.js";
 
@@ -42,6 +43,8 @@ export interface MachineTool {
   source: "cli" | "claude-app" | null;
   /** Installed, but it can't run on this computer, and why. */
   unavailable?: string;
+  /** Its version, for a tool whose modes depend on it (OpenCode: types.ts modeRefusal). */
+  toolVersion?: string;
   /** Its look failed or ran out of time (tool-probe.ts): neither found nor missing. */
   unknown?: true;
 }
@@ -58,11 +61,13 @@ export async function scanTools(quick = false): Promise<MachineTool[]> {
       // "don't know yet" and send the real answer when it arrives.
       const loggedIn = bin ? await orElse(() => (quick ? loginStatusQuick(tool, bin) : loginStatusCached(tool, bin)), null) : null;
       const unavailable = bin ? await orElse(() => ADAPTERS[tool].unavailable?.(), undefined) : undefined;
+      const toolVersion = bin && tool === "opencode" ? await orElse(() => openCodeVersion(bin), null) : null;
       return {
         tool,
         name: ENGINE_NAMES[tool],
         path: bin,
         loggedIn,
+        ...(toolVersion ? { toolVersion } : {}),
         source: bin ? ((isClaudeAppBundled(bin) ? "claude-app" : "cli") as "cli" | "claude-app") : null,
         ...(unavailable ? { unavailable } : {}),
       };
@@ -100,9 +105,9 @@ export function streamTools(onChange: (tools: MachineTool[]) => void = () => {})
     await Promise.all(
       first.map(async (t, i) => {
         if (!t.path) return;
-        const loggedIn = await loginStatusQuick(t.tool, t.path).catch(() => null);
-        if (loggedIn === null) return;
-        list = list.map((x, j) => (j === i ? { ...x, loggedIn } : x));
+        const [loggedIn, toolVersion] = await Promise.all([loginStatusQuick(t.tool, t.path).catch(() => null), t.tool === "opencode" ? openCodeVersion(t.path).catch(() => null) : null]);
+        if (loggedIn === null && !toolVersion) return;
+        list = list.map((x, j) => (j === i ? { ...x, loggedIn, ...(toolVersion ? { toolVersion } : {}) } : x));
         onChange(list);
       }),
     );

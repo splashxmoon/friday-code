@@ -1,20 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { chatFor, writeCommitMessage, type Chats } from "../src/commit-ask.js";
-import { cleanMessage, commitPrompt, detectStyle, fairDiff, guessType, plainMessage, plainWithWhy, sessionWhy, styleNote, touches } from "../src/commit-text.js";
+import { detectStyle, guessType, plainMessage, styleNote } from "../src/commit-text.js";
 import { prPartsFor, type PrParts } from "../src/pr-body.js";
 import { fillPrTemplate } from "../src/pr-template.js";
 import { templatedBody } from "../src/runner/pr-template-read.js";
 import { readRepo } from "../src/runner/repo-read.js";
 import { project } from "../src/session/projection.js";
 import type { EventBody, SessionEvent } from "../src/types.js";
-
-const require = createRequire(import.meta.url);
 
 const conv = ["feat(auth): add magic-link sign in", "fix(api): stop retrying on 4xx", "docs: explain the env file", "chore(deps): bump vite", "fix: handle empty cart", "refactor(ui): split the header"];
 const plainImperative = ["Add a Notes section to the README", "Fix the flaky checkout test", "Remove the old banner", "Update the pricing copy", "Move settings onto theme tokens"];
@@ -78,21 +74,6 @@ test("with no model, the files and the ask are set in the repo's style", () => {
   assert.equal(guessType([{ path: "README.md" }], "", ["feat", "fix"]), "feat");
 });
 
-test("a model's answer is made safe for the box", () => {
-  const style = detectStyle(plainImperative);
-  assert.equal(cleanMessage("```\nAdd a Notes section.\n\nWhy: so people know.\n```", style), "Add a Notes section\n\nWhy: so people know.");
-  assert.equal(cleanMessage('"Fix the thing"', style), "Fix the thing");
-  assert.equal(cleanMessage("Here is the commit message:\nFix the thing", style), "Fix the thing");
-  assert.equal(cleanMessage("Fix the thing", detectStyle(past)), "Fix the thing.");
-  // The commonest bad shape: a preamble, then the message in a fence.
-  const c = detectStyle(conv);
-  assert.equal(cleanMessage("Here is the commit message:\n\n```\nfeat: add x.\n\nbody\n```", c), "feat: add x\n\nbody");
-  assert.equal(cleanMessage("```text\nHere's the message:\nfeat: add x\n```", c), "feat: add x");
-  assert.equal(cleanMessage("**feat: add x**\n\nbody", c), "feat: add x\n\nbody");
-  assert.equal(cleanMessage("`feat: add x`", c), "feat: add x");
-  assert.equal(cleanMessage("# fix: stop it", c), "fix: stop it");
-});
-
 test("plain words are right: acronyms stay, a verb is not said twice, past tense doubles its consonant", () => {
   const c = detectStyle(conv);
   assert.equal(plainMessage([{ path: "src/a.ts" }], "API returns 500 on empty input", c), "chore: API returns 500 on empty input");
@@ -116,16 +97,6 @@ test("area prefixes outside the conventional types are a prefix style, and the p
   assert.equal(detectStyle(plainImperative).prefixed, false);
 });
 
-test("a diff is cut fairly: every file keeps a share", () => {
-  const big = "diff --git a/big.ts b/big.ts\n" + "+x\n".repeat(5000);
-  const small = "diff --git a/small.ts b/small.ts\n+tiny\n";
-  const cut = fairDiff(big + small, 3000);
-  assert.ok(cut.length <= 3200);
-  assert.match(cut, /small\.ts[\s\S]*\+tiny/);
-  assert.match(cut, /cut\)/);
-  assert.equal(fairDiff(small, 3000), small);
-});
-
 const ada = { id: "u", name: "Ada", kind: "human" as const };
 const bot = { id: "e", name: "Claude Code", kind: "agent" as const };
 let seq = 0;
@@ -142,97 +113,6 @@ function chat(extra: SessionEvent[] = []) {
   ];
   return { events, state: project("s", events) };
 }
-
-test("the why is the ask since the last commit, the decisions and the agent's closing words", () => {
-  const { events, state } = chat();
-  const why = sessionWhy(state, events)!;
-  assert.match(why.asked, /^Add a Notes section to the README/);
-  assert.deepEqual(why.decisions, ["where: Notes goes under Usage, not at the end."]);
-  assert.match(why.did, /^Done: I added a Notes section/);
-  assert.equal(sessionWhy(null, []), null);
-  // A commit in between: the next commit is not named for the first task.
-  const again = chat([ev(bot, { type: "folder.committed", sha: "a".repeat(40), branch: "main", message: "x", files: 1 } as EventBody), ev(ada, { type: "instruction", text: "Now fix the typo in the header", interrupt: false })]);
-  assert.match(sessionWhy(again.state, again.events)!.asked, /^Now fix the typo/);
-});
-
-test("the prompt carries the style, the why, the files and the diff", () => {
-  const { events, state } = chat();
-  const p = commitPrompt({ style: detectStyle(conv), subjects: conv, files: [{ path: "README.md", status: "modified" }], diff: "diff --git a/README.md b/README.md\n+## Notes\n", why: sessionWhy(state, events), staged: true });
-  assert.match(p, /staged changes/);
-  assert.match(p, /conventional commits/);
-  assert.match(p, /- feat\(auth\): add magic-link sign in/);
-  assert.match(p, /They asked an agent: Add a Notes section/);
-  assert.match(p, /Notes goes under Usage/);
-  assert.match(p, /- modified README\.md/);
-  assert.match(p, /\+## Notes/);
-});
-
-test("changed paths are matched to a chat's own files, however each is spelled", () => {
-  assert.equal(touches(["README.md"], ["README.md"]), true);
-  assert.equal(touches(["src\\a.ts"], ["src/a.ts"]), true);
-  assert.equal(touches(["a.ts"], ["pkg/a.ts"]), false, "index.ts at one root is not packages/other/src/index.ts");
-  assert.equal(touches(["a.ts"], ["pkg/a.ts"], "pkg"), true, "a chat opened on pkg/ names its files from there");
-  assert.equal(touches(["a.ts"], ["b.ts"]), false);
-});
-
-test("a Code chat that made these changes gives the why; one that did not is left out", async () => {
-  const { events, state } = chat();
-  const chats: Chats = { list: () => [{ sid: "s", title: "Notes", folder: "/work/app/", tool: "codex", at: 5 }], state: async () => state, events: async () => events };
-  const hit = await chatFor(chats, "/work/app", [{ path: "README.md" }]);
-  assert.equal(hit?.title, "Notes");
-  assert.equal(hit?.tool, "codex");
-  assert.equal(await chatFor(chats, "/work/app", [{ path: "other.ts" }]), null);
-  assert.equal(await chatFor(chats, "/elsewhere", [{ path: "README.md" }]), null);
-  // A workspace opened on a folder inside the repo still gives its why.
-  const inner: Chats = { ...chats, list: () => [{ sid: "s", title: "Inner", folder: "/work/app/docs", tool: "claude", at: 5 }] };
-  assert.equal((await chatFor(inner, "/work/app", [{ path: "docs/README.md" }]))?.title, "Inner");
-  assert.equal(await chatFor(inner, "/work/app", [{ path: "README.md" }]), null);
-  assert.equal(await chatFor(inner, "/work/app2", [{ path: "docs/README.md" }]), null);
-});
-
-test("writing the message: the person's tool when one answers, else a plain summary in the style", async () => {
-  const { events, state } = chat();
-  const chats: Chats = { list: () => [{ sid: "s", title: "Notes", folder: "/w", tool: "claude", at: 1 }], state: async () => state, events: async () => events };
-  const input = { root: "/w", diff: "diff --git a/README.md b/README.md\n+x\n", files: [{ path: "README.md", status: "modified" }], log: conv.map((subject) => ({ subject })), staged: true };
-  const asked: Record<string, unknown>[] = [];
-  const host = (tools: unknown[], answer: string) => async (method: string, params: Record<string, unknown>) => {
-    if (method === "tools") return { tools };
-    asked.push(params);
-    return { text: answer };
-  };
-  const ok = await writeCommitMessage(host([{ tool: "codex", path: "/x", loggedIn: true }, { tool: "claude", path: "/y", loggedIn: true, name: "Claude Code" }], "docs: add a Notes section\n\nSo people can run the tests."), chats, input);
-  assert.equal(ok.source, "tool");
-  assert.equal(ok.tool, "Claude Code");
-  assert.equal(ok.chat, "Notes");
-  assert.match(ok.message, /^docs: add a Notes section/);
-  assert.equal(asked[0]!.tool, "claude", "the tool the chat used goes first");
-  assert.match(String(asked[0]!.prompt), /Add a Notes section to the README/);
-  const none = await writeCommitMessage(host([{ tool: "claude", path: null, loggedIn: null }, { tool: "codex", path: "/x", loggedIn: false }], ""), chats, input);
-  assert.equal(none.source, "plain");
-  assert.match(none.message, /^docs: add a Notes section to the README so people know how to run the tests$/);
-  assert.match(none.note ?? "", /signed in/);
-  const broke = await writeCommitMessage(async (m) => { if (m === "tools") return { tools: [{ tool: "claude", path: "/y", loggedIn: true }] }; throw new Error("out of usage"); }, chats, input);
-  assert.equal(broke.source, "plain");
-  // The cut is fair in the real path: a big first file leaves the last file's diff in the prompt, and the model is told it was cut.
-  asked.length = 0;
-  const bigDiff = "diff --git a/big.ts b/big.ts\n" + "+x\n".repeat(40_000) + "diff --git a/last.ts b/last.ts\n+LAST_FILE_LINE\n";
-  await writeCommitMessage(host([{ tool: "claude", path: "/y", loggedIn: true }], "fix: it"), chats, { ...input, diff: bigDiff, files: [{ path: "big.ts" }, { path: "last.ts" }] });
-  assert.match(String(asked[0]!.prompt), /diff --git a\/last\.ts[\s\S]*LAST_FILE_LINE/);
-  assert.match(String(asked[0]!.prompt), /\(cut short\)/);
-  assert.match(String(asked[0]!.prompt), /rest of this file's diff cut/);
-  // A tool killed at its limit, or one that never answers, leaves the plain summary rather than the next tool or a wait.
-  let calls = 0;
-  const killed = await writeCommitMessage(async (m) => { if (m === "tools") return { tools: [{ tool: "claude", path: "/y", loggedIn: true }, { tool: "codex", path: "/x", loggedIn: true }] }; calls++; throw new Error("claude exited with code null"); }, chats, input);
-  assert.equal(killed.source, "plain");
-  assert.match(killed.note ?? "", /too long/);
-  assert.equal(calls, 1, "the second tool is not tried after a timeout");
-  const hung = await writeCommitMessage(async (m) => { if (m === "tools") return { tools: [{ tool: "claude", path: "/y", loggedIn: true }] }; return new Promise<never>(() => {}); }, chats, input, { totalMs: 60 });
-  assert.equal(hung.source, "plain");
-  assert.match(hung.note ?? "", /too long/);
-  const empty = await writeCommitMessage(host([], ""), chats, { ...input, files: [] });
-  assert.equal(empty.message, "");
-  assert.equal(plainWithWhy([{ path: "a" }], detectStyle([{ subject: "Add a", body: true }, { subject: "Fix b", body: true }, { subject: "Drop c", body: true }]), sessionWhy(state, events)).split("\n").length > 1, true);
-});
 
 // ---- pull-request templates
 
@@ -388,83 +268,6 @@ test("opening a pull request through the runner puts the filled template in gh's
 });
 
 // ---- the extension's reading of git
-
-test("the extension reads the staged diff, the files and the last commits from git itself", async () => {
-  const ext = require("../src/vscode-ext/friday/commitmsg.js");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friday-cm-"));
-  const g = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir });
-  try {
-    g("init", "-q");
-    fs.writeFileSync(path.join(dir, "a.txt"), "one\n");
-    g("add", "."); g("commit", "-q", "-m", "feat: first\n\nwith a body");
-    fs.writeFileSync(path.join(dir, "b.txt"), "two\n");
-    g("add", "."); g("commit", "-q", "-m", "fix: second");
-    fs.writeFileSync(path.join(dir, "a.txt"), "one\nchanged\n");
-    fs.writeFileSync(path.join(dir, "c.txt"), "brand new\n");
-    // Nothing staged: everything changed, the untracked file too.
-    let found = await ext.collect("git", dir);
-    assert.equal(found.staged, false);
-    assert.deepEqual(found.files.map((f: { path: string }) => f.path).sort(), ["a.txt", "c.txt"]);
-    assert.match(found.diff, /\+changed/);
-    assert.match(found.diff, /\+brand new/);
-    assert.deepEqual(found.log, [{ subject: "fix: second", body: false }, { subject: "feat: first", body: true }]);
-    // Something staged: only that.
-    g("add", "a.txt");
-    found = await ext.collect("git", dir);
-    assert.equal(found.staged, true);
-    assert.deepEqual(found.files, [{ status: "modified", path: "a.txt" }]);
-    assert.ok(!found.diff.includes("brand new"));
-    assert.equal(ext.messageAsk(dir, found).root, dir);
-    assert.match((await ext.collect("git", os.tmpdir())).error ?? "", /isn't a git repository/);
-    // A link to a file outside the repository is not sent, and a huge diff is cut fairly to what the request can carry.
-    if (process.platform !== "win32") {
-      const secret = path.join(os.tmpdir(), `friday-secret-${process.pid}.txt`);
-      fs.writeFileSync(secret, "TOP SECRET\n");
-      fs.symlinkSync(secret, path.join(dir, "link.txt"));
-      g("reset", "-q");
-      found = await ext.collect("git", dir);
-      assert.ok(!found.diff.includes("TOP SECRET"));
-      fs.rmSync(secret, { force: true });
-    }
-    const big = "diff --git a/big b/big\n" + "+\"x\"\n".repeat(60000) + "diff --git a/last b/last\n+LAST\n";
-    const cut = ext.fairCut(big, 60000);
-    assert.ok(cut.length <= 60300);
-    assert.match(cut, /diff --git a\/last[\s\S]*\+LAST/);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("a repository with no commit yet still has its changes read", async () => {
-  const ext = require("../src/vscode-ext/friday/commitmsg.js");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "friday-cm0-"));
-  try {
-    execFileSync("git", ["init", "-q"], { cwd: dir });
-    fs.writeFileSync(path.join(dir, "x.md"), "hello\n");
-    const found = await ext.collect("git", dir);
-    assert.deepEqual(found.files, [{ status: "added", path: "x.md" }]);
-    assert.deepEqual(found.log, []);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("name-status and log output are parsed", () => {
-  const ext = require("../src/vscode-ext/friday/commitmsg.js");
-  assert.deepEqual(ext.parseNameStatus("M\0a.ts\0A\0b.ts\0D\0c.ts\0R100\0old.ts\0new.ts\0"), [{ status: "modified", path: "a.ts" }, { status: "added", path: "b.ts" }, { status: "deleted", path: "c.ts" }, { status: "renamed", path: "new.ts" }]);
-  assert.deepEqual(ext.parseLog("one\x1f\x1e\ntwo\x1fbody here\n\x1e"), [{ subject: "one", body: false }, { subject: "two", body: true }]);
-  assert.match(ext.doneNote({ source: "tool", tool: "Claude Code", chat: "Notes" }), /Written by Claude Code from the chat's reason/);
-  assert.match(ext.doneNote({ source: "plain", note: "No coding tool here is signed in." }), /plain summary.*Read it, then Commit/);
-});
-
-test("the package puts the action in the commit box, the title and the palette", () => {
-  const pkg = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "..", "src", "vscode-ext", "friday", "package.json"), "utf8"));
-  const cmd = pkg.contributes.commands.find((c: { command: string }) => c.command === "friday.writeCommitMessage");
-  assert.equal(cmd.title, "✳ Write message");
-  assert.ok(!/VS Code/i.test(cmd.title));
-  assert.ok(pkg.contributes.menus["scm/inputBox"].some((m: { command: string }) => m.command === "friday.writeCommitMessage"));
-  assert.ok(pkg.contributes.menus["scm/title"].some((m: { command: string }) => m.command === "friday.writeCommitMessage"));
-});
 
 test("one or two commits are not a voice: the usual habits stand", () => {
   const s = detectStyle(["init", "wip stuff"]);

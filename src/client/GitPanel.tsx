@@ -3,7 +3,7 @@ import "./git-panel.css";
 import type { RepoStatus, StatusEntry } from "../runner/git.js";
 import type { SessionState } from "../session/projection.js";
 import { MAIN_LANE, type DiffFile, type Member } from "../types.js";
-import { BranchButton } from "./Branches.js";
+import { BranchButton, useNotRepo } from "./Branches.js";
 import { DiffView } from "./DiffView.js";
 import { hunksOf } from "./git-hunks.js";
 import { repoLabel } from "./repo-label.js";
@@ -18,6 +18,8 @@ import { commitSet, tick } from "./changes-step.js";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/dass/EmptyState";
 import type { Send } from "./useSession.js";
+
+const ROWS_AT_ONCE = 200;
 
 /**
  * The folder's git, worked by hand (Arun, 2026-10-25, after the other tools' git panels): what is staged, what isn't and what
@@ -51,6 +53,8 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
   const [open, setOpen] = useState<Key | null>(null);
   const [picked, setSource] = useState<Source | null>(null);
   const [, bumpViewed] = useState(0);
+  /** How many file rows are drawn: a few hundred at a time, so 3,000 changed files don't freeze the view (tough-11). */
+  const [rowCap, setRowCap] = useState(ROWS_AT_ONCE);
   const [patches, setPatches] = useState<Record<string, DiffFile[] | "loading" | "none" | "failed">>({});
   const openRef = useRef(open);
   openRef.current = open;
@@ -91,6 +95,9 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
   const snap = useRepo(where, { full: true, poll: true, runsEnded });
   const { status, log, compare, unread, busy } = snap;
   const error = snap.error;
+  // A folder without git: one plain line, not git's "fatal: not a git repository" over a history that never loads (panels-15).
+  const notRepo = useNotRepo(sid, invite, laneId);
+  const noGit = /not a git repository|isn't a git repository/i.test(error ?? "") || (!dir && notRepo);
   const read = useCallback(<T,>(op: string, extra = ""): Promise<T | null> => (where ? readRepo<T>(where, op, extra) : Promise.resolve(null)), [sid, invite, laneId, dir, live]); // eslint-disable-line react-hooks/exhaustive-deps
   const refresh = useCallback(() => (where ? refreshRepo(where, true) : Promise.resolve()), [sid, invite, laneId, dir, live]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Bumped by each fresh look and each Try again, so the row that is open reads its changes again (below). */
@@ -153,10 +160,12 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
   const branch = status?.branch ?? engine?.branch ?? "";
   // The agents' own files that git still has changed (as GitFlow.tsx's useFlow reads them): "This turn".
   const nowPaths = status ? [...status.staged, ...status.unstaged].map((e) => e.path).concat(status.untracked) : [];
-  const turn = (state.diffs[laneId]?.files ?? []).filter((f) => (dir ? f.repo === dir : !f.repo) && nowPaths.some((p) => p === f.path || p.endsWith(`/${f.path}`))).map((f) => f.path);
+  const nowSet = new Set(nowPaths);
+  const turn = (state.diffs[laneId]?.files ?? []).filter((f) => (dir ? f.repo === dir : !f.repo) && (nowSet.has(f.path) || nowPaths.some((p) => p.endsWith(`/${f.path}`)))).map((f) => f.path);
+  const turnSet = new Set(turn);
   // With nothing left to commit there is no picker to come back with, so no branch view either.
   const source: Source = !changed ? "uncommitted" : (picked ?? (turn.length ? "turn" : "uncommitted"));
-  const inTurn = (p: string) => turn.some((a) => a === p || p.endsWith(`/${a}`));
+  const inTurn = (p: string) => turnSet.has(p) || turn.some((a) => p.endsWith(`/${a}`));
   const chosen = status ? commitSet({ staged: status.staged.map((e) => e.path), unstaged: status.unstaged.map((e) => e.path), untracked: status.untracked, conflicted: status.conflicted.length }, turn) : null;
   const viewed = viewedIn.get(sid) ?? new Set<string>();
   const setViewed = (path: string, on: boolean) => {
@@ -319,7 +328,14 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
           ) : null}
         </div>
       </header>
-      {error && !(unread && !status) && <p className="form-error gitp-error">{error}</p>}
+      {error && !noGit && !(unread && !status) && <p className="form-error gitp-error">{error}</p>}
+      {noGit ? (
+        <div className="gx-body">
+          <EmptyState small className="gx-unread" icon={<CircleAlertIcon />} title="This folder isn't a git repository">
+            <span>Commits, branches and pull requests need git. Ask the agent to run git init here, or start the thread in a repository.</span>
+          </EmptyState>
+        </div>
+      ) : (
       <div className="gx-body">
         {!status ? (
           unread ? (
@@ -359,10 +375,11 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
                 status.conflicted.map((p) => (
                   <li key={p} className="gitp-file gx-file gx-clash">
                     <div className="gx-row">
-                      <span className="gx-main">
+                      {/* Opens the file in the tree, at its clash, as the other rows open their change (the app pass, panels-11). */}
+                      <button type="button" className="gx-main" title={`Open ${p}`} onClick={() => window.dispatchEvent(new CustomEvent("friday:open-file", { detail: { path: p, ...(laneId !== MAIN_LANE ? { lane: laneId } : {}) }, cancelable: true }))}>
                         <span className="gx-name">{p.split("/").pop()}</span>
                         <span className="gx-dir">{p.slice(0, Math.max(0, p.lastIndexOf("/")))}</span>
-                      </span>
+                      </button>
                       <Badge className="gf-red">{status.clash?.[p] ?? "both changed"}</Badge>
                       {mayWork && (
                         <Button type="button" variant="outline" size="xs" className="gx-resolve" disabled={!!busy} onClick={() => void move("stage", { action: "stage", paths: [p] })}>
@@ -380,7 +397,7 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
               const rows: [("staged" | "unstaged" | "untracked"), string, StatusEntry | undefined][] = [
                 ...status.unstaged.map((e) => ["unstaged", e.path, e] as [("staged" | "unstaged" | "untracked"), string, StatusEntry]),
                 ...status.untracked.map((p) => ["untracked", p, undefined] as [("staged" | "unstaged" | "untracked"), string, undefined]),
-                ...status.staged.filter((e) => !status.unstaged.some((u) => u.path === e.path)).map((e) => ["staged", e.path, e] as [("staged" | "unstaged" | "untracked"), string, StatusEntry]),
+                ...((un) => status.staged.filter((e) => !un.has(e.path)))(new Set(status.unstaged.map((u) => u.path))).map((e) => ["staged", e.path, e] as [("staged" | "unstaged" | "untracked"), string, StatusEntry]),
               ].filter(([, p]) => source === "uncommitted" || inTurn(p) || (chosen?.paths.has(p) ?? false));
               // Branch against its base: the commits below are the answer, so no rows here, and the count is the files they changed.
               const list = source === "branch" ? [] : rows;
@@ -418,7 +435,12 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
                       </span>
                     )}
                   </header>
-                  {list.length > 0 && <ul className="gx-list">{list.map(([k, p, e]) => fileRow(k, p, e))}</ul>}
+                  {list.length > 0 && <ul className="gx-list">{list.slice(0, rowCap).map(([k, p, e]) => fileRow(k, p, e))}</ul>}
+                  {list.length > rowCap && (
+                    <Button type="button" variant="ghost" size="xs" className="gx-more" onClick={() => setRowCap((n) => n + ROWS_AT_ONCE)}>
+                      Show {Math.min(ROWS_AT_ONCE, list.length - rowCap)} more of {list.length - rowCap}
+                    </Button>
+                  )}
                 </section>
               );
             })()}
@@ -481,6 +503,7 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
         </section>
         {me.role === "viewer" && <p className="gx-quiet">You're watching: only the driver or an owner can stage, commit or pull.</p>}
       </div>
+      )}
     </div>
   );
 }

@@ -15,11 +15,11 @@ import { Hint, Skeleton, SkeletonLines, barHeight } from "./ui.js";
 import { EngineMark } from "./BrandMarks.js";
 import type { WorkspaceUsage } from "./workspace-types.js";
 import { isLocal, planLimits, planNow, startTeam } from "./edition.js";
-import { ANCHORS, GROUPS, SECTIONS, sectionsMatching, settingsSection } from "./settings-sections.js";
+import { ANCHORS, GROUPS, MODELS_PAGE, SECTIONS, sectionsMatching, settingsSection } from "./settings-sections.js";
 import { Marked, PageTitle, SearchWords, SetRow, Status } from "./settings/kit.js";
 import { SETTINGS, settingsMatching, type SettingDef } from "./settings/registry.js";
 import { ToolsReadyBadge } from "./SettingsComputer.js";
-import { AboutPage, AppearancePage, AppsPage, BesidePage, ChecksPage, DataPage, DevicesPage, GitPage, KeyboardPage, MemoryPage, ModelsPage, NotificationsPage, SafetyPage, ToolsPage, VoicePage } from "./settings/pages.js";
+import { AboutPage, AppearancePage, AppsPage, BesidePage, ChecksPage, DataPage, DevicesPage, GitPage, KeyboardPage, MemoryPage, NotificationsPage, SafetyPage, ToolsPage, VoicePage } from "./settings/pages.js";
 import { JumpLinks, useNeedsYou } from "./settings/nav-extras.js";
 export { SECTIONS, sectionsMatching, settingsSection };
 
@@ -126,7 +126,7 @@ export function SettingsPage({
 
   const query = q.trim().toLowerCase();
   const words = useMemo(() => query.split(/\s+/).filter(Boolean), [query]);
-  const found = useMemo(() => settingsMatching(query, sections), [query, sections.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const found = useMemo(() => settingsMatching(query, [...sections, MODELS_PAGE]), [query, sections.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const counts = useMemo(() => found.reduce((m, s) => m.set(s.page, (m.get(s.page) ?? 0) + 1), new Map<string, number>()), [found]);
 
   // A setting to land on once its page is showing: a search result's chevron, or an old section's card (ANCHORS).
@@ -173,6 +173,8 @@ export function SettingsPage({
   }, [target, current.id, query]);
   const go = (s: SettingDef) => {
     setQ("");
+    // On the Models page: its tab, at that setting (App's onSection).
+    if (s.page === MODELS_PAGE.id) return onSection(s.id);
     setTarget({ page: s.page, setting: s.id });
     if (s.page !== current.id) onSection(s.page);
   };
@@ -248,7 +250,7 @@ export function SettingsPage({
 
         <div className="set-main">
           {query ? (
-            <SearchResults words={words} found={found} sections={sections} identity={identity} q={q} onGo={go} />
+            <SearchResults words={words} found={found} sections={[...sections, MODELS_PAGE]} identity={identity} q={q} onGo={go} />
           ) : missing ? (
             <>
               <PageTitle title={missing.label} titleRef={head} />
@@ -271,7 +273,6 @@ export function SettingsPage({
                 {current.id === "beside" && <BesidePage />}
                 {current.id === "keyboard" && <KeyboardPage />}
                 {current.id === "tools" && <ToolsPage identity={identity} />}
-                {current.id === "models" && <ModelsPage identity={identity} workspace={workspace} />}
                 {current.id === "checks" && <ChecksPage identity={identity} />}
                 {current.id === "memory" && <MemoryPage identity={identity} solo={solo} />}
                 {current.id === "safety" && <SafetyPage identity={identity} />}

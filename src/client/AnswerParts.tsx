@@ -11,10 +11,7 @@ import { IS_MAC } from "./Shortcuts.js";
 import { LiveBlock, LiveImage } from "./LiveBlock.js";
 import { localPicture } from "./LiveBlock.js";
 import { Lightbox } from "./Lightbox.js";
-import { ColumnCode } from "./ide/column-code.js";
-import { ideCanOpen, IdeChatContext, useMode } from "./ide/mode.js";
 import { isLocal } from "./edition.js";
-import { IdeLink } from "./ide/IdeLink.js";
 // An agent's report blocks drawn as cards (fence-cards.tsx), loaded when an answer has one: the block's name and what it says
 // while it is still being written.
 const FenceCard = lazy(() => import("./fence-cards.js"));
@@ -69,39 +66,23 @@ function useCopy(text: string) {
 function FileChip({ text, path, line, onOpen }: { text: string; path: string; line?: number; /** A picture's: shown large here, not opened as a file. */ onOpen?: () => void }) {
   const [copied, copy] = useCopy(path);
   useSyncExternalStore(titlesChanged, titlesNow, titlesNow); // its title as the rail learns it, not as it was when first drawn
-  // "Open in the IDE" beside the plain click (Arun, 2026-11-20: "Every file mention opens in the IDE"): Shift-click does it too
-  // (ide/file-links.ts), and this is the menu for whoever doesn't know.
-  const [menu, setMenu] = useState<{ x: number; y: number; lane?: string } | null>(null);
-  // Offered only where a page will honour it (a session with a folder, a Deep Dive), and as the mode changes, not as it was drawn.
-  const [mode] = useMode();
-  const chipEl = useRef<HTMLButtonElement>(null);
-  const ide = isLocal() && mode === "agents" && ideCanOpen();
-  const open = (e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; currentTarget: EventTarget }) => {
+  const open = (e: { metaKey: boolean; ctrlKey: boolean; currentTarget: EventTarget }) => {
     const outside = e.metaKey || e.ctrlKey;
     if (onOpen && !outside) return onOpen();
     // Whose message it is in: a path is in that agent's folder (a Crew teammate's own, another agent's copy), not the session's.
     const said = (e.currentTarget as HTMLElement).closest?.<HTMLElement>("[data-lane]")?.dataset.lane;
     const lane = said && said !== "main" ? said : undefined;
     // The session view takes the event and says so; nobody taking it means there is no file view here.
-    const taken = !window.dispatchEvent(new CustomEvent("friday:open-file", { detail: { path, line, outside, ide: e.shiftKey, from: e.currentTarget as Element, ...(lane ? { lane } : {}) }, cancelable: true }));
+    const taken = !window.dispatchEvent(new CustomEvent("friday:open-file", { detail: { path, line, outside, from: e.currentTarget as Element, ...(lane ? { lane } : {}) }, cancelable: true }));
     if (!taken) copy();
   };
   const ranged = /^(.+?):(\d+(?:[-–]\d+)?)$/.exec(text);
   return (
-    <>
     <button
-      ref={chipEl}
       type="button"
       className="file-chip"
       onClick={open}
-      onContextMenu={(e) => {
-        const said = e.currentTarget.closest?.<HTMLElement>("[data-lane]")?.dataset.lane;
-        const lane = said && said !== "main" ? said : undefined;
-        if (onOpen || !(isLocal() && mode === "agents" && ideCanOpen())) return;
-        e.preventDefault();
-        setMenu({ x: e.clientX, y: e.clientY, ...(lane ? { lane } : {}) });
-      }}
-      title={copied ? "Path copied" : `Open ${path}${line ? ` at line ${line}` : ""}${ide ? " · Shift-click for the IDE" : ""}${window.fridayDesktop?.openIn ? ` · ${IS_MAC ? "⌘" : "Ctrl"}-click for your editor` : ""}`}
+      title={copied ? "Path copied" : `Open ${path}${line ? ` at line ${line}` : ""}${window.fridayDesktop?.openIn ? ` · ${IS_MAC ? "⌘" : "Ctrl"}-click for your editor` : ""}`}
       aria-label={`Open ${text}`}
     >
       <FileIcon path={path} size={14} />
@@ -111,8 +92,6 @@ function FileChip({ text, path, line, onOpen }: { text: string; path: string; li
       {/* No space after it on its line: inside the button it was a gap before the full stop that followed ("playbook ."). */}
       <span className="file-chip-title">{chipLabel(text, path)}</span>
     </button>
-    {menu && <IdeLink menu={{ ...menu, from: chipEl.current, path, ...(line ? { line } : {}), copy, close: () => setMenu(null) }} />}
-    </>
   );
 }
 
@@ -175,7 +154,7 @@ function AskChip({ text, ask, detail, icon, title }: { text: string; ask: string
 }
 
 /** A fenced block of code: its language, a copy button, and colour once the agent has finished writing it. */
-function AnswerCode({ code, language, incomplete }: { code: string; language: string; incomplete: boolean }) {
+function AnswerCode({ code, language, incomplete, onDraw }: { code: string; language: string; incomplete: boolean; /** A page or a drawing: opens it drawn. */ onDraw?: () => void }) {
   const lang = codeLanguage(language);
   // Coloured a line at a time as it streams (Arun, 2026-10-20: "smoother… the text doesn't flicker"): every finished line
   // takes its colour as the next begins, and only the line being written is plain, so a block never turns from plain to
@@ -190,6 +169,11 @@ function AnswerCode({ code, language, incomplete }: { code: string; language: st
     <div className="ans-code" data-streamdown="code-block" data-language={language || undefined}>
       <div className="ans-code-head">
         <span className="ans-code-lang">{language || "code"}</span>
+        {onDraw && !incomplete && (
+          <button type="button" className="icon-btn tiny ans-code-draw" title="See it drawn" aria-label="See it drawn" onClick={onDraw}>
+            <Icon name="expand" size={13} />
+          </button>
+        )}
         {!incomplete && (
           <button type="button" className="icon-btn tiny" title={copied ? "Copied" : "Copy the code"} aria-label="Copy the code" onClick={copy}>
             <Icon name={copied ? "check" : "copy"} size={13} />
@@ -267,6 +251,24 @@ function MediaChip({ text, path, quiet, after }: { text: string; path: string; /
   );
 }
 
+/**
+ * Whether an answer is a coding thread's, where a ```html or ```svg block is its code, as any other, and drawn only when asked for
+ * (Arun, 2026-12-22: "get rid of random gen ui in coding sessions"). A diagram is still drawn: it is what was asked for.
+ */
+export const CodeNotDrawn = createContext(false);
+
+/** A page or a drawing as its code, drawn over the window when its button is pressed: the drawing's own large view. */
+function DrawnOnAsk({ code, language, incomplete }: { code: string; language: string; incomplete: boolean }) {
+  const [big, setBig] = useState(false);
+  const onDraw = () => setBig(true);
+  return (
+    <>
+      <AnswerCode code={code} language={language} incomplete={incomplete} onDraw={onDraw} />
+      {big && <LiveBlock code={code} language={language} isIncomplete={false} onClose={() => setBig(false)} />}
+    </>
+  );
+}
+
 type CodeProps = { node?: unknown; className?: string; children?: ReactNode; "data-block"?: string; /** A link to a file, by its words (rehypeFileChips). */ "data-file-link"?: string; /** A picture's path in the words (rehypePicturePaths). */ "data-picture"?: string; "data-after"?: string };
 
 /**
@@ -285,7 +287,7 @@ export function openFenceOf(text: string): string | null {
 function Code({ node: _node, className, children, ...rest }: CodeProps) {
   const open = useContext(OpenFence);
   const said = useIsCodeFenceIncomplete();
-  const inColumn = useContext(IdeChatContext) !== null;
+  const asCode = useContext(CodeNotDrawn);
   // The renderer marks a fenced block's code with data-block; without it this is code inside a sentence.
   if (!("data-block" in rest)) {
     const text = textOf(children);
@@ -339,9 +341,8 @@ function Code({ node: _node, className, children, ...rest }: CodeProps) {
       </Suspense>
     );
   }
+  if (asCode && LIVE.has(language.toLowerCase()) && language.toLowerCase() !== "mermaid") return <DrawnOnAsk code={code} language={language} incomplete={incomplete} />;
   if (LIVE.has(language.toLowerCase())) return <LiveBlock code={code} language={language} isIncomplete={incomplete} />;
-  // Code's chat column draws its blocks its own way: the file, Copy, Open in file, long ones cut short (ide/column-code.tsx).
-  if (inColumn) return <ColumnCode code={code} fence={language} lang={codeLanguage} incomplete={incomplete} />;
   return <AnswerCode code={code} language={language} incomplete={incomplete} />;
 }
 

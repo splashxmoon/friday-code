@@ -25,8 +25,8 @@ const NAMES: Record<string, [KeyGroup, string, string?]> = {
   "session.nextWaiting": ["Anywhere", "Next session that is waiting on you"],
   "session.recent": ["Anywhere", "Back to the session you were in before", "switch previous"],
   "sidebar.toggle": ["Anywhere", "Show or hide the sidebar"],
-  "mode.swap": ["Anywhere", "Agents or the IDE", "code"],
-  "ide.openFolder": ["Anywhere", "Open a folder in the IDE"],
+  "nav.back": ["Anywhere", "Back to the last page", "history previous"],
+  "nav.forward": ["Anywhere", "Forward to the next page", "history next"],
   "shortcuts.open": ["Anywhere", "Show the shortcut list", "help keys"],
   "chat.find": ["Session", "Find in the chat"],
   "doc.toggle": ["Session", "Show or hide the document"],
@@ -86,6 +86,31 @@ export function shortcutLabels(shortcut: KeybindingShortcut, isMac: boolean): st
   }
   out.push(GLYPHS[shortcut.key] ?? (/^f\d+$/.test(shortcut.key) || shortcut.key.length === 1 ? shortcut.key.toUpperCase() : shortcut.key));
   return out;
+}
+
+/** Each name a person might type for a key the shortcut uses: "cmd", "command" and "⌘" for Cmd (settings-28: search didn't know them). */
+const KEY_NAMES: Record<string, string[]> = {
+  "⌘": ["cmd", "command", "⌘", "mod"], "⌃": ["ctrl", "control", "⌃"], "⌥": ["alt", "option", "opt", "⌥"], "⇧": ["shift", "⇧"],
+  ctrl: ["ctrl", "control", "⌃", "mod"], alt: ["alt", "option", "opt", "⌥"], shift: ["shift", "⇧"], win: ["win", "windows", "meta", "super"],
+  "↑": ["up", "arrowup", "↑"], "↓": ["down", "arrowdown", "↓"], "←": ["left", "arrowleft", "←"], "→": ["right", "arrowright", "→"],
+  "↵": ["enter", "return", "↵"], esc: ["esc", "escape"], "⌫": ["backspace", "⌫"], del: ["delete", "del"], space: ["space"], tab: ["tab"],
+};
+const KEY_WORDS = new Set(Object.values(KEY_NAMES).flat());
+
+/** Every name of every key in a rule's shortcut, lower case. */
+export function shortcutTokens(value: string, isMac: boolean): Set<string> {
+  const s = parseShortcut(value);
+  if (!s) return new Set();
+  return new Set<string>(shortcutLabels(s, isMac).flatMap((l): string[] => KEY_NAMES[l.toLowerCase()] ?? KEY_NAMES[l] ?? [l.toLowerCase()]));
+}
+
+/** The words of a search when they are all keys ("cmd k", "⌘⇧P", "ctrl+shift+p"), else null: words are searched as words. */
+export function keyQuery(q: string): string[] | null {
+  const parts = q.toLowerCase().split(/[\s+]+/).flatMap((w) => (/^[⌘⌃⌥⇧]+.$/u.test(w) ? [...w] : /^[⌘⌃⌥⇧]+$/u.test(w) ? [...w] : [w])).filter(Boolean);
+  if (!parts.length) return null;
+  const keyish = (w: string) => KEY_WORDS.has(w) || [...w].length === 1 || /^f\d{1,2}$/.test(w);
+  if (!parts.every(keyish) || !parts.some((w) => KEY_WORDS.has(w) && w.length > 1 || /^[⌘⌃⌥⇧]$/u.test(w))) return null;
+  return parts;
 }
 
 /** A rule's key as one string, for a title or a screen reader: "Ctrl+Shift+K". */

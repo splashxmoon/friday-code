@@ -17,9 +17,12 @@ import { accountEnv } from "./accounts.js";
 import { localEdition } from "../local-edition.js";
 import { mcpForAgent, type AcpMcpServer } from "./mcp-servers.js";
 import { reviewTarget } from "./tool-commands.js";
+import { codexHookArgs, HOOK_LIST_MS, vouchFor } from "./codex-hook.js";
 import { ampConfig, claudeConfig, codexConfig, type FridayMcp } from "./friday-mcp.js";
 import { ampMountFile } from "./connections.js";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { kiloEnv } from "./kilo-mode.js";
+import { openCodeEnv, openCodeUnheld, type OpenCodeStart } from "./opencode-mode.js";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { headTail } from "./output-keep.js";
@@ -227,8 +230,14 @@ export interface TurnSpec {
    * their own). Absolute paths, each a folder on this computer.
    */
   dirs?: string[];
+  /** OpenCode's version and settings here, or Kilo's, which decide how it is held to Manual and Plan (opencode-mode.ts, kilo-mode.ts). */
+  openCode?: OpenCodeStart;
   /** Claude Code's `--settings` for this turn: Friday's write guard (tool-hooks.ts guardSettings, spec 32). */
   settings?: string;
+  /** Codex's Stop hook for this lane: the command it runs (codex-hook.ts). */
+  codexHook?: string;
+  /** Another tool's Stop hook for this lane, as what it is started with (copilot-hook.ts, muse-hook.ts, qwen-hook.ts, pi-hook.ts). */
+  hook?: { args: string[]; env: Record<string, string> };
   /**
    * A Work session: content and knowledge work, not code (Arun, 2026-10-26: "basic work stuff not coding ... it can handle
    * browsering, videos, etc everything that codex and claude co work can do"). Each tool starts with everything it has on its
@@ -425,6 +434,10 @@ export interface AcpKept {
   sessionId?: string;
   res?: Record<string, any>;
   fresh?: boolean;
+  /** Who it said it is as it answered `initialize`. */
+  agentInfo?: Record<string, any>;
+  /** Codex's: what vouches for Friday's Stop hook as a conversation is opened (codex-hook.ts vouchFor), null for nothing, unset until asked. */
+  vouched?: Record<string, unknown> | null;
 }
 
 /** A turn's line parser. `cancel`: stop the turn the tool's own way, where it has one, rather than with a signal. */
@@ -433,12 +446,23 @@ export interface AcpKept {
  * a redirect). True when the tool took it; false when it can't, or its turn has just ended, and it waits for the next turn.
  */
 /**
+ * `cancel`'s `cut`: the turn is ended for a person's message that goes next (Send now), so what is kept for the next turn stays.
+ * `steer`'s `read`: called when the tool says it has read the message, for one that says so.
+ */
+/**
  * `end`: what it says once its process has ended, given the exit code, for a tool whose turn ends with the process rather than
  * with a line of its own (plainText).
  * `stderr`: reads what it writes there, for a tool that says something about the turn on it, and gives back the part that is
  * still worth reporting as its own words if the turn fails.
  */
-export type Parser = ((line: string) => AdapterOut[]) & { cancel?: () => void; steer?: (text: string) => Promise<boolean>; end?: (code: number | null) => AdapterOut[]; stderr?: (chunk: string) => string };
+/** A turn about to end, as its Stop hook asks and before the tool says it is over: what it said last, as a step, and what it left running. */
+export interface TurnEnding {
+  outs: AdapterOut[];
+  said: string;
+  /** Work of its own still going, whose end it is told of and carries on from by itself. */
+  waiting: boolean;
+}
+export type Parser = ((line: string) => AdapterOut[]) & { cancel?: (cut?: boolean) => void; steer?: (text: string, read?: () => void) => Promise<boolean>; end?: (code: number | null) => AdapterOut[]; ending?: () => TurnEnding; stderr?: (chunk: string) => string };
 
 export interface Adapter {
   tool: EngineTool;
@@ -681,7 +705,7 @@ export function heldWords(tasks: { description: string; workflow: boolean }[]): 
 // ── Claude Code ──────────────────────────────────────────────────────
 
 /** Claude Code's command-running tools. */
-const SHELL_TOOLS = ["Bash", "PowerShell"];
+export const SHELL_TOOLS = ["Bash", "PowerShell"];
 /**
  * What Auto lets Claude Code do without asking, beyond editing files: run commands, and read the web, as Codex and Cursor
  * can in Auto. Through --allowedTools, never by switching its permission checks off: those also guard which paths it may
@@ -1515,7 +1539,7 @@ export const codex: Adapter = {
   status: { args: ["login", "status"] },
   dialect: "codex",
   // Friday's MCP server as `-c` settings ahead of the subcommand (friday-mcp.ts).
-  args: (t) => [...(t.friday ? codexConfig(t.friday) : []), ...(t.connections?.codexArgs ?? []), ...codexExtras(t), "app-server"],
+  args: (t) => [...(t.friday ? codexConfig(t.friday) : []), ...(t.connections?.codexArgs ?? []), ...codexExtras(t), ...(t.codexHook ? codexHookArgs(t.codexHook) : []), "app-server"],
   // The keys of the servers set up in Connections, which Codex hands on to them (env_vars, env_http_headers).
   env: (t) => t.connections?.codexEnv ?? {},
   interactive: true,
@@ -1543,12 +1567,23 @@ export const codex: Adapter = {
     /** Friday's note was given to the conversation as it started (openThread), so the message goes without it. */
     let noteGiven = false;
     let turnId = "";
+    /**
+     * A review's turn as its answer named it. Codex 0.179 announces the turn inside it (turn/started), which is the one a Stop has to
+     * name, and ends the review under this one: taken for another turn's end, /review never finished here.
+     */
+    let reviewId = "";
     /** Stop came after the turn was asked for and before Codex named it: interrupted as soon as it does. */
     let cancelWanted = false;
     let turnAsked = false;
     const interruptIfWanted = () => {
       if (cancelWanted && tid && turnId) ask("turn/interrupt", { threadId: tid, turnId }, () => []);
     };
+    /** Ended for a message that goes next (Send now): the conversation stays open for it. */
+    let cut = false;
+    /** The command it is waiting on now: the last thing it started, with nothing said or done since. */
+    let awaiting = "";
+    /** Messages sent mid-turn that it hasn't said it read. */
+    let unread: { text: string; read: () => void }[] = [];
     let over = false;
     let text = "";
     let thought = "";
@@ -1596,7 +1631,9 @@ export const codex: Adapter = {
       for (const answer of [...open.values()]) answer(null);
       // Out of the Codex app's Recents once its turn is over (Arun, 2026-12-15: "these should not be appearing within codex app"):
       // archived, which also unloads it, so the next turn unarchives and resumes it (openThread) rather than using it as kept.
-      if (tid && !turn.ephemeral) {
+      // Not when it was cut short for a message: that one is its next turn, right away, in the conversation as it stands, with what it
+      // left running in the background.
+      if (tid && !turn.ephemeral && !(cut && kept)) {
         wire.write(line({ id: acpIds++, method: "thread/archive", params: { threadId: tid } }));
         if (kept) Object.assign(kept, { sessionId: "", fresh: false });
       }
@@ -1607,6 +1644,26 @@ export const codex: Adapter = {
         ...(items.length ? [{ kind: "blocked" as const, scope: items.every((b) => b.scope === "commands") ? ("commands" as const) : ("turn" as const), items: [...new Set(items.map((b) => b.item))] }] : []),
         { kind: "done", ...(error ? { error } : {}) },
       ];
+    };
+    /**
+     * Cut short while it waited on a command: that command ended too, before the turn is said to be over. Codex answers an interrupt by
+     * leaving it running in the background (measured on 0.179), where a cut build went on beside the one the next turn started. The
+     * others it had put in the background stay. A Codex without the method answers with an error, and one that says nothing isn't waited on.
+     */
+    const endAwaited = (): AdapterOut[] => {
+      const item = awaiting;
+      if (!cut || !item) return finish();
+      const late = setTimeout(() => void finish(), 700);
+      late.unref?.();
+      const done = () => (clearTimeout(late), finish());
+      ask("thread/backgroundTerminals/list", { threadId: tid }, (r) => {
+        const all: unknown[] = Array.isArray(r.result?.data) ? r.result.data : [];
+        const mine = all.find((x: any) => x?.itemId === item) as { processId?: unknown } | undefined;
+        if (typeof mine?.processId !== "string") return done();
+        ask("thread/backgroundTerminals/terminate", { threadId: tid, processId: mine.processId }, done);
+        return [];
+      });
+      return [];
     };
     const failed = (what: string, e: { code?: number; message?: string } | undefined) => finish(`${what}: ${str(e?.message) || `error ${e?.code}`}`);
 
@@ -1620,6 +1677,7 @@ export const codex: Adapter = {
         const review = turn.command.name === "review";
         ask(review ? "review/start" : "thread/compact/start", review ? { threadId: tid, target: reviewTarget(turn.command.args), delivery: "inline" } : { threadId: tid }, (r) => {
           if (r.error) return failed(review ? "The review couldn't start" : "Compacting the conversation failed", r.error);
+          if (review) reviewId = str(r.result?.turn?.id);
           turnId ||= str(r.result?.turn?.id);
           interruptIfWanted();
           return [];
@@ -1682,12 +1740,15 @@ export const codex: Adapter = {
       const why = str((e as { message?: unknown } | undefined)?.message).split("\n")[0]!.slice(0, 160);
       return [...step([]), { kind: "delta", channel: "reasoning", text: `\nCodex's servers couldn't take the turn${why ? ` (${why})` : ""}. Trying again in ${wait / 1000}s (${retries} of ${CODEX_RETRIES}).\n` }];
     };
+    /** What vouches for Friday's Stop hook as the conversation opens: unset until Codex was asked for it, null for nothing. */
+    let vouched = turn.codexHook ? kept?.vouched : null;
+    const withHook = () => (vouched ? { config: vouched } : {});
     const opened = (how: "start" | "resume" | "fork") => (s: Rpc): AdapterOut[] => {
       // Open in another program as well (the ChatGPT app's Codex, a terminal): Codex lets one writer have a conversation, so it
       // carries on from a copy of it, its memory with a new id, rather than not at all (Arun, 2026-10-26: Codex "couldn't find its
       // earlier conversation" while it was open in the Codex app).
       if (how === "resume" && turn.resumeId && /active writer/i.test(s.error?.message ?? "")) {
-        ask("thread/fork", { threadId: turn.resumeId, cwd: wire.cwd }, opened("fork"));
+        ask("thread/fork", { threadId: turn.resumeId, cwd: wire.cwd, ...withHook() }, opened("fork"));
         return [];
       }
       if (s.error) return failed(how === "start" ? "It couldn't start a conversation" : `thread/${how} failed`, s.error);
@@ -1702,17 +1763,31 @@ export const codex: Adapter = {
       return [{ kind: "session" as const, id: tid }, ...go()];
     };
     const openThread = (): AdapterOut[] => {
+      // Codex is asked for its hooks once a process, just ahead of the first conversation; no answer, and it goes without.
+      if (vouched === undefined) {
+        const on = (listed: unknown) => {
+          clearTimeout(late);
+          if (vouched !== undefined || over) return [];
+          vouched = vouchFor(listed, turn.codexHook!);
+          if (kept) kept.vouched = vouched;
+          return openThread();
+        };
+        const late = setTimeout(() => void on(null), HOOK_LIST_MS);
+        late.unref?.();
+        ask("hooks/list", { cwds: [wire.cwd] }, (r) => on(r.result));
+        return [];
+      }
       // A copy of it when the thread itself is busy elsewhere (see Runner.turn), as Claude Code's --fork-session: its memory, a new id.
       // Each turn's conversation is archived when it ends (finish): unarchived first, which answers an error for one that isn't.
       const back = (then: () => void) => ask("thread/unarchive", { threadId: turn.resumeId }, () => (then(), []));
-      if (turn.resumeId && turn.fork) back(() => ask("thread/fork", { threadId: turn.resumeId, cwd: wire.cwd }, opened("fork")));
-      else if (turn.resumeId) back(() => ask("thread/resume", { threadId: turn.resumeId, cwd: wire.cwd }, opened("resume")));
+      if (turn.resumeId && turn.fork) back(() => ask("thread/fork", { threadId: turn.resumeId, cwd: wire.cwd, ...withHook() }, opened("fork")));
+      else if (turn.resumeId) back(() => ask("thread/resume", { threadId: turn.resumeId, cwd: wire.cwd, ...withHook() }, opened("resume")));
       else {
         // A new conversation takes Friday's note as its developer instructions, so Codex (and the Codex app's list) names it after
         // the person's message, not "You are working inside a Friday session" (Arun, 2026-11-17); a one-off question (ask.ts) is
         // kept nowhere (`ephemeral`).
         noteGiven = !perTurn && !!turn.system && (turn.withSystem ?? true) && !carriesConversation(turn.system) && codexTakesInstructions();
-        ask("thread/start", { cwd: wire.cwd, serviceName: "friday", ...(noteGiven ? { developerInstructions: turn.system } : {}), ...(turn.ephemeral ? { ephemeral: true } : {}) }, opened("start"));
+        ask("thread/start", { cwd: wire.cwd, serviceName: "friday", ...(noteGiven ? { developerInstructions: turn.system } : {}), ...(turn.ephemeral ? { ephemeral: true } : {}), ...withHook() }, opened("start"));
       }
       return [];
     };
@@ -1848,6 +1923,7 @@ export const codex: Adapter = {
           const s = str(p?.delta);
           if (!s) return [];
           text += s;
+          awaiting = "";
           return [{ kind: "delta", text: s, channel: "text" }];
         }
         case "item/reasoning/textDelta":
@@ -1855,6 +1931,7 @@ export const codex: Adapter = {
           const s = str(p?.delta);
           if (!s) return [];
           thought += s;
+          awaiting = "";
           return [{ kind: "delta", text: s, channel: "reasoning" }];
         }
         // A patch or a plan it is still writing (step-words.ts): said as that, until the step itself is drawn (Arun, 2026-11-29:
@@ -1880,6 +1957,13 @@ export const codex: Adapter = {
         }
         case "item/started": {
           const it = legacyItem(p?.item ?? {});
+          awaiting = p?.item?.type === "commandExecution" ? str(p.item.id) : "";
+          if (p?.item?.type === "userMessage" && unread.length) {
+            const words = (Array.isArray(p.item.content) ? p.item.content : []).map((x: any) => str(x?.text)).join("\n");
+            const read = unread.filter((x) => words.includes(x.text));
+            unread = unread.filter((x) => !read.includes(x));
+            for (const x of read) x.read();
+          }
           if (it.type === "collab_tool_call") return agents(it);
           if (it.type === "contextCompaction") return [{ kind: "delta", channel: "tool", text: COMPACTING_WORDS }];
           // A search with nothing in it yet is drawn once it completes, with what it looked for.
@@ -1891,6 +1975,7 @@ export const codex: Adapter = {
         }
         case "item/completed": {
           const raw: Record<string, any> = p?.item ?? {};
+          if (str(raw.id) === awaiting) awaiting = "";
           const it = legacyItem(raw);
           if (it.type === "collab_tool_call") return agents(it);
           // What /review found, whole as it leaves review mode; and word that /compact did its work.
@@ -1928,7 +2013,7 @@ export const codex: Adapter = {
         }
         case "turn/completed": {
           // Another turn's end (one asked before this one was named, a sub-agent's): not this run's.
-          if (turnId && str(p?.turn?.id) && str(p?.turn?.id) !== turnId) return [];
+          if (turnId && str(p?.turn?.id) && str(p?.turn?.id) !== turnId && str(p?.turn?.id) !== reviewId) return [];
           const spent = total && base ? { input: Math.max(0, total.input - base.input), cached: Math.max(0, total.cached - base.cached), output: Math.max(0, total.output - base.output) } : null;
           if (total) keep({ tokenTotals: total });
           const out = spent ? usage(Math.max(0, spent.input - spent.cached), spent.cached, spent.output, lastCall ?? undefined, ranOn ? { model: ranOn } : {}) : [];
@@ -1938,7 +2023,7 @@ export const codex: Adapter = {
             if (again.length) return again;
           }
           const err = status === "failed" ? str(p?.turn?.error?.message) || "Codex couldn't finish the turn." : undefined;
-          return [...out, ...finish(err)];
+          return [...out, ...(err ? finish(err) : endAwaited())];
         }
         case "error": {
           // Its last word on a turn its servers failed, which Friday tries again (`retry`): said then, as a try, not a failure.
@@ -1992,17 +2077,19 @@ export const codex: Adapter = {
     };
     // A message for this turn while it runs (`turn/steer`): Codex reads it at its next step. Refused by Codex once the turn it
     // names has ended, so a late one waits for the next turn rather than starting one nobody is listening to.
-    parse.steer = (text) =>
+    parse.steer = (text, read) =>
       new Promise<boolean>((resolve) => {
-        if (over || !tid || !turnId) return resolve(false);
+        if (over || cut || !tid || !turnId) return resolve(false);
+        if (read) unread.push({ text, read });
         ask("turn/steer", { threadId: tid, expectedTurnId: turnId, input: [{ type: "text", text, text_elements: [] }] }, (r) => {
           resolve(!r.error);
           return [];
         });
       });
     // Stop as it says to: the turn ends "interrupted", and its thread is kept. Not yet in a turn, there is nothing to interrupt.
-    parse.cancel = () => {
+    parse.cancel = (forMessage) => {
       if (over) return;
+      cut = !!forMessage;
       // Waiting to try again: nothing is running in Codex, so the turn is over here.
       if (retryTimer) {
         clearTimeout(retryTimer);
@@ -2211,6 +2298,8 @@ interface AcpProfile {
   dirs?: boolean;
   env?: Adapter["env"];
   unavailable?: Adapter["unavailable"];
+  /** Why the program that answered `initialize` can't be given this turn (one not held to the turn's mode), before it is told anything. */
+  unheld?(t: TurnSpec, init: unknown): string | null;
   /**
    * While an instruction waits for its answer, a blank line to the tool every half second: for a tool whose own child process
    * inherits its stdin and sits reading it until a line comes (Kilo on Windows, Kilo-Org/kilocode#10768: its `git config` on every
@@ -2323,6 +2412,17 @@ const exitOf = (tc: AcpCall, said: string): number | null => {
   return typeof n === "number" ? n : saidExit(said);
 };
 
+/**
+ * A command or a helper Copilot left running, or came back to, as its call's result says it (1.0.129): it is told once that is over, in
+ * the same turn, reads its result with a call like any other, and goes on.
+ */
+export function leftRunning(output: string): { id: string; over: boolean } | null {
+  const agent = /^Agent [^\n]{0,80}?\bagent_id: ([\w-]+)([^\n]*)/.exec(output);
+  if (agent) return { id: agent[1]!, over: !/^Agent started in background/.test(output) && !/ status: \w+ing\b/.test(agent[2]!) };
+  const shell = /<(command started in background )?(?:command )?(?:with )?(?:shellId|id): ([\w-]+)([^<>]*)>\s*$/.exec(output);
+  return shell ? { id: `shell ${shell[2]}`, over: !shell[1] && !/ still running /.test(shell[3]!) } : null;
+}
+
 /** Each of Friday's effort levels by the words a tool may use for it, in its `thought_level` option's values or names. */
 const EFFORT_WORDS: Record<EngineEffort, string[]> = {
   low: ["low"],
@@ -2397,6 +2497,9 @@ function acp(p: AcpProfile): Adapter {
       let over = false;
       let text = "";
       let thought = "";
+      /** The last words it said this turn, and what it started and left running, by the tool's own id for each: for its Stop hook. */
+      let lastSaid = "";
+      const behind = new Set<string>();
       let plans = 0;
       const calls = new Map<string, AcpCall>();
       /** Calls whose card is in the feed. One is drawn once it says what it is doing: OpenCode announces a call before its input. */
@@ -2421,6 +2524,7 @@ function acp(p: AcpProfile): Adapter {
       /** A step: what it said since the last one, and the tool call it is making. */
       const step = (toolCalls: ToolCall[]): AdapterOut[] => {
         if (!text && !thought && !toolCalls.length) return [];
+        if (text.trim()) lastSaid = text;
         const out: AdapterOut = { kind: "message", text, toolCalls, ...(thought ? { reasoning: thought } : {}) };
         text = "";
         thought = "";
@@ -2597,6 +2701,8 @@ function acp(p: AcpProfile): Adapter {
       };
       const started = (r: { result?: any; error?: { code?: number; message?: string } }): AdapterOut[] => {
         if (r.error) return failed("It couldn't start", r.error);
+        const unheld = p.unheld?.(turn, r.result);
+        if (unheld) return finish(unheld);
         const session = (id: string | null) => (s: { result?: any; error?: { code?: number; message?: string } }) => {
           replaying = false;
           if (s.error) return id ? failed("session/load failed", s.error) : failed("It couldn't start a conversation", s.error);
@@ -2618,13 +2724,15 @@ function acp(p: AcpProfile): Adapter {
       };
       /** What a kept tool's turn says before the tool's first line: its turn starts as the parser does. */
       let early: AdapterOut[] = [];
+      const init = kept && { agentCapabilities: kept.caps, agentInfo: kept.agentInfo };
       if (!kept) waiting.set(0, started);
+      else if (p.unheld?.(turn, init)) early = started({ result: init });
       else if (kept.sessionId && !turn.fork && (kept.sessionId === turn.resumeId || (!turn.resumeId && kept.fresh))) {
         // Its conversation is open in it already: only the instruction goes.
         sid = kept.sessionId;
         kept.fresh = false;
         early = [...(turn.resumeId === sid ? [] : [{ kind: "session" as const, id: sid }]), ...model(kept.res)];
-      } else early = started({ result: { agentCapabilities: kept.caps } });
+      } else early = started({ result: init });
 
       /** Whether a yes already given covers this: the whole turn, or this very command. */
       const granted = (card: { name: string; args: Record<string, unknown> }) =>
@@ -2666,6 +2774,8 @@ function acp(p: AcpProfile): Adapter {
             const s = blockText([u.content]);
             if (!s) return [];
             const reasoning = u.sessionUpdate === "agent_thought_chunk";
+            // A helper of Copilot's own talking: seen as it comes, and its answer is its call's result. Kept, it ran into the agent's words.
+            if (u._meta?.["github.com/copilot"]?.agentId) return [{ kind: "delta", text: s, channel: "reasoning" }];
             if (reasoning) thought += s;
             else text += s;
             return [{ kind: "delta", text: s, channel: reasoning ? "reasoning" : "text" }];
@@ -2694,6 +2804,8 @@ function acp(p: AcpProfile): Adapter {
             if (over && !reported.has(id)) {
               reported.add(id);
               const said = acpOutput(tc);
+              const left = leftRunning(said);
+              if (left) behind[left.over ? "delete" : "add"](left.id);
               const shell = card.name === "shell";
               const refused = (Array.isArray(tc.rawOutput) ? tc.rawOutput : [tc.rawOutput]).some((x: any) => x?.success === false);
               out.push(result(id, card.name, said, tc.status === "failed" || refused || (shell && (testFailedInChain(str(card.args.command), said) || (exitOf(tc, said) ?? 0) !== 0)), picturesIn(tc.content)));
@@ -2749,6 +2861,12 @@ function acp(p: AcpProfile): Adapter {
         if (sid) wire.write(rpc({ method: "session/cancel", params: { sessionId: sid } }));
         else wire.end();
       };
+      // A kept tool let go before it said a line of this turn (one that isn't held to the mode): why is said all the same.
+      parse.end = () => early.splice(0).filter((o) => o.kind === "done");
+      parse.ending = () => {
+        const outs = step([]);
+        return { outs, said: lastSaid, waiting: behind.size > 0 };
+      };
       return parse;
     },
     explain(e) {
@@ -2801,7 +2919,8 @@ export const copilot: Adapter = acp({
   // Not updating itself while Friday has it mid-turn. The model is set as it starts: 1.0.85 to 1.0.91 offer none to change over ACP.
   // Its effort, like its model, is set as it starts: a change starts the kept process again for the next turn.
   // The folders beside its own as its --add-dir allows them, which it then reads and writes without asking about the path.
-  args: (t) => ["--acp", "--no-auto-update", ...(t.model ? ["--model", t.model] : []), ...(t.effort ? ["--reasoning-effort", t.effort] : []), ...(t.dirs ?? []).flatMap((d) => ["--add-dir", d])],
+  args: (t) => ["--acp", "--no-auto-update", ...(t.model ? ["--model", t.model] : []), ...(t.effort ? ["--reasoning-effort", t.effort] : []), ...(t.dirs ?? []).flatMap((d) => ["--add-dir", d]), ...(t.hook?.args ?? [])],
+  env: (t) => t.hook?.env ?? {},
   status: () => copilotSignedIn(),
   modelAtStart: true,
   effortAtStart: true,
@@ -2813,13 +2932,6 @@ export const copilot: Adapter = acp({
       : e,
 });
 
-/**
- * OpenCode allows everything unless told otherwise (1.19), so a turn tells it, in the permissions it reads from
- * OPENCODE_PERMISSION: Manual asks before a command or a fetch, Plan never edits. Its plan mode alone still runs bash.
- */
-const openCodeRules = (mode: EngineMode): Record<string, string> =>
-  mode === "full" ? {} : mode === "plan" ? { edit: "deny", bash: "ask", webfetch: "ask" } : { bash: "ask", webfetch: "ask" };
-
 // No sign-in is still a working OpenCode: it runs OpenCode Zen's free models with none ("Big Pickle", 1.19.0).
 export const opencode: Adapter = acp({
   tool: "opencode",
@@ -2828,10 +2940,12 @@ export const opencode: Adapter = acp({
   logout: ["auth", "logout"],
   status: credentials(["auth", "list"]),
   args: () => ["acp"],
-  env: (t): Record<string, string> => (t.mode === "full" ? {} : { OPENCODE_PERMISSION: JSON.stringify(openCodeRules(t.mode)) }),
+  // How it is held to Manual and Plan differs by its version (opencode-mode.ts).
+  env: (t) => openCodeEnv(t.mode, !!t.ask, t.openCode),
+  unheld: (t, init) => openCodeUnheld(t.mode, t.openCode, init),
 });
 
-// Kilo asks before a command by itself, and its plan mode only reads. On Windows its ACP server opened a conversation and then never
+// Kilo is held to Manual and Plan by its environment too (kilo-mode.ts). On Windows its ACP server opened a conversation and then never
 // answered an instruction (7.8.8 to 7.8.28): every model request runs `git config` with Kilo's stdin, and on Windows that git
 // waits for a line from it (Kilo-Org/kilocode#10768, their fix #15374 not yet merged). A blank line while the instruction waits
 // lets it on (the nudge), so Kilo runs on Windows too (splashxmoon/friday-code#20, #22).
@@ -2842,6 +2956,7 @@ export const kilo: Adapter = acp({
   logout: ["auth", "logout"],
   status: kiloSignedIn,
   args: () => ["acp"],
+  env: (t) => kiloEnv(t.mode, !!t.ask, t.openCode),
   nudge: () => process.platform === "win32",
 });
 
@@ -2864,6 +2979,7 @@ export const qwen: Adapter = acp({
   login: [],
   logout: [],
   args: () => ["--acp"],
+  env: (t) => t.hook?.env ?? {},
   status: anyOf([], ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"]),
   // Qwen can restore an automatic approval mode when loading a session. Friday answers
   // permissions itself, so select these modes after opening or restoring the conversation.
@@ -3282,6 +3398,15 @@ export function museQuota(error: unknown, now = Date.now()): string | null {
   return `Muse Code hit its plan's usage limit${when}.${said ? ` ${said}` : ""}`;
 }
 
+/** A folder by its real path: Muse refuses a turn in one named through a link ("expected a canonical path", 1.5.1). */
+const museFolder = (dir: string): string => {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return dir;
+  }
+};
+
 export const muse: Adapter = {
   tool: "muse",
   bins: ["muse"],
@@ -3295,7 +3420,7 @@ export const muse: Adapter = {
   status: { args: ["usage", "--json"], signedIn: /^\s*\{/ },
   unavailable: () => (process.platform === "win32" ? "Muse Code doesn't run on Windows itself: install it inside WSL." : null),
   // Its own sandbox off only where Friday lets it act unasked; the workspace trusted, since Friday opened it there.
-  args: (t) => ["serve", "--trust-workspace", ...(t.mode === "full" ? ["--disable-sandbox"] : [])],
+  args: (t) => ["serve", "--trust-workspace", ...(t.mode === "full" ? ["--disable-sandbox"] : []), ...(t.hook?.args ?? [])],
   env: (): Record<string, string> => ({ MUSE_NO_AUTO_UPDATE: "1" }),
   // `sessionMcp` lets a conversation be opened with MCP servers of its own (see museMcp): asked for only when there is Friday's to
   // give. A Muse that doesn't know it leaves it out of what it grants, and the conversation opens without.
@@ -3371,7 +3496,7 @@ export const muse: Adapter = {
           sessionId: sid,
           input,
           displayText: turn.prompt.slice(0, 2000) || "Attachment",
-          workspaceRoots: [wire.cwd, ...(turn.dirs ?? [])],
+          workspaceRoots: [wire.cwd, ...(turn.dirs ?? [])].map(museFolder),
           ifBusy: "queue",
           ...(turn.effort ? { reasoningEffort: turn.effort } : {}),
         },
@@ -3393,7 +3518,7 @@ export const muse: Adapter = {
         "session/start",
         {
           sessionId: sid,
-          workspaceRoot: wire.cwd,
+          workspaceRoot: museFolder(wire.cwd),
           ...(turn.model ? { modelId: turn.model } : {}),
           providerId: "meta",
           approvalMode: turn.mode === "full" ? "allowAll" : "promptUnmatched",
@@ -3559,6 +3684,11 @@ export const muse: Adapter = {
     parse.cancel = () => {
       if (sid && turnId && !over) ask("turn/interrupt", { sessionId: sid, turnId }, () => []);
     };
+    // About to end its turn (its Stop hook, muse-hook.ts): held, what it says next is an answer of its own.
+    parse.ending = () => {
+      const said = text;
+      return { outs: step([]), said, waiting: false };
+    };
     return parse;
   },
   explain(error) {
@@ -3568,7 +3698,7 @@ export const muse: Adapter = {
 };
 
 /**
- * Pi (Mario Zechner's minimal coding agent, `pi`, from @mariozechner/pi-coding-agent), over its own RPC mode (Arun, 2026-11-20:
+ * Pi (Mario Zechner's minimal coding agent, `pi`, from @earendil-works/pi-coding-agent, until 0.73 @mariozechner's), over its own RPC mode (Arun, 2026-11-20:
  * "can we look into adding PI agent support", then "Yes, build it"): `pi --mode rpc` takes commands as JSON lines on stdin and
  * says what it does as JSON lines on stdout (its docs/rpc.md, checked on 0.73.1). One process a turn: what Friday asks it first
  * (its state, its models, its commands) and the instruction are its first lines, its conversation is the session file it keeps
@@ -3693,10 +3823,11 @@ export const pi: Adapter = {
       ...(thinking ? ["--thinking", thinking] : []),
       ...(t.mode === "plan" ? ["--tools", PI_PLAN_TOOLS] : []),
       ...(t.mode !== "full" || t.guarded ? ["-e", piGate()] : []),
+      ...(t.hook?.args ?? []),
     ];
   },
   // Not checking pi.dev for a newer version as each turn starts.
-  env: (): Record<string, string> => ({ PI_SKIP_VERSION_CHECK: "1" }),
+  env: (t) => ({ PI_SKIP_VERSION_CHECK: "1", ...t.hook?.env }),
   stdin(t) {
     const images: Record<string, unknown>[] = [];
     for (const f of t.files ?? []) {

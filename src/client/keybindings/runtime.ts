@@ -1,6 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { isLocal } from "../edition.js";
-import { getMode } from "../ide/mode.js";
 import { ACTION_BY_ID, effectiveRules, matchingRules, type Compiled, type KeyContext, type KeyRule } from "./model.js";
 import { isMacPlatform, shortcutKeyFromEvent } from "./match.js";
 import { CONTEXT_KEYS, evalWhen, type ContextKey } from "./when.js";
@@ -78,6 +77,12 @@ export function displayRules(command: string): Compiled[] {
   const mac = onMac();
   return getRules().filter((r) => r.command === command && !quiet.has(chordText(r)) && appliesHere(r, mac));
 }
+/** The rules that can ever apply here, for the conflict check: a key for the team edition alone clashes with nothing in this one
+    (settings-29: "Also Everything waiting on you", an action with no row here, so the clash couldn't be solved). */
+export function rulesHere(): Compiled[] {
+  const mac = onMac();
+  return getRules().filter((r) => appliesHere(r, mac));
+}
 /** Whether a rule can ever apply on this keyboard and edition: only isMac and isLocal are judged, any other name may be either. */
 function appliesHere(r: Compiled, mac: boolean): boolean {
   if (!r.whenAst) return true;
@@ -122,7 +127,6 @@ export function liveContext(target: EventTarget | null): KeyContext {
     isLocal: isLocal(),
     isDesktop: typeof window !== "undefined" && !!window.fridayDesktop,
     inSession: !!document.querySelector("[data-scroll-root]") || flags.inSession === true,
-    inCode: getMode() === "code",
     composerFocus,
     terminalFocus,
     editorFocus,

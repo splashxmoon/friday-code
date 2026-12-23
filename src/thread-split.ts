@@ -33,23 +33,38 @@ export interface SplitThread {
   computer?: string;
 }
 
-export const MAX_SPLIT = 4;
+/**
+ * The most threads one turn may ask for, so an agent going round in a loop can't open them without end: far past any real split, and
+ * said when reached, never dropped. It was four, and the rest of a longer split went without a word (Arun, 2026-12-22: "WHY ARE WE
+ * CAPPING"). How many run at once is the computer's room (groups.ts runningRoom); the others start by themselves as those end.
+ */
+export const ASK_MAX = 40;
 
-/** A split as an agent asked for it, cleaned: one to MAX_SPLIT threads, each with a name and a task. Null when none is usable. */
-export function cleanSplit(raw: unknown): SplitThread[] | null {
+/**
+ * A split as an agent asked for it, cleaned: every thread with a name and a task, however many. Null when none is usable. `lost` is given
+ * a line for each wait that couldn't be kept, for the agent to be told.
+ */
+export function cleanSplit(raw: unknown, lost: string[] = []): SplitThread[] | null {
   if (!Array.isArray(raw)) return null;
   const out: SplitThread[] = [];
+  /** Each name asked for, in lower case, and what the threads asked for by it are called here. */
+  const named = new Map<string, string[]>();
   for (const r of raw) {
-    if (out.length >= MAX_SPLIT) break;
     if (!r || typeof r !== "object") continue;
     const o = r as Record<string, unknown>;
-    const title = typeof o.title === "string" ? o.title.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+    const asked = typeof o.title === "string" ? o.title.replace(/\s+/g, " ").trim().slice(0, 80).trim() : "";
     const task = typeof o.task === "string" ? o.task.trim().slice(0, 8000) : "";
-    if (!title || !task) continue;
+    if (!asked || !task) continue;
+    // Two of one name are told apart by a number: the group finds a task by its name (groups.ts groupOf), and two alike were one to it,
+    // the other's session opened again on every pass, without end.
+    let title = asked;
+    for (let n = 2; out.some((t) => t.title.toLowerCase() === title.toLowerCase()); n++) title = `${asked.slice(0, 79 - `${n}`.length).trim()} ${n}`;
+    named.set(asked.toLowerCase(), [...(named.get(asked.toLowerCase()) ?? []), title]);
     const said = typeof o.does === "string" ? o.does.replace(/\s+/g, " ").trim() : "";
-    const list = (v: unknown, n: number) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").map((x) => x.replace(/\s+/g, " ").trim().slice(0, n)).filter(Boolean).slice(0, 12) : []);
-    const after = list(o.after, 80);
-    const owns = list(o.owns, 200);
+    const list = (v: unknown, n: number, most: number) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").map((x) => x.replace(/\s+/g, " ").trim().slice(0, n).trim()).filter(Boolean).slice(0, most) : []);
+    // Every wait is kept: one dropped would start a thread before what it builds on is done.
+    const after = list(o.after, 80, ASK_MAX);
+    const owns = list(o.owns, 200, 12);
     const word = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
     const tool = word(o.tool, 40).toLowerCase();
     const model = word(o.model, 60);
@@ -57,10 +72,24 @@ export function cleanSplit(raw: unknown): SplitThread[] | null {
     const computer = typeof o.computer === "string" && /^[\w.:@-]{1,120}$/.test(o.computer) ? o.computer : "";
     out.push({ title, task, does: (said || firstSentence(task)).slice(0, 120), ...(after.length ? { after } : {}), ...(owns.length ? { owns } : {}), ...(tool ? { tool } : {}), ...(model ? { model } : {}), ...(account ? { account } : {}), ...(computer ? { computer } : {}) });
   }
-  // A wait on a thread that isn't in the split, or on itself, is dropped; so is a loop (each waits on the other): they'd never start.
-  const titles = new Set(out.map((t) => t.title));
-  for (const t of out) if (t.after) t.after = t.after.filter((a) => a !== t.title && titles.has(a));
-  for (const t of out) if (t.after?.length && waitsOn(out, t.title, t.title, new Set())) delete t.after;
+  // By name whatever its capitals, and on every thread asked for by that name. A wait on a thread that isn't in the split, or on itself,
+  // can't be kept; nor can one that closes a loop (each waits on the other): they'd never start. Its other waits stay.
+  for (const t of out) {
+    if (!t.after) continue;
+    const on = new Set<string>();
+    for (const a of t.after) {
+      const hits = named.get(a.toLowerCase()) ?? [];
+      const others = hits.filter((x) => x !== t.title);
+      if (!others.length) lost.push(`"${t.title}" on "${a}" (${hits.length ? "itself" : "no thread by that name in this split"})`);
+      for (const x of others) on.add(x);
+    }
+    t.after = [...on];
+  }
+  for (const t of out) {
+    const loop = (t.after ?? []).filter((a) => waitsOn(out, a, t.title, new Set()));
+    for (const a of loop) lost.push(`"${t.title}" on "${a}" ("${a}" waits on it)`);
+    if (loop.length) t.after = t.after!.filter((a) => !loop.includes(a));
+  }
   for (const t of out) if (t.after && !t.after.length) delete t.after;
   return out.length ? out : null;
 }
@@ -91,10 +120,8 @@ export interface DraftAgreement {
   between: string[];
 }
 
-export const MAX_DRAFTED = 6;
-
 /**
- * Drafted agreements as an agent gave them, cleaned: at most MAX_DRAFTED, each with a title (80 at most) and terms (1,500 at most),
+ * Drafted agreements as an agent gave them, cleaned: at most ASK_MAX, as its threads, each with a title (80 at most) and terms (1,500 at most),
  * between at least two of the split's `titles` (else dropped). Paths go through repoPath against `roots` and `dirs`; one still absolute or up
  * out of the repo is dropped, and an entry left with no files is dropped, as propose_agreement refuses both.
  */
@@ -102,7 +129,7 @@ export function cleanAgreements(raw: unknown, titles: readonly string[], roots: 
   if (!Array.isArray(raw)) return [];
   const out: DraftAgreement[] = [];
   for (const r of raw) {
-    if (out.length >= MAX_DRAFTED) break;
+    if (out.length >= ASK_MAX) break;
     if (!r || typeof r !== "object") continue;
     const o = r as Record<string, unknown>;
     const title = typeof o.title === "string" ? o.title.replace(/\s+/g, " ").trim().slice(0, 80) : "";

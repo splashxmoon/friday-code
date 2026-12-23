@@ -86,6 +86,7 @@ test("each of a tool's windows has its own name: a group said without a '·' is 
   // As the runner says them now, and the tool's own windows.
   assert.equal(shortName(w("5h · Gemini", 300)), "Gemini 5-hour");
   assert.equal(shortName(w("5h", 300)), "5-hour");
+  assert.equal(shortName(w("Session", 300)), "5-hour", "an account's own five-hour window, as its sign-in names it");
   assert.equal(shortName(w("Weekly", 10_080)), "Week");
   assert.equal(shortName(w("Weekly · Opus", 10_080)), "Opus week");
   // Cursor's two weekly allowances.

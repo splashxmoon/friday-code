@@ -1,31 +1,38 @@
 import { createHash, randomBytes } from "node:crypto";
 import { cpus, totalmem } from "node:os";
 import { capBack } from "./orchestration.js";
-import { failureOf, lastLine, overlaps, owned, runningCount, stallWords, type StallWhy } from "./groups.js";
+import { failureOf, FINISH_HERE, lastLine, NOT_STARTED, overlaps, owned, runningCount, settled, stallWords, waitsStill, type StallWhy } from "./groups.js";
 import { agreementsOf, agreementsText, checkRequest, covers, diffPath, normPath, parseCheck, repoPath, type Agreement } from "./agreements.js";
 
 /** How many times a stalled linked thread is told to carry on before its parent's agent finishes the task. */
 const CARRY_ON_MAX = 3;
-import { budgetState, cantAnswer, CLAIM_WAIT_MS, claimText, clashes, settleText, type Clash, editedPaths, relTo, childBrief, endCheckOf, finishedState, groupOf, isGroup, ladder, lastSaid, mergeOrder, wakeNeeded, parentAskText, retryText, runningRoom, startable, waitingWord, wakeText, watchChild, WAKE_BATCH_MS, type ChildFacts, type EndRow, type Group, type GroupTask } from "./groups.js";
+/** How many times a thread whose coding tool didn't start is started again before its parent's agent does the task, and how far apart. */
+const START_AGAIN = 2;
+const START_GAP_MS = 30_000;
+import { budgetState, cantAnswer, CLAIM_WAIT_MS, claimText, clashes, QUIET_MS, settleText, STALE_MS, type Clash, editedPaths, relTo, childBrief, endCheckOf, finishedState, groupOf, isGroup, ladder, lastSaid, mergeOrder, wakeNeeded, parentAskText, retryText, runningRoom, startable, waitingWord, wakeText, watchChild, whatIsLeft, WAKE_BATCH_MS, type ChildFacts, type EndRow, type Group, type GroupTask } from "./groups.js";
 import { codeThread, driverLane, leadOf, taskState, type TaskState } from "./orchestration.js";
 import { laneName } from "./session/core.js";
-import type { SessionState } from "./session/projection.js";
+import { runOf, type SessionState } from "./session/projection.js";
+import { asleep, type Sleeps, type ThreadEnd } from "./sleep.js";
 import { spendOf } from "./spend.js";
 import { toolNamed, toolOfModel } from "./thread-run.js";
 import { checkingNow, type CheckingNow } from "./checking-now.js";
 import { leavesMore } from "./keep-going.js";
+import { planLimitHit } from "./limit-reset.js";
+import { stillLimited } from "./limited.js";
 import type { Rehearsal } from "./thread-combine.js";
 import { draftedMade, draftsWaiting, type CombineState } from "./thread-split.js";
-import { MAIN_LANE, type EngineTool, type EventBody, type SessionEvent } from "./types.js";
+import { MAIN_LANE, type ClashPick, type EngineTool, type EventBody, type SessionEvent } from "./types.js";
 
 /** Linked threads one group runs at once on this computer (groups.ts runningRoom): from its memory and cores, read once. */
-const ROOM = runningRoom(totalmem() / 2 ** 30, cpus().length);
+// FRIDAY_GROUP_ROOM is for measuring (e2e/local-many-threads.spec.ts): the same number at once whatever computer it runs on.
+const ROOM = Number(process.env.FRIDAY_GROUP_ROOM) || runningRoom(totalmem() / 2 ** 30, cpus().length);
 
 /**
  * Spec 31 phase 3, the running part: Friday's watcher over each group of linked threads, with no model calls (section 4, jobs 4 to 7).
  * Woken by the threads' own events (hear) and on a slow tick, it reads the record and:
  *
- * - starts each waiting task once the threads it waits on are done, three at most at once, never past the budget's pause;
+ * - starts each waiting task once the threads it waits on are done, as many at once as the computer has room for, never past the budget's pause;
  * - pauses new starts at 80% of the group's budget, and asks the person;
  * - notes each child's end once and wakes the parent's driver once per end, batched within fifteen seconds;
  * - runs the project's checks itself, once, on a child that said done with nothing behind it;
@@ -56,6 +63,13 @@ export interface GroupDeps {
    * Spec 32 seam: where the thread runs is this call's to decide.
    */
   open(parent: string, task: GroupTask, o: { brief: string; tool?: EngineTool }): Promise<string>;
+  /**
+   * How the start of `sid`'s coding tool stands here (app.ts openThread, in the background for a split's thread): going now, over
+   * ("done", "failed"), or undefined when this Friday never began one, so it was closed in the middle of it. Absent in tests that start none.
+   */
+  opening?(sid: string): "now" | "done" | "failed" | undefined;
+  /** Starts the coding tool of a thread that never got one, on the same session, in the background; `unstarted` is told if it can't. */
+  reopen?(parent: string, sid: string, task: GroupTask): void;
   /** Stops a thread's running turn, as its own Stop does. */
   stop(sid: string): Promise<void>;
   /** Whether the person is Away now, and whether this parent's project lets splits start on their own then. */
@@ -64,8 +78,8 @@ export interface GroupDeps {
   /** The project's Ship when green (thread-combine.ts ship): Friday's own Bring together opens a pull request and sees its CI through. */
   shipOn?(parent: string): Promise<boolean>;
   setShip?(parent: string, on: boolean): Promise<void>;
-  /** Starts a proposed split, as the person's Start does (app.ts split.act). */
-  startSplit(parent: string, id: string): Promise<void>;
+  /** Starts a proposed split, as the person's Start does (app.ts split.act): false when it couldn't be, its card still up. */
+  startSplit(parent: string, id: string): Promise<boolean | void>;
   /**
    * The finished threads merged in a hidden copy off the parent's folder and checked there in the background (thread-combine.ts
    * rehearse): Bring together then finds them checked. Absent in tests.
@@ -76,6 +90,15 @@ export interface GroupDeps {
    * (app.ts split.act bring, auto). Absent in tests.
    */
   bring?(parent: string, sids: string[], split?: string): Promise<unknown>;
+  /**
+   * Where the parent's Bring together stands in this Friday (core.split.live): null when none is going here. A card a restart left
+   * mid-way is marked ended the first time it is asked (thread-combine.ts forgotten). Absent in tests.
+   */
+  combining?(parent: string): Promise<{ state: CombineState } | null>;
+  /** The person's pick of a side for the clash Bring together waits on (thread-combine.ts settle, by the person). */
+  settleClash?(parent: string, keep: ClashPick): Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Threads of `parent` ended: whoever sleeps on them is woken, and the ends still to tell its agent are given back (sleep.ts heard). */
+  sleepers?: Sleeps["heard"];
   /**
    * Whether a change keeps an agreement (agreements.ts checkRequest's words): the reply, KEPT or "BROKEN: why", from one call on the
    * cheapest model of `sid`'s own coding tool, gated by the day's cap. Null when the cap is spent or the call failed, and then nothing
@@ -94,12 +117,12 @@ export interface GroupDeps {
    */
   keep?: { add(sid: string): Promise<void>; drop(sid: string): Promise<void>; all(): Promise<string[]> };
   /**
-   * This computer is overloaded now (load above its cores; check-queue.ts overloaded): a group with a thread running starts no more
-   * until it eases. Absent in tests.
+   * This computer is overloaded now (load above its cores; check-queue.ts overloaded): a group with a thread running here starts no more
+   * until it eases, one with none starts one. Absent in tests.
    */
   busy?(): boolean;
   /** Shorter waits for the e2e walk (FRIDAY_GROUP_QUIET_MS and so on): the spec's own otherwise. */
-  waits?: { quiet?: number; noChange?: number; batch?: number; tick?: number; claim?: number; /** After a start, before the kept groups are looked at. */ recall?: number };
+  waits?: { quiet?: number; noChange?: number; batch?: number; tick?: number; claim?: number; /** After a start, before the kept groups are looked at. */ recall?: number; /** Before a split that couldn't start on its own while Away is tried again. */ again?: number; /** Between two tries at starting a thread's coding tool. */ start?: number; /** After the last finish, before the finished threads are merged together. */ roll?: number };
 }
 
 /** The files a thread changed itself, by its own edits (projection.ts wrote), among what its folder has changed now, relative to it. */
@@ -138,18 +161,34 @@ export function factsOf(sid: string, title: string, state: SessionState, events:
     // Its own suite still running in the background since its turn ended ("Now waiting on the suite; I'll be woken"): still at work,
     // so the group neither counts it finished nor calls it quiet until the suite is heard to end (Arun, 2026-12-14).
     const c = r.state !== "running" ? checkingNow(events, lane) : null;
-    return c?.by === "agent" ? { state: "running" as TaskState } : r;
+    // Asleep until something it waits for (sleep.ts): its turn ended, its work didn't.
+    return c?.by === "agent" || (r.state !== "running" && asleep(state, lane)) ? { state: "running" as TaskState } : r;
   })(taskState(state, events, lane)));
   const run = events.findLast((e) => on(e) && e.body.type === "run.started");
   const change = events.findLast((e) => on(e) && e.body.type === "agent.diff" && e.body.files.length > 0);
   const files = state.diffs[lane]?.files ?? [];
+  // Stopped since its last turn began: by the person (or for them: a cap on what it may spend, a go-ahead they refused), never undone by
+  // Friday. Its own pause of a turn going round in a loop isn't one: that thread is seen through like any that stopped short.
+  const since = run?.seq ?? 0;
+  const halt = t.state === "running" ? undefined : events.findLast((e) => e.seq > since && on(e) && (e.body.type === "run.pause" || e.body.type === "run.cancel"));
+  const stopped = !!halt && (halt.actor?.id !== "friday" || (halt.body.type === "run.pause" && halt.body.refused !== undefined) || events.some((e) => e.seq > since && on(e) && e.body.type === "run.capped"));
+  // Out of usage, or its model's service down: it goes on by itself when that lifts (agent-mesh.ts onLimit), and is quiet only from then.
+  const cutAt = t.state === "cut" ? events.findLast((e) => e.seq === t.endSeq) : undefined;
+  const limit = cutAt?.body.type === "run.ended" ? planLimitHit(cutAt.body.error, cutAt.ts) : null;
+  const armed = t.state === "cut" && (state.resumes?.[lane]?.at ?? 0) > Date.now() - 5 * 60_000;
+  const limited = !!limit && (armed || stillLimited(events as SessionEvent[], lane));
+  const engine = state.engines[lane];
   return {
     sid,
     title,
     lane,
     state: t.state,
     ...(t.endSeq !== undefined ? { endSeq: t.endSeq } : {}),
-    lastAt: events.at(-1)?.ts ?? 0,
+    ...(stopped ? { stopped: true } : {}),
+    ...(limited ? { limited: true } : armed ? { resumes: true } : {}),
+    ...(engine && !engine.cwd && !engine.computer && !events.some((e) => on(e) && (e.body.type === "engine.attached" || e.body.type === "run.started")) ? { unattached: true } : {}),
+    ...(events.length && !run && !events.some((e) => on(e) && e.body.type === "instruction") ? { blank: true } : {}),
+    lastAt: Math.max(events.at(-1)?.ts ?? 0, limit?.resetsAt && limit.resetsAt < Date.now() ? limit.resetsAt : 0),
     ...(t.state === "running" && run ? { runAt: run.ts } : {}),
     ...(change ? { changeAt: change.ts } : {}),
     // Another repo's file (multi-repo) under that repo's folder name, as holds and agreements name it.
@@ -157,6 +196,9 @@ export function factsOf(sid: string, title: string, state: SessionState, events:
     size: files.reduce((n, f) => n + (f.additions || 0) + (f.deletions || 0), 0),
   };
 }
+
+/** A child's end put toward the parent's wake. */
+type Ended = ThreadEnd & Parameters<typeof wakeText>[0][number];
 
 /** One task as the strip shows it (routes/group.ts GET). */
 export interface StripTask {
@@ -246,7 +288,7 @@ export interface BetweenView {
 }
 
 /** The most lines of Between agents' Latest sent to the page. */
-const LATEST_KEPT = 60;
+const LATEST_KEPT = 300;
 
 /** An agreement's title inside a line: lowercase first, unless it starts with an acronym ("API shape"). */
 const inLine = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0]!.toLowerCase() + s.slice(1) : s);
@@ -316,6 +358,7 @@ export function betweenOf(root: string, members: readonly { sid: string; title: 
         break;
       }
       case "group.watch":
+        if (b.kind === "unchecked" && b.detail) line(e, b.detail);
         if (b.kind === "claim" && b.detail) {
           const [file, other] = b.detail.split(" · ");
           line(e, `${b.title} went to change ${file}, held by ${other}`, b.sid);
@@ -361,8 +404,12 @@ export class GroupWatch {
   private again = new Set<string>();
   /** Parents with a group, for the tick. */
   private known = new Set<string>();
+  /** Each group's threads running on this computer, as its last look counted them: the room is the computer's, not each group's. */
+  private runningHere = new Map<string, number>();
+  /** Groups with tasks not started yet: looked at again when a thread ends anywhere, since a place may have come free. */
+  private waitingGroups = new Set<string>();
   /** Children's ends waiting to wake their parent's driver, batched. */
-  private ends = new Map<string, { list: Parameters<typeof wakeText>[0][number][]; timer: NodeJS.Timeout }>();
+  private ends = new Map<string, { list: Ended[]; timer: NodeJS.Timeout }>();
   private settles = new Map<string, { list: Clash[]; timer: NodeJS.Timeout }>();
   private parentOf = new Map<string, string | null>();
   private tick: NodeJS.Timeout | null = null;
@@ -377,9 +424,12 @@ export class GroupWatch {
       ?.all()
       .then((list) => list.forEach((p, i) => (this.track(p), this.schedule(p, (this.d.waits?.recall ?? 10_000) + i * 500))))
       .catch(() => {});
+    // Spread across the minute, not all at once: every group looked at in the same moment stopped the server for a quarter second.
+    const every = this.d.waits?.tick ?? 60_000;
     this.tick = setInterval(() => {
-      for (const p of this.known) this.schedule(p, 0);
-    }, this.d.waits?.tick ?? 60_000);
+      const all = [...this.known];
+      all.forEach((p, i) => this.schedule(p, Math.floor((i * every) / Math.max(1, all.length) / 2)));
+    }, every);
     this.tick.unref?.();
   }
 
@@ -387,6 +437,8 @@ export class GroupWatch {
     if (this.tick) clearInterval(this.tick);
     for (const t of this.soon.values()) clearTimeout(t);
     for (const e of this.ends.values()) clearTimeout(e.timer);
+    for (const t of this.later) clearTimeout(t);
+    for (const t of this.rolling.values()) clearTimeout(t);
   }
 
   /** A parent with a group: watched on the tick, and remembered for after a restart. */
@@ -412,7 +464,13 @@ export class GroupWatch {
     if (t === "run.ended") void this.keptTo(sid, ev as Partial<SessionEvent>).catch((e) => console.error("[groups] agreement check", e));
     if (t === "agent.message") return void this.claim(sid, ev as { body: Extract<EventBody, { type: "agent.message" }>; lane?: string }).catch((e) => console.error("[groups] claim", e));
     if (t !== "run.ended" && t !== "run.started" && t !== "proof.verdict" && t !== "repo.checked" && t !== "agent.diff" && t !== "engine.approval" && t !== "session.created") return;
-    void this.parent(sid).then((p) => p && (this.track(p), this.schedule(p, t === "agent.diff" ? 3000 : 1200)));
+    void this.parent(sid).then((p) => {
+      if (!p) return;
+      this.track(p);
+      this.schedule(p, t === "agent.diff" ? 3000 : 1200);
+      // A turn ended: a place on this computer may be free for another group's queued threads.
+      if (t === "run.ended") for (const q of this.waitingGroups) if (q !== p) this.schedule(q, 1500);
+    });
   }
 
   /** Claims told, by thread, file and the thread holding it: how many times, so a second is the person's. */
@@ -759,9 +817,44 @@ export class GroupWatch {
    */
   private async auto(parent: string, id: string): Promise<void> {
     if (!id || !(await this.d.away()) || !(await this.d.autoOn(parent))) return;
-    const g = groupOf(await this.d.events(parent));
-    if (g.paused) return;
-    await this.d.startSplit(parent, id);
+    const events = await this.d.events(parent);
+    if (groupOf(events).paused || events.some((e) => e.body.type === "split.answered" && e.body.id === id)) return;
+    if ((await this.d.startSplit(parent, id)) !== false) return;
+    // Refused (the hour's starts are used up): tried again while the person is Away, never left on its card without a word.
+    this.in(this.d.waits?.again ?? 10 * 60_000, () => void this.auto(parent, id).catch(() => {}));
+  }
+
+  private later = new Set<NodeJS.Timeout>();
+  /** `run` after `ms`, unless the watcher is stopped first. */
+  private in(ms: number, run: () => void): void {
+    const timer = setTimeout(() => (this.later.delete(timer), run()), ms);
+    timer.unref?.();
+    this.later.add(timer);
+  }
+
+  /**
+   * A thread's coding tool couldn't start (app.ts openThread, in the background; `sid` "" when not even its session was made): kept in
+   * the parent's log, and looked at again in a little while, when it is started again (startAgain).
+   */
+  async unstarted(parent: string, sid: string, title: string, why: string): Promise<void> {
+    await this.d.append(parent, watchNote(sid, title, "cut", { detail: `${NOT_STARTED}${why.replace(/\.$/, "").slice(0, 160)}` }));
+    this.in((this.d.waits?.start ?? START_GAP_MS) + 50, () => this.schedule(parent, 0));
+  }
+
+  /** How a group's threads stand for the queue (groups.ts startable): each one's state, the idle ones that hold no room, and where each runs. */
+  private seats(g: Group, kids: ReadonlyMap<string, { facts: ReturnType<typeof factsOf>; state: SessionState }>) {
+    const of = (sid: string) => kids.get(sid)?.facts;
+    // Its tool never started, and nobody is starting it.
+    const never = (sid: string) => !!this.d.opening && !!of(sid)?.unattached && this.d.opening(sid) !== "now";
+    return {
+      stateOf: (sid: string) => of(sid)?.state,
+      ended: (sid: string) => of(sid)?.endSeq !== undefined || !!of(sid)?.stopped || !!of(sid)?.blank || never(sid) || g.tasks.some((t) => t.sid === sid && !!t.handed),
+      where: (t: GroupTask) => {
+        const k = t.sid ? kids.get(t.sid) : undefined;
+        return k && !k.facts.unattached ? (k.state.engines[k.facts.lane]?.computer ?? "") : t.computer && t.computer !== "here" ? t.computer : "";
+      },
+      never,
+    };
   }
 
   /** The group's view, for the strip (routes/group.ts): each task's state, budget and spend, and what waits on the person. */
@@ -793,11 +886,12 @@ export class GroupWatch {
     if (!isGroup(g)) return out;
     this.track(sid);
     const kids = await this.children(g);
-    const stateOf = (s: string) => kids.get(s)?.facts.state;
-    const ended = (s: string) => kids.get(s)?.facts.endSeq !== undefined;
-    const busy = this.d.busy?.() === true && runningCount(g, stateOf, ended) > 0;
+    const { stateOf, ended, where, never } = this.seats(g, kids);
+    const busy = this.d.busy?.() === true;
     for (const t of g.tasks) {
       const k = t.sid ? kids.get(t.sid) : undefined;
+      // Not at work: not opened yet, or opened with a coding tool that didn't start, which read "Working". Its row says why.
+      const waits = !k || never(t.sid!);
       // What the record says, with Friday's own check of its last end over a "done" with nothing behind it (group.checked): one state
       // for the strip and for Details' Workspace, which read "Done" beside the strip's "Checks failed".
       const st: StripTask["state"] = k ? (k.facts.state === "done-unchecked" && g.checked.findLast((c) => c.sid === t.sid && c.endSeq === k.facts.endSeq)?.ok === false ? "failed-check" : k.facts.state) : "waiting";
@@ -809,9 +903,9 @@ export class GroupWatch {
         ...(t.sid ? { sid: t.sid } : {}),
         ...(t.invite ? { invite: t.invite } : {}),
         // Not started yet: the tool it will start on (what it asked for, else this thread's own), so a queued row shows its tool's mark.
-        ...((x) => (x ? { tool: x } : {}))(t.tool || toolNamed(t.ask?.tool) || toolOfModel(t.ask?.model) || state.engines[driverLane(state)]?.tool),
-        state: st,
-        ...(!k ? { waits: ((w) => (busy && w.startsWith("Queued") ? "Queued · this computer is busy" : w))(waitingWord(g, t, stateOf, ROOM, ended)) } : {}),
+        ...((x) => (x ? { tool: x } : {}))(t.tool || toolNamed(t.ask?.tool) || toolOfModel(t.ask?.model) || toolNamed(t.asked?.tool) || state.engines[driverLane(state)]?.tool),
+        state: waits ? "waiting" : st,
+        ...(waits ? { waits: ((w) => (busy && !where(t) && w.startsWith("Queued") ? "Queued · this computer is busy" : w))(waitingWord(g, t, stateOf, ROOM, ended, where)) } : {}),
         // It has ended a turn: "Idle", never "Starting", when it went quiet without saying it was done.
         ...(k?.facts.endSeq ? { ended: true } : {}),
         ...((c) => (c ? { checking: c } : {}))(k ? checkingNow(k.events, k.facts.lane) : null),
@@ -949,27 +1043,40 @@ export class GroupWatch {
 
     // Waiting tasks whose threads they wait on are done: started, as many at once as this computer has room for (runningRoom).
     // A wait counts done-unchecked as finished, so nothing here needs a check's verdict.
+    // How each start stands is read before the log is: one that failed in between had its failure counted already, and read the other way
+    // round it was tried once more than it should be, at once (startAgain).
+    const starts = new Map(g.tasks.flatMap((t) => (t.sid ? [[t.sid, this.d.opening?.(t.sid)] as const] : [])));
     g = groupOf(await this.d.events(parent));
     const fresh = await this.children(g);
-    const stateOf = (s: string) => fresh.get(s)?.facts.state;
-    const ended = (s: string) => fresh.get(s)?.facts.endSeq !== undefined;
+    const { stateOf, ended, where, never } = this.seats(g, fresh);
     const tasksOfSplit = (split: string) => g.tasks.filter((x) => x.split === split);
-    // Side by side, not one after another: each one's copy is made while the others' are (git's own adds stay in their per-repository
-    // line, and a port block is reserved at once in stack.ts), so a split's threads all run within about a second of Start. Each brief
-    // names the project's own check commands (checks-v2: threads prove their own work).
+    // Each one's copy is made while the others' are (git's own adds stay in their per-repository line, and a port block is reserved at
+    // once in stack.ts), so a split's threads all run within about a second of Start. Each brief names the project's own check commands
+    // (checks-v2: threads prove their own work).
     const commands = (await this.d.checkCommands?.(parent).catch(() => [])) ?? [];
-    // An overloaded computer starts no more while one of the group's threads runs (Arun, 2026-12-15: "Hold off heavy work when the
-    // machine is overloaded"; the load reached 116 on 2026-12-14): the tick looks again each minute. With none running, one starts anyway.
-    const busy = this.d.busy?.() === true && runningCount(g, stateOf, ended) > 0;
-    const starting = busy ? [] : startable(g, stateOf, ROOM, ended);
+    // An overloaded computer starts no more while one of the group's threads runs on it (Arun, 2026-12-15: "Hold off heavy work when the
+    // machine is overloaded"; the load reached 116 on 2026-12-14): the tick looks again each minute. With none running, one starts anyway,
+    // not a roomful at once. Threads on other computers take none of this one's room.
+    // The computer's room is shared by every group on it: two groups of 32 ran 18 at once where it has room for 9 (2026-12-22). What
+    // the others run here is taken off; a group with none running here may always start one, so none starves.
+    const others = [...this.runningHere].reduce((n, [p, k]) => (p === parent ? n : n + k), 0);
+    const mine = runningCount(g, stateOf, ended, where);
+    const shared = Math.max(ROOM - others, mine ? 0 : 1);
+    const max = this.d.busy?.() === true ? 1 : shared;
+    // First the ones that have a session and no coding tool.
+    const again = await this.startAgain(parent, pLane, g, fresh, max, starts);
+    if (again.handed) g = groupOf(await this.d.events(parent));
+    const gap = this.d.waits?.start ?? START_GAP_MS;
+    const starting = startable(g, stateOf, max - again.here, ended, { where, far: ROOM, not: (t) => !!t.unstarted && now - t.unstarted.at < gap });
+    this.runningHere.set(parent, mine + again.here + starting.filter((t) => !where(t)).length);
+    if (g.tasks.some((t) => !t.sid && !t.handed)) this.waitingGroups.add(parent);
+    else this.waitingGroups.delete(parent);
     // The group's agreements so far, so a thread started after one was made keeps to it from its first turn.
     const agreed = starting.length ? groupAgreements(parent, pState.title, g, await this.d.events(parent)) : "";
     await Promise.all(
       starting.map((t) => {
         const brief = childBrief(t, tasksOfSplit(t.split), { title: pState.title, asker: laneName(pState, pLane), sid: parent }, commands, agreed);
-        return this.d.open(parent, t, { brief }).catch(async (e: Error) => {
-          await note("", t.title, "cut", { detail: `didn't start: ${e.message.slice(0, 160)}` });
-        });
+        return this.d.open(parent, t, { brief }).catch((e: Error) => this.unstarted(parent, "", t.title, e.message));
       }),
     );
 
@@ -981,13 +1088,15 @@ export class GroupWatch {
       const k = t.sid ? kids.get(t.sid) : undefined;
       if (!k) continue;
       for (const act of watchChild(k.facts, g, now, waits)) {
+        // Given to the parent's agent already: never sent on again here.
+        if (t.handed && (act.kind === "quiet" || act.kind === "stuck")) continue;
         if (act.kind === "finished") {
           // No check per thread (Arun, 2026-12-15: "get rid of the checks we have in general after each turn and only do one big check
           // when we are bringing everything in"): the whole suite runs once, on the merged work, at Bring together. So one thread's
           // check no longer holds the group's other work (starts, stalls) for as long as the suite takes.
           await note(k.facts.sid, t.title, "finished", { endSeq: act.endSeq });
           await this.d.append(parent, { type: "group.update", sid: k.facts.sid, title: t.title, state: k.facts.state, text: capBack(lastSaid(k.events), 600, "in the thread"), files: k.facts.changed.length, ...(t.tool ? { tool: t.tool } : {}), ...(t.invite ? { invite: t.invite } : {}), ...(t.shared ? { shared: true as const } : {}) });
-          this.ended(parent, pLane, { title: t.title, state: k.facts.state, files: k.facts.changed.length, said: lastSaid(k.events), check: endCheckOf(k.events, act.endSeq).note.replace(/^Checked when brought together$/, "") });
+          this.ended(parent, pLane, { sid: k.facts.sid, endSeq: act.endSeq, title: t.title, state: k.facts.state, files: k.facts.changed.length, said: lastSaid(k.events), check: endCheckOf(k.events, act.endSeq).note.replace(/^Checked when brought together$/, "") });
           rolled = true;
         } else if (act.kind === "failed") {
           const v = k.events.findLast((e) => e.body.type === "proof.verdict" && e.body.run === act.endSeq);
@@ -998,12 +1107,16 @@ export class GroupWatch {
         } else if (act.kind === "blocked" || act.kind === "cut") {
           await note(k.facts.sid, t.title, act.kind, { endSeq: act.endSeq });
           await this.d.append(parent, { type: "group.update", sid: k.facts.sid, title: t.title, state: k.facts.state, text: capBack(lastSaid(k.events) || (act.kind === "cut" ? "It stopped short." : "It's waiting on you."), 600, "in the thread"), files: k.facts.changed.length, ...(t.tool ? { tool: t.tool } : {}), ...(t.invite ? { invite: t.invite } : {}), ...(t.shared ? { shared: true as const } : {}) });
-          this.ended(parent, pLane, { title: t.title, state: k.facts.state, files: k.facts.changed.length, said: lastSaid(k.events), check: "" });
+          // One cut short by an error is sent on by Friday itself in a minute (below): nothing for the parent's agent to do. One the
+          // person stopped, or out of usage, it hears of, and that it is left as it is.
+          const own = act.kind === "cut" && !k.facts.stopped && !k.facts.limited && now - k.facts.lastAt < STALE_MS;
+          if (!own) this.ended(parent, pLane, { sid: k.facts.sid, endSeq: act.endSeq, title: t.title, state: k.facts.state, files: k.facts.changed.length, said: lastSaid(k.events), check: "", ...(k.facts.stopped ? { why: "stopped" as const } : k.facts.limited ? { why: "limit" as const } : {}) });
         } else if (act.kind === "quiet" || act.kind === "stuck") {
           const mins = Math.max(1, Math.round((now - act.since) / 60_000));
           const said = lastSaid(k.events);
-          const why: StallWhy = act.kind === "stuck" ? "slow" : k.facts.endSeq === undefined ? "silent" : /\?\s*$/.test(lastLine(said)) ? "asked" : "stopped";
-          const what = stallWords(why, t.title, mins, said);
+          const cut = k.facts.state === "cut" ? k.events.find((e) => e.seq === k.facts.endSeq) : undefined;
+          const why: StallWhy | "failed" = act.kind === "stuck" ? "slow" : k.facts.state === "failed-check" ? "failed" : k.facts.endSeq === undefined ? "silent" : !cut && /\?\s*$/.test(lastLine(said)) ? "asked" : "stopped";
+          const what = cut ? `"${t.title}" stopped on an error${cut.body.type === "run.ended" && cut.body.error ? `: ${cut.body.error.split("\n")[0]!.slice(0, 160)}` : ""}` : why === "failed" ? `"${t.title}" failed its checks and didn't go on` : stallWords(why, t.title, mins, said);
           await note(k.facts.sid, t.title, act.kind, { detail: what });
           // Handled by Friday, never put to the person (Arun, 2026-12-14: "we shouldnt even get these messages everything needs to be
           // fully autonomous and the task fully completed").
@@ -1015,6 +1128,21 @@ export class GroupWatch {
           if (g.watched.some((w) => w.sid === k.facts.sid && w.kind === "claim" && !!w.detail && w.detail.startsWith(`${f} · `))) continue;
           await note(k.facts.sid, t.title, "crossover", { detail: act.file });
         }
+      }
+    }
+
+    // A thread the person stopped that another waits on: left as they left it, never sent on by Friday, but said once in Needs you, so
+    // the group never stands still without a word (Arun, 2026-12-22: "nothing is ever stuck silently").
+    {
+      const after = Math.min(this.d.waits?.quiet ?? QUIET_MS, 60_000);
+      const evs = await this.d.events(parent);
+      for (const t of g.tasks) {
+        const k = t.sid ? fresh.get(t.sid) : undefined;
+        if (!k?.facts.stopped || t.handed || finishedState(k.facts.state) || k.facts.state === "running" || now - k.facts.lastAt < after) continue;
+        const held = g.tasks.filter((x) => !x.sid && waitsStill(g, x, stateOf).includes(t));
+        if (!held.length || evs.some((e) => e.body.type === "group.escalated" && e.body.sid === t.sid && e.ts >= k.facts.lastAt)) continue;
+        const names = held.map((x) => `"${x.title}"`).join(", ");
+        await this.d.append(parent, { type: "group.escalated", id: randomBytes(4).toString("hex"), kind: "stuck", why: "stopped", sid: t.sid!, title: t.title, what: `"${t.title}" was stopped, and ${names} ${held.length === 1 ? "waits" : "wait"} on it. Keep it going, or open it.` });
       }
     }
 
@@ -1050,33 +1178,75 @@ export class GroupWatch {
     // Read again for the end check: the checks above may have kept their verdicts (group.checked) since.
     g = groupOf(await this.d.events(parent));
 
-    if (rolled) void this.roll(parent).catch((e: Error) => console.warn("[group] rehearse:", e.message));
+    // Bring together under way or lost: a clash let go by is asked again, then put to the person once; one a restart lost starts again.
+    await this.bringing(parent, pLane, g);
 
     // Every task done: the end check, from the checks that actually ran, and the merge order. Kept again only after a newer end.
-    const all = g.tasks.length > 0 && g.tasks.every((t) => t.sid && finishedState(stateOf(t.sid)));
-    const lastEnd = Math.max(0, ...g.watched.filter((w) => w.kind === "finished").map((w) => w.seq));
+    // One given to this thread's agent is over once that agent has done it. A thread opened on its own that never got a tool, or was never
+    // asked anything, has no end to wait for: either kept the group from ending, and its finished threads from coming together, for good.
+    const none = (t: GroupTask) => !!t.sid && (!!fresh.get(t.sid)?.facts.blank || (!t.split && never(t.sid)));
+    const all = g.tasks.some((t) => settled(t, stateOf)) && g.tasks.every((t) => settled(t, stateOf) || none(t));
+    // Not in a pass where every task is done: Bring together merges them now, and a rehearsal beside it in the same copies made it fail
+    // on index.lock (both groups of 32, 2026-12-22).
+    if (rolled && !all) this.rollSoon(parent);
+    const lastEnd = Math.max(0, ...g.watched.filter((w) => w.kind === "finished" || (w.kind === "woke" && w.detail?.startsWith("finish: "))).map((w) => w.seq));
     if (all && (!g.ended || g.ended.seq < lastEnd)) {
-      const rows: EndRow[] = g.tasks.map((t) => {
-        const k = fresh.get(t.sid!)!;
+      const over = g.tasks.flatMap((t) => ((k) => (k && !none(t) ? [{ t, k }] : []))(t.sid ? fresh.get(t.sid) : undefined));
+      const rows: EndRow[] = over.map(({ t, k }) => {
         const own = g.checked.findLast((c) => c.sid === t.sid && c.endSeq === k.facts.endSeq);
-        return { sid: t.sid!, title: t.title, state: k.facts.state, check: endCheckOf(k.events, k.facts.endSeq, own), files: k.facts.changed.length };
+        return { sid: t.sid!, title: t.title, state: k.facts.state, check: t.handed ? { by: "none", ok: null, note: "Finished in this thread instead" } : endCheckOf(k.events, k.facts.endSeq, own), files: k.facts.changed.length };
       });
-      const order = mergeOrder(g.tasks.map((t) => ({ sid: t.sid!, title: t.title, after: t.after, size: fresh.get(t.sid!)!.facts.size })));
+      const order = mergeOrder(over.map(({ t, k }) => ({ sid: t.sid!, title: t.title, after: t.after, size: k.facts.size })));
       const splits = [...new Set(g.tasks.map((t) => t.split).filter(Boolean))];
       // Then brought together by Friday, not waiting on the person (Arun, 2026-12-15: "you will handle bringing them automatically no
       // longer waiting on user"): every thread with work of its own, in merge order.
-      const sids = toBring(g.tasks, rows, order);
+      const sids = toBring(g.tasks.filter((t) => !t.handed), rows, order);
       // The same end check again, with nothing to bring in, is not kept again: a monitor thread that ends a turn every few minutes
       // re-posted the same End check card each time, nine times in one evening (2026-12-16, "Pi monitor" and "Pentest box").
-      if (g.ended && !sids.length && sameEnd(g.ended, rows, order)) return;
+      if (g.ended && !sids.length && sameEnd(g.ended, rows, order)) return void (await this.offTick(parent, g, mine));
       await this.d.append(parent, { type: "group.ended", rows, order, ...(splits.length === 1 ? { split: splits[0]! } : {}) });
-      if (sids.length && this.d.bring) void this.d.bring(parent, sids, splits.length === 1 ? splits[0] : undefined).catch((e: Error) => console.warn("[group] bring together:", e.message));
+      if (sids.length && this.d.bring) {
+        // It merges them itself.
+        clearTimeout(this.rolling.get(parent));
+        this.rolling.delete(parent);
+        void this.d.bring(parent, sids, splits.length === 1 ? splits[0] : undefined).catch((e: Error) => console.warn("[group] bring together:", e.message));
+      }
     }
+    await this.offTick(parent, g, mine);
+  }
+
+  /**
+   * A finished group with nothing open, nothing running or waiting and its Bring together over: off the minute's tick. Eight finished
+   * groups of 45 reread every minute held 558 MB more and stopped the server about 250 ms a minute, for a week (2026-12-22). It stays
+   * on the kept list, so a restart looks once, and any event of its threads (hear) puts it back on the tick.
+   */
+  private async offTick(parent: string, g: Group, running: number): Promise<void> {
+    if (!g.ended || g.open.length || running || g.tasks.some((t) => !t.sid && !t.handed)) return;
+    const events = await this.d.events(parent);
+    const last = events.findLast((e) => e.body.type === "split.combine");
+    const after = last && last.seq > g.ended.seq && last.body.type === "split.combine" ? last.body.view.state : null;
+    // Brought together and over, or nothing of its own to bring in: a Bring together going, lost or failed belongs on the tick.
+    if (after ? !["done", "empty", "stopped", "undone"].includes(after) : toBring(g.tasks.filter((t) => !t.handed), g.ended.rows, g.ended.order).length > 0) return;
+    this.known.delete(parent);
+    this.runningHere.delete(parent);
+    this.waitingGroups.delete(parent);
+  }
+
+  private rolling = new Map<string, NodeJS.Timeout>();
+  /**
+   * `roll`, once no more have finished for a while: every finish merges all the finished ones afresh, so forty finishing one by one were
+   * 820 merges (Arun, 2026-12-22).
+   */
+  private rollSoon(parent: string): void {
+    clearTimeout(this.rolling.get(parent));
+    const timer = setTimeout(() => (this.rolling.delete(parent), void this.roll(parent).catch((e: Error) => console.warn("[group] rehearse:", e.message))), this.d.waits?.roll ?? 60_000);
+    timer.unref?.();
+    this.rolling.set(parent, timer);
   }
 
   /**
    * The running merged branch (Arun, 2026-12-15: "Keep a running merged branch of finished threads, so Bring together becomes one
-   * step"): the finished threads, in merge order, merged off the parent's own HEAD in a hidden copy as each one finishes, and kept on
+   * step"): the finished threads, in merge order, merged off the parent's own HEAD in a hidden copy as they finish, and kept on
    * friday/<its branch>-together (thread-combine.ts togetherBranch). Nothing is checked here: the parent's agent checks what Bring together lands.
    * A conflict is Bring together's to settle, with both sides' intent.
    */
@@ -1091,14 +1261,130 @@ export class GroupWatch {
       return k && cwd && finishedState(k.facts.state) && !t.shared ? [{ sid: t.sid!, title: t.title, cwd, after: t.after, size: k.facts.size }] : [];
     });
     if (!done.length) return;
+    // Everything finished by now: Bring together's, not a rehearsal's.
+    if (g.tasks.every((t) => !t.sid || done.some((x) => x.sid === t.sid) || t.shared)) return;
     const order = mergeOrder(done.map((x) => ({ sid: x.sid, title: x.title, after: x.after, size: x.size })));
     const threads = order.map((sid) => done.find((x) => x.sid === sid)!).filter(Boolean);
     // The group's agreements: one still broken is a line in the rehearsal's note, never a stop.
     await this.d.rehearse(parent, threads.map((x) => ({ title: x.title, cwd: x.cwd })), agreementsOf(pEvents));
   }
 
+  /**
+   * After the group ended, while its threads are brought together (Arun, 2026-12-22: nothing is ever stuck silently):
+   * - a clash the parent's agent was asked to settle and whose turn ended without settling it (or that waited longer than a quiet
+   *   thread may) is asked once more; the same again, it goes to the person as one item, the sides to keep as its answers, gone
+   *   again as soon as it is settled either way;
+   * - a Bring together Friday started itself that a restart lost (it lived only in that run) or that stopped on an error is started
+   *   again, twice at most for one end. Threads already in are left out by Bring together itself.
+   */
+  private async bringing(parent: string, pLane: string, g: Group): Promise<void> {
+    if (!g.ended || !this.d.combining) return;
+    const events = await this.d.events(parent);
+    const at = events.findLastIndex((e) => e.body.type === "split.combine");
+    const last = events[at];
+    const view = last?.body.type === "split.combine" ? last.body.view : undefined;
+    const clashOpen = g.open.filter((o) => o.kind === "clash");
+    const live = view ? await this.d.combining(parent).catch(() => null) : null;
+    const settling = live?.state === "settling" && !!view && view.state === "settling";
+    // Moot asks: the clash they were about is settled, or nothing waits on one now.
+    const idx = view ? view.conflicts.length - 1 : -1;
+    const clashId = view ? `clash-${view.id}-${idx}` : "";
+    for (const o of clashOpen) if (!settling || o.id !== clashId) await this.d.append(parent, { type: "group.answered", id: o.id, choice: "moved" });
+    if (!view || last!.seq < g.ended.seq) return;
+    const auto = !view.steps.some((s) => s.kind === "checks");
+    if (settling) {
+      const c = view.conflicts[idx];
+      if (!c || c.settled) return;
+      // When it was first asked: the first card of this combine showing this clash.
+      const asked = events.find((e) => e.body.type === "split.combine" && e.body.view.id === view.id && e.body.view.state === "settling" && e.body.view.conflicts.length === idx + 1) ?? last!;
+      const pState = await this.d.state(parent);
+      const lane = leadOf(pState, pLane);
+      const running = runOf(pState, lane).status === "running";
+      const quiet = this.d.waits?.quiet ?? QUIET_MS;
+      const now = Date.now();
+      const endedSince = (seq: number) => !running && events.some((e) => e.seq > seq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "run.ended");
+      const again = g.watched.find((w) => w.sid === parent && w.kind === "retried" && w.seq > asked.seq && w.detail === `settle again: ${c.file}`);
+      const ours = c.ours ?? "what was already in";
+      const theirs = c.theirs ?? "the incoming thread";
+      if (!again) {
+        if (!endedSince(asked.seq) && now - asked.ts < quiet) return;
+        await this.d.append(parent, watchNote(parent, "Bring together", "retried", { detail: `settle again: ${c.file}` }));
+        // The first ask again in full (its excerpt of both sides), under one line saying it still waits.
+        const first = events.findLast((e) => e.seq > asked.seq && e.body.type === "instruction" && e.body.text.startsWith("[Friday] Bringing the threads together") && e.body.text.includes(c.file));
+        const head = `[Friday] Still waiting on you: nothing lands until ${c.file} is settled.`;
+        await this.d.instruct(parent, lane, first?.body.type === "instruction" ? `${head}\n\n${first.body.text}` : `${head} "${ours}" and "${theirs}" changed the same lines. Settle it now with manage_threads action "settle" (file "${c.file}", and keep "ours", "theirs" or "both", or the whole settled file as content, with why), so both threads' intent is kept.`);
+        return;
+      }
+      if (clashOpen.some((o) => o.id === clashId) || events.some((e) => e.body.type === "group.escalated" && e.body.id === clashId)) return;
+      if (!endedSince(again.seq) && now - again.ts < quiet) return;
+      await this.d.append(parent, {
+        type: "group.escalated",
+        id: clashId,
+        kind: "clash",
+        title: pState.title,
+        what: `Bringing the threads together waits on a clash in ${c.file}: "${ours}" and "${theirs}" changed the same lines, and the agent was asked twice to settle it. Pick what to keep.`,
+      });
+      return;
+    }
+    if (!auto || !this.d.bring) return;
+    // Lost to a restart (asking just marked its card ended) or stopped on an error: started again, twice at most for this end.
+    const lost = !live && !["done", "stopped", "undone", "empty"].includes(view.state) && (view.state !== "error" || !!view.error);
+    if (!lost) return;
+    const tries = g.watched.filter((w) => w.sid === parent && w.kind === "retried" && w.seq > g.ended!.seq && w.detail?.startsWith("bring again")).length;
+    if (tries >= 2) return;
+    const sids = toBring(g.tasks.filter((t) => !t.handed), g.ended.rows, g.ended.order);
+    if (!sids.length) return;
+    await this.d.append(parent, watchNote(parent, "Bring together", "retried", { detail: `bring again: ${view.state === "error" ? (view.error ?? "it stopped") : "Friday was restarted while it ran"}` }));
+    void this.d.bring(parent, sids, g.ended.split).catch((e: Error) => console.warn("[group] bring together again:", e.message));
+  }
+
+  /** Threads found never started that this Friday wasn't starting: counted as one try each, once. */
+  private cutOff = new Set<string>();
+
+  /**
+   * The group's threads with a session and no coding tool: its start failed, or Friday was closed in the middle of it. Neither a restart
+   * nor a message brings such a one back, and it held its place in the queue for good (Arun, 2026-12-22). Started again on the same
+   * session, twice at most and a little apart, as room allows; then its task is the parent's agent's. How many take this computer's room.
+   */
+  private async startAgain(parent: string, pLane: string, g: Group, kids: Awaited<ReturnType<GroupWatch["children"]>>, max: number, starts: ReadonlyMap<string, "now" | "done" | "failed" | undefined>): Promise<{ here: number; handed: boolean }> {
+    const out = { here: 0, handed: false };
+    if (g.paused) return out;
+    const { stateOf, ended, where } = this.seats(g, kids);
+    const room = max - runningCount(g, stateOf, ended, where);
+    const now = Date.now();
+    for (const t of g.tasks) {
+      if (t.handed) continue;
+      const k = t.sid ? kids.get(t.sid) : undefined;
+      let { n, at, why } = t.unstarted ?? { n: 0, at: 0, why: "" };
+      if (t.sid) {
+        if (!k?.facts.unattached || k.facts.stopped || k.facts.blank || !this.d.opening || !this.d.reopen) continue;
+        // One made since the look began is starting.
+        const how = starts.has(t.sid) ? starts.get(t.sid) : "now";
+        // One left like this a week ago is left, as the group itself is. One the person opened on its own told them it couldn't start.
+        if (how === "now" || now - k.facts.lastAt > 7 * 86_400_000 || (how === "failed" && !t.split)) continue;
+        if (how === "done" && now - k.facts.lastAt < QUIET_MS) continue;
+        if (how !== "failed" && !this.cutOff.has(t.sid)) {
+          this.cutOff.add(t.sid);
+          why = how ? "its coding tool never came up" : "Friday was closed while it was starting";
+          n++;
+          await this.d.append(parent, watchNote(t.sid, t.title, "cut", { detail: `${NOT_STARTED}${why}` }));
+        } else if (now - at < (this.d.waits?.start ?? START_GAP_MS)) continue;
+      }
+      if (n > START_AGAIN) {
+        await this.finishHere(parent, pLane, t, `"${t.title}" couldn't start, tried ${n} times: ${why}`, k);
+        out.handed = true;
+      } else if (t.sid) {
+        const far = !!where(t);
+        if (!far && out.here >= room) continue;
+        if (!far) out.here++;
+        this.d.reopen!(parent, t.sid, t);
+      }
+    }
+    return out;
+  }
+
   /** A failed check, up the ladder: the child once, then the parent's driver, then the person. */
-  private async failed(parent: string, pLane: string, g: Group, t: GroupTask, k: { facts: ReturnType<typeof factsOf>; events: SessionEvent[] }, endSeq: number, f: { command: string; tail: string }, sentBack = false): Promise<void> {
+  private async failed(parent: string, pLane: string, g: Group, t: GroupTask, k: { facts: ReturnType<typeof factsOf>; events: SessionEvent[]; state: SessionState }, endSeq: number, f: { command: string; tail: string }, sentBack = false): Promise<void> {
     const failures = g.watched.filter((w) => w.sid === k.facts.sid && w.kind === "failed").length + 1;
     await this.d.append(parent, watchNote(k.facts.sid, t.title, "failed", { endSeq, detail: f.command }));
     const step = ladder(failures);
@@ -1121,7 +1407,7 @@ export class GroupWatch {
    * got going is woken, one working long without a file change gets one word (a long read is no stall). Past that, or a check that
    * still fails after the parent's hint, the parent's own agent finishes the task. Each step is a line in "How they worked it out".
    */
-  private async carryOn(parent: string, pLane: string, g: Group, t: GroupTask, k: { facts: ReturnType<typeof factsOf>; events: SessionEvent[] }, why: StallWhy | "failed", what: string): Promise<void> {
+  private async carryOn(parent: string, pLane: string, g: Group, t: GroupTask, k: { facts: ReturnType<typeof factsOf>; events: SessionEvent[]; state: SessionState }, why: StallWhy | "failed", what: string): Promise<void> {
     const sid = k.facts.sid;
     // Counted since it last finished: a thread that finishes and is woken again (a monitor, one sent more work) starts afresh. Counted
     // over its whole life, a monitor told to carry on three times in an hour, finishing between, had its parent told to finish its task
@@ -1139,8 +1425,23 @@ export class GroupWatch {
     }
     if (why === "slow") return; // Still at work: left to it.
     if (g.watched.some((w) => w.sid === sid && w.seq > since && w.kind === "woke" && w.detail?.startsWith("finish"))) return;
-    await this.d.append(parent, watchNote(sid, t.title, "woke", { detail: `finish: ${what}` }));
-    await this.d.instruct(parent, pLane, `The linked thread "${t.title}" couldn't finish its task (${what}). Finish it yourself here, fully, then check it${t.task ? `: ${t.task}` : "."}`);
+    await this.finishHere(parent, pLane, t, what, k);
+  }
+
+  /**
+   * A task its own thread couldn't start or finish, given to the parent's agent: once that agent has ended a turn on it, it is over
+   * (groups.ts settled), so what waits on it starts and the group ends. What the thread did change stays in its copy, never merged in
+   * beside the parent's own work on the same task, so the parent's agent is told where it is.
+   */
+  private async finishHere(parent: string, pLane: string, t: GroupTask, what: string, k?: { facts: ReturnType<typeof factsOf>; state: SessionState }): Promise<void> {
+    await this.d.append(parent, watchNote(t.sid ?? "", t.title, "woke", { detail: `finish: ${what}` }));
+    const e = k?.state.engines[k.facts.lane];
+    const at = e?.workspace?.back?.path ?? (e?.computer ? "" : e?.cwd);
+    const n = t.shared ? 0 : (k?.facts.changed.length ?? 0);
+    const kept = n ? `\n\nWhat it had changed (${n} file${n === 1 ? "" : "s"}) isn't brought in: it is in its copy${at ? ` at ${at}` : ", on the computer it ran on"}. Take over what is good of it.` : "";
+    await this.d.instruct(parent, pLane, `${FINISH_HERE}${t.title}" couldn't finish its task (${what}). Finish it yourself here, fully, then check it${t.task ? `: ${t.task}` : "."}${kept}`);
+    // Its own "Try again" goes from Needs you: the task is carried on in the parent now.
+    if (t.sid && k) await this.d.append(t.sid, { type: "task.handed", lane: k.facts.lane, to: (await this.d.state(parent).catch(() => null))?.title ?? "" }).catch(() => {});
   }
 
   /** The parent's driver now (orchestration.ts leadOf), for a wake held a while: `was` when it can't be read. */
@@ -1163,7 +1464,7 @@ export class GroupWatch {
   }
 
   /** A child's end, put toward waking the parent's driver once, with any others ending within the batch. */
-  private ended(parent: string, lane: string, e: Parameters<typeof wakeText>[0][number]): void {
+  private ended(parent: string, lane: string, e: Ended): void {
     const was = this.ends.get(parent);
     if (was) return void was.list.push(e);
     const timer = setTimeout(() => void this.wake(parent, lane).catch((x) => console.error("[groups] wake", x)), this.d.waits?.batch ?? WAKE_BATCH_MS);
@@ -1175,13 +1476,16 @@ export class GroupWatch {
     const b = this.ends.get(parent);
     this.ends.delete(parent);
     if (!b?.list.length) return;
+    // An agent asleep on these threads is woken by its own wait (sleep.ts): only the ends it doesn't cover are told here.
+    if (this.d.sleepers) b.list = await this.d.sleepers(parent, await this.lead(parent, lane), b.list);
+    if (!b.list.length) return;
     const g = groupOf(await this.d.events(parent));
     const kids = await this.children(g);
-    const left = g.tasks.filter((t) => !t.sid || !finishedState(kids.get(t.sid)?.facts.state)).length - b.list.filter((x) => !finishedState(x.state)).length;
+    const { going, held } = whatIsLeft(g, (s) => kids.get(s)?.facts, new Set(b.list.map((x) => x.sid ?? "")));
     // Only with something to do (groups.ts wakeNeeded): the rest is said by each thread's Update card.
-    if (!wakeNeeded(b.list, Math.max(0, left))) return;
+    if (!wakeNeeded(b.list, going)) return;
     const changes = g.tasks.some((t) => t.sid && !t.shared && (kids.get(t.sid)?.facts.changed.length ?? 0) > 0);
-    await this.d.instruct(parent, await this.lead(parent, lane), wakeText(b.list, Math.max(0, left), changes));
+    await this.d.instruct(parent, await this.lead(parent, lane), wakeText(b.list, going, changes, held));
     await this.d.append(parent, watchNote("", "", "woke", { detail: b.list.map((x) => x.title).join(", ") }));
   }
 
@@ -1189,7 +1493,7 @@ export class GroupWatch {
    * The person's answer to an escalation: Try another tool (a fresh thread for the task on another tool, the old one stopped), Take it
    * over (its turn stopped; the page opens it), raise the budget, keep it paused, or put it aside.
    */
-  async answer(parent: string, id: string, choice: "tool" | "takeover" | "raise" | "stop" | "dismiss" | "decide" | "go", o: { usd?: number } = {}): Promise<{ ok: true; sid?: string } | { ok: false; error: string }> {
+  async answer(parent: string, id: string, choice: "tool" | "takeover" | "raise" | "stop" | "dismiss" | "decide" | "go" | ClashPick, o: { usd?: number } = {}): Promise<{ ok: true; sid?: string } | { ok: false; error: string }> {
     // Claimed before anything is awaited: two quick presses both found it open, and Try another tool opened two threads.
     const claim = `${parent}:${id}`;
     if (this.answering.has(claim)) return { ok: false, error: "That was already answered." };
@@ -1202,7 +1506,7 @@ export class GroupWatch {
   }
   private answering = new Set<string>();
 
-  private async answerOnce(parent: string, id: string, choice: "tool" | "takeover" | "raise" | "stop" | "dismiss" | "decide" | "go", o: { usd?: number }): Promise<{ ok: true; sid?: string } | { ok: false; error: string }> {
+  private async answerOnce(parent: string, id: string, choice: "tool" | "takeover" | "raise" | "stop" | "dismiss" | "decide" | "go" | ClashPick, o: { usd?: number }): Promise<{ ok: true; sid?: string } | { ok: false; error: string }> {
     const g = groupOf(await this.d.events(parent));
     const e = g.open.find((x) => x.id === id);
     if (!e) return { ok: false, error: "That was already answered." };
@@ -1211,6 +1515,15 @@ export class GroupWatch {
       if (!usdNow) return { ok: false, error: "Say the new budget." };
       await this.d.append(parent, { type: "group.budget", usd: usdNow });
       await this.d.append(parent, { type: "group.resumed" });
+    }
+    if (choice === "ours" || choice === "theirs" || choice === "both") {
+      if (e.kind !== "clash" || !this.d.settleClash) return { ok: false, error: "Pick one of its answers." };
+      const r = await this.d.settleClash(parent, choice);
+      // Settled a moment before by the agent: the ask is moot, not an error.
+      if (!r.ok && !/already settled|Nothing here is waiting/.test(r.error)) return r;
+      await this.d.append(parent, { type: "group.answered", id, choice: r.ok ? choice : "moved" });
+      this.schedule(parent, 300);
+      return { ok: true };
     }
     let opened: string | undefined;
     // Let it decide (it asked) or Keep it going (it stopped short): a word to the thread, which carries on in place.

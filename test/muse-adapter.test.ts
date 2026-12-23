@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { ADAPTERS, muse, uuidv7, type AdapterOut, type TurnSpec } from "../src/runner/adapters.js";
 
@@ -155,4 +156,20 @@ test("Muse runs one process a turn, never the kept ACP process, and says whether
   assert.deepEqual(status.args, ["usage", "--json"]);
   assert.ok(status.signedIn!.test('{"plan":"free"}'));
   assert.ok(!status.signedIn!.test("muse usage: not logged in: run `muse login` first"));
+});
+
+test("a folder reached through a link, and one beside it, are named to Muse by their real paths", () => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), "friday-muse-link-")));
+  for (const d of ["shop", "docs"]) {
+    mkdirSync(path.join(home, "real", d), { recursive: true });
+    symlinkSync(path.join(home, "real", d), path.join(home, d), "junction");
+  }
+  const writes: Frame[] = [];
+  const turn = { prompt: "Go", system: "", resumeId: null, mode: "full", dirs: [path.join(home, "docs"), "/not/there"] } as TurnSpec;
+  const parser = muse.parser(turn, { cwd: path.join(home, "shop"), write: (l) => writes.push(JSON.parse(l)), end: () => {} });
+  parser(JSON.stringify({ jsonrpc: "2.0", id: 0, result: {} }));
+  const start = writes.find((w) => w.method === "session/start")!;
+  assert.equal(start.params.workspaceRoot, path.join(home, "real", "shop"));
+  parser(JSON.stringify({ jsonrpc: "2.0", id: start.id, result: { session: { sessionId: start.params.sessionId } } }));
+  assert.deepEqual(writes.find((w) => w.method === "turn/start")!.params.workspaceRoots, [path.join(home, "real", "shop"), path.join(home, "real", "docs"), "/not/there"]);
 });

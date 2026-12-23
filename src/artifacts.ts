@@ -66,6 +66,8 @@ export interface Artifact {
   last: ArtifactAuthor;
   /** Every mate that made or changed it, in the order they first did. */
   hands: ArtifactAuthor[];
+  /** The mate whose Work the person made it in, by lane; its own ones are in `hands`. */
+  place?: string;
   version: number;
   changes: ArtifactChange[];
   notes: ArtifactNote[];
@@ -242,6 +244,24 @@ function current(raw: Artifact): Artifact {
   return { ...a, kind: k.kind, ...(k.meta ? { meta: { ...k.meta, ...a.meta } } : {}) };
 }
 
+/** A Doc's words with what Markdown writes them with taken out, and the spaces: the same whether read from its source or off the page. */
+const bareWords = (t: string) =>
+  t
+    .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, e: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e] ?? " ")
+    .replace(/[\s*_~`#>|\\[\]+-]/g, "");
+/**
+ * Whether `quote` is a passage of it: as written, or for a Doc as the person sees it, its bold, code, links and list marks not
+ * shown (a comment on any of those was refused, the 2026-12-22 desktop pass).
+ */
+export function quotesIt(a: Pick<Artifact, "kind" | "body">, quote: string): boolean {
+  if (a.body.includes(quote)) return true;
+  if (a.kind !== "doc" || !bareWords(quote)) return false;
+  const shown = a.body
+    .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")
+    .replace(/^[\s>]*(?:\d+[.)]|[-*+]\s+\[[ xX]\])\s/gm, "");
+  return bareWords(shown).includes(bareWords(quote));
+}
+
 /**
  * The artifacts of every session, as files: one folder per session, one JSON file per artifact. Writes to one artifact go one after
  * another, so two mates' edits at once never lose either.
@@ -322,10 +342,10 @@ export class ArtifactStore {
     return run;
   }
 
-  async make(sid: string, by: ArtifactAuthor, kind: ArtifactKind, title: string, body: string, meta?: ArtifactMeta): Promise<Artifact> {
+  async make(sid: string, by: ArtifactAuthor, kind: ArtifactKind, title: string, body: string, meta?: ArtifactMeta, place?: string): Promise<Artifact> {
     const now = Date.now();
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || kind;
-    const a: Artifact = { id: `${slug}-${id()}`, kind, title: clip(title.trim(), 120), body, ...(meta && Object.keys(meta).length ? { meta } : {}), by, created: now, updated: now, last: by, hands: [by], version: 1, changes: [], notes: [], history: [] };
+    const a: Artifact = { id: `${slug}-${id()}`, kind, title: clip(title.trim(), 120), body, ...(meta && Object.keys(meta).length ? { meta } : {}), by, created: now, updated: now, last: by, hands: [by], ...(place ? { place } : {}), version: 1, changes: [], notes: [], history: [] };
     await this.save(sid, a);
     return a;
   }
@@ -410,7 +430,7 @@ export class ArtifactStore {
 
   async note(sid: string, aid: string, by: ArtifactAuthor, text: string, quote?: string, how?: { kind?: ArtifactNote["kind"]; to?: ArtifactAuthor }): Promise<ArtifactNote | { error: string } | null> {
     return this.change<ArtifactNote | { error: string }>(sid, aid, (a) => {
-      if (quote && !a.body.includes(quote)) return { next: null, out: { error: `"${clip(quote, 80)}" isn't in it. Quote the passage exactly as it is written, or leave quote out for a note on the whole thing.` } };
+      if (quote && !quotesIt(a, quote)) return { next: null, out: { error: `"${clip(quote, 80)}" isn't in it. Quote the passage exactly as it is written, or leave quote out for a note on the whole thing.` } };
       const kind = how?.kind ?? (/\?\s*$/.test(text.trim()) ? "question" : "note");
       const n: ArtifactNote = { id: id(), at: Date.now(), ...by, text: clip(text.trim(), 2000), ...(quote ? { quote } : {}), ...(kind !== "note" ? { kind } : {}), ...(how?.to ? { to: how.to } : {}) };
       return { next: { ...a, notes: [...a.notes, n].slice(-40), hands: a.hands.some((h) => h.lane === by.lane) ? a.hands : [...a.hands, by] }, out: n };

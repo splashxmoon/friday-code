@@ -24,6 +24,14 @@ export function visibleComposer(from: Element | null = document.activeElement): 
 export function prefillComposer(text: string) {
   const el = visibleComposer();
   if (!el) return;
+  // What was typed is replaced as an edit of the box's own (thread-3): ⌘Z brings it back, where setting the value threw it away for
+  // good. execCommand is the one way a page's change joins the box's undo; it says false where it can't, and the value is set then.
+  el.focus();
+  el.select();
+  if (el.value && typeof document.execCommand === "function" && document.execCommand("insertText", false, text) && el.value === text) {
+    el.setSelectionRange(text.length, text.length);
+    return;
+  }
   const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
   // Emptied first as React sees it, so the words read as a change even when they are the ones the box last held before it was
   // cleared: otherwise React heard nothing, the box showed them and Send stayed off (2026-10-28 QA: Edit on a queued message).

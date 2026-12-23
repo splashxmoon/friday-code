@@ -145,10 +145,23 @@ test("from any session a coding tool sees, reads, searches and tells the others 
   assert.ok((await call("start_session", { title: "x", task: "y", folder: path.join(home, "nope") })).isError, "a folder that isn't there");
   // A session an agent started starts none of its own: sessions don't fan out into sessions.
   assert.match((await app.mesh.call(id!, MAIN_LANE, "start_session", { title: "More", task: "Go on" })).output, /linked threads don.t start threads of their own/);
-  // Many at once from one run: no more than the run may ask for, however they arrive.
-  const burst = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => call("start_session", { title: `Burst ${i}`, task: "Do a thing" })));
-  assert.equal(burst.filter((r) => /Put to the person/.test(r.output)).length, 1, `four a run, three already asked for: ${burst.map((r) => r.output).join(" / ")}`);
-  assert.ok(burst.some((r) => /4 is the most/.test(r.output)));
+  // More than four from one turn, in as many calls as it likes, each kept (Arun, 2026-12-22: "Friday caps a run at four threads, so the
+  // other seven are written but not started: WHY ARE WE CAPPING").
+  const seven = await call("start_session", { threads: Array.from({ length: 7 }, (_, i) => ({ title: `More ${i + 1}`, task: "Do a thing" })) });
+  assert.match(seven.output, /Put to the person as a card: 7 threads \(.*"More 7"\)/);
+  // A wait is matched whatever its capitals; one that can't be kept, and a thread with no task, are said, never dropped quietly.
+  const waits = await call("start_session", { threads: [{ title: "Page", task: "Do a thing", after: ["api", "Schema"] }, { title: "Api", task: "Do a thing" }, { title: "Empty" }] });
+  assert.match(waits.output, /Left out: 1 with no title or no task\. Waits not kept, so these threads don't wait on them: "Page" on "Schema" \(no thread by that name in this split\)\./);
+  const page = (await app.store.events(code.sessionId)).findLast((e) => e.body.type === "split.proposed");
+  assert.deepEqual(page?.body.type === "split.proposed" && page.body.threads[0]!.after, ["Api"]);
+  // One going round in a loop stops at forty, and is told none was dropped quietly: how many it may still ask for, and when.
+  const loop = await call("start_session", { threads: Array.from({ length: 31 }, (_, i) => ({ title: `Loop ${i + 1}`, task: "Do a thing" })) });
+  assert.ok(loop.isError);
+  assert.match(loop.output, /31 threads on top of 12 asked for already, and one turn may ask for 40.*None of these was put to the person\. Ask for up to 28 now, and the rest in your next turn/);
+  // Many at once: no more than the turn may ask for, however they arrive.
+  const burst = await Promise.all(Array.from({ length: 33 }, (_, i) => i + 1).map((i) => call("start_session", { title: `Burst ${i}`, task: "Do a thing" })));
+  assert.equal(burst.filter((r) => /Put to the person/.test(r.output)).length, 28, `forty a turn, twelve already asked for: ${burst.map((r) => r.output).join(" / ")}`);
+  assert.ok(burst.some((r) => /one turn may ask for 40/.test(r.output)));
 
   // The team, from a Code session: a teammate made, said in the Team room; a room of it.
   const site = path.join(home, "site");

@@ -8,11 +8,10 @@ import { EngineMark } from "../AgentSwitch.js";
 import { FoldersGiven, TeammateChanged, ToolSwitched } from "../Teammates.js";
 import { FridayMark } from "../icons.js";
 import { HuddleCard } from "../Huddle.js";
-import { IdeLink } from "../ide/IdeLink.js";
 import { ProposedSkill } from "../CrewSkills.js";
 import { RouteWhy, RoutedForecast } from "../RouteWhy.js";
 import { Suspense, lazy, memo } from "react";
-import { agentNameFor } from "../agent-name.js";
+import { agentNameAsRan, agentNameFor, toolAt } from "../agent-name.js";
 import { canDriveLane, driverOf, runOf } from "../../session/projection.js";
 import { cappedText } from "../../run-budget.js";
 import { carried } from "../carried.js";
@@ -37,6 +36,7 @@ import { FlowBoard, FlowBrief } from "./flow.js";
 import { CarryOn, CompactLine, ContinueAll, QuietLine, ROOM, RoomCard, SignedOutNote, StoppedAgain, clockTime, cutNote, kTokens, listOf, reviewVia, withCode } from "./run-block.js";
 import { OvernightOffer, PermissionCard, RuleSavedLine } from "./permissions.js";
 import { ProofLine } from "../proof-line.js";
+import { folderGone } from "../RunReview.js";
 import { DiffCard, MODE_LABEL } from "./diff-card.js";
 import { LandedLine } from "./landed-card.js";
 import { swapLine } from "../swap-line.js";
@@ -376,7 +376,6 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
                   Create pull request
                 </a>
               )}
-              {!!pr && isLocal() && newestPr(ctx.events) === ev.seq && <IdeLink className="link-btn" pr={{ folder: state.engines[lane]?.cwd, base: b.base, head: b.branch, url: b.prUrl }} />}
               {manual && (
                 <button
                   type="button"
@@ -515,7 +514,7 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
     case "resume.cancelled":
       return (
         <Notice ev={ev} icon={ClockIcon} tone={b.why ? "warn" : "control"}>
-          {b.why ? `${agentNameFor(ctx.state, ev.lane ?? MAIN_LANE)} didn't carry on by itself: ${b.why}` : `${ev.actor.name.split(/\s+/)[0]} called off ${agentNameFor(ctx.state, ev.lane ?? MAIN_LANE)} carrying on by itself.`}
+          {((name) => (b.why ? `${name} didn't carry on by itself: ${b.why}` : `${ev.actor.name.split(/\s+/)[0]} called off ${name} carrying on by itself.`))(agentNameAsRan(ctx.state, ev.lane ?? MAIN_LANE, toolAt(ctx.events, ev.lane ?? MAIN_LANE, ev.seq)))}
         </Notice>
       );
     case "run.capped":
@@ -541,13 +540,16 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
           {(ev as Ev<"guard.refused">).body.why} Refused <code>{(ev as Ev<"guard.refused">).body.item.slice(0, 120)}</code>.
         </Notice>
       );
-    case "run.guarded":
+    case "run.guarded": {
+      // Handed to another tool straight after (app.ts switchTool): "Tell it to carry on" asked for an answer nobody waited for (thread-10).
+      const handed = ctx.events.some((e) => e.seq > ev.seq && (e.lane ?? MAIN_LANE) === (ev.lane ?? MAIN_LANE) && e.actor.kind === "system" && e.body.type === "chat" && / so Friday handed the task to /.test(e.body.text));
       return (
         // A pause that protects the run, not a failure: said like the pause it is, with the command as code.
         <Notice ev={ev} icon={PauseIcon} tone="warn">
-          {withCode(runawayText(b))}
+          {withCode(handed ? runawayText(b).replace(/ Tell it to carry on.*$/, "") : runawayText(b))}
         </Notice>
       );
+    }
     case "lane.othersFull":
       return (
         <Notice ev={ev} icon={SettingsIcon} tone="control">
@@ -672,7 +674,9 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
           {b.action === "pull"
             ? `${who} pulled the upstream's new commits${b.note ? `: ${b.note.split("\n").find((l) => /files? changed|Already up to date|Fast-forward/.test(l)) ?? ""}` : ""}`
             : b.action === "sync"
-              ? `${who} synced the branch with its upstream`
+              ? b.note?.startsWith("Sync stopped:")
+                ? `${who} pressed Sync. ${b.note}: resolve them in Changes, or Abort.`
+                : `${who} synced the branch with its upstream`
               : b.action === "force"
                 ? `${who} force pushed the branch, with lease`
                 : b.action === "abort"
@@ -692,7 +696,7 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
       // A redo of a whole rewind says so, rather than "a run" between two rewinds (wave 4).
       const undone = redo ? reversedBy(ctx.events, ev) : undefined;
       const undoneRewind = undone?.body.type === "folder.restored" && undone.body.whole === true;
-      const mayRedo = !redo && !reversed && (ctx.me.role === "owner" || driverOf(state, ev.lane ?? MAIN_LANE)?.id === me.id);
+      const mayRedo = !redo && !reversed && !folderGone(state, ev.lane ?? MAIN_LANE) && (ctx.me.role === "owner" || driverOf(state, ev.lane ?? MAIN_LANE)?.id === me.id);
       return (
         <Notice ev={ev} icon={redo ? Redo2Icon : Undo2Icon} tone="control">
           {/* A redo changes the files again, as the run had them: "put back" was the undo's word (2026-11-04 retest). */}
@@ -897,13 +901,14 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
       const lane = ev.lane ?? MAIN_LANE;
       if (b.outcome === "error" && signedOut(b.error)) {
         const latest = ctx.events.findLast((e) => e.body.type === "run.ended" && (e.lane ?? MAIN_LANE) === lane)?.seq === ev.seq;
-        return <SignedOutNote ctx={ctx} lane={lane} latest={latest} />;
+        const ran = (ctx.events.findLast((x) => x.seq < ev.seq && x.body.type === "engine.attached" && (x.lane ?? MAIN_LANE) === lane)?.body as { engine?: { tool?: string } } | undefined)?.engine?.tool;
+        return <SignedOutNote ctx={ctx} lane={lane} latest={latest} ran={ran} />;
       }
       // Cut by Friday restarting before the run said anything (so no reply of its own carries the note): the turn is put back and
       // carries on once the runner is back, so it is said quietly, as a reply's own restart note is, never in red (spec 13).
       if (b.outcome === "error" && cutShort(b.error)) {
         const latest = ctx.events.findLast((e) => e.body.type === "run.ended" && (e.lane ?? MAIN_LANE) === lane)?.seq === ev.seq;
-        const name = agentNameFor(state, lane);
+        const name = agentNameAsRan(state, lane, toolAt(ctx.events, lane, ev.seq));
         return (
           <Notice ev={ev} icon={RotateCwIcon}>
             {cutNote(b.error, name, latest)}
@@ -912,7 +917,7 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
       }
       // An own model's window too small for the step even after Friday fitted it and sent it again (agent/window.ts roomError):
       // how big each was and what to do, never the server's raw text, and no Try again that would send the same request.
-      if (b.outcome === "error" && ROOM.test(b.error ?? "")) return <RoomCard ev={ev} error={b.error!} name={agentNameFor(state, lane)} />;
+      if (b.outcome === "error" && ROOM.test(b.error ?? "")) return <RoomCard ev={ev} error={b.error!} name={agentNameAsRan(state, lane, toolAt(ctx.events, lane, ev.seq))} />;
       return (
         <Notice ev={ev} icon={XIcon} tone="danger">
           {/* A tool's raw error (a stack trace) is said as what it means, the trace itself one click away (Arun, 2026-10-29:
@@ -923,11 +928,11 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
           <span className="kit-fail">Failed</span>
           {b.error && !saysItAll(b.error) ? (
             <details className="stop-detail">
-              <summary>{agentNameFor(state, lane)} hit an error · {plainError(b.error)}</summary>
+              <summary>{agentNameAsRan(state, lane, toolAt(ctx.events, lane, ev.seq))} hit an error · {plainError(b.error)}</summary>
               <pre>{b.error}</pre>
             </details>
           ) : (
-            <>{agentNameFor(state, lane)} hit an error · {plainError(b.error)}</>
+            <>{agentNameAsRan(state, lane, toolAt(ctx.events, lane, ev.seq))} hit an error · {plainError(b.error)}</>
           )}
           {b.outcome === "error" && !planLimitHit(b.error) && <StoppedAgain ctx={ctx} lane={lane} seq={ev.seq} />}
         </Notice>
@@ -942,7 +947,7 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
         const lane = ev.lane ?? MAIN_LANE;
         return (
           <Notice ev={ev} icon={FoldVerticalIcon}>
-            {b.idle ? "Tidied the context while idle" : <>{agentNameFor(ctx.state, lane)} compacted its context{b.before ? ` from ${kTokens(b.before)} tokens` : ""}</>}
+            {b.idle ? "Tidied the context while idle" : <>{agentNameAsRan(ctx.state, lane, toolAt(ctx.events, lane, ev.seq))} compacted its context{b.before ? ` from ${kTokens(b.before)} tokens` : ""}</>}
             {b.idle ? "" : b.auto ? ", as it filled up" : ""}
           </Notice>
         );

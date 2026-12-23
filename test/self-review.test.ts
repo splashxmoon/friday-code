@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
-import path from "node:path";
 import { test } from "node:test";
 import { reachForMessage } from "../src/client/smartReach.js";
 import { OPEN_PR_ASK, parseReview, readReview, reviewCounts, SELF_REVIEW_ASK, TICKET_REVIEW_STEP } from "../src/client/self-review.js";
 
-const require = createRequire(import.meta.url);
 
 test("a review report is read, with bad parts made safe", () => {
   const f = parseReview(JSON.stringify([
@@ -46,71 +43,4 @@ test("the asks name the fence and the pull request", () => {
   assert.match(TICKET_REVIEW_STEP, /friday-review/);
   assert.match(OPEN_PR_ASK, /Open the pull request now/);
   assert.doesNotMatch(SELF_REVIEW_ASK + TICKET_REVIEW_STEP, /VS Code/);
-});
-
-test("the IDE makes threads only for findings with a file, relative ones from the folder", () => {
-  const { reviewThreads, watchReview } = require("../src/vscode-ext/friday/review.js");
-  const root = path.join(path.sep, "w", "app");
-  const t = reviewThreads(
-    [
-      { title: "A", severity: "bug", status: "fixed", detail: "d", file: "src/a.ts", line: 8 },
-      { title: "B", severity: "for-you", status: "open", detail: "", file: "", line: 0 },
-      { title: "C", severity: "test", status: "open", detail: "", file: path.join(root, "c.ts"), line: 0 },
-    ],
-    root,
-  );
-  assert.equal(t.length, 2);
-  assert.equal(t[0].file, path.join(root, "src", "a.ts"));
-  assert.equal(t[0].label, "Bug · fixed");
-  assert.equal(t[1].line, 1);
-  assert.equal(t[1].label, "Test · open");
-  // Without the comments API (an older IDE, a test's stand-in) it quietly does nothing.
-  process.env.FRIDAY_URL = "http://127.0.0.1:1";
-  process.env.FRIDAY_VSCODE_TOKEN = "x";
-  const subs: unknown[] = [];
-  watchReview({ subscriptions: subs }, {});
-  assert.equal(subs.length, 0);
-});
-
-test("the IDE draws each finding as a read-only thread, and replaces them when a newer review comes", async () => {
-  const { watchReview } = require("../src/vscode-ext/friday/review.js");
-  const made: { file: string; line: number; canReply?: boolean; disposed?: boolean; collapsibleState?: number; comments: { body: string; label: string }[] }[] = [];
-  const vscode = {
-    comments: { createCommentController: () => ({ createCommentThread: (uri: { fsPath: string }, range: { line: number }, comments: never[]) => { const t = { file: uri.fsPath, line: range.line + 1, comments, dispose() { t.disposed = true; } } as (typeof made)[number] & { dispose(): void }; made.push(t); return t; }, dispose() {} }) },
-    CommentThreadCollapsibleState: { Collapsed: 0, Expanded: 1 },
-    CommentMode: { Preview: 1 },
-    Uri: { file: (p: string) => ({ fsPath: p }) },
-    Range: class { constructor(public line: number) {} },
-  };
-  let body = { seq: 1, folder: path.join(path.sep, "w"), findings: [{ title: "Bug A", severity: "bug", status: "open", detail: "why", file: "a.ts", line: 3 }] };
-  const real = globalThis.fetch;
-  globalThis.fetch = (async (_u: string, init: { headers: Record<string, string> }) => ((init.headers["x-friday-vscode"] === "tok") ? { ok: true, json: async () => body } : { ok: false })) as never;
-  process.env.FRIDAY_URL = "http://x";
-  process.env.FRIDAY_VSCODE_TOKEN = "tok";
-  const subs: { dispose(): void }[] = [];
-  try {
-    watchReview({ subscriptions: subs }, vscode);
-    await new Promise((r) => setTimeout(r, 50));
-    assert.equal(made.length, 1);
-    assert.equal(made[0]!.file, path.join(path.sep, "w", "a.ts"));
-    assert.equal(made[0]!.line, 3);
-    assert.equal(made[0]!.canReply, false);
-    assert.equal(made[0]!.collapsibleState, 1);
-    // The title heads the thread and the body is what the finding says: neither repeated.
-    assert.equal((made[0] as { label?: string }).label, "Bug A");
-    assert.equal(made[0]!.comments[0]!.body, "why");
-    // Plain text: the agent's words are not Markdown.
-    assert.equal(typeof made[0]!.comments[0]!.body, "string");
-    assert.equal(made[0]!.comments[0]!.label, "Bug · open");
-    // A newer review replaces them: the first thread is disposed and the new one drawn; the same seq draws nothing again.
-    body = { seq: 2, folder: path.join(path.sep, "w"), findings: [{ title: "Bug B", severity: "test", status: "fixed", detail: "", file: "b.ts", line: 9 }] };
-    await new Promise((r) => setTimeout(r, 4400));
-    assert.equal(made[0]!.disposed, true);
-    assert.equal(made.length, 2);
-    assert.match(made[1]!.comments[0]!.body, /Bug B/);
-    assert.equal(made[1]!.collapsibleState, 0);
-  } finally {
-    for (const s of subs) s.dispose();
-    globalThis.fetch = real;
-  }
 });

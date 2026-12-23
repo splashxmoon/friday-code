@@ -47,8 +47,6 @@ export function ToolUpdateButton({ tool }: { tool: EngineTool }) {
         Updating
       </span>
     );
-  if (said) return <span className={`mb-tool-upd ${said.ok ? "ok" : "bad"}`} title={said.ok ? undefined : said.text}>{said.ok ? said.text : "Couldn't update"}</span>;
-  if (!u?.outdated || !u.how) return null;
   const update = async () => {
     if (!who) return;
     setBusy(true);
@@ -62,6 +60,18 @@ export function ToolUpdateButton({ tool }: { tool: EngineTool }) {
       void look();
     }
   };
+  if (said?.ok) return <span className="mb-tool-upd ok">{said.text}</span>;
+  // Failed: the reason a hover away, and the button again to try once more (settings-23: it said "Couldn't update" for good).
+  if (said)
+    return (
+      <span className="mb-tool-upd bad" role="alert" title={said.text}>
+        Couldn't update
+        <button type="button" className="btn small mb-tool-go mb-tool-upd-btn" onClick={() => (setSaid(null), void update())}>
+          Try again
+        </button>
+      </span>
+    );
+  if (!u?.outdated || !u.how) return null;
   return (
     <button type="button" className="btn small mb-tool-go mb-tool-upd-btn" title={`${ENGINE_NAMES[tool]} ${u.version} → ${u.latest}, with ${u.how}`} onClick={() => void update()}>
       Update
@@ -74,19 +84,20 @@ export function ToolUpdateButton({ tool }: { tool: EngineTool }) {
  * Keep coding tools up to date: on or off, how many are behind, and the change. The row itself is Settings' (settings/rows.tsx),
  * so this file, which the sidebar's machine card loads, stays free of Settings' kit.
  */
-export function useAutoUpdate(identity: Identity): { auto: boolean; behind: number; set: (on: boolean) => Promise<void> } | null {
+export function useAutoUpdate(identity: Identity): { auto: boolean; behind: number; set: (on: boolean) => Promise<boolean> } | null {
   useToolUpdates(identity);
   const s = useSyncExternalStore(sub, () => state);
   if (!s) return null;
   const behind = s.tools.filter((t) => t.outdated && t.how).length;
   const set = async (on: boolean) => {
-    if (!who) return;
+    if (!who) return false;
     try {
       const r = await hostApi<{ auto: boolean }>(who, "/api/runner/tools.updates.auto", { method: "POST", body: JSON.stringify({ on }) });
       state = { ...s, auto: r.auto };
       emit();
+      return true;
     } catch {
-      // Left as it was.
+      return false; // Left as it was; the switch says it didn't save (settings-7).
     }
   };
   return { auto: s.auto, behind, set };

@@ -73,6 +73,13 @@ export interface StreamingResponseProps {
   actionsClassName?: string;
 }
 
+/** The mark on Quote, solid as the kit's own glyphs are. */
+export const QuoteGlyph = ({ className }: { className?: string }) => (
+  <svg viewBox="0 0 16 16" className={className} fill="currentColor" aria-hidden="true">
+    <path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h2A1.5 1.5 0 0 1 8 4.5v2.2c0 2.6-1.3 4.6-3.6 5.8a.6.6 0 0 1-.8-.8c.9-.9 1.4-1.9 1.5-3.2H4.5A1.5 1.5 0 0 1 3 7V4.5Zm6 0A1.5 1.5 0 0 1 10.5 3h2A1.5 1.5 0 0 1 14 4.5v2.2c0 2.6-1.3 4.6-3.6 5.8a.6.6 0 0 1-.8-.8c.9-.9 1.4-1.9 1.5-3.2h-.6A1.5 1.5 0 0 1 9 7V4.5Z" />
+  </svg>
+);
+
 function ResponseAction({
   label,
   active = false,
@@ -186,10 +193,7 @@ export function StreamingResponse({
               {/* Quote beside Copy (Arun, 2026-11-04: "make clicking quote easier too"), in the bar's own 28px ghost style. */}
               {onQuote ? (
                 <ResponseAction label="Quote in your message" onClick={(e) => onQuote(e.currentTarget)}>
-                  {/* Solid, as the kit's own glyphs beside it are. */}
-                  <svg viewBox="0 0 16 16" className="size-4" fill="currentColor" aria-hidden="true">
-                    <path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h2A1.5 1.5 0 0 1 8 4.5v2.2c0 2.6-1.3 4.6-3.6 5.8a.6.6 0 0 1-.8-.8c.9-.9 1.4-1.9 1.5-3.2H4.5A1.5 1.5 0 0 1 3 7V4.5Zm6 0A1.5 1.5 0 0 1 10.5 3h2A1.5 1.5 0 0 1 14 4.5v2.2c0 2.6-1.3 4.6-3.6 5.8a.6.6 0 0 1-.8-.8c.9-.9 1.4-1.9 1.5-3.2h-.6A1.5 1.5 0 0 1 9 7V4.5Z" />
-                  </svg>
+                  <QuoteGlyph className="size-4" />
                 </ResponseAction>
               ) : null}
               {/* Copy and the thumbs: the kit's bar, faded until the answer is pointed at; a thumbs down unfolds its reasons on a

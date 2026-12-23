@@ -70,6 +70,7 @@ export default function ReleasePage({ identity, root: asked, recents, onPick }: 
     },
     [identity, root],
   );
+  const saveVersion = () => void call("release.version", { version }).then((r) => r && setEdit(false));
   useEffect(() => {
     setLook(null);
     setPictures({});
@@ -213,7 +214,7 @@ export default function ReleasePage({ identity, root: asked, recents, onPick }: 
                     Stop
                   </Button>
                 )}
-                <Button size="sm" variant="ghost" onClick={() => (setVersion(look.version), setEdit(true))}>
+                <Button size="sm" variant="ghost" onClick={() => (setVersion(look.version), setError(""), setEdit(true))}>
                   Change version
                 </Button>
                 <span className="lr-sp" />
@@ -257,9 +258,10 @@ export default function ReleasePage({ identity, root: asked, recents, onPick }: 
             )}
           </aside>
         </section>
-        {(error || look?.error) && (
+        {/* While the Version box is open its error is under the box, not on the page behind it (pages-23). */}
+        {((error && !edit) || look?.error) && (
           <p className="lr-error" role="alert">
-            {error || look?.error}
+            {(!edit && error) || look?.error}
           </p>
         )}
       </div>
@@ -287,13 +289,13 @@ export default function ReleasePage({ identity, root: asked, recents, onPick }: 
             <Button size="sm" variant="ghost" onClick={() => (setVersion(""), void call("release.version", { version: "" }).then(() => setEdit(false)))}>
               Use the checklist's
             </Button>
-            <Button size="sm" onClick={() => void call("release.version", { version }).then((r) => r && setEdit(false))}>
+            <Button size="sm" onClick={saveVersion}>
               Save
             </Button>
           </>
         }
       >
-        <TextField label="Version" value={version} onChange={(e) => setVersion(e.target.value)} placeholder="0.4.11" />
+        <TextField label="Version" value={version} onChange={(e) => setVersion(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && (e.preventDefault(), saveVersion())} placeholder="0.4.11" {...(error ? { error } : {})} />
       </Dialog>
     </div>
   );

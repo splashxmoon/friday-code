@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 
 /*
  * Tree View (Clean) – a nested list of folders and files, or any hierarchy, in a single self-contained file.
@@ -29,7 +29,12 @@ export type TreeNode = {
   /** Friday's addition to the kit's tree: content under the row, inside its item, e.g. a changed file's diff under its name
    *  (changes-tree.tsx). The tree's keys leave it alone: a press in it focuses it, not the row. */
   below?: ReactNode;
+  /** Friday's addition: drawn quieter, e.g. a hidden layer */
+  dim?: boolean;
 };
+
+/** Friday's addition: how a row was picked – with Shift, ⌘ or Ctrl held (it joins what is picked), and from the keyboard */
+export type TreePick = { add: boolean; key: boolean };
 
 export type TreeViewProps = {
   items: TreeNode[];
@@ -43,7 +48,7 @@ export type TreeViewProps = {
   /** Uncontrolled: the row selected at the start */
   defaultSelected?: string | null;
   /** A row was picked – by a click, Enter or Space */
-  onSelect?: (id: string, node: TreeNode) => void;
+  onSelect?: (id: string, node: TreeNode, how: TreePick) => void;
   /** Thin vertical lines that show each level – on by default */
   guides?: boolean;
   /** Shown inside an open branch without children */
@@ -51,6 +56,24 @@ export type TreeViewProps = {
   "aria-label"?: string;
   "aria-labelledby"?: string;
   className?: string;
+
+  /* Friday's additions, for the Design page's layers (LICENSE.md): left out, the tree is the kit's own. */
+  /** Several rows picked at once, in place of selected */
+  selectedIds?: readonly string[];
+  /** false: a press on a row only picks it, and its chevron, → and ← open and close it */
+  rowOpens?: boolean;
+  /** false: letters are left to the page's own shortcuts instead of jumping to a name */
+  typeahead?: boolean;
+  /** Only the rows in view of this scrolling element are drawn, for a tree of thousands: every row one height, no `below`, no guides */
+  within?: RefObject<HTMLElement | null>;
+  /** The row to scroll into view, once each time it changes */
+  reveal?: string | null;
+  /** The row that looks hovered, e.g. while the pointer is on what it stands for elsewhere */
+  lit?: string | null;
+  /** Drawn in place of a row's name, e.g. a field while it is renamed; null for the name */
+  nameSlot?: (node: TreeNode) => ReactNode;
+  /** Small controls at the end of a row; `on` while it is lit or the keyboard is on it. A press on them doesn't pick the row */
+  actions?: (node: TreeNode, on: boolean) => ReactNode;
 };
 
 /** A node with what the tree works out about it once: its level, parent, place among its siblings */
@@ -69,6 +92,14 @@ export function TreeView({
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledby,
   className,
+  selectedIds,
+  rowOpens = true,
+  typeahead = true,
+  within,
+  reveal = null,
+  lit = null,
+  nameSlot,
+  actions,
 }: TreeViewProps) {
   const uid = useId();
   const root = useRef<HTMLUListElement>(null);
@@ -82,9 +113,13 @@ export function TreeView({
   const open = useMemo(() => new Set(openList.map(String)), [openList]);
 
   const [innerSel, setInnerSel] = useState<string | null>(defaultSelected);
-  const selected = selectedProp !== undefined ? selectedProp : innerSel;
+  const selected = selectedIds ? (selectedIds[0] ?? null) : selectedProp !== undefined ? selectedProp : innerSel;
+  const picked = useMemo(() => (selectedIds ? new Set(selectedIds) : null), [selectedIds]);
+  const isPicked = (id: string) => (picked ? picked.has(id) : id === selected);
 
   const [focused, setFocused] = useState<string | null>(null);
+  /** The row the keyboard is on, for its `actions`: one only clicked doesn't keep them once the pointer has left */
+  const [keyed, setKeyed] = useState<string | null>(null);
   // Branches that were open once keep their rows, so closing (and opening again) can animate
   const seen = useRef(new Set<string>());
 
@@ -115,17 +150,83 @@ export function TreeView({
     if (expandedProp === undefined) setInnerOpen(next);
     onExpandedChange?.(next);
   };
-  const select = (e: Entry) => {
+  const select = (e: Entry, ev: MouseEvent | KeyboardEvent) => {
     if (e.node.disabled) return;
-    if (selectedProp === undefined) setInnerSel(e.id);
-    onSelect?.(e.id, e.node);
+    if (selectedProp === undefined && !selectedIds) setInnerSel(e.id);
+    onSelect?.(e.id, e.node, { add: ev.shiftKey || ev.metaKey || ev.ctrlKey, key: ev.type === "keydown" });
   };
+  /** The row to focus once it is drawn (only the rows in view are, with `within`) */
+  const wanted = useRef<string | null>(null);
   const focusId = (id: string | undefined) => {
-    if (id) els.current.get(id)?.focus();
+    if (!id) return;
+    const el = els.current.get(id);
+    if (el || !within) return el?.focus();
+    wanted.current = id;
+    setFocused(id);
   };
+  useLayoutEffect(() => {
+    const id = wanted.current;
+    wanted.current = null;
+    if (id) els.current.get(id)?.focus();
+  }, [focused]);
 
   // One tab stop: the row last focused, else the selected one, else the first
   const stop = (nav.find((e) => e.id === focused) ?? nav.find((e) => e.id === selected) ?? nav[0])?.id;
+
+  // With `within`: which rows are in view, a few more on each side, in steps of eight so a scroll seldom draws again
+  const [win, setWin] = useState({ from: 0, to: 48 });
+  /** The scrolling element is there and has a height (not in a folded panel or a hidden tab): only then can a row be scrolled to */
+  const [seenBox, setSeenBox] = useState(false);
+  const rowHeight = () => (root.current && parseFloat(getComputedStyle(root.current).getPropertyValue("--ui-tvc-h"))) || 28;
+  // After the paint, not before it: the box is around the tree, so its ref is set after the tree's own layout effects have run
+  useEffect(() => {
+    const box = within?.current;
+    if (!box) return;
+    const look = () => {
+      const el = root.current;
+      setSeenBox(box.clientHeight > 0);
+      if (!el || !box.clientHeight) return;
+      const h = rowHeight();
+      const above = box.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      const from = Math.max(0, Math.floor((above / h - 6) / 8) * 8);
+      const to = Math.max(from + 8, Math.ceil(((above + box.clientHeight) / h + 6) / 8) * 8);
+      setWin((w) => (w.from === from && w.to === to ? w : { from, to }));
+    };
+    look();
+    box.addEventListener("scroll", look, { passive: true });
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(look);
+    ro?.observe(box);
+    // What is above the tree in the same box pushes it down as it grows
+    if (root.current?.parentElement) ro?.observe(root.current.parentElement);
+    return () => {
+      box.removeEventListener("scroll", look);
+      ro?.disconnect();
+    };
+  }, [within, visible.length]);
+
+  // Brings the row asked for into view, once, as soon as its branch is open
+  const revealed = useRef<string | null>(null);
+  useEffect(() => {
+    if (reveal === revealed.current) return;
+    if (reveal == null) {
+      revealed.current = null;
+      return;
+    }
+    const at = visible.findIndex((e) => e.id === reveal);
+    if (at < 0) return;
+    if (!within) {
+      els.current.get(reveal)?.scrollIntoView({ block: "nearest" });
+    } else {
+      const box = within.current;
+      if (!box?.clientHeight || !root.current) return;
+      const h = rowHeight();
+      const top = root.current.getBoundingClientRect().top - box.getBoundingClientRect().top + at * h;
+      const under = top + h - box.clientHeight;
+      // One that is cut off at an edge comes in by what is missing; one further away, to the middle
+      if (top < 0 || under > 0) box.scrollTop += top < -h || under > h ? top - (box.clientHeight - h) / 2 : top < 0 ? top : under;
+    }
+    revealed.current = reveal;
+  }, [reveal, visible, within, seenBox]);
 
   // A branch closed around the focused row (e.g. from outside): the focus moves up to the nearest row still shown
   useEffect(() => {
@@ -158,7 +259,9 @@ export function TreeView({
 
   const onKeyDown = (ev: KeyboardEvent<HTMLUListElement>) => {
     const el = ev.target as HTMLElement;
-    if (el.getAttribute("role") !== "treeitem" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    // Several can be picked: ⌘ or Ctrl with Space or Enter adds to them, as a press does
+    const adds = !!selectedIds && !ev.altKey && (ev.key === " " || ev.key === "Enter");
+    if (el.getAttribute("role") !== "treeitem" || ((ev.ctrlKey || ev.metaKey || ev.altKey) && !adds)) return;
     const e = byId.get(el.dataset.id ?? "");
     if (!e) return;
     const at = nav.indexOf(e);
@@ -192,11 +295,11 @@ export function TreeView({
         else focusId(e.parent ?? undefined);
         break;
       case "Enter":
-        select(e);
-        if (e.kids && !e.node.disabled) setOpen(e.id, !isOpen);
+        select(e, ev);
+        if (rowOpens && e.kids && !e.node.disabled) setOpen(e.id, !isOpen);
         break;
       case " ":
-        select(e);
+        select(e, ev);
         break;
       case "*": {
         const siblings = e.parent ? byId.get(e.parent)?.kids ?? [] : roots;
@@ -204,106 +307,127 @@ export function TreeView({
         break;
       }
       default:
-        if (ev.key.length === 1 && /\S/.test(ev.key)) typeAhead(ev.key, at);
+        if (typeahead && ev.key.length === 1 && /\S/.test(ev.key)) typeAhead(ev.key, at);
         else done = false;
     }
     if (done) ev.preventDefault();
   };
 
-  const level = (list: Entry[]): ReactNode =>
-    list.map((e) => {
-      const branch = e.kids !== null;
-      const isOpen = branch && open.has(e.id);
-      if (isOpen) seen.current.add(e.id);
-      const disabled = !!e.node.disabled;
-      const labelId = `${uid}-l${e.n}`;
-      const metaId = `${uid}-m${e.n}`;
-      const icon = isOpen && e.node.openIcon != null ? e.node.openIcon : e.node.icon;
-      return (
-        <li
-          key={e.id}
-          ref={(el) => {
-            if (el) els.current.set(e.id, el);
-            else els.current.delete(e.id);
-          }}
-          role="treeitem"
-          className="ui-tvc__item"
-          data-id={e.id}
-          aria-level={e.depth + 1}
-          aria-posinset={e.pos}
-          aria-setsize={e.size}
-          aria-expanded={branch ? isOpen : undefined}
-          aria-selected={e.id === selected}
-          aria-disabled={disabled || undefined}
-          aria-labelledby={labelId}
-          aria-describedby={e.node.meta != null ? metaId : undefined}
-          tabIndex={e.id === stop ? 0 : -1}
-          onFocus={(ev) => {
-            if (ev.target === ev.currentTarget) setFocused(e.id);
+  /** One row's item: `place` is where it is in a tree that draws only the rows in view, where an open branch's rows follow it */
+  const item = (e: Entry, place?: number): ReactNode => {
+    const branch = e.kids !== null;
+    const isOpen = branch && open.has(e.id);
+    if (isOpen && place === undefined) seen.current.add(e.id);
+    const disabled = !!e.node.disabled;
+    const labelId = `${uid}-l${e.n}`;
+    const metaId = `${uid}-m${e.n}`;
+    const icon = isOpen && e.node.openIcon != null ? e.node.openIcon : e.node.icon;
+    const slot = nameSlot?.(e.node) ?? null;
+    const extra = slot == null ? (actions?.(e.node, e.id === lit || e.id === keyed) ?? null) : null;
+    return (
+      <li
+        key={e.id}
+        ref={(el) => {
+          if (el) els.current.set(e.id, el);
+          else els.current.delete(e.id);
+        }}
+        role="treeitem"
+        className="ui-tvc__item"
+        data-id={e.id}
+        data-lit={(lit != null && e.id === lit) || undefined}
+        data-dim={e.node.dim || undefined}
+        style={place === undefined ? undefined : { ["--ui-tvc-i" as string]: place }}
+        aria-level={e.depth + 1}
+        aria-posinset={e.pos}
+        aria-setsize={e.size}
+        aria-expanded={branch ? isOpen : undefined}
+        aria-selected={isPicked(e.id)}
+        aria-disabled={disabled || undefined}
+        aria-labelledby={slot == null ? labelId : undefined}
+        aria-label={slot == null ? undefined : e.node.label}
+        aria-describedby={e.node.meta != null ? metaId : undefined}
+        tabIndex={e.id === stop ? 0 : -1}
+        onFocus={(ev) => {
+          if (ev.target !== ev.currentTarget) return;
+          setFocused(e.id);
+          if (actions) setKeyed(ev.currentTarget.matches(":focus-visible") ? e.id : null);
+        }}
+      >
+        <div
+          className="ui-tvc__row"
+          style={{ ["--ui-tvc-d" as string]: e.depth }}
+          // A disabled row takes no focus from a press – the focus stays where it was
+          onMouseDown={disabled ? (ev) => ev.preventDefault() : undefined}
+          onClick={(ev) => {
+            if (disabled) return;
+            select(e, ev);
+            if (branch && rowOpens) setOpen(e.id, !isOpen);
           }}
         >
-          <div
-            className="ui-tvc__row"
-            style={{ ["--ui-tvc-d" as string]: e.depth }}
-            // A disabled row takes no focus from a press – the focus stays where it was
-            onMouseDown={disabled ? (ev) => ev.preventDefault() : undefined}
-            onClick={() => {
-              if (disabled) return;
-              select(e);
-              if (branch) setOpen(e.id, !isOpen);
-            }}
+          <span
+            className="ui-tvc__chev"
+            aria-hidden="true"
+            onClick={
+              branch
+                ? (ev) => {
+                    // The chevron only opens and closes – it doesn't select
+                    ev.stopPropagation();
+                    if (!disabled) setOpen(e.id, !isOpen);
+                  }
+                : undefined
+            }
           >
-            <span
-              className="ui-tvc__chev"
-              aria-hidden="true"
-              onClick={
-                branch
-                  ? (ev) => {
-                      // The chevron only opens and closes – it doesn't select
-                      ev.stopPropagation();
-                      if (!disabled) setOpen(e.id, !isOpen);
-                    }
-                  : undefined
-              }
-            >
-              {branch && <Chevron />}
+            {branch && <Chevron />}
+          </span>
+          {icon != null && (
+            <span className="ui-tvc__icon" aria-hidden="true">
+              {icon}
             </span>
-            {icon != null && (
-              <span className="ui-tvc__icon" aria-hidden="true">
-                {icon}
-              </span>
-            )}
+          )}
+          {slot != null ? (
+            <span className="ui-tvc__slot" onClick={(ev) => ev.stopPropagation()}>
+              {slot}
+            </span>
+          ) : (
             <span className="ui-tvc__label" id={labelId} dir="auto" title={e.node.label}>
               {e.node.label}
             </span>
-            {e.node.meta != null && (
-              <span className="ui-tvc__meta" id={metaId} dir="auto">
-                {e.node.meta}
-              </span>
-            )}
+          )}
+          {e.node.meta != null && (
+            <span className="ui-tvc__meta" id={metaId} dir="auto">
+              {e.node.meta}
+            </span>
+          )}
+          {extra != null && (
+            <span className="ui-tvc__acts" onClick={(ev) => ev.stopPropagation()}>
+              {extra}
+            </span>
+          )}
+        </div>
+        {place === undefined && e.node.below != null && (
+          <div role="none" className="ui-tvc__below" tabIndex={-1}>
+            {e.node.below}
           </div>
-          {e.node.below != null && (
-            <div role="none" className="ui-tvc__below" tabIndex={-1}>
-              {e.node.below}
-            </div>
-          )}
-          {branch && (
-            <div className="ui-tvc__fold" data-open={isOpen || undefined}>
-              <ul role="group" className="ui-tvc__group" style={{ ["--ui-tvc-d" as string]: e.depth + 1 }}>
-                {(isOpen || seen.current.has(e.id)) &&
-                  (e.kids!.length ? (
-                    level(e.kids!)
-                  ) : (
-                    <li role="none" className="ui-tvc__empty" style={{ ["--ui-tvc-d" as string]: e.depth + 1 }}>
-                      {emptyText}
-                    </li>
-                  ))}
-              </ul>
-            </div>
-          )}
-        </li>
-      );
-    });
+        )}
+        {place === undefined && branch && (
+          <div className="ui-tvc__fold" data-open={isOpen || undefined}>
+            <ul role="group" className="ui-tvc__group" style={{ ["--ui-tvc-d" as string]: e.depth + 1 }}>
+              {(isOpen || seen.current.has(e.id)) &&
+                (e.kids!.length ? (
+                  e.kids!.map((k) => item(k))
+                ) : (
+                  <li role="none" className="ui-tvc__empty" style={{ ["--ui-tvc-d" as string]: e.depth + 1 }}>
+                    {emptyText}
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
+      </li>
+    );
+  };
+  /** The rows in view, with the one Tab goes to and the focused one wherever they are, so neither is lost to a scroll */
+  const inView = () => visible.flatMap((e, i) => ((i >= win.from && i < win.to) || e.id === stop || e.id === focused ? [item(e, i)] : []));
 
   return (
     <ul
@@ -311,15 +435,19 @@ export function TreeView({
       role="tree"
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledby}
+      aria-multiselectable={selectedIds ? true : undefined}
       className={["ui-tvc", className].filter(Boolean).join(" ")}
-      data-guides={guides || undefined}
+      data-guides={(guides && !within) || undefined}
+      data-windowed={within ? "" : undefined}
+      style={within ? { ["--ui-tvc-n" as string]: visible.length } : undefined}
       onKeyDown={onKeyDown}
+      onBlur={actions ? (ev) => !ev.currentTarget.contains(ev.relatedTarget) && setKeyed(null) : undefined}
     >
       {/* React 19 hoists this into <head> once, no matter how many trees render */}
       <style href="ui-tree-view-clean" precedence="default">
         {css}
       </style>
-      {level(roots)}
+      {within ? inView() : roots.map((e) => item(e))}
     </ul>
   );
 }
@@ -415,6 +543,15 @@ const css = /* css */ `
   .ui-tvc__row:hover .ui-tvc__chev { color: var(--ui-tvc-meta); }
 }
 .ui-tvc__item[aria-disabled="true"] > .ui-tvc__row { opacity: 0.4; cursor: not-allowed; }
+
+/* Friday's additions: a row lit from outside, a quieter one, a field in place of the name, controls at the end, and a tree that
+   draws only the rows in view, each at its own place in the height of them all */
+.ui-tvc__item[data-lit]:not([aria-selected="true"]) > .ui-tvc__row { background: var(--ui-tvc-wash); }
+.ui-tvc__item[data-dim] > .ui-tvc__row :is(.ui-tvc__label, .ui-tvc__icon) { opacity: 0.5; }
+.ui-tvc__slot { flex: 1 1 auto; min-width: 0; cursor: auto; }
+.ui-tvc__acts { display: flex; flex: none; align-items: center; gap: 2px; margin-inline-start: 4px; }
+.ui-tvc[data-windowed] { position: relative; height: calc(var(--ui-tvc-n) * var(--ui-tvc-h)); }
+.ui-tvc[data-windowed] > .ui-tvc__item { position: absolute; top: calc(var(--ui-tvc-i) * var(--ui-tvc-h)); inset-inline: 0; }
 
 /* The ring sits on the row, inside it – never around the open branch below */
 .ui-tvc__item:focus { outline: none; }

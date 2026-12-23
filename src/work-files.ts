@@ -14,6 +14,7 @@ import { isIP } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { headingOf, wordCount } from "./client/work-outputs.js";
+import { fridayHome } from "./own-home.js";
 
 export type WorkKind = "doc" | "image" | "video" | "audio";
 
@@ -329,7 +330,7 @@ export async function findWork(roots: string[], rel: string): Promise<string | n
 }
 
 /** Where the agents' browser keeps its screenshots (local/desktop-browser.ts): pictures an agent shows in the chat. */
-export const shotsDir = (): string => path.join(process.env.FRIDAY_HOME || path.join(os.homedir(), ".friday"), "shots");
+export const shotsDir = (): string => path.join(fridayHome(), "shots");
 
 /**
  * A file an agent shows in the chat by its full path (a screenshot it took, an image it made, a PDF or page it wrote): one in the

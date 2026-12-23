@@ -11,6 +11,8 @@ export type LinkRole = "editor" | "viewer";
  * allowed to drive can grab control immediately.
  */
 export type ControlMode = "ask" | "takeover";
+/** A side of a clash in Bring together, as the person picks it: what was already in, the incoming thread's, or both. */
+export type ClashPick = "ours" | "theirs" | "both";
 
 /** What non-owners may do. Owners can always do everything. */
 import type { Ask } from "./ask-parse.js";
@@ -369,7 +371,8 @@ export const TOOL_INFO: Record<EngineTool, ToolInfo> = {
     name: "Pi",
     blurb: "A minimal open-source coding agent",
     docs: "https://pi.dev",
-    install: { npm: "@mariozechner/pi-coding-agent" },
+    // Published as @mariozechner/pi-coding-agent until 0.73.1: that one still runs here, and stays as it is (tool-updates.ts).
+    install: { npm: "@earendil-works/pi-coding-agent" },
     // Its mark is black on light and white on dark; where a mark is drawn in its tint, a grey that reads on both.
     tint: "#71717a",
     note: "Runs on your Claude, ChatGPT or Copilot plan, or any provider's API key: sign in inside Pi with /login. On Windows it needs Git Bash.",
@@ -465,8 +468,16 @@ export const TOOL_MODES: Partial<Record<EngineTool, { modes: EngineMode[]; why: 
  */
 export const UNGUARDED_IN_AUTO: readonly EngineTool[] = Object.keys(TOOL_MODES) as EngineTool[];
 
-/** Why `tool` can't run in `mode`, said plainly; null when it can. */
-export function modeRefusal(tool: EngineTool | undefined, mode: EngineMode): string | null {
+/** The first OpenCode 2 that is held to asking whatever the person's own agents allow (runner/opencode-mode.ts). Version 1 always is. */
+const OPENCODE_HELD_FROM = [2, 4, 4];
+
+/** Why `tool` can't run in `mode`, said plainly; null when it can. `version` is the installed one, for a tool it depends on (OpenCode). */
+export function modeRefusal(tool: EngineTool | undefined, mode: EngineMode, version?: string | null): string | null {
+  if (tool === "opencode" && mode !== "full" && version) {
+    const n = version.split(/[.-]/, 3).map(Number);
+    const short = n[0]! >= 2 && OPENCODE_HELD_FROM.reduce((c, from, i) => c || (n[i] || 0) - from, 0) < 0;
+    return short ? "OpenCode 2 can be held to asking first only from version 2.4.4, so this one runs only in Full access. Update OpenCode to use the others." : null;
+  }
   const m = tool ? TOOL_MODES[tool] : undefined;
   return m && !m.modes.includes(mode) ? m.why : null;
 }
@@ -488,7 +499,7 @@ export const NO_AGENT_TOOLS: ReadonlySet<EngineTool> = new Set<EngineTool>(["aid
 export interface RepoCall {
   /** `commands`: the `/` commands the lane's own coding tool answers to (see ToolCommand). */
   /** `apply`: a separate copy's work, brought into the folder it was copied from. */
-  /** `terminal`: the line that carries the lane's conversation on in the person's own terminal (terminal-line.ts); with `query` "closed", that it is back. */
+  /** `terminal`: opens the lane's tool in its own terminal (runner/lane-screen.ts); `query`, as JSON, what a turn starting now would be given (its note, model, effort). */
   /** `baseline`: `command` run in a throwaway copy at the commit `ref`, never in the folder (baseline.ts). */
   op: "tree" | "read" | "search" | "write" | "edit" | "shell" | "baseline" | "checkpoint" | "restore" | "commit" | "publish" | "remote" | "branches" | "switch" | "prcomments" | "prstatus" | "prchecks" | "prdetail" | "preview" | "ios" | "environment" | "context" | "bgstart" | "bgread" | "bgstop" | "diff" | "commands" | "apply" | "status" | "log" | "show" | "gitdiff" | "stage" | "unstage" | "discard" | "hunk" | "pull" | "compare" | "terminal" | "renamebranch" | "symbol" | "push" | "fetch" | "sync" | "abort" | "continue" | "merge";
   /** For `push`: over what the remote has, with --force-with-lease (the Changes tab's ▾, git-flow.ts). */
@@ -515,7 +526,7 @@ export interface RepoCall {
   base?: string;
   /** The folder to act in, when not the lane's own: one of the folders the agent also works in. The runner refuses any other. */
   dir?: string;
-  /** For `commit` and `switch`: the branch, created if it doesn't exist. */
+  /** For `commit` and `switch`: the branch, created if it doesn't exist. For `renamebranch`: the one it must be on, or nothing is renamed. */
   branch?: string;
   /** For `switch`: refuse if the branch is already there, rather than moving to it. */
   create?: boolean;
@@ -850,6 +861,8 @@ export interface EngineInfo {
    * last conversation: what the effort pill offers for it (see effortLevelsOf). Absent for the tools whose levels Friday knows.
    */
   efforts?: EngineEffort[];
+  /** The tool's version there, for one whose modes depend on it (OpenCode: modeRefusal). */
+  toolVersion?: string;
   /** One of that CLI's own models, when the host picked one. */
   model?: string;
   /**
@@ -893,6 +906,8 @@ export interface EngineInfo {
    * so the agent keeps the context and memory it already had.
    */
   resumedFrom?: { id: string; title: string; messages: number };
+  /** Its tool can be used in its own terminal from here (runner/lane-screen.ts): it runs in this very process, and Friday can follow it there. */
+  screen?: true;
   /** The server process holding the runner's socket, so a lane left "online" by one that died can be told apart from a live one. */
   node?: string;
 }
@@ -1222,7 +1237,7 @@ export type EventBody =
    * Threads an agent asks to open (thread-split.ts; Arun, 2026-12-12, mock thread-mock): put to the person as one card, nothing
    * opened until they press Start. Each thread's task is the agent's; `does` is its line on the card.
    */
-  | { type: "split.proposed"; id: string; fromLane: string; fromName: string; threads: import("./thread-split.js").SplitThread[]; /** Agreements Friday drafted with it, between its threads by title: made when the person presses Start (thread-split.ts draftedMade). */ agreements?: import("./thread-split.js").DraftAgreement[]; /** The person's message it splits (a big task, spec 25 item 3; hubs retired by spec 32): held until answered. */ from?: number }
+  | { type: "split.proposed"; id: string; fromLane: string; fromName: string; threads: import("./thread-split.js").SplitThread[]; /** What it was asked for with, for every thread that names none of its own (start_session): the coding tool, the folder and the kind (research and writing, not code). Kept here so a thread still queued when Friday restarts has them. */ tool?: string; folder?: string; work?: true; /** Agreements Friday drafted with it, between its threads by title: made when the person presses Start (thread-split.ts draftedMade). */ agreements?: import("./thread-split.js").DraftAgreement[]; /** The person's message it splits (a big task, spec 25 item 3; hubs retired by spec 32): held until answered. */ from?: number }
   /** The person's answer to a split: started (as edited, when they edited it), or done here by the agent itself. */
   | { type: "split.answered"; id: string; /** "dismissed": closed with its ×, nothing started and nothing said to the agent. */ answer: "start" | "here" | "dismissed"; threads?: import("./thread-split.js").SplitThread[]; /** The group's budget in dollars, chosen on its first split (spec 31 decision 8). */ budget?: number; /** Started by the project's switch while the person was Away. */ auto?: true; /** Its threads work in the parent's own worktree, file claims keeping them apart (Arun's go, 2026-12-14). */ shared?: true }
   /**
@@ -1240,14 +1255,19 @@ export type EventBody =
   | { type: "agreement.made"; id: string; title: string; terms: string; files: string[]; between: string[] }
   | { type: "agreement.broken"; id: string; sid: string; title: string; file: string; why: string; /** The checked patches' hash (group-run.ts keptTo): the same ones aren't checked again after a restart. */ patches?: string }
   | { type: "agreement.kept"; id: string; sid: string; patches?: string }
-  | { type: "group.escalated"; id: string; kind: "failed" | "stuck" | "budget"; sid?: string; title: string; what: string; tried?: string; /** For a stall, why (groups.ts StallWhy): which two answers fit. */ why?: "asked" | "stopped" | "silent" | "slow" }
-  | { type: "group.answered"; id: string; /** "moved": nobody answered; the thread went on by itself (it spoke, changed files or ended), so the ask is moot. */ choice: "tool" | "takeover" | "raise" | "stop" | "dismiss" | "moved" | "decide" | "go" }
+  | { type: "group.escalated"; id: string; /** clash: a clash in Bring together the parent's agent was asked twice to settle and didn't. */ kind: "failed" | "stuck" | "budget" | "clash"; sid?: string; title: string; what: string; tried?: string; /** For a stall, why (groups.ts StallWhy): which two answers fit. */ why?: "asked" | "stopped" | "silent" | "slow" }
+  | { type: "group.answered"; id: string; /** "moved": nobody answered; the thread went on by itself (it spoke, changed files or ended), so the ask is moot. */ choice: "tool" | "takeover" | "raise" | "stop" | "dismiss" | "moved" | "decide" | "go" | ClashPick }
   | { type: "group.checked"; sid: string; endSeq: number; ok: boolean; command: string; note: string; tail?: string }
   | { type: "group.ended"; split?: string; rows: import("./groups.js").EndRow[]; order: string[] }
   /** A linked thread reported back (spec 31 phase 3, Orca's "Update from worker"): its end and its short result, as one card in the parent. */
   | { type: "group.update"; sid: string; title: string; state: import("./orchestration.js").TaskState; text: string; files: number; tool?: string; invite?: string; /** It works in the parent's worktree: its files are committed there, not brought in. */ shared?: true }
   /** A thread taken out of this one's group (its link undone): it stays as it is, a thread of its own. */
   | { type: "thread.unlinked"; sid: string; title: string }
+  /**
+   * This linked thread's task was given to the thread it came from, which finishes it (group-run.ts finishHere): the error it stopped
+   * on is no one's to try again, so it leaves Needs you (limit-reset.ts carriedOn, by handedOn).
+   */
+  | { type: "task.handed"; lane: string; to: string }
   /**
    * A fork was made of this thread (the fork names this one in its session.imported): the two may write to each other, as linked
    * threads do, but it is no part of this thread's group and is never brought together with it.
@@ -1377,10 +1397,10 @@ export type EventBody =
    */
   | { type: "lane.model"; model: string | null; tool?: EngineTool }
   /**
-   * The lane's coding tool opened in its host's own terminal, on the lane's conversation (`open`), or back (terminal-line.ts).
+   * The lane's coding tool opened in its own terminal, on the lane's conversation (`open`), or back (runner/lane-screen.ts).
    * While it is open the lane takes no turns: what is sent to it waits, and runs once it is back, where the terminal left it.
    */
-  | { type: "lane.terminal"; open: boolean }
+  | { type: "lane.terminal"; open: boolean; /** It closed by itself (/exit), rather than for the chat or what waited for it. */ quit?: true }
   /**
    * Whether anyone else's message may run this lane's coding tool in Full on its host's computer (Security R2). Off, the
    * default: a teammate's, a hand-off's or an app's turn runs no further than Edits. Only the host turns it on.
@@ -1399,7 +1419,7 @@ export type EventBody =
   | { type: "member.removed"; userId: string; name: string; workspace?: true }
   | { type: "link.updated"; role: LinkRole; enabled: boolean; version: number }
   // Human → agent. Only the driver can append these.
-  | { type: "instruction"; text: string; interrupt: boolean; /** The people it @-mentions, by id (mentions.ts). */ mentions?: string[]; fromSuggestion?: number; attachments?: Attachment[]; handoff?: Handoff; /** A message from another session's agent (peers.ts). */ peer?: PeerNote; /** A message from another agent in this session (agent-mesh.ts). */ mesh?: MeshNote; /** Answers an `engine.approval`: the driver said yes or no to it. `task`: yes to commands like these for the rest of this run too (a teammate's "Allow for this task"). */ approval?: { id: string; approve: boolean; task?: true }; /** An edit of a message still queued: this one takes its place in the queue, and that one is taken back. */ replaces?: number; /** Friday telling a coding tool whose turn ended short of its task to carry on (keep-going.ts). */ keepGoing?: true; /** A reply in a side thread on an earlier message (by its seq): its answer stays in the thread, not the room's main flow. */ thread?: { root: number }; /** Posted by an app on the person's behalf (Friday's token API or MCP, `sessions:write`), not typed by them: capped like a teammate's (Security R3). */ via?: "api"; /** Friday's own message carrying on what agents set going (a wake, a carry-on): how many agent-to-agent steps led to it, so the turn it starts counts on from there rather than from nothing (agent-mesh behindRun). */ hop?: number; /** A turn of its own: never handed to a turn under way, since its answer is read from the turn it starts. */ ownTurn?: true; /** Friday's: a check the project added (brain.ts) failed after this agent's change; the command. */ check?: string; /** Friday's: sent back after its check of a run (verdict.ts); that run's run.ended. */ verify?: number; /** A press on a card an agent drew in the chat: which card, which button, what was filled in. */ card?: CardPress; /** Friday's word between linked threads about an agreement (agent-mesh.ts, group-run.ts): read by the agent, never a chat row of its own; it folds into the turn it starts as a note. */ agreement?: true; /** Asked as a task board (the phone's "Split into tasks", Arun, 2026-11-22: "No way for me to start the task board on mobile"): the agent splits it into tasks on the shared board (agent-mesh post_tasks) before starting. */ board?: true }
+  | { type: "instruction"; text: string; interrupt: boolean; /** Typed in the tool's own terminal, which has it already (engine/lane-terminal.ts): the tool's id for it there. */ term?: string; /** The people it @-mentions, by id (mentions.ts). */ mentions?: string[]; fromSuggestion?: number; attachments?: Attachment[]; handoff?: Handoff; /** A message from another session's agent (peers.ts). */ peer?: PeerNote; /** A message from another agent in this session (agent-mesh.ts). */ mesh?: MeshNote; /** Answers an `engine.approval`: the driver said yes or no to it. `task`: yes to commands like these for the rest of this run too (a teammate's "Allow for this task"). */ approval?: { id: string; approve: boolean; task?: true }; /** An edit of a message still queued: this one takes its place in the queue, and that one is taken back. */ replaces?: number; /** Friday telling a coding tool whose turn ended short of its task to carry on (keep-going.ts). */ keepGoing?: true; /** A reply in a side thread on an earlier message (by its seq): its answer stays in the thread, not the room's main flow. */ thread?: { root: number }; /** Posted by an app on the person's behalf (Friday's token API or MCP, `sessions:write`), not typed by them: capped like a teammate's (Security R3). */ via?: "api"; /** Friday's own message carrying on what agents set going (a wake, a carry-on): how many agent-to-agent steps led to it, so the turn it starts counts on from there rather than from nothing (agent-mesh behindRun). */ hop?: number; /** A turn of its own: never handed to a turn under way, since its answer is read from the turn it starts. */ ownTurn?: true; /** Friday's: a check the project added (brain.ts) failed after this agent's change; the command. */ check?: string; /** Friday's: sent back after its check of a run (verdict.ts); that run's run.ended. */ verify?: number; /** A press on a card an agent drew in the chat: which card, which button, what was filled in. */ card?: CardPress; /** Friday's word between linked threads about an agreement (agent-mesh.ts, group-run.ts): read by the agent, never a chat row of its own; it folds into the turn it starts as a note. */ agreement?: true; /** Asked as a task board (the phone's "Split into tasks", Arun, 2026-11-22: "No way for me to start the task board on mobile"): the agent splits it into tasks on the shared board (agent-mesh post_tasks) before starting. */ board?: true }
   /**
    * An agent in Manual mode wants to do something it may not do unasked.
    *
@@ -1494,7 +1514,7 @@ export type EventBody =
    * `checkpoint` is the folder as it was the moment before this run touched
    * it, when there is a folder under git: what "Undo this run" goes back to.
    */
-  | { type: "run.started"; causedBy: number; checkpoint?: string }
+  | { type: "run.started"; causedBy: number; checkpoint?: string; /** Begun in the tool's own terminal (engine/lane-terminal.ts). */ term?: true }
   /**
    * The run's checkpoint from a runner that takes it itself, just before it hands its tool the turn (`checkpoint` on the
    * turn): said just after `run.started` instead of on it, and read as that start's own (see startCheckpoint in rewind.ts).
@@ -1576,6 +1596,8 @@ export type EventBody =
       output: string;
       isError: boolean;
       interrupted?: boolean;
+      /** Cut short by a person's message (Send now): the step didn't fail, and nothing it says counts as one (engine/hub.ts). */
+      cut?: true;
       /** Pictures the step gave back (a screenshot, an image it read), as files on its computer: never their bytes (runner/tool-pictures.ts). */
       pictures?: string[];
       /** The whole output, kept as a file on that computer when `output` is only its head and tail (runner/output-keep.ts): where, its size, its lines. */
@@ -1633,7 +1655,7 @@ export type EventBody =
    * turn ending (`on.lane`), a board task landing (`on.task`), or a time (`on.at`), whichever comes first. `then` is what it
    * said it would do.
    */
-  | { type: "wake.set"; id: string; on: { lane?: string; task?: string; at?: number; /** Wakes it when the person writes to it (or in its room): no clock (wake_me_when `person`). */ person?: true }; then: string; /** Set by Friday from a turn that ended waiting, not asked for. */ auto?: true }
+  | { type: "wake.set"; id: string; on: { lane?: string; task?: string; /** Another thread, by session id: wakes it when that thread's agent ends its turn. */ thread?: string; at?: number; /** Wakes it when the person writes to it (or in its room): no clock (wake_me_when `person`). */ person?: true; /** Linked threads, all of them done or one needing it (sleep.ts). */ threads?: { threads: string[]; told: Record<string, number> } }; then: string; /** Set by Friday from a turn that ended waiting, not asked for. */ auto?: true; /** The agent sleeps on it: it was going to wait in its turn (sleep.ts). */ wait?: true }
   /** The wake went off (`why` what happened) or was called off: the agent was told, or a person took over. */
   | { type: "wake.fired"; id: string; why: string }
   | { type: "wake.cancelled"; id: string }
@@ -1876,7 +1898,7 @@ export type EventBody =
   /** A crew mate's routine, wake or goal step not started, because another mate is already on the same work (crew-dupes.ts). */
   | { type: "crew.folded"; what: string; with: string; withName: string; how: "same" | "judged" }
   /** Somebody set this lane's agent to carry on by itself at `at`: its coding tool ran out of usage and that is when it comes back. */
-  | { type: "resume.scheduled"; at: number; /** Set by Friday, for the person who asked: the agent ran out of usage and no other could take it (limit-handoff.ts). */ auto?: true }
+  | { type: "resume.scheduled"; at: number; /** Set by Friday, for the person who asked: the agent ran out of usage and no other could take it (limit-handoff.ts). */ auto?: true; /** Tried again after its model's service failed (a 5xx), not a usage limit: said as that, in the line and to the agent (thread-9). */ why?: "outage" }
   /** That timed carry-on is off: called off by a person, or it couldn't go ahead (`why`). */
   | { type: "resume.cancelled"; why?: string }
   /** The computer slept with crew work in hand (spec 24): one quiet line in the Crew room as it wakes, "Paused while your Mac slept, 1h 20m". */

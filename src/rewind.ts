@@ -51,6 +51,20 @@ export function checkpointBefore(events: SessionEvent[], seq: number): string | 
 }
 
 /**
+ * Where a rewind to checkpoint `sha` goes back to, from what was pressed: a message, or an answer, whose turn started from it. The
+ * answer's turn goes with the message it answered; null when neither took that checkpoint.
+ */
+export function rewindPoint(events: SessionEvent[], seq: number, sha: string): number | null {
+  if (checkpointBefore(events, seq) === sha) return seq;
+  const at = events.find((e) => e.seq === seq);
+  if (!at || at.body.type === "instruction") return null;
+  const lane = at.lane ?? MAIN_LANE;
+  const run = events.findLast((e) => e.seq <= seq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "run.started");
+  if (run?.body.type !== "run.started" || startCheckpoint(events, run) !== sha) return null;
+  return checkpointBefore(events, run.body.causedBy) === sha ? run.body.causedBy : run.seq;
+}
+
+/**
  * The checkpoint a run started from: on its `run.started`, or, from a runner that takes it itself, the `run.checkpoint` said on
  * its lane after that start and before the next one.
  */

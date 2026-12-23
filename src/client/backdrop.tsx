@@ -5,14 +5,12 @@
  * One backdrop fills the window behind everything, under a dim of the theme's own ground, with every surface on it frosted
  * (prefs.ts applyGlass, while html.backdrop is on), and light or dark as the backdrop is, not as the theme says (Arun, 2026-11-20:
  * "for the backdrop there should be no light or dark mode... that defeats the point"). Friday's own few are drawn here; yours are folders in ~/.friday/backdrops,
- * shown as they are saved: a picture, a muted looping video, or a page in a sandboxed frame (no network, no Friday). Not in Code,
- * the IDE (Arun: "Whether a backdrop also shows inside the IDE's window. nope"). Still when motion is turned down; nothing moves
+ * shown as they are saved: a picture, a muted looping video, or a page in a sandboxed frame (no network, no Friday). Still when motion is turned down; nothing moves
  * while the window is hidden.
  */
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { pushed, pushOpen } from "./app-push.js";
 import { createRoot } from "react-dom/client";
-import { useMode } from "./ide/mode.js";
 import { applyGlass, themeChoice } from "./prefs.js";
 import { tellDesktopTheme } from "./storage.js";
 import { applyTheme, readTheme } from "./theme.js";
@@ -279,7 +277,7 @@ export function useTone(s: Shown | null): "light" | "dark" | undefined {
   return said ?? (url ? measured.get(url) : "dark");
 }
 
-/** Your own light or dark back on the page: a backdrop's put away (none, or Code). */
+/** Your own light or dark back on the page: a backdrop's put away (none). */
 function ownTheme(): void {
   const c = themeChoice();
   const dark = c === "system" ? !matchMedia("(prefers-color-scheme: light)").matches : c === "dark";
@@ -293,7 +291,6 @@ function ownTheme(): void {
 function BackdropLayer() {
   const pick = usePick();
   const v = useBackdrops();
-  const [mode] = useMode();
   const calm = useCalm();
   // A page backdrop is as big as the screen, whatever size the window is, centred: resizing the window shows more or less of it and
   // never lays it out or repaints it again, which made it flicker as the window was dragged (Arun, 2026-11-20). Only moving to a
@@ -310,7 +307,7 @@ function BackdropLayer() {
     addEventListener("resize", on);
     return () => removeEventListener("resize", on);
   }, []);
-  const want = mode === "code" ? null : shownOf(pick.id, v);
+  const want = shownOf(pick.id, v);
   const [layers, setLayers] = useState<{ key: string; shown: Shown; ready: boolean }[]>([]);
   const wantKey = want ? shownKey(want) : "";
   useEffect(() => {

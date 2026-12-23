@@ -112,9 +112,10 @@ const TALK: [string[], string] = [IS_MAC ? ["⌥", "Space"] : ["⌃", "⌥", "Sp
 /** Point at it (point-key.ts), the open-source edition's (Arun, 2026-12-02). */
 const LOCAL_ANYWHERE: [string[], string][] = [
   [["⌥", "⇧"], "Hold to point at something in Friday and send it to an agent"],
-  // Home from anywhere (Arun, 2026-12-09; the audit's fix 4), and the window's two views (fix 11: ⌘E was bound and listed nowhere).
+  // Home from anywhere (Arun, 2026-12-09; the audit's fix 4), and the window bar's Back and Forward.
   [["⌘", "⇧", "H"], "Home"],
-  [["⌘", "E"], "Agents or the IDE"],
+  [["⌘", "["], "Back to the last page"],
+  [["⌘", "]"], "Forward to the next page"],
 ];
 /** The open-source edition has no Needs you page: ⌘⇧Y does nothing there, so it isn't listed (the 2026-12-09 audit). */
 const NOT_LOCAL = new Set(["Everything waiting on you, with Friday's suggested answers"]);

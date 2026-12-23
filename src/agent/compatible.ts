@@ -32,6 +32,8 @@ export interface CompatibleOptions {
   quietMs?: number;
   /** How many more times a server nothing answers at is tried (3): none for Test, which should say so at once. */
   unreachableRetries?: number;
+  /** The most a reply may run to, sent as max_tokens: for a server whose own default is short (mlx_lm.server stops at 512). */
+  maxTokens?: number;
 }
 
 /** What a server was found to refuse, by endpoint and model, for as long as Friday runs. */
@@ -68,6 +70,7 @@ export class CompatibleLLM implements LLM {
         stream: true,
         ...(q.noStreamOptions ? {} : { stream_options: { include_usage: true } }),
         ...(this.o.keepAlive ? { keep_alive: this.o.keepAlive } : {}),
+        ...(this.o.maxTokens ? { max_tokens: this.o.maxTokens } : {}),
       });
       // This attempt's own stop: the run's Stop, or a server gone quiet.
       const ctl = new AbortController();

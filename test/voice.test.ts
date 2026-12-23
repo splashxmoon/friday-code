@@ -262,16 +262,3 @@ test("the names on screen go into what Whisper expects, and live passes follow a
   assert.deepEqual([100, 700, 5000].map(livePause), [600, 1000, 1500]);
 });
 
-test("the IDE's side bar box is brought into Friday's pixels and kept inside the frame", async () => {
-  const { auxFit } = await import("../src/client/ide/VsCodeView.js");
-  const box = { left: 1190, top: 0, width: 436, height: 900 };
-  // The same zoom: as it is.
-  assert.deepEqual(auxFit({ left: 1000, top: 0, width: 380, height: 760 }, { w: 1380, h: 780 }, { w: 1380, h: 780 }), { box: { left: 1000, top: 0, width: 380, height: 760 }, scale: 1 });
-  // The IDE counts a wider page than its frame is (drawn smaller): scaled across, and it ends at the frame's edge.
-  const fit = auxFit(box, { w: 1626, h: 920 }, { w: 1417, h: 802 });
-  assert.equal(fit.box!.left + fit.box!.width, 1417);
-  assert.ok(fit.box!.top + fit.box!.height <= 802);
-  // No size said (an older skin): never past the frame all the same.
-  assert.deepEqual(auxFit(box, { w: 0, h: 0 }, { w: 1417, h: 802 }).box, { left: 1190, top: 0, width: 227, height: 802 });
-  assert.equal(auxFit(null, { w: 0, h: 0 }, { w: 10, h: 10 }).box, null);
-});

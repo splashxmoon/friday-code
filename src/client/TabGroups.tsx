@@ -22,7 +22,6 @@ import { ContextMenu, InlineEdit, MenuButton, placeCard, relTime, type MenuItem 
 import type { TabKit } from "./Workbench.js";
 import { shortcut } from "./Shortcuts.js";
 import { dragEnds } from "./drag-end.js";
-import { getMode } from "./ide/mode.js";
 import { pickVerify, useVerify } from "./verify-open.js";
 import { LiveClock, TabRing, type Presence } from "./presence.js";
 import { isLocalUrl, takePendingPreview } from "./previewBus.js";
@@ -120,7 +119,7 @@ export interface TabGroupsProps {
   views?: boolean;
   /** The thread's own tasks over the Tasks tab (TaskBoard.tsx). */
   tasksTop?: ReactNode;
-  /** A person closed one of the side panel's views: from then on nothing opens one by itself here (SessionView's chosen). */
+  /** A person opened (from +) or closed one of the side panel's views: from then on nothing opens one by itself here (SessionView's chosen). */
   onChosen?: () => void;
   /**
    * The thread card (ThreadCard.tsx) as it is, the Thread tab's body, where the views are tabs (Arun, 2026-12-05: "I like B i need
@@ -377,19 +376,22 @@ export function TabGroups(p: TabGroupsProps) {
    * beside it; the chat stays one tab away, and dragging a tab out still puts it beside.
    */
   const viewAt = (gid: string, _kind: L.TabKind) => gid;
+  /** One of the side panel's views opened by a person: theirs to keep in front, as opening the panel was. Changes, opening by itself as
+   * a turn ended, came over the Pull request tab pressed a moment before (2026-12-22). */
+  const openHere = (gid: string, spec: L.TabSpec) => (p.onChosen?.(), openSpec(spec, { where: viewAt(gid, spec.kind) }));
   const plusItems = (gid: string) => (): MenuItem[] => [
     { heading: "New tab here" },
     { label: "New thread", icon: "compose", ...(pageFront(gid) ? {} : { hint: shortcut("⌘T") }), onSelect: newThread },
     { label: "Open file…", icon: "file", hint: shortcut("⌘P"), onSelect: () => setQuick({ where: gid }) },
     // A new page each time, as a browser's new tab (⌘T where a page is in front).
-    { label: "Browser", icon: "globe", ...(pageFront(gid) ? { hint: shortcut("⌘T") } : {}), onSelect: () => openSpec({ kind: "browser", fresh: true }, { where: viewAt(gid, "browser") }) },
-    { label: "Terminal", icon: "terminal", onSelect: () => openSpec({ kind: "terminal" }, { where: viewAt(gid, "terminal") }) },
+    { label: "Browser", icon: "globe", ...(pageFront(gid) ? { hint: shortcut("⌘T") } : {}), onSelect: () => openHere(gid, { kind: "browser", fresh: true }) },
+    { label: "Terminal", icon: "terminal", onSelect: () => openHere(gid, { kind: "terminal" }) },
     { heading: "" },
-    { label: "Tasks", icon: KIND_ICON.tasks, onSelect: () => openSpec({ kind: "tasks" }, { where: viewAt(gid, "tasks") }) },
-    { label: "Changes", icon: "list", onSelect: () => openSpec({ kind: "changes" }, { where: viewAt(gid, "changes") }) },
-    { label: "Pull request", icon: "gitPullRequest", onSelect: () => openSpec({ kind: "pr" }, { where: viewAt(gid, "pr") }) },
-    { label: "Files", icon: KIND_ICON.tree, onSelect: () => openSpec({ kind: "tree" }, { where: viewAt(gid, "tree") }) },
-    { label: "Check", icon: "check", onSelect: () => openCheck(viewAt(gid, "check")) },
+    { label: "Tasks", icon: KIND_ICON.tasks, onSelect: () => openHere(gid, { kind: "tasks" }) },
+    { label: "Changes", icon: "list", onSelect: () => openHere(gid, { kind: "changes" }) },
+    { label: "Pull request", icon: "gitPullRequest", onSelect: () => openHere(gid, { kind: "pr" }) },
+    { label: "Files", icon: KIND_ICON.tree, onSelect: () => openHere(gid, { kind: "tree" }) },
+    { label: "Check", icon: "check", onSelect: () => (p.onChosen?.(), openCheck(viewAt(gid, "check"))) },
   ];
 
   /** A tab closed by a person: one of the side panel's views closed is their choice about the panel, as closing it was. */
@@ -630,7 +632,7 @@ export function TabGroups(p: TabGroupsProps) {
   useKeyAction(
     ["tab.next", "tab.previous", "tab.recent", "tab.close", "tab.closeFiles", "tab.details", "tab.splitRight", "tab.new", "file.open"],
     (e, id) => {
-      const here = getMode() === "agents" && !!root.current?.getClientRects().length && !document.querySelector("[role=dialog][aria-modal=true]");
+      const here = !!root.current?.getClientRects().length && !document.querySelector("[role=dialog][aria-modal=true]");
       if (!here) return false;
       // On a Mac, Ctrl with a letter in a terminal is the shell's: Ctrl+W deletes a word, Ctrl+P is the line before. The tab bar took
       // them as its own, so Ctrl+W closed the terminal tab mid-command (the 2026-12-10 sweep). ⌘ is the app's there. (The table's Mac
@@ -902,6 +904,10 @@ export function TabGroups(p: TabGroupsProps) {
         className={`tg-group${focused ? " focus" : ""}${needsHere ? " sl-needs" : ""}`}
         data-group={gid}
         data-off={narrow && !focused ? "" : undefined}
+        // What premium.css asked of the group with :has(), said once here: a :has() over the group's whole tree is checked again
+        // on every change inside it, which a streaming chat makes many times a second.
+        data-card={!narrow && !split.headed(gid) && g.tabs.some((t) => t.id === L.CARD_ID) ? "" : undefined}
+        data-chat={g.tabs.some((t) => t.kind === "thread" || t.kind === "chat") ? "" : undefined}
         aria-label={hasThread ? "Chat" : nameOf(g.tabs.find((t) => t.id === g.active) ?? g.tabs[0]!)}
         // Not by the header's buttons at a bar's end (a browser's, .tg-end): they are the window's, and the band's side panel menu
         // giving the keyboard to the Thread tab's group had it taken back by the bar its button sits in.
@@ -935,7 +941,9 @@ export function TabGroups(p: TabGroupsProps) {
           ) : (
             bar(gid, g.tabs.map((tab) => ({ tab, group: gid })), focused, endGroup === gid, hasThread ? threadLead(gid, front) : null, leadGroup === gid)
           ))}
-        {follow && split.panes > 1 && (
+        {/* Only over a view that follows the other thread: the Thread tab (Details) stays this one's, and "Showing X" stood over it
+            (the app pass, shell-4). */}
+        {follow && split.panes > 1 && ((k) => !!k && FOLLOWS.has(k))(g.tabs.find((t) => t.id === g.active)?.kind) && (
           <p className="sl-follow" role="status">
             Showing <b>{nameOf(L.findTab(layout, L.tabId("chat", follow.sid)) ?? { id: "", kind: "chat", key: follow.sid })}</b>
           </p>
@@ -1014,7 +1022,10 @@ export function TabGroups(p: TabGroupsProps) {
       <div key={`s${path.join(".")}`} className={`tg-split ${node.dir}`}>
         {node.kids.flatMap((k, i) => {
           const fixed = node.px?.[i] ?? 0;
-          const flex = node.px ? (fixed > 0 ? `0 1 ${fixed}px` : "1 1 0px") : `${node.sizes[i]} 1 0px`;
+          // The only one showing (the others maximized away or folded) takes the whole row, whatever width it was dragged to: the
+          // Details side maximized stayed 380 px wide beside an empty space (the app pass, shell-9).
+          const alone = node.kids.every((x, j) => j === i || out(x));
+          const flex = alone ? "1 1 0px" : node.px ? (fixed > 0 ? `0 1 ${fixed}px` : "1 1 0px") : `${node.sizes[i]} 1 0px`;
           // A collapsed group and the seam that leads to it are out of sight; the others share its room.
           const gone = out(k);
           return [

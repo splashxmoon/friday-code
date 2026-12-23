@@ -31,6 +31,7 @@ import type { Learned } from "../route-learning.js";
 import type { AgentMesh } from "../agent-mesh.js";
 import { taskOwner } from "../own-plan.js";
 import { browserDriver } from "../browser-driver.js";
+import { CUT_SHORT } from "../steer-wait.js";
 import { toolSchemas, useSkillTool, type AgentTool } from "./tools.js";
 
 const AGENT: ActorRef = { id: "agent", name: "Agent", kind: "agent" };
@@ -158,9 +159,12 @@ export interface RuntimeOptions {
     frontier?(workspaceId: string): Promise<{ allowed: boolean; used: number; limit: number; resetsAt?: number | null }>;
     /** What runs in this workspace have shown about each model (route-learning.ts). */
     learned?(workspaceId: string): Promise<Learned>;
-    /** The step's tokens as the provider counted them, beside the coding tools' on the Usage page (see tool-usage.ts). */
-    tokens?(workspaceId: string, usage: { prompt: number; completion: number; cached?: number }): void;
   };
+  /**
+   * A step's tokens as the model's own server counted them, beside the coding tools' on the Models page (see tool-usage.ts), with the
+   * model it ran on. `first`: the run's first step, so a run counts as one turn. Never a figure Friday estimated itself.
+   */
+  used?(workspaceId: string, model: string, usage: { prompt: number; completion: number; cached?: number }, first: boolean): void;
   /**
    * Read each substantial finished run for its decisions, and file them. Off
    * unless asked for: it is one more model call per run.
@@ -179,6 +183,8 @@ interface Slot {
   stopped: boolean;
   controller: AbortController;
   preemptedBy: string;
+  /** That was a person's message that goes next (Send now): the step it cut short didn't fail, and is said so (`tool.result.cut`). */
+  cut?: boolean;
 }
 
 /**
@@ -293,6 +299,7 @@ export class AgentRuntime {
       else if (b.type === "instruction" && b.interrupt) why = `${who} interrupted with a new instruction`;
       if (why) {
         slot.preemptedBy = why;
+        slot.cut = b.type === "run.interrupt" || (b.type === "instruction" && msg.event.actor.kind === "human");
         slot.controller.abort(new Error(why));
       }
     });
@@ -647,6 +654,8 @@ export class AgentRuntime {
     let rules: string | undefined;
     // The last step's prompt size: the next step opens with the same text, plus what was just added.
     let lastPrompt = 0;
+    // Whether this run has been counted as a turn yet (opts.used).
+    let counted = false;
     // What the run's task reads as (routing.ts), read again when new instructions come; steps in a row whose tools failed; and
     // the last pick said in the log, so a pick is said when it changes rather than every step.
     let tier: ReturnType<typeof taskTier> | null = null;
@@ -664,6 +673,7 @@ export class AgentRuntime {
       // point aborts this step; one before it shows up in the epoch.
       const controller = (slot.controller = new AbortController());
       slot.preemptedBy = "";
+      slot.cut = false;
       const { epoch } = await this.store.control(sid, lane);
       // A copy of the cached state, not a fold of the whole log: this step holds it across awaits, and the cache's own moves on.
       const state = structuredClone(await this.store.state(sid));
@@ -860,6 +870,10 @@ export class AgentRuntime {
       // What the server counted the request as: how many characters make one of this model's tokens, from now on.
       // Not from a figure Friday estimated itself (a server that sent no usage): that would only teach it its own guess.
       if (own) this.windows.counted(model, sentChars, completion.usage?.estimated ? undefined : completion.usage?.prompt);
+      if (state.workspaceId && completion.usage && !completion.usage.estimated) {
+        this.opts.used?.(state.workspaceId, own ? model : (completion.model ?? model), completion.usage, !counted);
+        counted = true;
+      }
 
       const committed = await this.append(
         sid,
@@ -928,7 +942,7 @@ export class AgentRuntime {
       let failed = false;
       for (const call of completion.toolCalls) {
         const result = controller.signal.aborted
-          ? { output: `Not run: ${slot.preemptedBy || "the step was interrupted"}.`, isError: true, interrupted: true }
+          ? { output: slot.cut ? CUT_SHORT : `Not run: ${slot.preemptedBy || "the step was interrupted"}.`, isError: !slot.cut, interrupted: true }
           : await this.runTool(sid, lane, call, toolMap.get(call.name), controller.signal, slot, [...toolMap.keys()], broken, seen);
         if (result.isError && !result.interrupted) failed = true;
         await this.append(sid, lane, {
@@ -937,7 +951,7 @@ export class AgentRuntime {
           name: call.name,
           output: result.output,
           isError: result.isError,
-          ...(result.interrupted ? { interrupted: true } : {}),
+          ...(result.interrupted ? (slot.cut ? { cut: true as const } : { interrupted: true }) : {}),
         });
         if (result.endTurn) endTurn = true;
       }
@@ -1114,7 +1128,7 @@ export class AgentRuntime {
     return this.compact(sid, lane, model, window, state.memory, undefined, prefs.summarizer);
   }
 
-  /** Settings › Your models changed a model's window or choices: asked again before the next step. */
+  /** The Models page changed a model's window or choices: asked again before the next step. */
   forgetWindows(): void {
     this.windows.forget();
   }
@@ -1337,7 +1351,7 @@ export class AgentRuntime {
       }
       return { output: r.output, isError: !!r.isError, endTurn: r.endTurn };
     } catch (err) {
-      if (signal.aborted) return { output: `Interrupted: ${slot.preemptedBy || "the step was interrupted"}.`, isError: true, interrupted: true };
+      if (signal.aborted) return { output: slot.cut ? CUT_SHORT : `Interrupted: ${slot.preemptedBy || "the step was interrupted"}.`, isError: !slot.cut, interrupted: true };
       const message = `Tool failed: ${describe(err)}`;
       // Account-level failures — no credits, a refused key — are settled for
       // the whole run. Anything else might be the arguments, and deserves a

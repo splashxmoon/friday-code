@@ -51,7 +51,7 @@ export async function originalOf(lane: string, dir: string): Promise<string> {
  * own on that branch, made now or kept from before; a folder that isn't a repository, or one a copy couldn't be made of, as it is.
  * `carry` brings each one's uncommitted work into its copy, as the thread's own copy carried its folder's.
  */
-export async function dirsInCopies(lane: string, dirs: string[], branch: string, o: { carry?: boolean; log?: (line: string) => void; local?: boolean } = {}): Promise<string[]> {
+export async function dirsInCopies(lane: string, dirs: string[], branch: string, o: { carry?: boolean; log?: (line: string) => void; local?: boolean; /** Where the branch starts in each, when not where it stands: its own main (start-plan.ts). */ at?: Record<string, { at: string; base: string }> } = {}): Promise<string[]> {
   if (!dirs.length || !branch) return dirs;
   const key = path.resolve(lane);
   const kept = (await readAll())[key] ?? {};
@@ -83,7 +83,7 @@ export async function dirsInCopies(lane: string, dirs: string[], branch: string,
     }
     try {
       // The branch is there already (a copy put away, or the thread's branch pushed and fetched): checked out, not made again.
-      const on = (await branchHere(dir, branch)) ? { branch } : { branch, base: "HEAD" };
+      const on = (await branchHere(dir, branch)) ? { branch } : { branch, ...(o.at?.[dir] ?? { base: "HEAD" }) };
       // Made as the thread's own copy is (workspaces.ts makeWorkspace): a record named for the repo, its ports, its dependencies,
       // and its own setup behind its own "Allow on this computer", run once the lane is there (Runner.watchWorkspace).
       const { made: w } = await makeWorkspace({ cwd: dir, name: path.basename(dir), carry: "base" in on ? !!o.carry : false, on });

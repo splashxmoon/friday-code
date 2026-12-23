@@ -124,7 +124,9 @@ function join(f: (i: number) => void) {
   if (first) {
     heroOpening();
     document.addEventListener("visibilitychange", wake);
-    document.addEventListener("input", wake, true);
+    // Heard after the box itself, never in the capture phase: drawn first, a letter still on its way to the box was wiped out of it
+    // whenever something else was waiting to be drawn too (words typed as a project was picked, 2026-12-22).
+    document.addEventListener("input", wake);
   }
   subs.add(f);
   f(idx);
@@ -135,7 +137,7 @@ function join(f: (i: number) => void) {
     stop();
     opened = false;
     document.removeEventListener("visibilitychange", wake);
-    document.removeEventListener("input", wake, true);
+    document.removeEventListener("input", wake);
   };
 }
 /** Whether the mascot is up over the box. */
@@ -405,11 +407,12 @@ export function HeroMascot() {
     // Arrows and clicks move the caret too: the eyes follow while it is still perked up.
     const onSel = () => typing0 && box(document.activeElement) && aim(document.activeElement as HTMLTextAreaElement);
     const onBlur = (e: FocusEvent) => box(e.target) && ((typing0 = false), rest());
-    document.addEventListener("input", onInput, true);
+    // After the box, not in the capture phase (join() above says why).
+    document.addEventListener("input", onInput);
     document.addEventListener("selectionchange", onSel);
     document.addEventListener("focusout", onBlur, true);
     return () => {
-      document.removeEventListener("input", onInput, true);
+      document.removeEventListener("input", onInput);
       document.removeEventListener("selectionchange", onSel);
       document.removeEventListener("focusout", onBlur, true);
       cancelAnimationFrame(frame);

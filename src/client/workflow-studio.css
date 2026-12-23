@@ -132,6 +132,24 @@
   .wf-runbar { max-width: calc(100% - 24px); }
 }
 
+/* ── narrow by its own width: both side panels open in the smallest window (pages-16: the name and On switch were cut to
+   "← Autom", Runs to "Ru", and Run now sat under the right panel). The head takes two rows clear of the canvas's top, the card's
+   settings come up from the foot as they do on a narrow window, and Run now centres in what the settings leave. ── */
+.wf-main { container: wf-main / inline-size; }
+.wf-main:has(.wf-inspector) .wf-runbar { left: calc((100% - 340px) / 2); max-width: calc(100% - 364px); }
+@keyframes wf-up-sheet { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+/* A wide window only: a narrow one has the head in the flow already (the media rule above). */
+@media (min-width: 761px) { @container wf-main (max-width: 760px) {
+  .wf-head, .wf-main:has(.wf-inspector) .wf-head { right: 12px; flex-wrap: wrap; gap: 6px; }
+  .wf-crumb, .wf-head-tools { flex: 1 1 100%; }
+  .wf-head-tools { justify-content: flex-end; }
+  .wf-crumb-back > span { display: none; }
+  .wf-canvas-wrap > .wf-error, .wf-canvas-wrap > .wf-theirs, .wf-canvas-wrap > .wf-asks-float, .wf-canvas .wf-connect-note { top: 112px; }
+  .wf-canvas.stacked .wf-flow { padding-top: 112px; }
+  .wf-inspector { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-width: none; max-height: 78%; border: 1px solid var(--border-strong); border-radius: var(--r-xl); background: var(--card); box-shadow: var(--shadow-pop); animation-name: wf-up-sheet; }
+  .wf-main:has(.wf-inspector) .wf-runbar, .wf-runbar { left: 50%; max-width: calc(100% - 24px); }
+} }
+
 /* ── the polish pass (Arun, 2026-12-18: "an extensive UI polish pass ... more details and user focused details and info") ───── */
 /* Cards flag what needs you, not that all is well: no "Ready" on every card (its word kept for screen readers and the tests);
    "Not set up" is amber, needs-you, not a grey shrug. */

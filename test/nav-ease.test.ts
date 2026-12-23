@@ -5,13 +5,13 @@ import test from "node:test";
 
 const keysOf = (gs: { title: string; keys: [string[], string][] }[]) => gs.flatMap((g) => g.keys.map(([k, what]) => ({ group: g.title, keys: k.join(""), what })));
 
-test("the open-source shortcut list has ⌘N, ⌘E, ⌘⇧O, ⌘I and ⌘⇧H, and not ⌘⇧Y, which does nothing there", async () => {
+test("the open-source shortcut list has ⌘N, ⌘[, ⌘⇧O, ⌘I and ⌘⇧H, and not ⌘⇧Y, which does nothing there", async () => {
   const { setEdition } = await import("../src/client/edition.js");
   const { shortcutGroups } = await import("../src/client/Shortcuts.js");
   setEdition("local");
   try {
     const all = keysOf(shortcutGroups());
-    for (const k of ["⌘N", "⌘E", "⌘⇧O", "⌘I", "⌘⇧H"]) assert.ok(all.some((x) => x.keys === k), `${k} is listed`);
+    for (const k of ["⌘N", "⌘[", "⌘⇧O", "⌘I", "⌘⇧H"]) assert.ok(all.some((x) => x.keys === k), `${k} is listed`);
     assert.ok(!all.some((x) => x.keys === "⌘⇧Y"), "⌘⇧Y is not");
     assert.equal(all.find((x) => x.keys === "⌘⇧H")?.what, "Home");
     // Each key once in a group: a key listed twice in one place is a key bound twice.
@@ -32,7 +32,7 @@ test("talk and the quick start don't share Ctrl+Shift+Space on Windows and Linux
   assert.ok(isTalkKey({ ...ev, shiftKey: false, altKey: true }, "other"));
 });
 
-test("⌘K reaches Home, Deep Dive, the IDE and the sessions board in the open-source edition, by the rail's names", async () => {
+test("⌘K reaches Home, Design, Deep Dive and the sessions board in the open-source edition, by the rail's names", async () => {
   const { setEdition } = await import("../src/client/edition.js");
   const { baseActions } = await import("../src/client/Palette.js");
   setEdition("local");
@@ -40,12 +40,14 @@ test("⌘K reaches Home, Deep Dive, the IDE and the sessions board in the open-s
     const went: string[] = [];
     const acts = baseActions({ recents: [], open: () => {}, newSession: () => {}, goto: (w) => void went.push(w), toggleSidebar: () => {}, showShortcuts: () => {}, home: () => void went.push("home"), local: true });
     const by = (l: string) => acts.find((a) => a.label === l);
-    for (const l of ["Home", "Deep Dive", "Open the IDE", "Sessions board", "Sessions", "Crew"]) assert.ok(by(l), l);
-    assert.ok(!acts.some((a) => a.label === "Switch to Code"), "no Switch to Code: it showed the Sessions list, not the IDE");
+    for (const l of ["Home", "Design", "New design", "Deep Dive", "Sessions board", "Sessions", "Crew"]) assert.ok(by(l), l);
+    assert.ok(!acts.some((a) => a.label === "Switch to Code" || a.label === "Open the IDE"), "no IDE entries");
     by("Home")!.run();
     by("Deep Dive")!.run();
+    by("Design")!.run();
+    by("New design")!.run();
     by("Sessions board")!.run();
-    assert.deepEqual(went, ["home", "deepdive", "sessions-board"]);
+    assert.deepEqual(went, ["home", "deepdive", "design", "new-design", "sessions-board"]);
   } finally {
     setEdition("hosted");
   }
@@ -159,8 +161,8 @@ test("a default model per coding tool: it starts there; with none set, Smart onl
   assert.equal(modelLabel("claude", ""), "Default");
 });
 
-test("Settings › Default models: a tool's own list (Antigravity) has a row; its own default set on purpose reads back as set", async () => {
-  const { defaultModelRow } = await import("../src/client/settings/default-models.js");
+test("Models › Usage, the default models: a tool's own list (Antigravity) has a row; its own default set on purpose reads back as set", async () => {
+  const { defaultModelRow } = await import("../src/client/models/default-model.js");
   // Antigravity's list comes from this computer (useEngineModelInfo): with it, there is a row to pick from.
   const agy = [{ id: "gemini-3.5-pro", label: "Gemini 3.5 Pro", blurb: "" }, { id: "claude-opus-5-5", label: "Claude Opus 5.5", blurb: "" }];
   const row = defaultModelRow(agy, null);
@@ -180,8 +182,8 @@ test("Settings search finds the default model by \"model\"", async () => {
   setEdition("local");
   try {
     const { settingsMatching } = await import("../src/client/settings/registry.js");
-    const { SECTIONS } = await import("../src/client/settings-sections.js");
-    const found = settingsMatching("model", SECTIONS).map((x) => x.id);
+    const { MODELS_PAGE, SECTIONS } = await import("../src/client/settings-sections.js");
+    const found = settingsMatching("model", [...SECTIONS, MODELS_PAGE]).map((x) => x.id);
     assert.ok(found.includes("default-model"), JSON.stringify(found));
   } finally {
     setEdition("hosted");

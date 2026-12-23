@@ -6,6 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { CODEOWNERS_PATHS, CONTRIBUTING_PATHS, WAYS_TEMPLATE_PATHS, waysFrom, waysNote, type RepoWays, type WaysRaw } from "../repo-ways.js";
 import { repoOf } from "./repo-rules.js";
+import { fridayHome } from "../own-home.js";
 
 /**
  * A repo's way of working, read on this computer (spec 26 item 3; src/repo-ways.ts says what it means). Read-only: a few small
@@ -15,7 +16,7 @@ import { repoOf } from "./repo-rules.js";
 
 const KEEP_MS = 10 * 60_000;
 const memo = new Map<string, { at: number; ways: Promise<RepoWays> }>();
-export const repoWaysDir = (): string => path.join(process.env.FRIDAY_HOME || path.join(homedir(), ".friday"), "repo-ways");
+export const repoWaysDir = (): string => path.join(fridayHome(), "repo-ways");
 const store = repoWaysDir;
 /** The system's temporary folder, in each spelling: a repo there is a test's or a one-off's, and its notes would only pile up (35,800 on his Mac, 2026-12-20). */
 const inTemp = (p: string) => [tmpdir(), "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"].some((t) => p.startsWith(path.resolve(t) + path.sep));

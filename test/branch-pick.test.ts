@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { branchesOf, remoteBranchesOf, switchBranch } from "../src/runner/git.js";
 import { callHost } from "../src/runner/local-api.js";
-import { branchName, branchRef } from "../src/client/Branches.js";
+import { branchName } from "../src/client/branch-names.js";
 
 /**
  * The new-session page's branch pick (Arun, 2026-10-25: "make sure they can change the branch they want to work on"): the
@@ -50,7 +50,7 @@ test("a new branch starts from the branch picked, origin's included; an existing
   const { dir, work } = repos();
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   // From a branch only origin has: named as origin's.
-  await switchBranch(work, "fix-1", branchRef({ name: "feature", remote: true }, "feature"));
+  await switchBranch(work, "fix-1", "origin/feature");
   assert.equal(git(work, "branch", "--show-current"), "fix-1");
   assert.equal(git(work, "log", "-1", "--format=%s"), "feature work", "it starts where the picked branch is, not where the folder was");
   // From a branch of this checkout.

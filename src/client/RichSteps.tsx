@@ -99,6 +99,7 @@ function RichStep({ s }: { s: Step }) {
 function Summary({ s, raw, kind, facts }: { s: Step; raw?: RawCall; kind: ReturnType<typeof stepKind>; facts: Facts }) {
   const tests = facts.tests;
   if (s.state === "waiting") return <span className="rsp-step-flag quiet">didn't run</span>;
+  if (s.state === "cut") return <span className="rsp-step-flag quiet">cut short</span>;
   if (s.state === "running") return <span className="rs-sum muted">running…</span>;
   if (!raw) return s.state === "failed" ? <span className="rsp-step-flag">failed</span> : null;
   const time = raw.ms !== undefined && raw.ms >= 300 ? <span className="rs-time">{took(raw.ms)}</span> : null;

@@ -237,7 +237,7 @@ export async function readRepo(root: string, req: RepoRequest): Promise<string> 
   // The Git panel's reads and moves (git.ts), each answering in JSON so a refusal reaches the person as its reason.
   if (req.op === "status" || req.op === "log" || req.op === "show" || req.op === "gitdiff" || req.op === "compare" || req.op === "stage" || req.op === "unstage" || req.op === "discard" || req.op === "hunk" || req.op === "pull" || req.op === "renamebranch") {
     try {
-      if (req.op === "renamebranch") return JSON.stringify(await renameBranchOf(base, req.ref ?? ""));
+      if (req.op === "renamebranch") return JSON.stringify(await renameBranchOf(base, req.ref ?? "", req.branch));
       if (req.op === "status") return JSON.stringify(await flowStatusOf(base));
       if (req.op === "log") return JSON.stringify({ commits: await logOf(base, req.limit ?? 30, req.path || undefined) });
       if (req.op === "show" || req.op === "gitdiff") {

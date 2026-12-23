@@ -258,6 +258,10 @@ function PartSide({
     return [...p.files].sort((a, b) => (inn.get(b) ?? 0) - (inn.get(a) ?? 0) || (graph.lines[b] ?? 0) - (graph.lines[a] ?? 0))[0] ?? null;
   }, [p, found, graph]);
   const [file, setFile] = useState<number | null>(first);
+  // A file found while this part is already open shows too, not only on the part's first draw (pages-13).
+  useEffect(() => {
+    if (found !== null && p.files.includes(found)) setFile(found);
+  }, [found]); // eslint-disable-line react-hooks/exhaustive-deps
   const tree = useMemo(() => treeOf(graph, p.files), [graph, p]);
   const links = (ls: typeof uses, side: "to" | "from") => (
     <ul className="cm-side-list">

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ArrowLeftIcon, BookOpenIcon, CircleCheckIcon, CircleDashedIcon, GitPullRequestIcon, InboxIcon, PlusIcon, RefreshCwIcon, RotateCcwIcon, SearchIcon, WrenchIcon, type LucideIcon } from "lucide-react";
 import type { AutomationRun } from "../automations.js";
 import { CODING_TEMPLATES, type CodingTemplate } from "../automation-templates.js";
@@ -59,6 +59,10 @@ export function PreflightEditor({
   const [tried, setTried] = useState<{ source: string; results: Tried[]; note?: string; for: string } | null>(null);
   const [error, setError] = useState("");
   const kind = value?.kind ?? "none";
+  // What was typed for each kind, kept while you switch between them (pages-27: Plain words to Script and back lost the sentence).
+  const typed = useRef({ words: value?.kind === "words" ? value.text : "", script: value?.kind === "script" ? value.script : "" });
+  if (value?.kind === "words") typed.current.words = value.text;
+  if (value?.kind === "script") typed.current.script = value.script;
   const cheap = CHEAP[draft.who.tool as EngineTool] ?? "Haiku";
   // What was tried, so a change to the words or the script shows the results are for what was there before.
   const key = JSON.stringify(value);
@@ -85,7 +89,7 @@ export function PreflightEditor({
         size="sm"
         fullWidth
         value={kind}
-        onChange={(k) => (setTried(null), onChange(k === "none" ? null : k === "words" ? { kind: "words", text: value?.kind === "words" ? value.text : "" } : { kind: "script", script: value?.kind === "script" ? value.script : "" }))}
+        onChange={(k) => (setTried(null), onChange(k === "none" ? null : k === "words" ? { kind: "words", text: typed.current.words } : { kind: "script", script: typed.current.script }))}
         options={[
           { value: "none", label: "None" },
           { value: "words", label: "Plain words" },

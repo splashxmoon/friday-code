@@ -73,32 +73,25 @@ export const SETTINGS: SettingDef[] = [
   // General › Beside you
   { id: "beside", page: "beside", card: "Beside you", label: "See what you're on", words: "beside you context terminal browser mail email front app quick start shortcut privacy read" , when: local },
   { id: "beside-who", page: "beside", card: "Beside you", label: "Who takes a task", words: "beside you friday decides pick crew mate coding tool route agent who box", when: local },
-  { id: "beside-place", page: "beside", card: "Beside you", label: "Where Friday sits", words: "beside you notch dock taskbar corner island top place position menu bar", when: local },
-  { id: "beside-notice", page: "beside", card: "Beside you", label: "Notice failed commands", words: "beside you terminal iterm failed command tests error fix notice corner", when: local },
-  { id: "beside-clip", page: "beside", card: "Beside you", label: "Notice copied stack traces", words: "beside you clipboard copy stack trace exception error explain corner", when: local },
   { id: "beside-editors", page: "beside", card: "Beside you", label: "Editor selections", words: "beside you vs code cursor windsurf editor extension selection errors problems", when: local },
-  { id: "beside-habits", page: "beside", card: "Beside you", label: "When a command fails", words: "beside you offer just do it never fix automatically habits learn tests build lint types", when: local },
-  { id: "beside-quiet", page: "beside", card: "Beside you", label: "Quiet hours", words: "beside you quiet hours night do not disturb focus", when: local },
-  { id: "beside-pause", page: "beside", card: "Beside you", label: "Pause", words: "beside you pause snooze resume hour tomorrow", when: local },
   { id: "beside-never", page: "beside", card: "Beside you", label: "Never look at", words: "beside you privacy apps exclude ignore password bank", when: local },
   // General › Keyboard
-  { id: "shortcuts", page: "keyboard", card: "Keyboard shortcuts", label: "Keyboard shortcuts", words: "keyboard keys hotkeys command rebind change custom when conflict import export reset keybindings", control: () => <ShortcutsControl /> },
+  { id: "keybindings", page: "keyboard", card: "Keyboard shortcuts", label: "Keyboard shortcuts", words: "keyboard keys hotkeys command rebind change custom when conflict import export reset keybindings", control: () => <ShortcutsControl /> },
 
   // Coding tools
   { id: "tool-updates", page: "tools", card: "On this computer", label: "Keep coding tools up to date", words: "update upgrade version auto", control: ({ identity }) => <AutoUpdateControl identity={identity} />, when: local },
   { id: "idle-compact", page: "tools", card: "On this computer", label: "Tidy context while idle", words: "compact compaction idle cache prompt cache claude code context tokens cost expire", control: ({ identity }) => <IdleCompactControl identity={identity} /> },
   { id: "tools", page: "tools", card: "On this computer", label: "Coding tools and accounts", words: "claude code codex cursor copilot opencode antigravity sign in sign out account accounts login use for new" },
   { id: "add-tool", page: "tools", card: "On this computer", label: "Add a coding tool", words: "install download acp other agent junie kiro amp droid pi" },
-  { id: "default-model", page: "models", card: "Default models", label: "Default model for each coding tool", words: "model default start smart routing opus sonnet haiku fable gpt sol astra luna terra", when: local },
-  { id: "local-models", page: "models", card: "Models", label: "Local models on this computer", words: "llama.cpp llama-server gguf start stop run spin up local model hugging face download get a model ollama lm studio context gpu layers port", when: local },
-  { id: "own-models", page: "models", card: "Models", label: "Your own models", words: "api key byok bring your own ollama lm studio local openai anthropic gemini groq deepseek mistral" },
-  { id: "editor", page: "tools", card: "Editor", label: "Friday IDE", words: "editor vs code vscode install code", when: local },
+  { id: "default-model", page: "models", card: "Usage", label: "Default model for each coding tool", words: "model default start smart routing opus sonnet haiku fable gpt sol astra luna terra", when: local },
+  { id: "local-models", page: "models", card: "Local models", label: "Local models on this computer", words: "llama.cpp llama-server gguf start stop run spin up local model hugging face download get a model ollama lm studio context gpu layers port", when: local },
+  { id: "own-models", page: "models", card: "API keys", label: "Your API keys and servers", words: "your own models api key byok bring your own ollama lm studio local openai anthropic gemini groq deepseek mistral" },
 
   // Agents
   { id: "memory", page: "memory", card: "Memory", label: "Learn from every run", words: "memory lessons learned remember forget project brain" },
   { id: "computer-use", page: "safety", card: "Permissions", label: "Let agents use the screen", words: "computer use permission mouse keyboard control screen recording accessibility" },
   { id: "computer-use-full", page: "safety", card: "Permissions", label: "Full access to the screen", words: "computer use full access without asking crew click type" },
-  { id: "usage", page: "data", card: "Usage", label: "Limits, costs and tokens", words: "usage budget spend cost plan tokens credits weekly" },
+  { id: "usage-limits", page: "models", card: "Usage", label: "Limits, costs and tokens", words: "usage budget spend cost plan price tokens credits weekly accounts reset week 5-hour" },
   { id: "freehand", page: "safety", card: "Experimental", label: "Freehand", words: "experimental shell only no instructions nudges system prompt harness bare", control: ({ identity }) => <FreehandControl identity={identity} /> },
 
   // Checks & review
@@ -131,15 +124,21 @@ export const SETTINGS: SettingDef[] = [
   // Devices
   { id: "this-computer", page: "devices", card: "This computer", label: "This computer", words: "machine connect connected runner" },
   { id: "keep-awake", page: "devices", card: "This computer", label: "Keep awake while agents run", words: "sleep idle caffeinate" },
+  // Rows search couldn't find by their own name (settings-13).
+  { id: "open-at-login", page: "devices", card: "This computer", label: "Open Friday when you log in", words: "login startup start background restart", when: local },
+  { id: "quit-crew", page: "devices", card: "This computer", label: "When you quit with the crew working", words: "quit close menu bar tray crew keep running", when: local },
+  { id: "crew-plugged", page: "devices", card: "This computer", label: "Keep the crew running while plugged in", words: "awake power lid sleep crew", when: local },
   { id: "phone", page: "devices", card: "Phone", label: "Phone", words: "iphone ios mobile app testflight pair qr code let my phone connect", when: local },
   { id: "other-computers", page: "devices", card: "Other computers", label: "Other computers", words: "remote ssh host vm server linux mac mini always on add a computer paste link tunnel", when: local },
   { id: "tailnet", page: "devices", card: "On your tailnet", label: "Your machines on Tailscale", words: "tailscale tailnet magicdns vpn find machines link set up", when: local },
   { id: "agent-pool", page: "devices", card: "Agent slots", label: "Spread agent work across your computers", words: "pool slots scheduler machines concurrency cap parallel offline hand off", when: local },
+  { id: "pool-offline", page: "devices", card: "Agent slots", label: "When a computer goes offline", words: "offline move runs pause wait other computer", when: local },
   { id: "pool-linked", page: "devices", card: "Agent slots", label: "Spread linked threads over your computers", words: "linked threads split orchestration other computer machine place", when: local },
 
   // Storage & data
   { id: "workspaces", page: "data", card: "Workspaces", label: "Workspaces", words: "workspace worktree container setup approve allowed revoke ports another computer", when: local },
   { id: "storage", page: "data", card: "Storage", label: "Storage", words: "disk space size clean up free delete copies worktrees trash cache", when: local },
+  { id: "trash-limit", page: "data", card: "Storage", label: "Trash limit", words: "trash disk space oldest copies delete gb", when: local },
   { id: "share-usage", page: "data", card: "Privacy", label: "Share anonymous usage", words: "privacy analytics telemetry tracking what's sent", control: () => <UsageSharingControl />, when: local },
   { id: "backup", page: "data", card: "Backup", label: "Settings file", words: "export import backup restore" },
   { id: "reset", page: "data", card: "Reset", label: "Reset settings", words: "defaults start over" },

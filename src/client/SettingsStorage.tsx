@@ -124,16 +124,22 @@ export function StorageSection({ identity }: { identity: Identity }) {
     }
   };
   const settings = m?.settings;
+  // A setting that didn't save goes back, and its own row says why (settings-7: the switch stayed on, the word was in the top card).
+  const [unsaved, setUnsaved] = useState<{ key: keyof StorageSettings; text: string } | null>(null);
   const set = async (patch: Partial<StorageSettings>) => {
     if (!m?.settings) return;
+    const before = m.settings;
     setM({ ...m, settings: { ...m.settings, ...patch } });
     try {
       const r = await api<{ settings: StorageSettings }>(identity, "/api/storage/settings", { method: "POST", body: JSON.stringify(patch) });
-      if (live.current) setM((x) => (x ? { ...x, settings: r.settings } : x));
+      if (live.current) setM((x) => (x ? { ...x, settings: r.settings } : x)), setUnsaved(null);
     } catch (e) {
-      fail(e as Error);
+      if (!live.current) return;
+      setM((x) => (x ? { ...x, settings: before } : x));
+      setUnsaved({ key: Object.keys(patch)[0] as keyof StorageSettings, text: (e as Error).message || "Try again." });
     }
   };
+  const subOr = (key: keyof StorageSettings, sub: string | undefined) => (unsaved?.key === key ? <span className="sto-unsaved" role="alert">Didn't save: {unsaved.text}</span> : sub);
 
   // A folder in Finder (the system's file manager elsewhere), from the desktop app.
   const desk = (window as { fridayDesktop?: { openIn?(target: string, path: string): Promise<{ ok: boolean; error?: string }> } }).fridayDesktop;
@@ -256,7 +262,8 @@ export function StorageSection({ identity }: { identity: Identity }) {
                 <SetRow key={g.id} label={label} sub={`${count(g.count, "folder")} · never cleared`} help="Folders Friday made for threads started without one. Empty ones go to the trash; the rest are yours.">
                   {size}
                   {desk?.openIn && m.projectsDir ? (
-                    <Button variant="outline" size="sm" onClick={() => void show(m.projectsDir!)}>
+                    // Off with none yet, as the other empty rows are: the folder isn't made until a first project (settings-31).
+                    <Button variant="outline" size="sm" disabled={!g.count} title={g.count ? undefined : "No projects yet"} onClick={() => void show(m.projectsDir!)}>
                       Show
                     </Button>
                   ) : null}
@@ -325,13 +332,13 @@ export function StorageSection({ identity }: { identity: Identity }) {
       {settings ? <p className="sto-h">By itself</p> : null}
       {settings ? (
         <div className="set-card2 sto-rows" aria-label="By itself" role="group">
-          <SetRow label="Clean up by itself" sub="At start and every 6 hours" htmlFor="sto-auto">
+          <SetRow label="Clean up by itself" sub={subOr("auto", "At start and every 6 hours")} htmlFor="sto-auto">
             <Switch id="sto-auto" checked={settings.auto} onCheckedChange={(on) => void set({ auto: on })} />
           </SetRow>
-          <SetRow label="When the disk is low" sub={`Under ${settings.lowDiskGB} GB free`} htmlFor="sto-low">
+          <SetRow label="When the disk is low" sub={subOr("lowDisk", `Under ${settings.lowDiskGB} GB free`)} htmlFor="sto-low">
             <Switch id="sto-low" checked={settings.lowDisk} onCheckedChange={(on) => void set({ lowDisk: on })} />
           </SetRow>
-          <SetRow label="Trash limit" help="Over it, the oldest copies go first, never one from the last day, and only ones whose work is saved on a branch. Projects and conversations always keep their 7 days.">
+          <SetRow label="Trash limit" setting="trash-limit" sub={subOr("trashLimitGB", undefined)} help="Over it, the oldest copies go first, never one from the last day, and only ones whose work is saved on a branch. Projects and conversations always keep their 7 days.">
             <Choice label="Trash limit" value={String(settings.trashLimitGB) as (typeof TRASH_CHOICES)[number][0]} options={TRASH_CHOICES} onChange={(v) => void set({ trashLimitGB: Number(v) })} />
           </SetRow>
         </div>

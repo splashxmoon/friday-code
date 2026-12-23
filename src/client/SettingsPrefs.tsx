@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { saveJson, savedWords } from "./save-file.js";
 import { api } from "./api.js";
 import type { Identity } from "./storage.js";
 import { useAppVersion } from "./AppUpdate.js";
@@ -15,6 +16,7 @@ import {
   chooseTheme,
   exportPrefs,
   importPrefs,
+  importLeftOut,
   notificationsOn,
   reduceMotion,
   resetPrefs,
@@ -619,10 +621,12 @@ function useBriefSettings(identity: Identity): [{ doneEvery?: number; slack?: bo
       .catch(() => {});
   }, [identity]);
   const save = (patch: Record<string, unknown>) => {
+    const before = s;
     setS((x) => ({ ...(x ?? {}), ...patch }));
     void api<{ settings: { doneEvery?: number; slack?: boolean } }>(identity, "/api/brief/settings", { method: "PUT", body: JSON.stringify(patch), headers: { "Content-Type": "application/json" } })
       .then((r) => (setS(r.settings), setErr("")))
-      .catch((e: Error) => setErr(e.message || "That didn't save."));
+      // Back to what's kept, and said beside it (settings-7: the switch stayed on and nothing said it hadn't saved).
+      .catch((e: Error) => (setS(before), setErr(e.message || "Try again.")));
   };
   return [s, save, err];
 }
@@ -632,9 +636,14 @@ function useBriefSettings(identity: Identity): [{ doneEvery?: number; slack?: bo
  * happens, or one at most every 15, 30 or 60 minutes saying all that finished since. Off unless turned on: a finished task waits in its room and the brief.
  */
 export function PhoneDoneControl({ identity }: { identity: Identity }) {
-  const [s, save] = useBriefSettings(identity);
+  const [s, save, err] = useBriefSettings(identity);
   const v = String(s?.doneEvery ?? 0) as "0" | "1" | "15" | "30" | "60";
+  const phones = useLinked(identity).phones;
+  // No phone paired: nothing could arrive, so it says so with the way there (settings-32), unless it's on already.
+  if (phones === 0 && v === "0") return <NeedsFirst text="Pair your phone first" action="Pair" onClick={() => openSettings("phone")} />;
   return (
+    <>
+    <Unsaved err={err} />
     <Choice<"0" | "1" | "15" | "30" | "60">
       label="Finished work on your phone"
       value={v}
@@ -647,13 +656,54 @@ export function PhoneDoneControl({ identity }: { identity: Identity }) {
       ]}
       onChange={(x) => save({ doneEvery: Number(x) })}
     />
+    </>
   );
+}
+
+/** Whether Slack is connected and how many phones are paired here: null until known. */
+function useLinked(identity: Identity): { slack: boolean | null; phones: number | null } {
+  const [got, setGot] = useState<{ slack: boolean | null; phones: number | null }>({ slack: null, phones: null });
+  useEffect(() => {
+    void api<{ slack?: { connected?: boolean } }>(identity, "/api/channels", { headers: { "x-friday-local": "1" } }).then((r) => setGot((g) => ({ ...g, slack: !!r.slack?.connected })), () => {});
+    void fetch("/api/phone", { credentials: "same-origin" })
+      .then((r) => (r.ok ? (r.json() as Promise<{ devices?: { kind?: string }[] }>) : null))
+      .then((b) => b?.devices && setGot((g) => ({ ...g, phones: b.devices!.filter((d) => d.kind !== "computer").length })), () => {});
+  }, [identity.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  return got;
+}
+
+/** In place of a control that can't work yet: what's needed, and a button there. */
+function NeedsFirst({ text, action, onClick }: { text: string; action: string; onClick: () => void }) {
+  return (
+    <>
+      <span className="set-needs">{text}</span>
+      <Button variant="outline" size="sm" onClick={onClick}>
+        {action}
+      </Button>
+    </>
+  );
+}
+
+/** Beside a control whose change didn't save: the reason, in the row itself. */
+function Unsaved({ err }: { err: string }) {
+  return err ? (
+    <span className="set-unsaved" role="alert">
+      Didn't save: {err}
+    </span>
+  ) : null;
 }
 
 /** The morning brief as a Slack DM too, where Slack is connected (spec 24 wave 4: "optionally a Slack DM"). Off unless turned on. */
 export function BriefSlackControl({ identity }: { identity: Identity }) {
-  const [s, save] = useBriefSettings(identity);
-  return <Switch aria-label="Morning brief in Slack" checked={!!s?.slack} onCheckedChange={(v) => save({ slack: v })} />;
+  const [s, save, err] = useBriefSettings(identity);
+  const slack = useLinked(identity).slack;
+  if (slack === false && !s?.slack) return <NeedsFirst text="Connect Slack first" action="Connect" onClick={() => openSettings("slack")} />;
+  return (
+    <>
+      <Unsaved err={err} />
+      <Switch aria-label="Morning brief in Slack" checked={!!s?.slack} onCheckedChange={(v) => save({ slack: v })} />
+    </>
+  );
 }
 
 
@@ -683,20 +733,16 @@ export function ShortcutsControl() {
 export function BackupRow() {
   const file = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const download = () => {
-    const blob = new Blob([JSON.stringify(exportPrefs(), null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "friday-settings.json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    setNote({ ok: true, text: "Saved friday-settings.json." });
+  const download = async () => {
+    setNote(null);
+    setNote(savedWords("friday-settings.json", await saveJson("friday-settings.json", JSON.stringify(exportPrefs(), null, 2))));
   };
   const upload = async (f: File | undefined) => {
     if (!f) return;
     try {
       const n = importPrefs(await f.text());
-      setNote({ ok: true, text: `Imported ${n} setting${n === 1 ? "" : "s"}. Reload to see everything take effect.` });
+      const left = importLeftOut ? ` Left out ${importLeftOut} with a value Friday doesn't have.` : "";
+      setNote({ ok: true, text: `${n ? `Imported ${n} setting${n === 1 ? "" : "s"}, the rest at their defaults.` : "Every setting is at its default now."}${left} Reload to see everything take effect.` });
     } catch (e) {
       setNote({ ok: false, text: (e as Error).message });
     }

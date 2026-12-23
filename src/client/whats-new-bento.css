@@ -354,3 +354,59 @@
 .wnb-tabbar > span.on { flex: none; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
 .wnb-tabbar b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; }
 .wnb-tabbar svg:last-child { flex: none; color: var(--text-muted); }
+
+/* 0.4.24: the Design page's chat, canvas and controls, the Models page, a message that cuts in, threads by project. */
+.wnb-dsn { display: flex; height: 152px; overflow: hidden; }
+.wnb-dsnchat { display: flex; flex: 0 0 126px; flex-direction: column; gap: 8px; min-width: 0; padding: 11px 11px 8px; border-right: 1px solid var(--border); }
+.wnb-dsnchat .wnb-who { margin-bottom: 2px; font-size: 12px; }
+.wnb-dsnst { display: flex; align-items: center; gap: 7px; color: var(--text-muted); font-size: 12px; line-height: 17px; white-space: nowrap; }
+.wnb-dsnst svg { flex: none; width: 14px; color: var(--green); }
+.wnb-dsnst .wnb-mk { width: 14px; height: 14px; }
+.wnb-dsnst.on { color: var(--ink); }
+.wnb-dsnask { display: flex; align-items: center; height: 28px; margin: auto -4px 0; padding: 0 5px 0 9px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--text-muted); font-size: 11px; }
+.wnb-dsnask i { box-sizing: border-box; width: 18px; height: 18px; margin-left: auto; border: 6.5px solid var(--accent, #2f5fd6); border-radius: 5px; background: #fff; }
+.wnb-dsnboard { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; min-width: 0; padding: 0 10px;
+  background: radial-gradient(circle, color-mix(in srgb, var(--ink) 13%, transparent) .7px, transparent 1px) 0 0 / 13px 13px, color-mix(in srgb, var(--ink) 2%, var(--card)); }
+.wnb-dsntag { display: block; width: max-content; max-width: 100%; height: 20px; margin: 0 auto 6px max(0px, calc(50% - 70px)); padding: 0 8px; overflow: hidden; border-radius: 5px; background: var(--accent, #2f5fd6); color: #fff; font-size: 10.5px; font-weight: 500; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+/* The frame is a picture of a design, so it keeps its own colours in both themes. */
+.wnb-dsnframe { display: flex; flex-direction: column; box-sizing: border-box; width: min(140px, 100%); padding: 9px 10px 10px; border-radius: 8px; background: #fcf6ef; box-shadow: 0 0 0 1.5px var(--accent, #2f5fd6); color: #1f2a2c; white-space: nowrap; }
+.wnb-dsnframe b { font-size: 13px; font-weight: 600; line-height: 17px; }
+.wnb-dsnframe span { color: #5b6668; font-size: 10.5px; line-height: 15px; }
+.wnb-dsnframe > i { display: flex; justify-content: space-between; height: 26px; margin-top: 8px; padding: 0 8px; border-radius: 6px; background: #ef6a3a; outline: 1px dashed var(--accent, #2f5fd6); outline-offset: 2px; color: #fff; font-size: 11px; font-style: normal; font-weight: 600; line-height: 26px; }
+.wnb-dsnframe em { font-style: normal; }
+.wnb-dsnctl { display: flex; flex: 0 0 136px; flex-direction: column; justify-content: center; gap: 8px; padding: 0 10px; border-left: 1px solid var(--border); }
+.wnb-dsnctl div { display: flex; align-items: center; color: var(--text-muted); font-size: 11px; white-space: nowrap; }
+.wnb-dsnctl span { display: flex; align-items: center; gap: 5px; box-sizing: border-box; width: 68px; height: 26px; margin-left: auto; padding: 0 6px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); font-size: 10.5px; font-weight: 500; }
+.wnb-dsnctl em { margin-left: auto; color: var(--text-muted); font-style: normal; font-weight: 400; }
+.wnb-dsnctl i { width: 12px; height: 12px; flex: none; border-radius: 3px; }
+.wnb-dsnctl .fill { background: #ef6a3a; }
+.wnb-dsnctl .shade { background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .08), 0 2px 4px rgb(0 0 0 / .35); }
+.wnb-mdl .wnb-line { height: 29px; }
+.wnb-mdl .wnb-line > svg { flex: none; color: var(--text-muted); }
+.wnb-mdl .wnb-line > span { flex: none; }
+.wnb-mdl .wnb-track { width: 32px; margin: 0 0 0 auto; }
+.wnb-mdl .wnb-track + em { margin-left: 0; }
+.wnb-mdl .wnb-line em { font-size: 11px; font-variant-numeric: tabular-nums; }
+.wnb-mdl .wnb-line em.ok { color: var(--green); font-weight: 500; }
+.wnb-fin { flex: none !important; }
+.wnb-now .wnb-line b { color: var(--ink); font-weight: 500; }
+.wnb-nowsaid { display: flex; justify-content: flex-end; padding: 7px 11px; border-top: 1px solid var(--border); }
+.wnb-nowsaid + .wnb-line { border-top: 1px solid var(--border); }
+.wnb-side { padding: 6px; }
+.wnb-proj { display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 7px; color: var(--ink-2); font-size: 12px; }
+.wnb-proj i { display: grid; place-items: center; width: 15px; height: 15px; border-radius: 4px; background: #4a43c9; color: #fff; font-size: 9px; font-style: normal; font-weight: 600; }
+.wnb-proj em { margin-left: auto; color: var(--text-muted); font-size: 11px; font-style: normal; }
+.wnb-thr { display: grid; grid-template-columns: 15px minmax(0, 1fr) auto 11px; column-gap: 7px; align-items: center; padding: 5px 7px; border-radius: 7px; color: var(--text-muted); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.wnb-thr.on { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.wnb-thr .wnb-sd { justify-self: center; }
+.wnb-thr b { grid-column: 2 / -1; overflow: hidden; color: var(--ink); font-size: 12px; font-weight: 500; text-overflow: ellipsis; }
+.wnb-thr > span:not(.wnb-df) { grid-column: 2; overflow: hidden; text-overflow: ellipsis; }
+.wnb-thr .wnb-df { font: 500 10.5px/1 var(--mono, ui-monospace, Menlo, monospace); }
+.wnb-thr .wnb-df .a { color: var(--green); } .wnb-thr .wnb-df .d { margin-left: 4px; color: var(--red, #c0392b); }
+@media (max-width: 600px) {
+  .wnb-dsnctl { display: none; }
+  }
+/* A phone has room for the chat and the canvas, the narrowest for the canvas alone; its tag says what the chat would. */
+@media (max-width: 400px) { .wnb-dsnchat { display: none; } }
+/* And the foot's two links go without their marks, so Got it is whole. */
+@media (max-width: 400px) { .wnb .wn-foot { gap: 10px; padding-left: 14px; } .wnb .wn-notes svg { display: none; } }

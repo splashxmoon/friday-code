@@ -5,7 +5,8 @@
  */
 import { webviewSrcOk } from "./webview-src.js";
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
@@ -19,6 +20,7 @@ import { registerBrowser } from "./desktop-browser.js";
 import { registerTray } from "./desktop-tray.js";
 import { registerAlwaysOn } from "./desktop-always-on.js";
 import { registerBeside } from "./desktop-beside.js";
+import { unsavedWork } from "./desktop-unsaved.js";
 import { pauseUntil } from "../beside.js";
 import { registerQuickStart } from "./desktop-quick.js";
 import { registerHear } from "./desktop-hear.js";
@@ -39,7 +41,6 @@ import { KEY_HEADER, keyCookie } from "./local-key.js";
 import { setWindowOpener } from "./window-opener.js";
 import { capturePreview, recordClip, recordWalk } from "../desktop-capture.js";
 import { useInProcessCapture } from "../runner/screenshot.js";
-import { VSCODE_HELP, VSCODE_MENUS, type VsMenuItem } from "../vscode-menu.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /**
@@ -77,6 +78,8 @@ let win: BrowserWindow | null = null;
  */
 let alwaysOn: ReturnType<typeof registerAlwaysOn> | null = null;
 const sessionWins = new Set<BrowserWindow>();
+/** Closing, reloading or quitting over unsaved work asks first (desktop-unsaved.ts). */
+const unsaved = unsavedWork({ ask: (w, o) => dialog.showMessageBox(w, o), going: () => quitting || !!alwaysOn?.quitAllowed(), log: (e) => logLine("warn", `Couldn't ask about unsaved work: ${e.message}`) });
 let trayRef: { tell: (title: string, text: string) => void } | null = null;
 /** Beside you's hidden page (desktop-beside.ts), made only while Friday's own window is gone: that window keeps the mark itself. */
 let besideRef: { start: () => void; stop: () => void } | null = null;
@@ -218,6 +221,7 @@ function popOutSession(sid: string, invite: string): void {
 function dressSessionWindow(child: BrowserWindow, own: (u: string) => boolean): void {
   const wc = child.webContents;
   sessionWins.add(child);
+  unsaved.watch(child);
   alwaysOn?.windowOpened();
   child.on("closed", () => {
     sessionWins.delete(child);
@@ -307,29 +311,6 @@ function open(url: string) {
     prefs.contextIsolation = true;
     delete prefs.preload;
   });
-  // Friday's own keys while focus is inside Code's VS Code (a frame of another origin that keeps its keys from the page): ⌘E is the
-  // Agents/Code switch and ⌘⌥B the agent column. before-input-event hears subframes too, so they are caught here and sent to the page
-  // as the keys Code's handlers already know. Only while a subframe has focus: on the page itself its own handlers run.
-  win.webContents.on("before-input-event", (e, input) => {
-    if (input.type !== "keyDown" || input.isAutoRepeat || input.shift) return;
-    const mac = process.platform === "darwin";
-    const mod = mac ? input.meta && !input.control : input.control && !input.meta;
-    if (!mod) return;
-    const key = input.key.toLowerCase();
-    const wantMode = key === "e" && !input.alt;
-    const wantAgent = input.alt && (input.code === "KeyB" || key === "b");
-    if (!wantMode && !wantAgent) return;
-    const wc = win?.webContents;
-    const focused = wc?.focusedFrame;
-    if (!wc || !focused || focused === wc.mainFrame) return;
-    e.preventDefault();
-    const code = wantMode ? "KeyE" : "KeyB";
-    void wc
-      .executeJavaScript(
-        `window.dispatchEvent(new KeyboardEvent("keydown",{code:${JSON.stringify(code)},key:${JSON.stringify(code === "KeyE" ? "e" : "b")},metaKey:${mac},ctrlKey:${!mac},altKey:${wantAgent},bubbles:true,cancelable:true}))`,
-      )
-      .catch(() => {});
-  });
   win.once("ready-to-show", () => win?.show());
   // Whether the window is in full screen, where macOS hides its buttons (preload.ts onFullScreen): the page guessed it from its
   // size, and a window that filled the screen or had just left full screen kept the guess, its back and forward buttons under
@@ -389,6 +370,7 @@ function open(url: string) {
     win?.hide();
     if (!alwaysOn.toldTray()) trayRef?.tell("Friday is still running", "Your crew keeps working. Open Friday from here.");
   });
+  unsaved.watch(win);
   win.on("closed", () => {
     win = null;
     alwaysOn?.windowClosed();
@@ -532,6 +514,7 @@ const CACHE_MB = 256;
 app.commandLine.appendSwitch("disk-cache-size", String(CACHE_MB * 1024 * 1024));
 // Arun's own build opens Chromium's debug port, on this computer only (this file is his window; desktop/main.ts is the hosted app's), so the
 // window's console and DOM can be read while chasing a bug in the real app, like the Mode menu opening and closing over and over (Arun, 2026-12-18). The public edition never has it.
+// Not over a port it was started with: a second copy, opened to test in with a home of its own, has a port of its own.
 /**
  * Where electron-updater keeps what it downloads (its updaterCacheDirName, from app-update.yml beside the app): the update zip, and
  * a second copy of it in pending/ kept after it installs (446 MB on his Mac, 2026-12-20). Settings › Storage measures and clears it.
@@ -544,7 +527,8 @@ function updaterCacheDir(): string {
     // A checkout has no app-update.yml.
   }
   if (!name) name = "friday-work-updater";
-  const base = process.platform === "darwin" ? path.join(app.getPath("home"), "Library", "Caches") : process.platform === "win32" ? process.env.LOCALAPPDATA || path.join(app.getPath("home"), "AppData", "Local") : process.env.XDG_CACHE_HOME || path.join(app.getPath("home"), ".cache");
+  // homedir(), not app.getPath("home"): that is the login's own whatever HOME says, and a copy with a home of its own cleared the real one's.
+  const base = process.platform === "darwin" ? path.join(homedir(), "Library", "Caches") : process.platform === "win32" ? process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local") : process.env.XDG_CACHE_HOME || path.join(homedir(), ".cache");
   return path.join(base, name);
 }
 
@@ -624,23 +608,6 @@ else {
     if (!win || !fromApp(e)) return null;
     const r = await dialog.showOpenDialog(win, { title: "Choose the folder your coding agent works in", properties: ["openDirectory", "createDirectory"] });
     return r.canceled ? null : (r.filePaths[0] ?? null);
-  });
-  // VS Code's own Open, Open File and Open Folder in Code (vscode-skin.ts nativePickers): the system's picker, as VS Code's desktop
-  // app has (Arun, 2026-11-19: "the VScode native open folder needs to open up finder, like we still need to have native controls").
-  ipcMain.handle("friday:pick-path", async (e, what: unknown) => {
-    if (!win || !fromApp(e)) return null;
-    const kind = what === "file" ? "file" : what === "folder" ? "folder" : "any";
-    const properties: ("openFile" | "openDirectory" | "createDirectory")[] = kind === "file" ? ["openFile"] : kind === "folder" ? ["openDirectory", "createDirectory"] : ["openFile", "openDirectory"];
-    const r = await dialog.showOpenDialog(win, { title: kind === "folder" ? "Open Folder" : "Open", properties });
-    const picked = r.canceled ? null : (r.filePaths[0] ?? null);
-    if (!picked) return null;
-    let dir = kind === "folder";
-    try {
-      dir = statSync(picked).isDirectory();
-    } catch {
-      // Gone already: said as what was asked for.
-    }
-    return { path: picked, dir };
   });
   // Real shells for the terminal panel (desktop-terminal.ts), as in the product app.
   registerTerminal(fromApp);
@@ -730,44 +697,12 @@ else {
     }
     setGlass(win, on === true, lastTheme());
   });
-  // The Mac menu bar: Friday's own, or VS Code's while Code is showing (preload.ts setCodeMenu; src/vscode-menu.ts). A VS Code item
-  // goes to the page (friday:vsc-menu), which has VS Code run it; its shortcut is shown, not taken, so keys work as they did.
+  // The Mac menu bar: Friday's own.
   const feedback = { label: "Send Feedback…", click: () => void shell.openExternal(feedbackUrl({ version: app.getVersion(), os: osName(process.platform), app: true })) };
-  const send = (item: { command?: string; friday?: string; path?: string }) => win && !win.isDestroyed() && win.webContents.send("friday:vsc-menu", item);
-  // Open Recent's folders: the ones Friday knows, sent by the page with the switch to Code.
-  let recentFolders: string[] = [];
-  const toPage = (i: VsMenuItem): Electron.MenuItemConstructorOptions[] => {
-    if ("sep" in i) return [{ type: "separator" }];
-    if ("role" in i) return [{ role: i.role }];
-    if ("recent" in i)
-      return recentFolders.length
-        ? recentFolders.slice(0, 10).map((p) => ({ label: p.replace(/^\/(Users|home)\/[^/]+/, "~"), click: () => send({ friday: "open-recent", path: p }) }))
-        : [{ label: "No recent folders", enabled: false }];
-    if ("submenu" in i) return [{ label: i.label, submenu: i.submenu.flatMap(toPage) }];
-    const item = "command" in i ? { command: i.command } : { friday: i.friday };
-    return [{ label: i.label, ...(i.key ? { accelerator: i.key, registerAccelerator: false } : {}), click: () => send(item) }];
+  const setMenus = () => {
+    if (process.platform !== "darwin") return;
+    Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" }, { role: "help", submenu: [feedback] }]));
   };
-  let codeMenu: string | null = null;
-  const setMenus = (code: boolean, recent: string[] = []) => {
-    // Built again when Code's recent folders change too, so Open Recent is current.
-    const sig = code ? JSON.stringify(recent) : "";
-    if (process.platform !== "darwin" || codeMenu === sig) return;
-    codeMenu = sig;
-    recentFolders = recent;
-    const template: Electron.MenuItemConstructorOptions[] = code
-      ? [
-          { role: "appMenu" },
-          ...VSCODE_MENUS.map((m) => ({ label: m.label, submenu: m.items.flatMap(toPage) })),
-          { role: "windowMenu" },
-          { role: "help", submenu: [...VSCODE_HELP.flatMap(toPage), { type: "separator" }, feedback] },
-        ]
-      : [{ role: "appMenu" }, { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" }, { role: "help", submenu: [feedback] }];
-    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-  };
-  ipcMain.on("friday:code-menu", (e, on: unknown, recent: unknown) => {
-    if (!win || e.sender !== win.webContents) return;
-    setMenus(on === true, Array.isArray(recent) ? recent.filter((p): p is string => typeof p === "string" && p.length < 2000).slice(0, 10) : []);
-  });
   app.on("second-instance", () => {
     if (friday) return open(friday.url);
     // Still starting: the window that shows it comes forward.
@@ -775,7 +710,7 @@ else {
   });
   app.whenReady().then(async () => {
     // Help › Send feedback: a GitHub issue started with this version and system (feedback.ts), in the person's own browser.
-    setMenus(false);
+    setMenus();
     lockPreview();
     allowMicrophone();
     keepCachesSmall();
@@ -784,6 +719,7 @@ else {
       // Away mode with work in hand, plugged in or not: the lid still sleeps it, which the away switch says (2026-10-28).
       awake: async () => !!friday && !!(await friday.awake?.().catch(() => false)),
       trusted: fromApp,
+      mayQuit: () => unsaved.mayQuit([...(win ? [win] : []), ...sessionWins]),
       closeWindows: () => {
         for (const w of sessionWins) if (!w.isDestroyed()) w.destroy();
         if (win && !win.isDestroyed()) win.destroy();

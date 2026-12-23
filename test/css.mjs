@@ -16,8 +16,8 @@ if (!process.env.FRIDAY_WORKTREES) {
   process.once("exit", () => rmSync(copies, { recursive: true, force: true, maxRetries: 2 }));
 }
 // Nor the Friday folder of whoever runs them. Run from inside Friday, FRIDAY_HOME is set, and it wins over HOME for the trash,
-// skills, storage and the IDE (ide.ts, skill-library.ts, storage.ts): a test that gave itself a HOME of its own still reached the
-// real folder (test/ide-git.test.ts discarded into the real trash). Dropped here, a test's HOME decides, as from a terminal; a
+// skills and storage (skill-library.ts, storage.ts): a test that gave itself a HOME of its own still reached the
+// real folder (a test discarded into the real trash). Dropped here, a test's HOME decides, as from a terminal; a
 // test that sets FRIDAY_HOME itself still does.
 delete process.env.FRIDAY_HOME;
 

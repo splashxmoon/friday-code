@@ -20,7 +20,9 @@
 .kb .kb-when-label { flex: none; font-size: 12.5px; font-weight: 500; color: var(--ink); }
 .kb .kb-when-input { flex: 1 1 240px; min-width: 0; font-size: 12.5px; }
 .kb .kb-names { display: flex; flex-wrap: wrap; gap: 4px; flex-basis: 100%; }
-.kb .kb-name { padding: 2px 8px; border: 0; border-radius: var(--r-sm); background: var(--card); box-shadow: var(--sp-ring); font: 500 11.5px/18px var(--mono, monospace); color: var(--ink-2); cursor: pointer; }
+.kb .kb-name { padding: 2px 8px; border: 0; border-radius: var(--r-sm); background: var(--card); box-shadow: var(--sp-ring); font: 500 12px/18px var(--font); color: var(--ink-2); cursor: pointer; }
+/* The condition read back in words (start-28). */
+.kb .kb-when-words { flex-basis: 100%; margin: 0; color: var(--text-muted); font-size: 12px; line-height: 16px; }
 .kb .kb-name:hover { background: var(--hover); color: var(--ink); }
 .kb .kb-name:focus-visible { outline: 0; box-shadow: var(--sp-focus); }
 @media (max-width: 760px) {

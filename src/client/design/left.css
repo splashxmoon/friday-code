@@ -1,0 +1,113 @@
+/* The Design page's left panel: the layers, the components and the ask box (Layers.tsx, Components.tsx, AskBox.tsx). The controls
+   are the kit's; here is where they sit, and the kit's own variables set for a narrow, dense column. */
+
+/* ── The tabs ── */
+/* Four of one width (Arun, 2026-12-22: "these need to be equally spaced"). Pulled too narrow for that, the longest word keeps its room
+   and the others share what is left. */
+.dz-tabs .ui-segc[data-full] { --ui-segc-px: 4px; --ui-segc-fs: 12px; }
+.dz-tabs .ui-segc[data-full] .ui-segc__track { grid-auto-columns: minmax(max-content, 1fr); }
+
+/* ── Layers ── */
+.dz-layers, .dz-parts { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
+.dz-layers--empty { align-items: center; justify-content: center; }
+.dz-layers__scroll, .dz-parts__scroll { flex: 1 1 auto; min-height: 0; }
+.dz-layers__in { position: relative; padding: 2px 7px 12px; }
+.dz-layers__free { display: grid; place-items: center; }
+/* As the approved picture has it: 27 high, 14 a level. A chevron only where something opens, and quiet until it is wanted. */
+.dz-layers .ui-tvc, .dz-parts .ui-tvc { --ui-tvc-h: 27px; --ui-tvc-indent: 14px; --ui-tvc-pad: 2px; --ui-tvc-chev: 16px; }
+/* premium.css draws every tree's rows 30 high; here a row is as high as the place it is given, or it would run over the next. */
+.dz-layers .ui-tvc__row, .dz-parts .ui-tvc__row { height: var(--ui-tvc-h); }
+.dz-layers .ui-tvc { --ui-tvc-fill: var(--acc-soft); --ui-tvc-wash: var(--hover); }
+.dz-layers .ui-tvc__item[aria-selected="true"] :is(.ui-tvc__label, .ui-tvc__icon) { color: var(--acc-text); }
+.dz-layers[data-dragging], .dz-layers[data-dragging] * { cursor: grabbing; }
+.dz-layers[data-dragging] .ui-tvc { --ui-tvc-wash: transparent; }
+.dz-rename { --h: 23px; }
+@media (pointer: coarse) {
+  .dz-layers .ui-tvc, .dz-parts .ui-tvc { --ui-tvc-h: 40px; }
+  .dz-rename { --h: 34px; }
+}
+html[data-dz-drag] iframe { pointer-events: none; }
+/* Where a dragged row would go: a line between two, or a ring round what it goes into. */
+.dz-drop { position: absolute; z-index: 2; top: 4px; inset-inline: 0 7px; height: 2px; border-radius: 1px; background: var(--acc); pointer-events: none; }
+.dz-drop[hidden] { display: none; }
+.dz-drop:not([data-into="yes"])::before { content: ""; position: absolute; inset-block-start: -2px; inset-inline-start: -5px; box-sizing: border-box; width: 6px; height: 6px; border: 1.5px solid var(--acc); border-radius: 50%; background: var(--bg); }
+.dz-drop[data-into="yes"] { margin-inline: 7px 0; border-radius: var(--r-sm); background: none; box-shadow: inset 0 0 0 1.5px var(--acc); }
+
+/* ── Components ── */
+.dz-parts__find { flex: none; margin: 0 10px 6px; }
+.dz-parts__in { padding: 2px 10px 16px; }
+.dz-parts__group + .dz-parts__group { margin-top: 18px; }
+.dz-parts__head { margin: 0; padding: 4px 2px 6px; font-size: 12px; font-weight: 500; line-height: 18px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dz-parts__group .ui-tvc { margin-inline: -4px; }
+.dz-parts__say { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 0 2px; font-size: 13px; line-height: 20px; color: var(--ink-2); }
+.dz-parts__say p, .dz-parts__none { margin: 0; overflow-wrap: anywhere; }
+.dz-parts__wait { display: flex; flex-direction: column; padding: 0 2px; }
+.dz-parts__none { padding: 24px 8px; text-align: center; font-size: 13px; line-height: 20px; color: var(--text-muted); }
+
+.dz-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; margin: 0; padding: 1px; list-style: none; }
+.dz-tiles--shapes { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 6px; }
+.dz-tile.ui-crdc { --ui-crdc-pad: 4px; --ui-crdc-radius: var(--r-md); gap: 0; user-select: none; -webkit-user-select: none; }
+.dz-tile[data-kind="bigger"] { grid-column: 1 / -1; }
+.dz-tile.ui-crdc[data-selected] { --ui-crdc-selected: var(--acc-soft); --ui-crdc-shadow-selected: 0 0 0 1.5px var(--acc); }
+/* What is drawn in a tile is made for a light page, in either theme, as it is on the board. */
+.dz-tile__view { position: relative; display: block; height: 68px; overflow: hidden; border-radius: calc(var(--r-md) - 2px); background: #f4f4f2; }
+html.dark .dz-tile__view { background: #e6e6e3; }
+.dz-tile[data-kind="bigger"] .dz-tile__view { height: 118px; }
+.dz-tile__name { --aui-ink: var(--ink-2); padding: 5px 4px 3px; }
+.dz-tile[data-kind="shape"].ui-crdc { flex-direction: row; align-items: center; }
+.dz-tile[data-kind="shape"] .dz-tile__name { flex: 1; padding: 3px 4px 3px 0; }
+/* One of the design's own: more to do with it, over its picture. */
+.dz-tile[data-kind="own"] { position: relative; }
+.dz-tile__more { position: absolute; z-index: 2; inset-block-start: 6px; inset-inline-end: 6px; border-radius: var(--r-sm); background: var(--bg); opacity: 0; }
+.dz-tile:hover .dz-tile__more, .dz-tile:focus-within .dz-tile__more, .dz-tile__more:has([aria-expanded="true"]) { opacity: 1; }
+@media (pointer: coarse) { .dz-tile__more { opacity: 1; } }
+.dz-tile__icon { display: grid; flex: none; place-items: center; width: 28px; height: 26px; color: var(--text-muted); }
+/* Being dragged over to the board. */
+.dz-ghost { position: fixed; z-index: 400; top: 0; left: 0; padding: 4px 8px; border-radius: var(--r-sm); background: var(--acc); color: var(--on-acc, #fff); font-size: 12px; font-weight: 500; line-height: 16px; white-space: nowrap; pointer-events: none; }
+
+/* ── Tokens ── */
+.dz-toks__bar { display: flex; flex: none; align-items: center; gap: 2px; margin: 0 8px 6px 10px; }
+.dz-toks__bar > .ui-tfc { flex: 1 1 0; min-width: 0; margin-inline-end: 4px; }
+.dz-toks__empty { display: grid; flex: 1 1 auto; place-items: center; min-height: 0; padding-bottom: 10%; }
+.dz-toks__head { display: flex; align-items: center; justify-content: space-between; margin-inline-end: -2px; }
+.dz-toks__of { color: var(--ink); }
+.dz-toks__kind h4 { margin: 0; padding: 2px 2px 4px; font-size: 12px; font-weight: 400; line-height: 18px; color: var(--text-muted); }
+.dz-toks__kind + .dz-toks__kind { margin-top: 8px; }
+.dz-toks__list { position: relative; margin: 0 -6px; padding: 0; list-style: none; }
+.dz-tok { position: relative; display: flex; align-items: center; border-radius: var(--r-sm); }
+.dz-tok:hover, .dz-tok:focus-within, .dz-tok:has([aria-expanded="true"]) { background: var(--hover); }
+.dz-tok[data-held] { opacity: .5; }
+.dz-toks__list[data-dragging], .dz-toks__list[data-dragging] * { cursor: grabbing; }
+.dz-tok__open { display: flex; flex: 1 1 0; align-items: center; gap: 8px; box-sizing: border-box; min-width: 0; height: 28px; margin: 0; padding: 0 6px 0 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); font: inherit; font-size: 13px; line-height: 20px; text-align: start; user-select: none; -webkit-user-select: none; }
+button.dz-tok__open { cursor: default; }
+.dz-tok__mark { display: grid; flex: none; place-items: center; width: 16px; height: 16px; color: var(--text-muted); }
+.dz-tok__ag { font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.dz-tok__shade { width: 11px; height: 11px; border-radius: 3px; background: #fff; }
+/* Whichever is longer gives way, and the name keeps the most of it. */
+.dz-tok__name { flex: 1 1 auto; min-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dz-tok__value { flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.dz-tok__more { flex: none; width: 0; overflow: hidden; }
+.dz-tok:hover .dz-tok__more, .dz-tok:focus-within .dz-tok__more, .dz-tok__more:has([aria-expanded="true"]) { width: auto; margin-inline-end: 2px; overflow: visible; }
+.dz-toks__line { position: absolute; z-index: 1; top: 0; inset-inline: 6px; height: 2px; border-radius: 1px; background: var(--acc); pointer-events: none; }
+.dz-toks__line[hidden] { display: none; }
+.dz-tok__card { display: flex; flex-direction: column; gap: 10px; }
+.dz-tok__card .dz-picker { margin-top: 2px; }
+/* The value's own field is right above. */
+.dz-tok__card .ui-clpc__fields { display: none; }
+@media (pointer: coarse) {
+  .dz-tok__open { height: 40px; }
+  .dz-tok__more { width: auto; overflow: visible; }
+}
+
+/* ── A component in the inspector (inspect-props.tsx) ── */
+.dz-sec-head h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dz-set__heads { display: flex; flex: none; }
+.dz-set { display: flex; align-items: center; gap: 2px; min-width: 0; min-height: 28px; }
+.dz-set > :first-child { flex: 1 1 0; min-width: 0; }
+.dz-set > :not(:first-child) { flex: none; margin-inline-end: -5px; }
+.dz-set__switch { display: flex; align-items: center; gap: 8px; }
+.dz-set__none { font-size: 12px; line-height: 18px; color: var(--text-muted); }
+.dz-looks { display: flex; flex-direction: column; margin: 2px -6px 0; padding: 6px 0 0; border-top: 1px solid var(--border); list-style: none; }
+.dz-looks button { justify-content: flex-start; }
+.dz-looks [aria-current="true"] { background: var(--acc-soft); color: var(--acc-text); }
+.dz-wide { width: 100%; }

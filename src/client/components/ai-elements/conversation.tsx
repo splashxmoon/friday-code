@@ -14,6 +14,11 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 /** How close to the end still counts as being there, for the "Go to the latest message" button. */
 const NEAR_BOTTOM_PX = 70;
 
+/** Each chat's scroll box and whether it is following its newest line. */
+const following = new WeakMap<Element, () => boolean>();
+/** Whether this scroll box follows its newest line, however far the glide down to it still has to go: not its distance from the end. */
+export const followsEnd = (scroller: Element): boolean => following.get(scroller)?.() ?? false;
+
 type StickContext = {
   scrollRef: RefObject<HTMLDivElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
@@ -70,6 +75,7 @@ export const Conversation = ({ className, initial = "smooth", resize = "smooth",
     // When the person last asked to move by keyboard or touch: the only scrolls up, besides the wheel and a held pointer, that
     // are theirs.
     let keyedAt = 0;
+    following.set(el, () => pinned && !held);
     // How tall the content was at the last scroll. The browser's own moves up (keeping the view anchored as something above
     // shrinks, or clamping it to a shorter page) come with the height changing; a wheel over a drawing's frame, which never
     // reaches this page, comes with it unchanged. The scroll can arrive before the resize is reported, so it is compared here.
@@ -180,6 +186,14 @@ export const Conversation = ({ className, initial = "smooth", resize = "smooth",
       setIsAtBottom(true);
       toEnd("smooth");
     };
+    // The person sent from this chat's own box (composer.tsx): the view goes down to their message, wherever they had scrolled to
+    // (thread-7). Only a box a few levels from this scroller is its own: in a split view the other chat's send leaves it be.
+    const sent = (e: Event) => {
+      const from = e.target instanceof Node ? e.target : null;
+      let up: Element | null = el;
+      for (let i = 0; up && i < 5; i++, up = up.parentElement) if (from && up.contains(from)) return void follow.current();
+    };
+    window.addEventListener("friday:own-send", sent);
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: true });
     el.addEventListener("pointerdown", press);
@@ -197,6 +211,7 @@ export const Conversation = ({ className, initial = "smooth", resize = "smooth",
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("pointerdown", press);
       window.removeEventListener("keydown", keyed);
+      window.removeEventListener("friday:own-send", sent);
       el.removeEventListener("touchmove", touched);
       el.removeEventListener("friday:feed-hold", hold);
       window.removeEventListener("pointerup", release);

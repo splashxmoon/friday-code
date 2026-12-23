@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { hideSecrets } from "../secrets.js";
+import { fridayHome } from "../own-home.js";
 
 /**
  * A step's output kept end to end (ADE redesign, frame 9; Arun, 2026-12-06). The log used to keep the first 20,000 characters of a
@@ -24,7 +24,7 @@ export const FULL_MAX = 5 * 1024 * 1024;
 const KEEP_DAYS = 14;
 const KEEP_TOTAL = 200 * 1024 * 1024;
 
-export const outputsDir = (): string => path.join(process.env.FRIDAY_HOME || path.join(os.homedir(), ".friday"), "outputs");
+export const outputsDir = (): string => path.join(fridayHome(), "outputs");
 
 /** The head and the tail of `s`, at most `max` characters, with how much of the middle was left out, in lines and characters. */
 export function headTail(s: string, max = LOG_MAX, head = HEAD): string {

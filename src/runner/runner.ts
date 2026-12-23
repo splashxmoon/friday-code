@@ -17,8 +17,12 @@ import { ADAPTERS, DECIDE_YOURSELF, PLAN_REFUSES, askedItem, childEnv, claudeMcp
 import { folderVars } from "./environment.js";
 import { applyCopy, baseAfterCommit, checkpoint, checkpointCompanions, restoreCompanions, diffSince, diffTrees, dropShadow, reposInside, fetchBranch, repoInfo, sameTree, sessionBase, setSessionBase, shadowSnapshot, switchBranch, trackBranch, warmSnapshot, type RepoInfo, type Shadow } from "./git.js";
 import { hasCliTranscript, readCliTranscript } from "./imports.js";
-import { isTerminalTool, shellLine, terminalArgs } from "./terminal-line.js";
+import { shellLine } from "./terminal-line.js";
+import { LaneScreen, SCREEN_CAP } from "./lane-screen.js";
+import { hasScreen, screenArgs, screenNode, screenSettings } from "./screen-args.js";
+import { screenHost } from "./screen-host.js";
 import { dialOptions, getBytes } from "./dial.js";
+import { realPlace } from "./real-place.js";
 import { readRepo, type RepoRequest } from "./repo-read.js";
 import { noteClaudeStarting, readLimits } from "./limits.js";
 import { act, canShowBar, computerUseFull, computerUseOn, onStopAsked, OS_NAME, sayUsing, type ComputerAct, type Screen } from "./computer.js";
@@ -45,9 +49,23 @@ import type { Ask } from "../ask-parse.js";
 // Kept here too, where it was first.
 export { refusedFlag } from "./adapters.js";
 import { AUTO_MODE, autoModeRefused } from "./adapters.js";
-import { acpEntry, boxedMcp, ensureCursorEntry, ensureGuardShim, ensureHookShim, openFridayMcp, type FridayMcp, type MeshAnswer } from "./friday-mcp.js";
+import { ensureOrchestrateSkill } from "../orchestrate-skill.js";
+import { personHome } from "../own-home.js";
+import { libraryDir } from "./skill-library.js";
+import { boxedCli, CLI_NOTE, commandEnv, ensureCli, NO_MCP, withoutFriday } from "./friday-cli.js";
+import { acpEntry, boxedMcp, ensureCopilotPlugin, ensureCursorEntry, ensureGuardShim, ensureHookShim, ensurePiStop, ensureStopShim, keepScript, openFridayMcp, type CallHow, type FridayMcp, type ListHow, type MeshAnswer } from "./friday-mcp.js";
 import { BLOCK, stackFor } from "./stack.js";
-import { claudeHookSettings, guardAnswer, guardedPath, guardSettings, guardWanted, hookArgs, hookNode, liveFrom, type HookTarget } from "./tool-hooks.js";
+import { hookCommand } from "./codex-hook.js";
+import { copilotHook } from "./copilot-hook.js";
+import { museHook, museSettings } from "./muse-hook.js";
+import { piHook } from "./pi-hook.js";
+import { qwenFile, qwenHook } from "./qwen-hook.js";
+import { OPENCODE_VARS } from "./opencode-mode.js";
+import { kiloStart } from "./kilo-mode.js";
+import { openCodeStart } from "./opencode-mode.js";
+import { openCodeVersion } from "./tool-version.js";
+import { joinHooks, openStopHook, stopHookWanted, type LaneHook, type StopAsk } from "./stop-hook.js";
+import { guardAnswer, guardedPath, guardSettings, guardWanted, hookNode } from "./tool-hooks.js";
 import { laneHash, prepareSandbox, sandboxLaunch } from "./sandbox.js";
 import { depsWriteGuard, onWorkspace, runSetup, workspaceAt } from "./workspaces.js";
 import { workspaceVars, type WorkspaceInfo } from "../workspace-model.js";
@@ -68,6 +86,16 @@ import { localEdition } from "../local-edition.js";
  * what the CLI said and did, plus a git diff of what changed. Everything else —
  * who may steer, queueing, interrupts, the log — stays on the server.
  */
+
+/** What a new thread's first turn will be told besides the message, for a tool started before the thread is there (Runner.ready). */
+export interface FirstTurn {
+  system: string;
+  effort?: string;
+  person: boolean;
+  freehand: boolean;
+  /** Friday's tools for a new thread, as the server will list them once it is there. */
+  list: (args: Record<string, unknown>) => Promise<{ tools: unknown[]; instructions: string }>;
+}
 
 export interface RunnerOptions {
   /** Friday server origin, e.g. http://localhost:3000 */
@@ -113,6 +141,10 @@ export interface RunnerOptions {
   lane?: string;
   /** Or create a lane beside Friday Code, with this name (owners only). */
   newLane?: string;
+  /** Where `branch` starts in each other repository in `dirs` that hasn't it yet: its own main, by name and commit (start-plan.ts). */
+  dirsAt?: Record<string, { at: string; base: string }>;
+  /** Those of `dirs` left on the branch they are on: they have changes, or somebody stands in them. */
+  dirsStay?: string[];
   /** Switch the folder to this branch before starting. */
   branch?: string;
   /**
@@ -120,6 +152,10 @@ export interface RunnerOptions {
    * rather than whatever the folder happens to be on. A runner too old to know it makes the branch from the checkout.
    */
   branchFrom?: string;
+  /** That start by name, when `branchFrom` is a commit: what the branch's pull request goes onto (git.ts markFrom). */
+  branchBase?: string;
+  /** Origin's copy of `branch`, which the folder's is only behind: caught up with once the folder is ours (start-plan.ts). */
+  catchUp?: string;
   /**
    * The session's branch, from another machine: switched to like `branch` when it can be had with its commits (here
    * already, or fetched from origin), and left alone when it can't, rather than made up from whatever this checkout is on.
@@ -179,13 +215,17 @@ type ServerMsg =
    * `system`: what the lane's next turn will be told besides its instruction, so the CLI can be started before it comes.
    * `effort`: the lane's level (see laneEffort), so that CLI is started with the flag the first turn will carry.
    */
-  | { kind: "attached"; lane: string; laneName: string; imported?: boolean; system?: string; effort?: string; /** Freehand (freehand.ts): no standing note, no Friday MCP server. */ freehand?: boolean; /** Somebody is there to answer the tool's own questions (live-question.ts): they go to the person rather than "decide yourself". */ person?: boolean; /** This server acknowledges turn ends (`turn.ack`): keep each until it does. */ acks?: boolean; /** A crew mate's apps (mate-apps.ts): its tool is handed only those. Absent: every app. */ apps?: MateApps; /** A crew mate in the Crew room or a room. */ crew?: boolean }
+  | { kind: "attached"; lane: string; laneName: string; imported?: boolean; system?: string; effort?: string; /** Freehand (freehand.ts): no standing note, no Friday MCP server. */ freehand?: boolean; /** Somebody is there to answer the tool's own questions (live-question.ts): they go to the person rather than "decide yourself". */ person?: boolean; /** This server acknowledges turn ends (`turn.ack`): keep each until it does. */ acks?: boolean; /** It runs a `mesh.call` once however often it is asked under one id (call-ledger.ts). */ once?: boolean; /** A crew mate's apps (mate-apps.ts): its tool is handed only those. Absent: every app. */ apps?: MateApps; /** A crew mate in the Crew room or a room. */ crew?: boolean }
   /** A turn's end the server has heard: it needn't be said again after a reconnect. */
   | { kind: "turn.ack"; id: string }
   /** An approval carries what was asked, read back from the log: the runner that asked may not be the one that hears the answer. */
   /** `command`: the message as typed when it is a lone `/command`, which the tool's own (see ownCommand) is used as instead. */
   | { kind: "turn"; id: string; prompt: string; system: string; /** Its thread's title, for a tool that names its conversations (TurnSpec.title). */ title?: string; /** Freehand (freehand.ts): the tool gets the prompt and its own tools, nothing of Friday's. */ freehand?: boolean; /** Somebody is there to answer the tool's own questions (live-question.ts). */ person?: boolean; /** Cut short when Friday or its runner restarted: what to send instead of the prompt when the conversation is resumed here and nothing kept the turn going (restart-continue.ts). */ cutShort?: string; attachments?: Attachment[]; approval?: { id: string; approve: boolean; scope?: "commands" | "turn"; items?: string[] }; command?: string; /** The model an Auto lane runs this turn on (routing.ts), and how hard it thinks, for a tool that takes that. */ model?: string; effort?: string; /** The most this turn may do: someone other than the host's, on a lane switched automatically (capMode). */ mode?: EngineMode; /** This turn starts a run: take its checkpoint before the tool hears it, and say it (see turnCheckpoint). */ checkpoint?: boolean; /** Handed back after a dropped connection: the turn a runner before this one may still have running (see adopt). */ again?: boolean; /** A crew mate's apps (mate-apps.ts): its tool is handed only those. Absent: every app. */ apps?: MateApps; /** A crew mate in the Crew room or a room. */ crew?: boolean; /** A lost conversation carried on (Freehand): its turns, and the record at the start of `prompt` (TurnSpec.history). */ history?: TurnSpec["history"] }
-  | { kind: "stop"; reason: string }
+  | { kind: "stop"; reason: string; /** For a person's message that goes next (Send now): what the tool keeps between turns stays. */ cut?: boolean }
+  /** Its tool's own terminal (lane-screen.ts): give it back (`leave`: to the chat, or once nothing is under way or half typed), or keep it. */
+  | { kind: "screen"; do: "leave" | "stay"; when?: "chat" | "idle" }
+  /** The session has the start of a turn taken there. */
+  | { kind: "screen.go"; id: string }
   /** A message for the turn running now, to read at its next step (Parser.steer); answered with `steer.result`. */
   | { kind: "steer"; id: string; text: string }
   /** A person's answer to what the tool is waiting on mid-turn (an `engine.approval` sent `live`). */
@@ -309,6 +349,13 @@ export function linkExit(code: number): number {
 const minutes = (ms: number) => `${Math.round(ms / 60_000)} minute${Math.round(ms / 60_000) === 1 ? "" : "s"}`;
 
 export const backoff = (attempt: number) => Math.min(10_000, 1000 * 2 ** Math.min(attempt, 4)) * (0.5 + Math.random());
+
+/** What the session gives a terminal as it opens: what its next turn would be given (engine/lane-terminal.ts). */
+interface ScreenHow {
+  system: string;
+  model?: string;
+  effort?: string;
+}
 
 /** Claude Code commands only its own terminal can run (its `terminal_slash_commands`). */
 const MODE_RANK: Record<EngineMode, number> = { plan: 0, edits: 1, full: 2 };
@@ -585,6 +632,8 @@ export class Runner {
   private ws: WebSocket | null = null;
   private child: CliProcess | null = null;
   private stopping = false;
+  /** That stop is for a person's message that goes next (Send now): the turn after comes right behind it. */
+  private cutting = false;
   /** A prompt that was stopped before the CLI ever saw it, carried into the next turn. */
   private unrun: string | null = null;
   /** Why the last stop came, as the server put it: what the next turn is told about a prompt that never ran. */
@@ -661,7 +710,21 @@ export class Runner {
   private get fridayMcp(): { spec: FridayMcp; url: string; urlFile: string; close(): void } | null {
     if (this.freehand || !this.friday) return null;
     // In a sandbox, the shim inside the container, pointed at this computer through host.docker.internal (boxedMcp).
-    return this.opts.sandbox ? (this.boxSpec ? { ...this.friday, spec: this.boxSpec } : null) : this.friday;
+    const spec = this.opts.sandbox ? this.boxSpec : this.friday.spec;
+    if (!spec) return null;
+    // How it starts says which list it asks for, so a mode changed across Full access starts it again with the right one.
+    return { ...this.friday, spec: this.byCommand ? { ...spec, env: { ...spec.env, FRIDAY_TOOLS: "command" } } : spec };
+  }
+  /** The `friday` command is written and its tool's shell has it on PATH (friday-cli.ts). */
+  private cliReady = false;
+  /**
+   * Its agent can run the `friday` command whenever it likes, so an agent in a group is offered only the tools it uses all through
+   * (orchestration.ts GROUP_TOOLS). On Full access only: elsewhere a command is refused (Plan), asked about (Manual, Accept edits) or
+   * has no network (Codex). Not a tool Friday can't know has a shell, nor one whose version may take no MCP server at all.
+   */
+  private get byCommand(): boolean {
+    const t = this.opts.tool;
+    return this.cliReady && this.mode === "full" && !this.crew && !!t && !["custom", "muse", "pi", "aider"].includes(t);
   }
   /** Friday's MCP server as a sandboxed tool starts it (friday-mcp.ts boxedMcp). */
   private boxSpec: FridayMcp | null = null;
@@ -669,8 +732,12 @@ export class Runner {
   private held: Record<string, Held> | null = null;
   /** Friday's own MCP server for this lane's tool, through which it talks to the other agents in the session (friday-mcp.ts). */
   private friday: { spec: FridayMcp; url: string; urlFile: string; close(): void } | null = null;
-  /** Its calls the server hasn't answered yet, by id. */
-  private meshWaits = new Map<string, (r: MeshAnswer) => void>();
+  /** Its calls the server hasn't answered yet, by id: how each is answered, and what it does as the connection goes and comes back. */
+  private meshWaits = new Map<string, { answer(r: MeshAnswer): void; lost(): void; back(): void }>();
+  /** The runner back after a drop that took this one's turn on (adopt): what this one says goes through it. */
+  private heir: Runner | null = null;
+  /** The server runs a call once however often it is asked under one id (hub.ts "attached", call-ledger.ts): asked again after a drop. */
+  private callsOnce = false;
   /**
    * How many times each turn now running was started again after its tool hung (hung.ts), up to HANG_RESTARTS; forgotten as
    * the turn ends, so a turn the server sends again under the same id (a lost conversation, a tool still loading) gets its
@@ -756,20 +823,13 @@ export class Runner {
     return this.opts.tool ? ENGINE_NAMES[this.opts.tool] : "This folder";
   }
 
-  /** Connects and resolves once the server has given this runner a lane. */
-  async start(): Promise<void> {
-    // The skills on this computer looked at now, beside connecting: Claude Code started ahead waits on them, not on a read after.
-    void this.loadSkills();
+  /** What a start does before the server is told of it, once: this tool found, signed in and launchable, its folder read, Friday's tools open. */
+  private settingUp: Promise<void> | null = null;
+  private setUp(): Promise<void> {
+    return (this.settingUp ??= this.doSetUp());
+  }
+  private async doSetUp(): Promise<void> {
     const o = this.opts;
-    // A Friday on this computer is never the page a screenshot or a proof clip is taken of (screenshot.ts).
-    holdOffOwnApp(o.server);
-    // Whether this machine has the conversation a hand-off continues, looked up by its file's name beside the checks below:
-    // it decides what the server is told (see where it is awaited). A look that fails is "don't know", not "not here".
-    const resumeFrom = o.resumeTool ?? o.tool;
-    const here = o.resumeIfHere && o.resumeId && resumeFrom ? hasCliTranscript(resumeFrom, o.resumeId).catch(() => true) : null;
-    // The conversation being continued is read while everything else starts up, rather than after: the hand-off used to wait
-    // for it once the lane was already there.
-    const shared = o.resumeId ? this.readResumed(o.resumeId) : null;
     // Lending the folder alone skips every CLI check: there is no binary to
     // find, nothing to be logged into, and no process to launch.
     // The CLI's checks and the folder's repository, side by side: each is a few processes, and one after the other they were a
@@ -802,10 +862,11 @@ export class Runner {
         const volumes = detectFolder(o.cwd).node ? [`${nodeModulesVolume(o.cwd)}:${path.join(o.cwd, "node_modules")}`] : [];
         // Friday's MCP server reachable from inside (spec 32 phase 4), and the workspace's ports published on loopback.
         if (!this.friday) await this.openFriday();
-        const boxed = this.friday ? await boxedMcp(this.friday).catch(() => null) : null;
+        // With no network the container can't reach this computer either: no server, rather than one that waits for it at every start.
+        const boxed = this.friday && o.sandbox.network ? await boxedMcp(this.friday).catch(() => null) : null;
         this.boxSpec = boxed?.spec ?? null;
         const st = stackFor(o.cwd);
-        const base = { tool, cwd: o.cwd, dirs: o.dirs ?? [], home: ready.home, files: ready.files, network: o.sandbox.network, envFile: ready.envFile, uid: process.getuid?.(), gid: process.getgid?.(), label: o.session, lane: laneHash(key), image: plan.tag, bin: binOf(tool), volumes, ...(boxed ? { readOnly: boxed.mounts, hostGateway: true } : {}), ...(st ? { ports: [st.ports, st.ports + BLOCK - 1] as [number, number] } : {}) };
+        const base = { tool, cwd: o.cwd, dirs: o.dirs ?? [], home: ready.home, files: ready.files, network: o.sandbox.network, envFile: ready.envFile, uid: process.getuid?.(), gid: process.getgid?.(), label: o.session, lane: laneHash(key), image: plan.tag, bin: binOf(tool), volumes, ...(boxed ? { readOnly: boxed.mounts, hostGateway: true, ...(this.cliReady && boxed.spec.env.FRIDAY_MESH_FILE ? boxedCli(boxed.spec.env.FRIDAY_MESH_FILE) : {}) } : {}), ...(st ? { ports: [st.ports, st.ports + BLOCK - 1] as [number, number] } : {}) };
         // The folder's first command (npm install and the like), once for each setup of it.
         const first = folderSetup(setup, o.cwd).first;
         if (first) await runFirstOnce(o.cwd, plan.tag, first, sandboxLaunch({ ...base, run: first }), (l) => this.log(l));
@@ -864,6 +925,27 @@ export class Runner {
     [, this.repo] = await Promise.all([tool ? checks(tool) : null, repo]);
     // Not in a sandbox: its MCP server and hooks post to this runner on 127.0.0.1, which a container can't reach (sandbox.ts).
     if (tool && !this.friday && !o.sandbox) await this.openFriday();
+  }
+
+  /** Connects and resolves once the server has given this runner a lane. */
+  async start(): Promise<void> {
+    // The skills on this computer looked at now, beside connecting: Claude Code started ahead waits on them, not on a read after.
+    void this.loadSkills();
+    const o = this.opts;
+    // A Friday on this computer is never the page a screenshot or a proof clip is taken of (screenshot.ts).
+    holdOffOwnApp(o.server);
+    // Whether this machine has the conversation a hand-off continues, looked up by its file's name beside the checks below:
+    // it decides what the server is told (see where it is awaited). A look that fails is "don't know", not "not here".
+    const resumeFrom = o.resumeTool ?? o.tool;
+    const here = o.resumeIfHere && o.resumeId && resumeFrom ? hasCliTranscript(resumeFrom, o.resumeId).catch(() => true) : null;
+    // The conversation being continued is read while everything else starts up, rather than after: the hand-off used to wait
+    // for it once the lane was already there.
+    const shared = o.resumeId ? this.readResumed(o.resumeId) : null;
+    // Done already for a thread made ready while its first message was typed (ready): only the folder is read again, which may have moved.
+    const ahead = !!this.settingUp;
+    await this.setUp();
+    if (ahead && o.repo === undefined) this.repo = await startChecks.repoInfo(o.cwd);
+    const tool = o.tool;
     // The session's branch, from another machine. Fetching only moves origin's refs, so it is safe before the server has
     // said this folder is ours; switching waits for that (onAttached). Fetched when the checkout is on it already, too,
     // which can be well behind what was pushed. A checkout with uncommitted changes is somebody's, and stays as it is: the
@@ -883,7 +965,7 @@ export class Runner {
     // index of its own and changes no file. Not when the checkout is about to be moved onto another branch (onAttached):
     // that one is taken once it has.
     const editing = !!o.tool && !!this.repo && (o.mode ?? "full") !== "plan";
-    const moving = this.following || (!!o.branch && o.branch !== this.repo?.branch);
+    const moving = this.following || !!o.catchUp || (!!o.branch && o.branch !== this.repo?.branch);
     const early = editing && !moving ? startChecks.warmSnapshot(this.repo!.root) : null;
     // Codex used to be refused outside a git repository. A conversation carried over from another tool is often in a plain folder, a scratch
     // directory or a worktree, and the refusal was Codex's own check, not a limit of this one: it is switched off (see the adapter).
@@ -911,10 +993,12 @@ export class Runner {
       delete o.resumeMessages;
     }
 
+    await this.lookVersion();
     // The effort levels its ACP tool said it has, last time it was asked (see knownEfforts), for the effort pill.
     const efforts = o.tool && ADAPTERS[o.tool].interactive && !ADAPTERS[o.tool].dialect ? await knownEfforts(o.tool) : [];
     const qs = new URLSearchParams({
       ...(efforts.length ? { efforts: efforts.join(",") } : {}),
+      ...(this.toolVersion ? { toolVersion: this.toolVersion } : {}),
       session: o.session,
       invite: o.invite,
       ...(o.actorToken ? { token: o.actorToken } : {}),
@@ -956,7 +1040,8 @@ export class Runner {
       ...(o.newLane ? { newLane: o.newLane } : {}),
       ...(o.resumeId ? { resumeId: o.resumeId, resumeTitle: o.resumeTitle ?? "", resumeMessages: String(o.resumeMessages ?? 0), ...(o.resumeTool ? { resumeTool: o.resumeTool } : {}), ...(o.resumeCarried ? { carried: "1" } : {}) } : {}),
       // A run's checkpoint is taken here, as its first turn is handed to the tool, rather than asked for first (turnCheckpoint).
-      caps: "checkpoint,steer,ended",
+      // And whether its tool can be used in its own terminal here (lane-screen.ts).
+      caps: ["checkpoint", "steer", "ended", ...(this.canScreen() ? [SCREEN_CAP] : [])].join(","),
       // Turns ended on a connection that went before the server acknowledged their end: said first, so it doesn't run them again.
       ...(this.unacked.size ? { ended: JSON.stringify([...this.unacked.values()].slice(-5)) } : {}),
     });
@@ -1007,6 +1092,7 @@ export class Runner {
         if (m.kind === "attached") {
           attached = true;
           this.acked = !!m.acks;
+          this.callsOnce = m.once === true;
           // An older server never acknowledges: nothing is kept for it, and nothing it never asked for is said again.
           if (!this.acked) this.unacked.clear();
           this.lane = m.lane;
@@ -1019,6 +1105,7 @@ export class Runner {
           this.freehand = m.freehand === true;
           this.person = m.person === true;
           this.work = workAsked(m);
+          this.meshBack();
           // Begun here, before anything else can run, so no turn starts ahead of it.
           if (o.include) this.included = o.include().catch(() => {});
           // Its workspace's setup, beside its first turn (or ahead of it, with `"wait": true`), each change told to the session.
@@ -1041,7 +1128,10 @@ export class Runner {
         // A turn this runner took on from the one before it (adopt) is kept the same way: its tool is that runner's child, not
         // this one's, and dropped here the next runner started a second tool beside it on the same conversation and folder.
         if (attached && turnId && (this.child || this.adopted) && !this.stopped && !this.stopping && !FINAL.has(code)) this.keepTurn(turnId);
+        // In its own terminal: it stays open, for the runner that reconnects to go on telling what happens in it (takeScreen).
+        else if (attached && this.screenHere && !this.stopped && !FINAL.has(code)) this.keepScreen();
         else {
+          this.dropScreen();
           this.killChild();
           // The snapshot was ours and only for this run; the folder it describes
           // keeps nothing of it either way.
@@ -1050,7 +1140,7 @@ export class Runner {
           // Nothing of this runner goes on: what it holds outside itself is given back (release), or each reconnect kept one.
           this.release();
         }
-        for (const wait of [...this.meshWaits.values()]) wait({ output: "Friday's connection dropped before it answered. If you asked another agent something, its answer reaches you as a message.", isError: true, tools: [] });
+        this.meshLost();
         const why = String(reason) || `connection closed (${code})`;
         this.onClosed({ code, reason: why });
         if (!attached) reject(new RunnerError(why, code));
@@ -1064,6 +1154,8 @@ export class Runner {
     // Back after a dropped connection: a turn cut off by it never got to report what it had changed, and this runner is a
     // new one that has reported nothing, so the Files tab missed that work. What is in the folder now says it.
     if (o.reattach) void this.reportDiff(true);
+    // What a terminal before this left to tell, or one still open: said first, since the lane takes no turn until it is.
+    if (this.canScreen()) await this.settleScreen();
     // Continuing a conversation of my own: my CLI has it in memory, but nobody
     // else in the room does. Put it in the log so Friday Code and anyone
     // else's CLI can work on the same material. Read while everything else started (see above), and sent before this
@@ -1074,8 +1166,21 @@ export class Runner {
     // Ready before the first instruction rather than after it: the snapshot index its checkpoint starts from, and Claude
     // Code itself, told what that turn will be told. Not when another tool's conversation was just shared, which changes that.
     const warming = early ?? (editing && this.repo ? startChecks.warmSnapshot(this.repo.root) : Promise.resolve());
+    // Made ready while its first message was typed, and the folder has moved since: on another commit what the tool read as it started
+    // (the rules, its skills) is another tree's, so it starts afresh; on a new branch at the same commit it is told the branch.
+    if (this.readied && this.repo && (this.repo.head !== this.readied.head || (this.freehand && this.repo.branch !== this.readied.branch))) {
+      this.warm?.release();
+      this.acp?.reset();
+      this.readied = null;
+    } else if (this.readied && this.repo?.branch && this.repo.branch !== this.readied.branch) this.movedTo = this.repo.branch;
+    this.shareLimits();
+    this.warmFirst(system, effort, warming, imported);
+  }
+
+  /** Its tool started ahead of the thread's first turn, as that turn will start it, whichever tool it is. */
+  private warmFirst(note: string | undefined, effort: string | undefined, warming: Promise<unknown>, imported = false): void {
+    const o = this.opts;
     const warm = this.warm;
-    const note = system;
     // Not when reconnecting: a lane that comes back after a dropped connection, a deploy or a wake would start another one
     // (a few hundred MB each, for every lane) whether or not anyone gives it a turn; its next turn starts its own.
     // Nor for a first turn on a copy: a Claude Code kept warm is in the conversation itself, and would be handed that turn.
@@ -1090,11 +1195,39 @@ export class Runner {
         // Not kept warm this time: the turn starts its own, and an unhandled rejection here would end the runner.
       });
     }
-    this.shareLimits();
     // An ACP tool too, with the conversation the first turn carries on open in it, or a new one.
     const acp = this.acp;
     // Nor on a copy: Codex's warm server would open the shared thread itself, which the terminal still has open.
     if (acp && warmAtStart(o, this.forkNext) && o.tool && !ADAPTERS[o.tool].unavailable?.()) void Promise.all([warming, this.readAcpMcp(), this.loadSkills()]).then(() => acp.prepare(this.acpHow(this.spec("", "", [], undefined, undefined, effort))));
+  }
+
+  /** Where the folder stood when this thread was made ready (ready), and the branch it has been put on since, for its first turn to say. */
+  private readied: { head: string; branch: string } | null = null;
+  private movedTo = "";
+  /** What a thread not connected yet answers its tool's ask for Friday's tools with: a new thread's list, as the server makes it. */
+  private newList: FirstTurn["list"] | null = null;
+
+  /**
+   * This thread made ready while its first message is still being typed, before the server has heard of it: its checks done and its
+   * tool started, so Send only has to connect it (Arun, 2026-12-22: "ensure this works for all of the coding tools as
+   * well", "so we can have maximum performance and speed"). No model is called and nothing is written: one that is never sent is
+   * stopped and leaves nothing behind (local-api.ts "ready").
+   */
+  async ready(first: FirstTurn): Promise<void> {
+    this.newList = first.list;
+    await this.setUp();
+    if (this.stopped) return;
+    this.person = first.person;
+    this.freehand = first.freehand;
+    this.readied ??= { head: this.repo?.head ?? "", branch: this.repo?.branch ?? "" };
+    void this.loadSkills();
+    this.warmFirst(first.system, first.effort, Promise.resolve());
+  }
+
+  /** The thread is sent: what only its start knows (its branch, the server's word that it may join), on the runner made ready for it. */
+  sentAs(opts: RunnerOptions): this {
+    Object.assign(this.opts, opts);
+    return this;
   }
 
   /** How this lane's tool is driven: its adapter, or the old way of running Codex when its app-server can't be started here. */
@@ -1121,6 +1254,7 @@ export class Runner {
       init: adapter.stdin(spec),
       resumeId: this.resumeId,
       ...(adapter.dialect ? { dialect: adapter.dialect } : {}),
+      ...(spec.codexHook ? { codexHook: spec.codexHook } : {}),
       ...(spec.acpMcp?.length ? { mcpServers: spec.acpMcp } : {}),
     };
   }
@@ -1133,25 +1267,27 @@ export class Runner {
     try {
       // preview_screenshot is offered only when the desktop app is here to take it, and its picture is taken here: the server
       // checks the ask and says what to capture.
-      const call = async (name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<MeshAnswer> => {
-        const r = await this.meshAsk(name, args, signal);
+      const call = async (name: string, args: Record<string, unknown>, signal: AbortSignal, how: CallHow): Promise<MeshAnswer> => {
+        const r = await this.meshAsk(name, args, signal, how);
         // computer: checked by the server, done here, on this computer (computer.ts).
         if (r.computer) return this.computerTurn(r.computer, signal);
         // A go-ahead first (a click that sends, posts, buys or deletes in the person's Chrome): asked here, done on a yes.
-        if (r.goAhead) return this.goAheadTurn(name, args, r.goAhead, signal);
+        if (r.goAhead) return this.goAheadTurn(name, args, r.goAhead, signal, how);
         if (!r.capture || !canScreenshot()) return r;
         const shot = await screenshot(r.capture, signal);
         if (name !== "post_proof") return shot;
         // A proof's picture is kept by Friday with the proof (team-proof.ts), and the agent sees it as preview_screenshot's.
         const img = shot.content?.find((c): c is { type: "image"; data: string; mimeType: string } => (c as { type?: string }).type === "image");
         if (!img) return { output: `${r.output} Its picture couldn't be taken: ${shot.output ?? "no image"}` };
-        await this.meshAsk("__proof_shot", { data: img.data, mimeType: img.mimeType, width: r.capture.width, height: r.capture.height }, signal);
+        await this.meshAsk("__proof_shot", { data: img.data, mimeType: img.mimeType, width: r.capture.width, height: r.capture.height }, signal, { id: `${how.id}-shot` });
         return { content: [img, { type: "text", text: r.output ?? "Proof kept." }] };
       };
       // The computer tool only where its owner turned computer use on, said with the OS for its description (computer.ts).
-      const tools = async () => {
+      const tools = async (how?: ListHow) => {
         const os = canShowBar() && (await computerUseOn()) ? OS_NAME[process.platform] : undefined;
-        return this.meshAsk("__list", { ...(canScreenshot() ? { screenshot: true } : {}), ...(os ? { computer: os } : {}) });
+        // Asked ahead of any tool (openFridayMcp, for the kept list): as this lane's tool will ask.
+        const command = how ? how.command : this.byCommand;
+        return this.meshAsk("__list", { ...(canScreenshot() ? { screenshot: true } : {}), ...(os ? { computer: os } : {}), ...(command ? { command: true } : {}), ...(how?.full ? { full: true } : {}) });
       };
       this.offStop = onStopAsked((key) => {
         if (key !== this.usingKey) return;
@@ -1163,8 +1299,13 @@ export class Runner {
         this.usingDone();
         this.interrupt();
       });
-      this.friday = await openFridayMcp({ tools, call, hook: (e) => this.onHook(e), guard: (e) => this.onGuard(e) }, await nodeForScripts());
-      await this.prepareGuard().catch(() => {});
+      // The command and the skill beside the server (friday-cli.ts, orchestrate-skill.ts). Without them the tool has the full list.
+      await ensureCli().then(() => (this.cliReady = true), (e: Error) => this.log(`the friday command couldn't be written: ${e.message}`));
+      await ensureOrchestrateSkill(libraryDir(personHome()), keepScript).catch(() => {});
+      const node = await nodeForScripts();
+      this.friday = await openFridayMcp({ tools, call, hook: (e) => this.screen?.onHook(e), ask: async (e, signal) => this.screen?.ask(e, signal) ?? null, guard: (e) => this.onGuard(e) }, node);
+      this.hookNode = screenNode(node, process.execPath, !!process.versions.electron);
+      await this.prepareHooks().catch(() => {});
       if (this.opts.tool === "cursor") await ensureCursorEntry(this.friday.spec).catch(() => {});
     } catch (e) {
       this.log(`The tools for talking to the other agents couldn't be set up: ${(e as Error).message}`);
@@ -1211,7 +1352,7 @@ export class Runner {
    * yes for them and Away mode notes it (app.ts trustAnswer); on a yes the tool is called again with the pass only this runner
    * was given, never the agent, so the agent can't say yes for the person.
    */
-  private async goAheadTurn(name: string, args: Record<string, unknown>, g: NonNullable<MeshAnswer["goAhead"]>, signal: AbortSignal): Promise<MeshAnswer> {
+  private async goAheadTurn(name: string, args: Record<string, unknown>, g: NonNullable<MeshAnswer["goAhead"]>, signal: AbortSignal, how: CallHow): Promise<MeshAnswer> {
     const yes = await new Promise<boolean | null>((resolve) => {
       const ask = { scope: "turn" as const, item: g.item, why: `${GO_AHEAD_WORDS[g.tag]}: ${g.why}`, guard: g.tag, requestId: randomUUID(), input: {}, reply: (y: boolean) => resolve(y) };
       if (this.holding) this.waitingAsks.push(ask);
@@ -1221,7 +1362,7 @@ export class Runner {
     if (yes === null) return { output: "Stopped while the person was being asked. Nothing was clicked.", isError: true };
     if (!yes) return { output: "The person said no to that, so it wasn't done. Don't do it another way: ask them what they'd rather.", isError: true };
     const { __pass: _, ...rest } = args;
-    return this.meshAsk(name, { ...rest, __pass: g.pass }, signal);
+    return this.meshAsk(name, { ...rest, __pass: g.pass }, signal, { ...how, id: `${how.id}-go` });
   }
 
   /**
@@ -1293,30 +1434,102 @@ export class Runner {
     }
   }
 
-  /** One `friday` MCP call, put to the server on this runner's connection. Never rejects: what went wrong is the tool's answer. */
-  private meshAsk(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<MeshAnswer> {
+  /** Whether what this runner says reaches the server now: on its own connection, or that of the runner that took its turn on. */
+  private linked(): boolean {
+    return this.heir ? this.heir.linked() : this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  /**
+   * Whether it isn't linked but may soon be: not connected yet, or its turn is kept for the runner that comes back (keepTurn). Closing
+   * counts: whether the turn is kept is settled as it has closed, and what waits is told then (meshLost).
+   */
+  private linkComes(): boolean {
+    if (this.heir) return this.heir.linkComes();
+    return !this.stopped && (!!this.kept || !this.ws || this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.CLOSING);
+  }
+
+  /** The connection went: each call waiting on it waits for the next one, or is answered now when there will be none. */
+  private meshLost(): void {
+    for (const w of [...this.meshWaits.values()]) w.lost();
+    this.adopted?.meshLost();
+  }
+
+  /** Connected, or taken on by the runner back: what waited is asked now, and what was asked before the drop is asked again under its id. */
+  private meshBack(): void {
+    for (const w of [...this.meshWaits.values()]) w.back();
+    this.adopted?.meshBack();
+  }
+
+  /** The call `id`'s answer: this runner's, or one asked by the turn it took on. */
+  private meshAnswer(id: string, r: MeshAnswer): void {
+    const w = this.meshWaits.get(id);
+    if (w) w.answer(r);
+    else (this.adopted ?? this.screenOf)?.meshAnswer(id, r);
+  }
+
+  /**
+   * One `friday` call, put to the server on this runner's connection. Never rejects: what went wrong is the tool's answer. Away from
+   * Friday it waits for the connection (`wait`, or what is usual) and says plainly which it was: nothing was done, or it may have been.
+   */
+  private meshAsk(tool: string, args: Record<string, unknown>, signal?: AbortSignal, how: { id?: string; data?: boolean; wait?: number } = {}): Promise<MeshAnswer> {
+    if (tool === "__list" && this.newList && !this.lane) return this.newList(args).then((l) => l as MeshAnswer, () => ({ output: "", isError: true, away: true, tools: [] }));
     return new Promise((resolve) => {
-      // A turn kept through a drop and taken on by the runner back (adopt) asks through it (handOn), whose answers come back here:
-      // refused because this runner's own socket was closed, the turn lost its friday tools until it ended (stability audit).
-      if (!this.handOn && this.ws?.readyState !== WebSocket.OPEN) return resolve({ output: "Friday isn't connected right now. Try again in a moment.", isError: true, tools: [] });
-      const id = randomUUID();
-      const done = (r: MeshAnswer) => {
+      const id = how.id ?? randomUUID();
+      const list = tool === "__list";
+      let sent = false;
+      let once = false;
+      let away: ReturnType<typeof setTimeout> | undefined;
+      const answer = (r: MeshAnswer) => {
+        if (this.meshWaits.get(id) !== me) return;
         this.meshWaits.delete(id);
         signal?.removeEventListener("abort", onAbort);
         clearTimeout(timer);
+        clearTimeout(away);
         resolve(r);
       };
-      const onAbort = () => {
-        this.send({ kind: "mesh.cancel", id });
-        done({ output: "Stopped.", isError: true });
+      const unreached = () =>
+        answer({
+          output: sent
+            ? "Friday's connection dropped before it answered. This may have been done: look before you do it again. If you asked another agent something, its answer reaches you as a message."
+            : "Friday isn't connected right now, so nothing was done. Try again in a minute.",
+          isError: true,
+          away: true,
+          tools: [],
+        });
+      const me = {
+        answer,
+        lost: () => {
+          // Sent to a server from before one run for each id: asked again, it could be done twice.
+          if ((sent && !once) || !this.linkComes()) return unreached();
+          clearTimeout(away);
+          away = setTimeout(unreached, how.wait ?? (list ? 15_000 : 45_000));
+        },
+        back: () => {
+          if (!this.linked()) return;
+          clearTimeout(away);
+          const here = this.onceThere();
+          if (sent && !here) return unreached();
+          sent = true;
+          once = here;
+          this.send({ kind: "mesh.call", id, tool, args, ...(how.data ? { data: true } : {}) });
+        },
       };
+      const onAbort = () => {
+        if (sent) this.send({ kind: "mesh.cancel", id });
+        answer({ output: "Stopped.", isError: true });
+      };
+      this.meshWaits.set(id, me);
       // A server older than these tools never answers the list: the tool then simply has none.
-      const timer = setTimeout(() => done({ output: "Friday didn't answer.", isError: true, tools: [] }), tool === "__list" ? 10_000 : 20 * 60_000);
+      const timer = setTimeout(() => answer({ output: "Friday didn't answer.", isError: true, away: true, tools: [] }), list ? 18_000 : 20 * 60_000);
       if (signal?.aborted) return onAbort();
       signal?.addEventListener("abort", onAbort);
-      this.meshWaits.set(id, done);
-      this.send({ kind: "mesh.call", id, tool, args });
+      if (this.linked()) me.back();
+      else me.lost();
     });
+  }
+
+  private onceThere(): boolean {
+    return this.heir ? this.heir.onceThere() : this.callsOnce;
   }
 
   /** The project's MCP servers for this lane's ACP tool, read afresh: one added to .mcp.json since counts from the next turn. */
@@ -1587,6 +1800,10 @@ export class Runner {
     // A tool with no flag for the folders beside its own, or one whose flag doesn't carry them in this mode (Codex in Plan or on
     // Windows), is told them in its standing note instead (see withDirs).
     const own = this.dirsByFlag();
+    const hook = this.freehand ? undefined : this.toolHook?.();
+    // The person's own OPENCODE_CONFIG_CONTENT stays under what a mode sets, except in a sandbox, which has none of this computer's.
+    const env = tool === "opencode" || tool === "kilo" ? (this.opts.sandbox ? {} : this.spawnOptions().env) : {};
+    const openCode = tool === "opencode" ? openCodeStart(this.toolVersion, this.opts.cwd, env) : tool === "kilo" ? kiloStart(this.opts.cwd, env) : undefined;
     return {
       prompt,
       resumeId: this.resumeId,
@@ -1594,7 +1811,10 @@ export class Runner {
       // Freehand: the repo's rules and, for a tool with no flag for them, the other folders, as plain facts (freehand-note.ts).
       system: this.freehand ? this.freeNote() : own ? this.noted(system) : withDirs(this.noted(system), dirs),
       ...(dirs.length ? { dirs } : {}),
-      ...(this.guardJson && !this.freehand ? { settings: this.guardJson } : {}),
+      ...(this.hookSettings && !this.freehand ? { settings: this.hookSettings } : {}),
+      ...(this.codexHook && !this.freehand ? { codexHook: this.codexHook } : {}),
+      ...(hook ? { hook } : {}),
+      ...(openCode ? { openCode } : {}),
       ...(grant ? { grant } : {}),
       ...(runs ? { model: runs } : {}),
       ...(thinks ? { effort: thinks } : {}),
@@ -1672,7 +1892,7 @@ export class Runner {
   private skillsLook: Promise<void> = Promise.resolve();
   /** A standing note with the skills note after it; none to add to, none added. */
   private noted(system: string): string {
-    const extra = [this.rules, this.skills].filter(Boolean).join("\n\n");
+    const extra = [this.rules, this.skills, this.cliReady && !this.freehand && NO_MCP.has(this.opts.tool ?? "") ? CLI_NOTE : ""].filter(Boolean).join("\n\n");
     // With no standing note the rules still go (a feature that promises every tool must not skip a chat), the skills note does not.
     return system && extra ? `${system}\n\n${extra}` : system || this.rules;
   }
@@ -1689,16 +1909,27 @@ export class Runner {
   private handFiles: string | undefined;
   private readonly systemFiles = new Set<string>();
 
+  /** The tool's version, for one whose modes depend on it (OpenCode); null for the rest, and when it can't be told. */
+  private toolVersion: string | null = null;
+  private async lookVersion(): Promise<void> {
+    if (this.opts.tool === "opencode") this.toolVersion = await openCodeVersion(this.opts.sandbox ? undefined : this.bin).catch(() => null);
+  }
+
   private spawnOptions(extra?: Record<string, string>) {
     // The folder's own variables (Environment, environment.ts) under the tool's own launch settings and what this turn adds.
     // FRIDAY_MESH_URL too, for an MCP server the tool starts from its own config with what it inherits (Cursor's; see friday-mcp.ts).
-    const mesh = this.fridayMcp ? { FRIDAY_MESH_URL: this.fridayMcp.url } : {};
+    const f = this.fridayMcp;
+    const mesh = f ? { FRIDAY_MESH_URL: f.url, ...(f.spec.env.FRIDAY_TOOLS ? { FRIDAY_TOOLS: f.spec.env.FRIDAY_TOOLS } : {}) } : {};
     // The account it runs as goes over everything else: a CLAUDE_CONFIG_DIR in the folder's variables would sign it in as another.
     // Every process its tool starts carries the thread's tag and its workspace's variables (spec 32 section 4.3), so its servers are
     // found under its thread wherever they bind (ports.ts), and a Conductor or Paradev setup script runs unchanged.
     const ws = this.opts.workspace;
     const tags = { FRIDAY_THREAD: this.opts.session, ...(ws ? workspaceVars({ repo: ws.repo, path: ws.path, name: ws.name, branch: ws.branch, thread: this.opts.session, ...(ws.ports ? { ports: ws.ports } : {}) }) : {}) };
-    const env = { ...childEnv(), ...folderVars(this.opts.cwd), ...tags, ...this.launch.env, ...mesh, ...extra, ...accountEnv(this.opts.tool, this.account?.id) };
+    const env: NodeJS.ProcessEnv = { ...withoutFriday(childEnv()), ...folderVars(this.opts.cwd), ...tags, ...this.launch.env, ...mesh, ...extra, ...accountEnv(this.opts.tool, this.account?.id) };
+    // The `friday` command for its shell, on its PATH and nobody else's (friday-cli.ts). A sandbox has it on its own.
+    if (f && this.cliReady && !this.opts.sandbox) Object.assign(env, commandEnv({ urlFile: f.urlFile, node: f.spec.command }, env.PATH));
+    // A sandbox is handed these by name (sandbox.ts): only what the turn sets, never this computer's own.
+    if (this.opts.sandbox) for (const k of OPENCODE_VARS) if (extra?.[k] === undefined) delete env[k];
     return { cwd: this.opts.cwd, env };
   }
 
@@ -1732,6 +1963,11 @@ export class Runner {
         // Only now: the session was told the branch the folder was on, and hears of this one once it is true.
         this.send({ kind: "switched", branch: this.repo.branch, from: from || "" });
       }
+    } else if (o.branch && this.repo && !this.repo.dirty && o.catchUp) {
+      await trackBranch(o.cwd, o.branch, o.catchUp).catch((e: Error) => {
+        throw new RunnerError(`Couldn't switch to branch ${o.branch}: ${e.message}`);
+      });
+      this.repo = await repoInfo(o.cwd);
     } else if (o.branch && this.repo && o.branch !== this.repo.branch) {
       /**
        * Don't move a checkout somebody is standing in.
@@ -1747,7 +1983,7 @@ export class Runner {
        * folder is in use, so it is the one that stops this.
        */
       if (this.repo.dirty) throw this.dirtyRefusal(o.branch);
-      await switchBranch(o.cwd, o.branch, o.branchFrom).catch((e: Error) => {
+      await switchBranch(o.cwd, o.branch, o.branchFrom, o.branchBase).catch((e: Error) => {
         throw new RunnerError(`Couldn't switch to branch ${o.branch}: ${e.message}`);
       });
       const from = this.repo.branch;
@@ -1784,11 +2020,13 @@ export class Runner {
       if (dir === this.opts.cwd) continue;
       const r = await repoInfo(dir).catch(() => null);
       if (!r || r.branch === branch) continue;
-      if (r.dirty) {
-        this.log(`${dir} has uncommitted changes on ${r.branch || "the commit checked out"}, so ${this.label} works there as it is rather than on ${branch}`);
+      if (r.dirty || this.opts.dirsStay?.includes(dir)) {
+        this.log(`${dir} ${r.dirty ? "has uncommitted changes" : "stays"} on ${r.branch || "the commit checked out"}, so ${this.label} works there as it is rather than on ${branch}`);
         continue;
       }
-      await switchBranch(dir, branch).then(
+      // From that repository's own main as it was worked out before the start (startDirs), never from another thread's branch there.
+      const at = this.opts.dirsAt?.[dir];
+      await switchBranch(dir, branch, at?.at, at?.base).then(
         () => this.log(`switched ${dir} from ${r.branch || "a detached head"} to ${branch}`),
         (e: Error) => this.log(`couldn't move ${dir} onto ${branch} (${e.message.split("\n")[0]}), so ${this.label} works on ${r.branch || "the commit checked out"} there`),
       );
@@ -1861,6 +2099,8 @@ export class Runner {
   release(): void {
     this.friday?.close();
     this.friday = null;
+    this.stopHook?.close();
+    this.stopHook = null;
     this.offStop?.();
     this.offStop = null;
     for (const f of this.systemFiles) void unlink(f).catch(() => {});
@@ -1874,6 +2114,7 @@ export class Runner {
     this.stopped = true;
     this.bgChecks.stop();
     this.unwatchWorkspace?.();
+    this.dropScreen();
     this.release();
     this.onHalted();
     this.killChild();
@@ -1959,11 +2200,12 @@ export class Runner {
   }
 
   holdsKept(): boolean {
-    return !!this.kept;
+    return !!this.kept || !!this.screenHere?.screen;
   }
 
   /** Nobody took the kept turn on (or the lane is gone): stopped as a dropped connection always stopped it. */
   dropKept(): void {
+    this.dropScreen();
     if (!this.kept) return;
     clearTimeout(this.kept.timer);
     this.kept = null;
@@ -1993,6 +2235,7 @@ export class Runner {
     this.cap = { id };
     busy(1, this.opts.tool);
     let over = false;
+    prev.heir = this;
     prev.handOn = (msg) => {
       const x = msg as { kind?: string; id?: string };
       this.send(x.id === kept.id ? { ...x, id } : x);
@@ -2004,10 +2247,12 @@ export class Runner {
       setTimeout(() => {
         if (this.adopted === prev) this.adopted = null;
         prev.handOn = null;
+        prev.heir = null;
         prev.stop();
       }, 30_000).unref?.();
     };
     for (const msg of kept.outbox) prev.handOn(msg);
+    prev.meshBack();
   }
 
   private onMessage(m: ServerMsg): void {
@@ -2020,9 +2265,9 @@ export class Runner {
       );
       return;
     }
-    // The lane's conversation, carried on in the person's terminal: the line to type, or that they are back (terminal-line.ts).
+    // Its tool in its own terminal (lane-screen.ts): opened as a turn would be started now.
     if (m.kind === "repo" && m.op === "terminal") {
-      void this.terminal(m.query === "closed").then(
+      void this.openScreen(JSON.parse(m.query ?? "{}") as ScreenHow).then(
         (out) => this.send({ kind: "repo.result", id: m.id, output: JSON.stringify(out) }),
         (e: Error) => this.send({ kind: "repo.result", id: m.id, output: JSON.stringify({ error: e.message }) }),
       );
@@ -2038,10 +2283,12 @@ export class Runner {
     // Once stopped, the folder is left alone: whatever is still asked of it is the session tidying up after a runner it lost.
     if (m.kind === "repo" && this.stopped) return this.send({ kind: "repo.result", id: m.id, output: "This machine has stopped working in this folder." });
     if (m.kind === "repo" && m.op === "apply") {
+      const over = this.holdDiffs();
       void this.shadowReady
         .then(() => this.applyToOrigin())
         .then((output) => this.send({ kind: "repo.result", id: m.id, output }))
-        .catch((e: Error) => this.send({ kind: "repo.result", id: m.id, output: JSON.stringify({ error: e.message }) }));
+        .catch((e: Error) => this.send({ kind: "repo.result", id: m.id, output: JSON.stringify({ error: e.message }) }))
+        .finally(over);
       return;
     }
     if (m.kind === "repo") {
@@ -2061,6 +2308,7 @@ export class Runner {
         return;
       }
       const root = named ? named : this.opts.cwd;
+      const over = m.op === "restore" ? this.holdDiffs() : () => {};
       const read = (reading ? Promise.resolve() : this.shadowReady.then(() => this.ensureBase()))
         .then(() => readRepo(root, { ...m, mode: this.mode }))
         // Its own folder's checkpoint and undo take the other repos it works in with them (checkpointCompanions).
@@ -2088,11 +2336,14 @@ export class Runner {
               }
               this.scheduleDiff();
             });
-          } else if (m.op === "write" || m.op === "edit" || m.op === "shell" || m.op === "restore") this.scheduleDiff();
+          } else if (m.op === "write" || m.op === "edit" || m.op === "shell") this.scheduleDiff();
         })
-        .catch((e: Error) => this.send({ kind: "repo.result", id: m.id, output: `${m.op === "restore" ? "Couldn't undo that" : "Couldn't read that"}: ${e.message}` }));
+        .catch((e: Error) => this.send({ kind: "repo.result", id: m.id, output: `${m.op === "restore" ? "Couldn't undo that" : "Couldn't read that"}: ${e.message}` }))
+        .finally(over);
       return;
     }
+    if (m.kind === "screen") return this.screenHere?.told(m);
+    if (m.kind === "screen.go") return this.screenHere?.go(m.id);
     if (m.kind === "turn") {
       // Handed back after a dropped connection, with the runner before this one still on it: taken on, not started again.
       const kept = m.again ? this.prev?.takeKept() : null;
@@ -2109,15 +2360,16 @@ export class Runner {
           busy(-1, this.opts.tool);
         });
     }
+    else if (m.kind === "stop" && this.screenHere?.screen?.busy) this.screenHere.screen.stop();
     else if (m.kind === "stop") {
       this.log(`stopping: ${m.reason}`);
       this.stopReason = m.reason;
       this.adopted?.onMessage(m);
       this.prev?.dropKept();
-      this.interrupt();
+      this.interrupt(m.cut === true);
     } else if (m.kind === "approval") {
       const asked = this.live.get(m.id);
-      if (!asked) return void this.adopted?.onMessage(m);
+      if (!asked) return void (this.adopted ?? this.screenOf)?.onMessage(m);
       this.live.delete(m.id);
       // The tool's own question: the person's words are its answer (live-question.ts). A yes with none (an older page's Yes) leaves
       // the choice to the tool, said so; a no (the card put aside) tells it nobody answered.
@@ -2129,7 +2381,7 @@ export class Runner {
       const next = this.waitingAsks.shift();
       if (next) this.putAsk(next);
     } else if (m.kind === "released") this.log("The lane was handed back to Friday Code.");
-    else if (m.kind === "mesh.result") (this.meshWaits.get(m.id) ?? this.adopted?.meshWaits.get(m.id))?.(m);
+    else if (m.kind === "mesh.result") this.meshAnswer(m.id, m);
     else if (m.kind === "steer") void (this.adopted ?? this).steerNow(m.id, m.text);
   }
 
@@ -2139,13 +2391,15 @@ export class Runner {
   private async turn(m: Extract<ServerMsg, { kind: "turn" }>, retry?: string[]): Promise<void> {
     // From here on a stop is this turn's, even one that comes while it is still getting ready (see below). Not when it is the
     // same instruction going again on a copy: a Stop that came in between was meant for it, and is kept rather than run over.
-    if (!retry) this.stopping = false;
+    if (!retry) this.stopping = this.cutting = false;
     this.work = workAsked(m);
     // A server from before apps per crew mate never says; one that does says every turn (undefined: every app).
     this.apps = m.apps;
     this.crew = m.crew === true;
     this.freehand = m.freehand === true;
     this.person = m.person === true;
+    // Never two on one conversation: a terminal of it still open is closed first, whatever led here.
+    await this.screenHere?.screen?.close();
     await this.shadowReady;
     await this.included;
     await this.setupHeld;
@@ -2154,6 +2408,13 @@ export class Runner {
     // stops being true, and saying so beats spawning `undefined`.
     if (!this.opts.tool) {
       this.send({ kind: "turn.end", id: m.id, outcome: "error", error: "This machine lent its folder without a coding agent, so it has nothing to run the turn with." });
+      return;
+    }
+    // Its folder deleted or moved since it started (thread-11): said as that, rather than the tool's spawn failing with ENOENT,
+    // which read as "its tool didn't start" or worse.
+    const gone = await folderGone(this.opts.cwd);
+    if (gone) {
+      this.send({ kind: "turn.end", id: m.id, outcome: "error", error: gone });
       return;
     }
     if (this.acp?.unsupported && this.opts.tool === "codex") this.useLegacyCodex();
@@ -2169,6 +2430,13 @@ export class Runner {
       // Said as the mode picker says it (types.ts TOOL_MODES): "only runs in Auto" was wrong for Aider and Crush, which run in Plan too.
       const why = modeRefusal(adapter.tool, mode) ?? `${this.label} can't ask before it acts, so it only runs in Full access.`;
       this.send({ kind: "turn.end", id: m.id, outcome: "error", error: `${why} Switch this lane to ${adapter.modes.includes("plan") ? "Full access or Plan" : "Full access"} to use it.` });
+      return;
+    }
+    // The same for a version that can't be: an OpenCode 2 from before 2.4.4.
+    await this.lookVersion();
+    const tooOld = modeRefusal(adapter.tool, mode, this.toolVersion);
+    if (tooOld) {
+      this.send({ kind: "turn.end", id: m.id, outcome: "error", error: tooOld });
       return;
     }
     // A crew mate's Auto is held to the go-ahead list, which Aider, Crush and Amp can't be held to: not run, rather than act
@@ -2232,6 +2500,11 @@ export class Runner {
     if (this.unrun && !asTyped) {
       prompt = `[Friday] Before you started on the instruction below, ${this.stopReason || "it was stopped"}, so none of it was done. Only do it if the new instruction still wants it:\n${this.unrun}\n\n[Friday] Now:\n${prompt}`;
       this.unrun = null;
+    }
+    // Its tool was started before Send put the folder on the thread's branch, and read the branch as it started.
+    if (this.movedTo && !asTyped) {
+      prompt = `[Friday] You are on the branch ${this.movedTo} now, made for this thread.\n\n${prompt}`;
+      this.movedTo = "";
     }
     // Not held back for long by it: past turnCheckpointWait() the tool is started, and a checkpoint that comes after is let go
     // (see turnCheckpoint), so the run has no undo point rather than one that may already hold the agent's first edits.
@@ -2356,7 +2629,7 @@ ${prompt}`;
     this.cancelTurn = parse.cancel ?? null;
     // How a message reaches this turn while it runs: Codex's own steer, or the kept Claude Code's stdin. Others can't take one.
     const warm = this.warm;
-    this.steerTurn = parse.steer ?? (warm && !taken && !ahead && child !== null ? (text: string) => Promise.resolve(warm.steer(text)) : null);
+    this.steerTurn = parse.steer ?? (warm && !taken && !ahead && child !== null ? (text: string, read?: () => void) => Promise.resolve(warm.steer(text, read)) : null);
     let done: { error?: string; held?: boolean } | null = null;
     /** Its last word is in and it isn't held for background tasks: past being watched for a hang. */
     const pastWatch = () => !!done && !done.held;
@@ -2451,6 +2724,14 @@ ${prompt}`;
     };
     listen();
     child.stderr!.on("data", (d: Buffer) => (stderr = (stderr + (parse.stderr?.(d.toString()) ?? d.toString())).slice(-4000)));
+    const { ending } = parse;
+    this.endingTurn = ending
+      ? () => {
+          const e = ending();
+          for (const out of e.outs) this.forward(out, onDone, (n) => (note = n));
+          return e;
+        }
+      : null;
     const lines = createInterface({ input: child.stdout! });
     lines.on("line", (line) => {
       heard.heard();
@@ -2477,7 +2758,10 @@ ${prompt}`;
       // Over when the process is, not only once its output closes: something it started (an MCP server, a command left
       // running in the background) can hold that open long after, and with it the turn and the Stop button.
       child.once("exit", () => {
-        held = setTimeout(() => resolve({ code: child.exitCode, signal: child.signalCode }), 2000);
+        // Cut short for a message: what it was running (cursor-agent leaves its command going) ends with it now, and the next turn
+        // isn't kept waiting on the output that command still holds open.
+        if (this.cutting && stillRunning(child)) child.kill("SIGTERM");
+        held = setTimeout(() => resolve({ code: child.exitCode, signal: child.signalCode }), this.cutting ? 150 : 2000);
       });
     });
     releaseWatch();
@@ -2492,6 +2776,7 @@ ${prompt}`;
     this.child = null;
     this.cancelTurn = null;
     this.steerTurn = null;
+    this.endingTurn = null;
     if (systemFile) void unlink(systemFile).catch(() => {});
 
     // A tool whose turn ends with its process (plainText) says how it ended only now.
@@ -2499,8 +2784,11 @@ ${prompt}`;
     const finished = done as { error?: string } | null;
     let outcome: "done" | "stopped" | "error" = "done";
     let error: string | undefined;
-    if (this.stopping) outcome = "stopped";
-    else if (silent) {
+    if (this.stopping) {
+      outcome = "stopped";
+      // Stopped before the kept Claude Code was handed it (WarmClaude.send): it rides along with the next turn, as one stopped sooner does.
+      if ((child as { sent?: boolean }).sent === false) this.unrun = prompt;
+    } else if (silent) {
       outcome = "error";
       error = adapter.explain(neverAnswered(this.label, acpAnswerMs(), shellLine({}, [this.launch.command, ...argv]), stderr));
       this.acp?.reset();
@@ -2616,7 +2904,11 @@ ${prompt}`;
     if (outcome === "error") this.acp?.reset();
 
     // Together: neither waits on the other, and the next message in the queue waits on both (queue-send).
-    await Promise.all([this.reportDiff(), this.saveResume(), this.reportBranch()]);
+    // Cut short for a message that goes next: only what that turn needs. The change set follows it, as mid-turn.
+    if (outcome === "stopped" && this.cutting) {
+      await this.saveResume();
+      this.scheduleDiff();
+    } else await Promise.all([this.reportDiff(), this.saveResume(), this.reportBranch()]);
     // Stopped from doing something in Manual mode: say so, where the driver can answer, before the turn is over. Not what was
     // asked about while it ran: that was refused because a person said no, or the turn ended before they answered, and the
     // question is still there for them.
@@ -2767,7 +3059,7 @@ ${prompt}`;
     const cwd = this.opts.cwd;
     const mine = !!this.opts.copyOf || /[\\/]Friday[\\/]teammates[\\/]/.test(cwd);
     // The branch it is on, so a plain `git push` there is judged by where it lands (security audit 2026-12-11).
-    return { own: mine ? [cwd] : [], given: [...(mine ? [] : [cwd]), ...(this.opts.copyOf ? [this.opts.copyOf] : []), ...(this.opts.dirs ?? [])], home: homedir(), cwd, ...(this.repo?.branch ? { branch: this.repo.branch } : {}) };
+    return { own: mine ? [cwd] : [], given: [...(mine ? [] : [cwd]), ...(this.opts.copyOf ? [this.opts.copyOf] : []), ...(this.opts.dirs ?? [])], home: homedir(), cwd, real: realPlace, ...(this.repo?.branch ? { branch: this.repo.branch } : {}) };
   }
 
   /** What this computer knows of commands it asks about that their text doesn't say (ask-facts.ts): none when it can't be read. */
@@ -2802,14 +3094,15 @@ ${prompt}`;
     else this.putAsk(ask);
   }
   /** How the turn now running is stopped, for a tool that has a way of its own (see Parser.cancel). */
-  private cancelTurn: (() => void) | null = null;
+  private cancelTurn: ((cut?: boolean) => void) | null = null;
   /** Hands a message to the turn running now (see Parser.steer); null when this tool, or this turn, can't take one. */
-  private steerTurn: ((text: string) => Promise<boolean>) | null = null;
+  private steerTurn: ((text: string, read?: () => void) => Promise<boolean>) | null = null;
 
   /** A message from the server for the turn running now: given to the tool at its next step when it can be, said either way. */
   private async steerNow(id: string, text: string): Promise<void> {
-    const steer = this.steerTurn;
-    const ok = steer ? await steer(text).catch(() => false) : false;
+    // Not once it is being stopped: the tool would start on it after the turn it was for.
+    const steer = this.stopping ? null : this.steerTurn;
+    const ok = steer ? await steer(text, () => this.send({ kind: "steer.read", id })).catch(() => false) : false;
     // A tool that can't take a message mid-turn at all (one run a turn, an ACP tool with no steer), as against one not ready for
     // it yet (a kept Claude Code still starting, Codex before its turn has an id): the server stops the turn and starts the next
     // with the message rather than leave it waiting for the whole turn (T3 Code's fallback).
@@ -2952,14 +3245,16 @@ ${prompt}`;
    * Stop the CLI the way a person at the keyboard would: Ctrl-C first, which
    * lets it end the turn and save its conversation, then harder if it hangs.
    */
-  private interrupt(): void {
+  private interrupt(cut = false): void {
     // Marked even with no CLI running yet: a turn still getting ready checks it before starting one, and a turn going again on
     // a copy of its conversation has none for a moment (see `turn`).
     this.stopping = true;
+    this.cutting = cut;
+    this.stopHook?.drop();
     const child = this.child;
     if (!child) return;
-    if (this.cancelTurn) this.cancelTurn();
-    else child.kill("SIGINT");
+    if (this.cancelTurn) this.cancelTurn(cut);
+    else if (!(cut && this.warm?.cut())) child.kill("SIGINT");
     // A CLI that answers Ctrl-C by exiting can leave what it started (a test run, a dev server) running in its process group:
     // that still gets the SIGTERM and SIGKILL (stillRunning), not only a CLI that ignored the Ctrl-C.
     const t1 = setTimeout(() => stillRunning(child) && child.kill("SIGTERM"), 4000);
@@ -2994,6 +3289,25 @@ ${prompt}`;
     }, 1200);
     // Never hold the process open for a diff.
     this.diffTimer.unref?.();
+  }
+
+  /**
+   * No change set while an undo or an Apply is being made: a report already on its way read the folder with the files put back, and
+   * reached the session before the undo's own event did, so it was taken for what the turn itself had left and the turn lost its
+   * change card for good, with nothing on it saying Undone (2026-12-22). Returns what to call once the session has its answer: the
+   * folder is reported a moment after that.
+   */
+  private diffHolds = 0;
+  private diffsHeld = 0;
+  private holdDiffs(): () => void {
+    this.diffHolds++;
+    this.diffsHeld++;
+    return () => {
+      this.diffHolds--;
+      if (this.diffTimer) clearTimeout(this.diffTimer);
+      this.diffTimer = null;
+      this.scheduleDiff();
+    };
   }
 
   /**
@@ -3114,6 +3428,8 @@ ${prompt}`;
 
   private async reportDiff(quietIfEmpty = false): Promise<void> {
     if (this.stopped) return;
+    if (this.diffHolds) return this.scheduleDiff();
+    const held = this.diffsHeld;
     // Measured from where the session started. Before the agent has changed anything there is none yet, and nothing of
     // its own to show: the folder's uncommitted work is the person's.
     const editing = !!this.repo && (this.opts.mode ?? "full") !== "plan";
@@ -3149,6 +3465,8 @@ ${prompt}`;
       if (quietIfEmpty && !files.length) return;
       const key = JSON.stringify([files, files.more]);
       if (key === this.lastDiff) return;
+      // Read while an undo began: what it says is neither before it nor after.
+      if (held !== this.diffsHeld) return this.scheduleDiff();
       this.lastDiff = key;
       this.send({ kind: "event", body: { type: "agent.diff", base, files: [...files], ...(files.more ? { more: files.more } : {}) } });
     } catch (e) {
@@ -3191,43 +3509,237 @@ ${prompt}`;
     return o.resumeId && (!o.resumeTool || o.resumeTool === o.tool) ? o.resumeId : undefined;
   }
 
-  /** A conversation this lane started in the person's terminal (Claude Code's, with an id chosen here), not yet known to have a word in it. */
-  private termMinted: string | null = null;
-  /** Its tool is in the person's terminal (terminal-line.ts): what its hooks say is told to the page (tool-hooks.ts). */
-  private termOpen = false;
-
-  /** Where this lane's tool's hooks post, or null when they can't run (no friday MCP, or no real Node: tool-hooks.ts hookNode). */
-  private async hookTarget(): Promise<HookTarget | null> {
-    if (!this.friday) return null;
-    const node = hookNode(await nodeForScripts(), process.execPath, !!process.versions.electron);
-    if (!node) return null;
-    const script = await ensureHookShim().catch(() => null);
-    if (!script) return null;
-    const t: HookTarget = { node, script, urlFile: this.friday.urlFile };
-    // Its settings in a file beside its address, readable only by this person, gone with the runner (systemFiles).
-    const settingsFile = this.friday.urlFile.replace(/\.url$/, ".hooks.json");
-    await writeFile(settingsFile, claudeHookSettings(t), { mode: 0o600 }).catch(() => null);
-    this.systemFiles.add(settingsFile);
-    return { ...t, settingsFile };
+  /** Its tool in its own terminal, while that is open, and the host it answers to (screen-host.ts). */
+  screen: LaneScreen | null = null;
+  private screenHost: ReturnType<typeof screenHost> | null = null;
+  /** The runner before this one, when its terminal stayed open through a dropped connection: it goes on telling, through this one. */
+  private screenOf: Runner | null = null;
+  /** The runner whose terminal is this lane's now. */
+  private get screenHere(): Runner | null {
+    return this.screenOf ?? (this.screen ? this : null);
   }
 
-  /** Claude Code's write guard for this lane, when it has something to guard (tool-hooks.ts guardSettings), as `--settings`. */
-  private guardJson: string | null = null;
+  /** Whether its tool can be used in its own terminal from this Friday, in this computer's own folder, by the person whose it is. */
+  private canScreen(): boolean {
+    const o = this.opts;
+    return hasScreen(o.tool) && localEdition() && !!this.friday && !!this.hookNode && !o.sandbox && !o.keepAs && !autoGuarded(o);
+  }
+  /** What its hooks are run with; null where nothing here can run them, and its terminal isn't offered. */
+  private hookNode: string | null = null;
+
+  private readonly screenKey = () => `${this.opts.session}|${this.lane}`;
+
+  private makeScreenHost(): ReturnType<typeof screenHost> {
+    return screenHost({
+      key: this.screenKey(),
+      mode: () => this.mode,
+      log: (l) => this.log(`its terminal: ${l}`),
+      send: (m) => {
+        const kind = (m as { kind?: string }).kind;
+        if (kind === "screen.turn" && !this.screenBusy) (this.screenBusy = true), busy(1, this.opts.tool);
+        if (kind === "turn.end" && this.screenBusy) (this.screenBusy = false), busy(-1, this.opts.tool);
+        this.send(m);
+      },
+      forward: (out) => this.forward(out, () => {}, () => {}),
+      put: (ask) => (this.holding ? void this.waitingAsks.push(ask) : void this.putAsk(ask)),
+      take: (requestId) => {
+        const at = this.waitingAsks.findIndex((a) => a.requestId === requestId);
+        if (at >= 0) return void this.waitingAsks.splice(at, 1), null;
+        const id = [...this.live].find(([, a]) => a.requestId === requestId)?.[0] ?? null;
+        if (id) this.live.delete(id);
+        const next = id ? this.waitingAsks.shift() : undefined;
+        if (next) this.putAsk(next);
+        return id;
+      },
+      moved: (id) => {
+        if ((this.resumeId ?? "") === id) return;
+        this.resumeId = id || null;
+        void this.saveResume().catch(() => {});
+      },
+      over: () => this.scheduleDiff(),
+      closed: (quit) => {
+        this.screen = null;
+        this.screenHost = null;
+        this.send({ kind: "screen.closed", quit });
+        this.scheduleDiff();
+      },
+    });
+  }
+  private screenBusy = false;
+
+  /** Its terminal, opened as the chat's next turn would be started. The kept process has gone first: one owner at a time. */
+  private async openScreen(how: ScreenHow): Promise<{ ok: true } | { error: string }> {
+    if (this.screenHere?.screen) return this.screenHere.screen.stay(), { ok: true };
+    if (!this.canScreen() || !this.launch.command) return { error: `${this.label}'s own terminal can't be opened here.` };
+    // A turn just stopped may still be letting go of its process.
+    for (let i = 0; this.child && i < 80; i++) await new Promise((r) => setTimeout(r, 100));
+    if (this.child) return { error: `${this.label} is still in the middle of a turn.` };
+    await Promise.all([this.shadowReady, this.included, this.setupHeld]);
+    await this.ensureBase();
+    const [mcp] = await Promise.all([this.mcpServers(), this.readConnections(), this.loadSkills(), this.warm?.gone()]);
+    const systemFile = await this.systemFileFor(this.freehand ? this.freeNote() : this.noted(how.system));
+    const spec: TurnSpec = { ...this.spec("", how.system, mcp, undefined, how.model, how.effort), ...(systemFile ? { systemFile } : {}) };
+    const settingsFile = this.friday!.urlFile.replace(/\.url$/, ".terminal.json");
+    await writeFile(settingsFile, screenSettings({ node: this.hookNode!, script: await ensureHookShim(), urlFile: this.friday!.urlFile }, spec.settings), { mode: 0o600 });
+    this.systemFiles.add(settingsFile);
+    const id = this.resumeId ?? randomUUID();
+    const { cwd, env } = this.spawnOptions();
+    if (this.stopped) return { error: "This agent was stopped." };
+    this.screenHost = this.makeScreenHost();
+    this.screen = new LaneScreen(this.screenHost, {
+      file: this.launch.command,
+      args: [...this.launch.prefix, ...screenArgs(spec, { settingsFile, fresh: id })],
+      cwd: cwd ?? this.opts.cwd,
+      env,
+      id,
+      home: (env as Record<string, string | undefined>).CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude"),
+    });
+    this.screen.open();
+    return { ok: true };
+  }
+
+  private told(m: { do: "leave" | "stay"; when?: "chat" | "idle" }): void {
+    if (m.do === "stay") this.screen?.stay();
+    else this.screen?.leave(m.when ?? "idle");
+  }
+  private go(id: string): void {
+    this.screenHost?.go(id);
+  }
+
+  /** The connection dropped with its terminal open: held for the runner back, and let go of if none is in ten minutes. */
+  private keepScreen(): void {
+    const s = this.screenHere!;
+    s.screen?.hush();
+    s.handOn = null;
+    this.screenWait = setTimeout(() => this.dropScreen(), 10 * 60_000);
+    this.screenWait.unref?.();
+  }
+  private screenWait: ReturnType<typeof setTimeout> | null = null;
+
+  /** Its terminal ends with this runner, untold: the next one on the lane reads what it left (LaneScreen.recover). */
+  private dropScreen(): void {
+    if (this.screenWait) clearTimeout(this.screenWait);
+    this.screenWait = null;
+    const s = this.screenHere;
+    this.screenOf = null;
+    if (!s?.screen) return;
+    s.screen.hush();
+    void s.screen.close().finally(() => s !== this && s.stop());
+  }
+
+  /**
+   * As this runner attaches: a terminal the one before kept open is told through this one from here; one that went untold (Friday
+   * closed or killed with it open) has its record read to the end. Then the session may give the lane turns (lane-terminal.ts).
+   */
+  private async settleScreen(): Promise<void> {
+    try {
+      const before = this.prev?.screenHere ?? null;
+      if (before?.screen) {
+        if (this.prev!.screenWait) clearTimeout(this.prev!.screenWait);
+        this.prev!.screenWait = null;
+        this.prev!.screenOf = null;
+        this.prev = null;
+        this.screenOf = before;
+        before.handOn = (m) => {
+          this.send(m);
+          if ((m as { kind?: string }).kind !== "screen.closed") return;
+          // Over: the conversation it was in is this runner's to carry on, and the runner before has nothing left to hold.
+          this.resumeId = before.resumeId;
+          if (this.screenOf === before) this.screenOf = null;
+          setTimeout(() => before.stop(), 5_000).unref?.();
+        };
+        this.send({ kind: "screen.opened" });
+        before.screen.tell();
+      } else await LaneScreen.recover((this.screenHost = this.makeScreenHost()));
+    } catch (e) {
+      this.log(`what its terminal left couldn't be read: ${(e as Error).message}`);
+    } finally {
+      this.send({ kind: "screen.settled" });
+    }
+  }
+
+  /**
+   * What Claude Code's `--settings` is for this lane: a file with its Stop hook (stop-hook.ts) and its write guard, or the guard alone
+   * (tool-hooks.ts guardSettings), when it has something to guard. Settled before the tool starts and never changed after.
+   */
+  private hookSettings: string | null = null;
+  private stopHook: LaneHook | null = null;
+  /** The same hook as Codex runs it: a command, which finds the lane's key in a file of its own (codex-hook.ts). */
+  private codexHook: string | null = null;
+  /** The same for a tool that takes it as it is started (copilot-hook.ts, muse-hook.ts, qwen-hook.ts, pi-hook.ts): worked out for each turn. */
+  private toolHook: (() => TurnSpec["hook"]) | null = null;
+  /** The turn running now, about to end, for a tool whose Stop event doesn't say what it said last (Parser.ending). */
+  private endingTurn: (() => { said: string; waiting: boolean }) | null = null;
+
+  /** The Stop hook's file, beside this runner's address and as private; the guard's settings alone where the hook isn't to be had. */
+  private async prepareHooks(): Promise<void> {
+    const [guard, stop] = await Promise.all([this.prepareGuard(), stopHookWanted(this.opts, this.bin)]);
+    this.hookSettings = guard;
+    if (!stop || !this.friday) return;
+    const hook = openStopHook(new URL(this.friday.url).origin, (a, signal) => this.onStopHook(a, signal));
+    const file = this.friday.urlFile.replace(/\.url$/, ".turn-hooks.json");
+    const own = async (f: string, text: string) => {
+      await writeFile(f, text, { mode: 0o600 });
+      this.systemFiles.add(f);
+    };
+    try {
+      if (this.opts.tool === "claude") {
+        await own(file, joinHooks(guard, hook.hooks)!);
+        this.hookSettings = file;
+      } else if (this.opts.tool === "qwen") {
+        await own(file, qwenFile(hook.hooks));
+        this.toolHook = () => qwenHook(file, this.spawnOptions().env);
+      } else if (this.opts.tool === "pi") {
+        await own(file, JSON.stringify(hook.at));
+        const made = piHook({ extension: await ensurePiStop(), file });
+        this.toolHook = () => made;
+      } else {
+        // A tool that runs a command: the script finds this lane's address and key in the file.
+        const [node, script] = await Promise.all([nodeForScripts(), ensureStopShim()]);
+        await own(file, JSON.stringify(hook.at));
+        if (this.opts.tool === "copilot") {
+          const made = copilotHook({ folder: await ensureCopilotPlugin(), node, script, file });
+          this.toolHook = () => made;
+        } else {
+          const { command, bat } = hookCommand({ node, asNode: !!process.versions.electron && node === process.execPath, script, file });
+          if (bat) await own(bat.file, bat.text);
+          if (this.opts.tool === "codex") this.codexHook = command;
+          else this.toolHook = () => museHook(command, museSettings(this.spawnOptions().env, homedir()));
+        }
+      }
+      this.stopHook = hook;
+    } catch {
+      hook.close();
+    }
+  }
+
+  /** Its tool is about to end its turn: whether the session knows of something still to do. Any doubt, and it ends. */
+  private async onStopHook(a: StopAsk, signal: AbortSignal): Promise<string> {
+    if (this.stopping || this.stopped || this.freehand || !this.linked()) return "";
+    // A Qwen its agent started in a shell has the hook too (qwen-hook.ts), and isn't this lane's.
+    if (this.opts.tool === "qwen" && a.conversation && a.conversation !== this.resumeId) return "";
+    // Its last words go in the log ahead of the question, as their own message: what it says after a hold is another.
+    const own = this.endingTurn?.();
+    // What the turn has changed, first: the repo's saved checks are for a turn that changed something. Not sent again at its end.
+    await Promise.race([this.reportDiff(), new Promise((r) => setTimeout(r, 3000).unref())]);
+    if (signal.aborted) return "";
+    const r = await this.meshAsk("__stop", { said: a.said || (own?.said.slice(-4000) ?? ""), waiting: a.waiting || !!own?.waiting }, signal, { wait: 1000 });
+    return r.isError || r.away || this.stopping ? "" : (r.output ?? "").trim();
+  }
 
   /**
    * The write guard (spec 32, leftover b), for Claude Code: in a worktree shared with other linked threads (their files are refused
    * before a write, not caught after), or one whose dependencies are a link to the person's own folder (an install takes the link out
    * first, so it never writes there). Held and owned files are never refused: those stay warnings (agent coordination, non-goals).
    */
-  private async prepareGuard(): Promise<void> {
+  private async prepareGuard(): Promise<string | null> {
     const o = this.opts;
-    if (!this.friday) return;
+    if (!this.friday) return null;
     const ws = o.workspace ? (workspaceAt(o.workspace.path) ?? o.workspace) : null;
-    if (!guardWanted(o, ws?.deps)) return;
+    if (!guardWanted(o, ws?.deps)) return null;
     const node = hookNode(await nodeForScripts(), process.execPath, !!process.versions.electron);
     const script = node ? await ensureGuardShim().catch(() => null) : null;
-    if (!node || !script) return;
-    this.guardJson = guardSettings({ node, script, urlFile: this.friday.urlFile });
+    return node && script ? guardSettings({ node, script, urlFile: this.friday.urlFile }) : null;
   }
 
   /** One PreToolUse event from the write guard: refuse a write to a claimed file; before an install, take the dependency link out. */
@@ -3253,52 +3765,6 @@ ${prompt}`;
     const abs = path.resolve(this.opts.cwd, file);
     const rel = path.relative(real(this.opts.cwd), real(abs));
     return guardAnswer(holder, rel && !rel.startsWith("..") ? rel : path.basename(abs));
-  }
-
-  /** One hook event from its tool: while it is in the terminal, what it is doing, said live to the page (never logged). */
-  private onHook(e: Record<string, unknown>): void {
-    if (!this.termOpen) return;
-    const live = liveFrom(e);
-    if (live) this.send({ kind: "live", ...live });
-  }
-
-  /**
-   * Opening: the line that runs this lane's tool, as its account, on its conversation, in its folder (terminal-line.ts). What
-   * this runner keeps of the tool is let go first, since the conversation is about to move on without it; the session holds
-   * this lane's turns meanwhile (hub.ts). Closing: let go again, and a conversation started there that was never spoken in is
-   * forgotten, so the next turn doesn't look for it.
-   */
-  private async terminal(closed: boolean): Promise<{ tool: string; cwd: string; line: string } | { ok: true } | { error: string }> {
-    this.warm?.release();
-    this.acp?.reset();
-    this.next.release();
-    const tool = this.opts.tool;
-    if (closed) {
-      this.termOpen = false;
-      this.send({ kind: "live", state: null });
-      const id = this.termMinted;
-      this.termMinted = null;
-      if (id && this.resumeId === id && !this.account && tool && !(await hasCliTranscript(tool, id).catch(() => true))) {
-        this.resumeId = null;
-        await this.saveResume();
-      }
-      return { ok: true };
-    }
-    if (!isTerminalTool(tool) || !this.launch.command) return { error: `${this.label} can't be opened in a terminal yet. Claude Code and Codex can.` };
-    if (this.child) return { error: `${this.label} is in the middle of a turn. Stop it first.` };
-    const how = terminalArgs(tool, this.resumeId, randomUUID);
-    if (!how) return { error: `${this.label} starts its conversation with its first message here. Send it one, then open the terminal.` };
-    if (how.minted) {
-      this.resumeId = how.minted;
-      this.termMinted = how.minted;
-      await this.saveResume();
-    }
-    // Its launcher's variables and its account's: never the folder's own (Environment), which a terminal would show on screen.
-    const env = { ...this.launch.env, ...accountEnv(tool, this.account?.id) };
-    // With Friday's hooks, so the page knows what it is doing in there (tool-hooks.ts); before the subcommand, as Codex's -c must be.
-    const hooks = hookArgs(tool, await this.hookTarget());
-    this.termOpen = true;
-    return { tool, cwd: this.opts.cwd, line: shellLine(env, [this.launch.command, ...this.launch.prefix, ...hooks, ...how.args]) };
   }
 
   private async loadResume(): Promise<void> {
@@ -3381,4 +3847,11 @@ export function homeFolder(repo: { root: string; home?: string } | null | undefi
   const sub = path.relative(real(repo.root), real(cwd));
   const at = sub && !sub.startsWith("..") && !path.isAbsolute(sub) ? path.join(real(repo.home), sub) : real(repo.home);
   return copyOf && real(copyOf) === at ? copyOf : at;
+}
+
+/** Why a thread can't work in its folder: gone, or a file where a folder was. Null when it is there. */
+export async function folderGone(dir: string): Promise<string | null> {
+  const st = await stat(dir).catch(() => null);
+  if (!st) return `The folder ${dir} is gone: it was moved or deleted. Put it back, or start a thread in the folder where it is now.`;
+  return st.isDirectory() ? null : `${dir} isn't a folder any more. Put the folder back, or start a thread in another one.`;
 }

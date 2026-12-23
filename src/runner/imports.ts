@@ -4,6 +4,7 @@ import path from "node:path";
 import { CLI_ID, ENGINE_NAMES, ENGINE_TOOLS, type EngineTool, type ImportedTurn } from "../types.js";
 import { ADAPTERS, PROMPT_MARK } from "./adapters.js";
 import { acpSessions, acpTranscript } from "./acp-history.js";
+import { scratch } from "./ask-folder.js";
 import { recentReposCached } from "./workspace.js";
 
 /**
@@ -522,8 +523,9 @@ async function where(s: Parsed, file: string): Promise<CliSession | null> {
  * Where Friday asks a person's CLI a question of its own (the agent builder; see ask.ts). Those runs are the CLI's history
  * too, and they filled the list of the person's own sessions.
  */
-const askDir = () => realpath(path.join(tmpdir(), "friday-ask")).catch(() => path.join(tmpdir(), "friday-ask"));
-const isAsk = async (cwd: string) => path.basename(cwd).toLowerCase() === "friday-ask" && (await realpath(cwd).catch(() => cwd)).toLowerCase() === (await askDir()).toLowerCase();
+/** Where they are now, and where a Friday before put them. */
+const askDirs = () => Promise.all([scratch(), path.join(tmpdir(), "friday-ask")].map((d) => realpath(d).catch(() => d)));
+const isAsk = async (cwd: string) => path.basename(cwd).toLowerCase() === "friday-ask" && (await askDirs()).map((d) => d.toLowerCase()).includes((await realpath(cwd).catch(() => cwd)).toLowerCase());
 
 /**
  * Transcripts already read, by path, size and time: opening the picker again only reads what changed since. The folder checks
@@ -648,6 +650,8 @@ const INJECTED = [
   /^# agents\.md instructions/i,
   /^<permissions instructions>/i,
   /^<turn_aborted>/i,
+  // What a Stop hook had it go on with (codex-hook.ts).
+  /^<hook_prompt[ >]/i,
   /^<recommended_plugins>/i,
   /^<skill>/i,
   /^<user_info>/i,

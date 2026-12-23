@@ -1,7 +1,7 @@
 import { capBack } from "./orchestration.js";
 import type { TaskState } from "./orchestration.js";
 import type { SplitThread } from "./thread-split.js";
-import { MAIN_LANE, NO_AGENT_TOOLS, type EngineTool, type SessionEvent } from "./types.js";
+import { MAIN_LANE, NO_AGENT_TOOLS, type ClashPick, type EngineTool, type SessionEvent } from "./types.js";
 
 /**
  * Spec 31 phase 3: linked threads as a group (Arun, 2026-12-14: "make me proud and go all out"; "keep it one
@@ -19,7 +19,7 @@ import { MAIN_LANE, NO_AGENT_TOOLS, type EngineTool, type SessionEvent } from ".
 // ── The group, read from the parent's log ───────────────────────────────────────────────────────────────────────────────────────
 
 /** What the watcher saw, one line each in the parent's log (group.watch): never posted in the chat; the strip and the end check read them. */
-export type WatchKind = "finished" | "failed" | "blocked" | "cut" | "quiet" | "stuck" | "crossover" | "settle" | "retried" | "woke" | "replaced" | "claim";
+export type WatchKind = "finished" | "failed" | "blocked" | "cut" | "quiet" | "stuck" | "crossover" | "settle" | "retried" | "woke" | "replaced" | "claim" | /** The day's agreement checks are used up (agreements.ts agreementCheckAllowed). */ "unchecked";
 
 /** One task of the group: a thread of a split, or a linked thread opened on its own (a second agent, an old lane moved out). */
 export interface GroupTask {
@@ -36,17 +36,23 @@ export interface GroupTask {
   tool?: string;
   /** What the split asked it to run on (thread-run.ts), as written: checked when it starts. */
   ask?: { tool?: string; model?: string; account?: string };
+  /** What its split was asked for with, for the threads that name nothing of their own (split.proposed): the tool, folder and kind. */
+  asked?: { tool?: string; folder?: string; work?: boolean };
   /** The computer picked for it on the plan card (SplitThread.computer): "here" or a linked computer's id. */
   computer?: string;
   startedAt?: number;
   replaced?: string[];
   /** It works in the parent's own worktree (file claims keep it apart from the others there). */
   shared?: boolean;
+  /** Its coding tool didn't start: how many times now, when last, and why (group-run.ts unstarted). Gone once a new thread is its. */
+  unstarted?: { n: number; at: number; why: string };
+  /** Given to the parent's agent to finish (group-run.ts finishHere): `done` once that agent has ended a turn on it. */
+  handed?: { seq: number; done: boolean };
 }
 
 export interface Escalation {
   id: string;
-  kind: "failed" | "stuck" | "budget";
+  kind: "failed" | "stuck" | "budget" | "clash";
   sid?: string;
   title: string;
   what: string;
@@ -68,7 +74,8 @@ export function groupBrief(g: Group, agreements = ""): string {
   if (!isGroup(g)) return "";
   const said: Partial<Record<WatchKind, string>> = { finished: "finished", failed: "failed its checks", blocked: "blocked", cut: "cut off", quiet: "quiet a while", stuck: "stuck", crossover: "touching another's files", settle: "waiting on a clash to be settled", retried: "sent back to carry on", woke: "handed back to this thread", replaced: "restarted on another tool", claim: "waiting on a file another holds" };
   const last = new Map<string, WatchKind>();
-  for (const w of g.watched) if (said[w.kind]) last.set(w.sid, w.kind);
+  // A start that failed is no thread cut off: it is started again, or its task handed back to this thread.
+  for (const w of g.watched) if (said[w.kind] && !(w.kind === "cut" && w.detail?.startsWith(NOT_STARTED))) last.set(w.sid, w.kind);
   const brought = new Set(g.ended?.rows.map((r) => r.sid) ?? []);
   const lines = g.tasks.map((t) => {
     const where = !t.sid ? (t.after.length ? `waits on ${t.after.join(", ")}` : "not started yet") : brought.has(t.sid) ? "brought together" : last.has(t.sid) ? said[last.get(t.sid)!]! : "working";
@@ -104,26 +111,52 @@ export interface Group {
   ended: { seq: number; rows: EndRow[]; order: string[]; split?: string } | null;
 }
 
+/** How a watch line says a thread's coding tool didn't start, its reason after it (GroupTask.unstarted). */
+export const NOT_STARTED = "couldn't start: ";
+/** How the parent's agent is asked to finish a linked thread's task itself, the thread's title after it (GroupTask.handed). */
+export const FINISH_HERE = 'The linked thread "';
+
 /** The group this thread is the parent of, from its own log. Empty (no tasks) for a thread that never split. */
 export function groupOf(events: readonly SessionEvent[]): Group {
   const g: Group = { tasks: [], budget: null, paused: null, open: [], watched: [], checked: [], ended: null };
-  const proposed = new Map<string, SplitThread[]>();
+  const proposed = new Map<string, Extract<SessionEvent["body"], { type: "split.proposed" }>>();
   const esc = new Map<string, Escalation>();
+  /** What the parent's agent was asked to finish itself, by the ask: the task, and the lane it was read on once it was. */
+  const asked = new Map<number, { t: GroupTask; lane?: string }>();
   for (const e of events) {
     const b = e.body;
     switch (b.type) {
+      case "instruction": {
+        if (!b.text.startsWith(FINISH_HERE)) break;
+        const t = g.tasks.findLast((x) => x.handed && !x.handed.done && b.text.startsWith(`${FINISH_HERE}${x.title}"`));
+        if (t) asked.set(e.seq, { t });
+        break;
+      }
+      case "instructions.delivered":
+        for (const seq of b.seqs) if (asked.has(seq)) asked.get(seq)!.lane = e.lane ?? MAIN_LANE;
+        break;
+      // Taken back by the person: nothing more is to come of it.
+      case "instruction.withdrawn":
+        if (asked.get(b.seq)?.t.handed) asked.get(b.seq)!.t.handed!.done = true;
+        break;
+      case "run.ended":
+        if (b.outcome === "done") for (const a of asked.values()) if (a.lane === (e.lane ?? MAIN_LANE) && a.t.handed) a.t.handed.done = true;
+        break;
       case "split.proposed":
-        proposed.set(b.id, b.threads);
+        proposed.set(b.id, b);
         break;
       case "split.answered":
         if (b.answer !== "start") break;
         if (typeof b.budget === "number" && b.budget > 0) g.budget = b.budget;
-        for (const t of b.threads ?? proposed.get(b.id) ?? []) g.tasks.push({ split: b.id, title: t.title, does: t.does, task: t.task, after: t.after ?? [], owns: t.owns ?? [], ...(b.shared ? { shared: true } : {}), ...(t.tool || t.model || t.account ? { ask: { ...(t.tool ? { tool: t.tool } : {}), ...(t.model ? { model: t.model } : {}), ...(t.account ? { account: t.account } : {}) } } : {}), ...(t.computer ? { computer: t.computer } : {}) });
+        for (const t of b.threads ?? proposed.get(b.id)?.threads ?? []) g.tasks.push({ split: b.id, title: t.title, does: t.does, task: t.task, after: t.after ?? [], owns: t.owns ?? [], ...((p) => (p?.tool || p?.folder || p?.work ? { asked: { ...(p.tool ? { tool: p.tool } : {}), ...(p.folder ? { folder: p.folder } : {}), ...(p.work ? { work: true } : {}) } } : {}))(proposed.get(b.id)), ...(b.shared ? { shared: true } : {}), ...(t.tool || t.model || t.account ? { ask: { ...(t.tool ? { tool: t.tool } : {}), ...(t.model ? { model: t.model } : {}), ...(t.account ? { account: t.account } : {}) } } : {}), ...(t.computer ? { computer: t.computer } : {}) });
         break;
       case "thread.started": {
-        const at = b.split ? g.tasks.find((t) => t.split === b.split && t.title === b.title) : g.tasks.find((t) => t.sid === b.sid);
+        // The one of that name not started yet first: a name two share (a thread renamed to a queued one's) left the second with no thread
+        // for good, so it was opened again on every pass. With all started, it takes the place of the one there (Try another tool).
+        const at = b.split ? (g.tasks.find((t) => t.split === b.split && t.title === b.title && !t.sid) ?? g.tasks.find((t) => t.split === b.split && t.title === b.title)) : g.tasks.find((t) => t.sid === b.sid);
         if (at) {
           if (at.sid && at.sid !== b.sid) at.replaced = [...(at.replaced ?? []), at.sid];
+          if (at.sid !== b.sid) delete at.unstarted, delete at.handed;
           Object.assign(at, { sid: b.sid, invite: b.invite, tool: b.tool, startedAt: e.ts, ...(b.shared ? { shared: true } : {}) });
         } else g.tasks.push({ split: b.split ?? "", title: b.title, does: "", task: "", after: [], owns: [], sid: b.sid, invite: b.invite, tool: b.tool, startedAt: e.ts, ...(b.shared ? { shared: true } : {}) });
         break;
@@ -132,11 +165,15 @@ export function groupOf(events: readonly SessionEvent[]): Group {
         g.tasks = g.tasks.filter((t) => t.sid !== b.sid);
         break;
       case "thread.renamed": {
-        // Its new name, and every wait on it ("After <name>") follows.
+        // Its new name, and every wait on it ("After <name>") follows. Another of its split by that name already: told apart here, or a
+        // queued one could end up waiting on a thread that waits on it.
         const at = g.tasks.find((t) => t.sid === b.sid);
         if (!at || !b.title || at.title === b.title) break;
-        for (const t of g.tasks) t.after = t.after.map((a) => (a === at.title ? b.title : a));
-        at.title = b.title;
+        const taken = (name: string) => g.tasks.some((t) => t !== at && t.split === at.split && t.title === name);
+        let title = b.title;
+        for (let n = 2; taken(title); n++) title = `${b.title} ${n}`;
+        for (const t of g.tasks) if (t.split === at.split) t.after = t.after.map((a) => (a === at.title ? title : a));
+        at.title = title;
         break;
       }
       case "group.budget":
@@ -150,6 +187,12 @@ export function groupOf(events: readonly SessionEvent[]): Group {
         break;
       case "group.watch":
         g.watched.push({ sid: b.sid, kind: b.kind, ...(b.endSeq !== undefined ? { endSeq: b.endSeq } : {}), ...(b.detail ? { detail: b.detail } : {}), seq: e.seq, ts: e.ts });
+        {
+          const at = b.sid ? g.tasks.find((t) => t.sid === b.sid) : g.tasks.find((t) => !t.sid && t.title === b.title);
+          if (at && b.kind === "cut" && b.detail?.startsWith(NOT_STARTED)) at.unstarted = { n: (at.unstarted?.n ?? 0) + 1, at: e.ts, why: b.detail.slice(NOT_STARTED.length) };
+          else if (at && b.kind === "woke" && b.detail?.startsWith("finish: ")) at.handed = { seq: e.seq, done: false };
+          else if (at && b.kind === "finished") delete at.handed;
+        }
         break;
       case "group.escalated":
         esc.set(b.id, { id: b.id, kind: b.kind, ...(b.sid ? { sid: b.sid } : {}), title: b.title, what: b.what, ...(b.tried ? { tried: b.tried } : {}), ...(b.why ? { why: b.why } : {}), seq: e.seq, ts: e.ts });
@@ -172,21 +215,20 @@ export function groupOf(events: readonly SessionEvent[]): Group {
 /** Whether this thread leads a group: it started linked threads, or has a split started. */
 export const isGroup = (g: Group): boolean => g.tasks.length > 0;
 
-// ── What may start (the task list's dependencies, the 3-at-once rule, the budget) ────────────────────────────────────────────────
+// ── What may start (the task list's dependencies, the room to run, the budget) ────────────────────────────────────────────────
 
-/** Linked threads per group, and running at once (spec 31 section 8). */
-export const GROUP_MAX = 4;
-// Four, a whole split at once (MAX_SPLIT): with three, a split's fourth thread waited for one of the others to end, the last of them
-// running 5 s after Start rather than 1 (Arun, 2026-12-14: "make the thread setup faster").
+/** Running at once on the smallest computer: four, so an ordinary split starts whole (Arun, 2026-12-14: "make the thread setup faster"). */
 export const RUNNING_MAX = 4;
 /**
  * How many of a group's threads run at once on this computer (Arun, 2026-12-14: "why are threads being queued … smarter starting"):
- * a fixed four held a second split's threads back while the computer sat mostly idle. A thread mostly waits on its model, and its
- * heavy checks already queue machine-wide (check-queue.ts heavySlot), so the bound is memory: about 4 GB a thread (its tool, its copy,
- * a dev server), never fewer than a whole split (RUNNING_MAX), never more than the cores or twelve. 36 GB and 18 cores: nine.
+ * a fixed four held a second split's threads back while the computer sat mostly idle. A thread mostly waits on its model (only Friday's
+ * own heavy checks queue machine-wide, check-queue.ts heavySlot, not the ones an agent runs), so the bound is memory: 2 GB a thread, never
+ * fewer than RUNNING_MAX, never more than the cores. 36 GB and 18 cores: eighteen. It was 4 GB and twelve at most, nine there, a guess: a real Claude Code
+ * takes 200 to 300 MB and Friday's helper 55 (measured 2026-12-22, "WHY ARE WE CAPPING"), the rest left for a dev server. A computer
+ * already overloaded starts no more until it eases (group-run.ts busy).
  */
 export function runningRoom(totalGb: number, cores: number): number {
-  return Math.max(RUNNING_MAX, Math.min(12, cores, Math.floor(totalGb / 4)));
+  return Math.max(RUNNING_MAX, Math.min(cores, Math.floor(totalGb / 2)));
 }
 /** New starts pause at this share of the budget; running threads finish their turn (section 8, decision 8). */
 export const PAUSE_AT = 0.8;
@@ -203,46 +245,61 @@ export const cantAnswer = (s: TaskState | undefined, tool?: EngineTool | string,
   finishedState(s) || s === "cut" || (stopped && s !== "running") || (!!tool && NO_AGENT_TOOLS.has(tool as EngineTool));
 
 /**
- * The waiting tasks that may start now: each thread it waits on (by title, in its split) finished, fewer than `max` running (the
- * server passes runningRoom for this computer), and the group not paused for its budget. In the split's own order.
+ * Whether nothing more is to come of a task's thread: finished, or given to the parent's agent, whose turn on it has ended. What waits
+ * on it may start then, and the group may end: one thread that couldn't start or finish kept both waiting for good (Arun, 2026-12-22).
  */
-export function startable(g: Group, stateOf: (sid: string) => TaskState | undefined, max = RUNNING_MAX, ended?: (sid: string) => boolean): GroupTask[] {
+export const settled = (t: GroupTask, stateOf: (sid: string) => TaskState | undefined): boolean => {
+  const s = t.sid ? stateOf(t.sid) : undefined;
+  return finishedState(s) || (!!t.handed?.done && s !== "running");
+};
+
+/** The threads `t` waits on that aren't settled yet: every thread of its split by a name it waits on. */
+export const waitsStill = (g: Group, t: GroupTask, stateOf: (sid: string) => TaskState | undefined): GroupTask[] =>
+  t.after.flatMap((a) => g.tasks.filter((x) => x !== t && x.split === t.split && x.title === a && !settled(x, stateOf)));
+
+/** Which computer a task's thread runs on, or is picked for: "" for this one, else the other's id. */
+export type WhereOf = (t: GroupTask) => string;
+
+/**
+ * The waiting tasks that may start now: each thread it waits on settled, fewer than `max` running (the server passes runningRoom for
+ * this computer), and the group not paused for its budget. In the split's own order. One picked for another computer takes none of this
+ * one's room, only that one's own (as many as `far`). `not`: held back for now (a start that just failed).
+ */
+export function startable(g: Group, stateOf: (sid: string) => TaskState | undefined, max = RUNNING_MAX, ended?: (sid: string) => boolean, o: { where?: WhereOf; far?: number; not?: (t: GroupTask) => boolean } = {}): GroupTask[] {
   if (g.paused) return [];
-  let room = max - runningCount(g, stateOf, ended);
+  const room = new Map<string, number>();
   const out: GroupTask[] = [];
   for (const t of g.tasks) {
-    if (t.sid || room <= 0) continue;
-    const ready = t.after.every((a) => {
-      const dep = g.tasks.find((x) => x.split === t.split && x.title === a);
-      return !dep || (!!dep.sid && finishedState(stateOf(dep.sid)));
-    });
-    if (!ready) continue;
-    out.push(t);
-    room--;
+    if (t.sid || t.handed || o.not?.(t) || waitsStill(g, t, stateOf).length) continue;
+    const at = o.where?.(t) ?? "";
+    const left = room.get(at) ?? (at ? (o.far ?? max) : max) - runningCount(g, stateOf, ended, o.where, at);
+    if (left > 0) out.push(t);
+    room.set(at, left > 0 ? left - 1 : left);
   }
   return out;
 }
 
 /**
- * A group's threads running now: a turn going, or one just opened (idle before its first turn). One idle after a turn ended (it
- * ended on an open line, "want me to…?") runs nothing and holds no room: five such kept the last three queued for good (Arun,
- * 2026-12-14: "start the other threads get them out of queue"). `ended` says a thread has ended a turn; without it, idle counts.
+ * A group's threads running now on this computer (or on `at`, another): a turn going, or one just opened (idle before its first turn).
+ * One idle after a turn ended (it ended on an open line, "want me to…?") runs nothing and holds no room: five such kept the last three
+ * queued for good (Arun, 2026-12-14: "start the other threads get them out of queue"). `ended` says an idle thread holds none: it has
+ * ended a turn, its tool never started, the person stopped it; without it, idle counts.
  */
-export const runningCount = (g: Group, stateOf: (sid: string) => TaskState | undefined, ended?: (sid: string) => boolean): number =>
+export const runningCount = (g: Group, stateOf: (sid: string) => TaskState | undefined, ended?: (sid: string) => boolean, where?: WhereOf, at = ""): number =>
   g.tasks.filter((t) => {
-    if (!t.sid) return false;
+    if (!t.sid || (where?.(t) ?? "") !== at) return false;
     const s = stateOf(t.sid);
     return s === undefined || s === "running" || (s === "idle" && !ended?.(t.sid));
   }).length;
 
 /** Where a task that hasn't started stands: waiting on the threads it names, or queued behind the ones running, or paused. */
-export function waitingWord(g: Group, t: GroupTask, stateOf: (sid: string) => TaskState | undefined, max = RUNNING_MAX, ended?: (sid: string) => boolean): string {
+export function waitingWord(g: Group, t: GroupTask, stateOf: (sid: string) => TaskState | undefined, max = RUNNING_MAX, ended?: (sid: string) => boolean, where?: WhereOf): string {
   if (g.paused) return "Paused";
-  const on = t.after.filter((a) => {
-    const dep = g.tasks.find((x) => x.split === t.split && x.title === a);
-    return dep && !(dep.sid && finishedState(stateOf(dep.sid)));
-  });
-  return on.length ? `After ${on.join(", ")}` : `Queued · ${Math.min(runningCount(g, stateOf, ended), max)} of ${max} running`;
+  if (t.handed) return `${t.handed.done ? "Done" : "Being done"} in this thread instead`;
+  const on = new Set(waitsStill(g, t, stateOf).map((x) => x.title));
+  if (on.size) return `After ${[...on].join(", ")}`;
+  if (t.unstarted) return `Couldn't start, trying again: ${t.unstarted.why}`;
+  return `Queued · ${Math.min(runningCount(g, stateOf, ended, where, where?.(t) ?? ""), max)} of ${max} running`;
 }
 
 /** The budget as it stands: the share spent, and whether new starts pause. No budget, no pause. */
@@ -265,6 +322,9 @@ export const QUIET_MS = 15 * 60_000;
 export const NO_CHANGE_MS = 40 * 60_000;
 /** Ends within this of each other wake the parent's driver once (section 3). */
 export const WAKE_BATCH_MS = 15_000;
+
+/** A thread cut short, or whose checks failed, longer ago than this is left as it is. */
+export const STALE_MS = 24 * 3_600_000;
 
 /** What the watcher knows of one child from its record. */
 /** How long a thread whose turn ended asking something, or leaving work, is left before the person hears of it. */
@@ -292,6 +352,15 @@ export function stallWords(why: StallWhy, title: string, mins: number, said: str
   return `"${title}" hasn't done anything for ${mins} min.`;
 }
 
+/** A clash in Bring together put to the person: which side of the file to keep (thread-combine.ts settle, by the person). */
+export function clashActs(): { label: string; choice: ClashPick }[] {
+  return [
+    { label: "Keep what was in", choice: "ours" },
+    { label: "Keep the incoming", choice: "theirs" },
+    { label: "Keep both", choice: "both" },
+  ];
+}
+
 /** The two answers to a stall, the likelier one last (the filled button): what each says and the choice it sends. */
 export function stallActs(why: StallWhy | undefined): { label: string; choice: "decide" | "takeover" | "go" | "tool" }[] {
   if (why === "asked") return [{ label: "Let it decide", choice: "decide" }, { label: "Answer it", choice: "takeover" }];
@@ -312,6 +381,16 @@ export interface ChildFacts {
   changeAt?: number;
   /** The files its change set has now. */
   changed: string[];
+  /** The person stopped it (or its parent's agent did): never sent on by Friday. */
+  stopped?: boolean;
+  /** Out of usage: it goes on by itself when that comes back. */
+  limited?: boolean;
+  /** Its turn failed on something passing (its model's service down) and is set to be tried again by itself. */
+  resumes?: boolean;
+  /** Its coding tool never started: no folder, and on no other computer. */
+  unattached?: boolean;
+  /** Nothing was ever asked of it (a second agent opened beside this thread, not written to yet). */
+  blank?: boolean;
 }
 
 export type WatchAct =
@@ -346,7 +425,12 @@ export function watchChild(c: ChildFacts, g: Group, now: number, t: { quiet?: nu
   const quietMs = c.endSeq !== undefined ? Math.min(t.quiet ?? QUIET_MS, ENDED_QUIET_MS) : (t.quiet ?? QUIET_MS);
   // Nothing read of it (lastAt 0: its record gone or unreadable) is no stall: read as quiet since 1970, three threads brought together
   // hours before were raised as "hasn't done anything for 29956230 min" and their parent told to finish them (2026-12-15 22:30).
-  if (c.state === "idle" && c.lastAt > 0 && now - c.lastAt > quietMs && !seen.some((w) => w.kind === "quiet" && w.ts >= c.lastAt)) out.push({ kind: "quiet", since: c.lastAt });
+  // Never one the person stopped, one nothing was asked of, one whose tool never started (group-run.ts unstarted), or one waiting for
+  // its usage to come back. One cut short by an error, or left standing on a failed check, is seen through too: nothing else sends it on,
+  // and what waits on it stayed queued for good (Arun, 2026-12-22). Not one that stopped long ago (STALE_MS): the person moved on.
+  const over = c.state === "cut" || c.state === "failed-check";
+  const wait = c.state === "failed-check" ? (t.quiet ?? QUIET_MS) : quietMs;
+  if ((c.state === "idle" || (over && now - c.lastAt < STALE_MS)) && !c.stopped && !c.blank && !c.unattached && !c.limited && !c.resumes && c.lastAt > 0 && now - c.lastAt > wait && !seen.some((w) => w.kind === "quiet" && w.ts >= c.lastAt)) out.push({ kind: "quiet", since: c.lastAt });
   const moved = c.changeAt ?? c.runAt ?? c.lastAt;
   if (c.state === "running" && now - moved > (t.noChange ?? NO_CHANGE_MS) && !seen.some((w) => w.kind === "stuck" && w.ts >= moved)) out.push({ kind: "stuck", since: moved });
   if (!finishedState(c.state) || end) {
@@ -388,6 +472,35 @@ export function childBrief(t: Pick<SplitThread, "title" | "task" | "owns">, all:
   return `${t.task}${owns}${prove}${agreed}\n\n(Started by ${parent.asker} from "${parent.title}". You are one linked thread of it, in your own copy of the code; Friday tells it when you finish, so you needn't message it. Don't start threads of your own.)`;
 }
 
+/** Why a thread stands still with Friday leaving it so, for the parent's agent. */
+const HELD_WORD = { stopped: "was stopped by the person and stays so until they send it on", limit: "is out of usage and goes on by itself when that comes back" } as const;
+
+/**
+ * What is left of a group besides the threads just ended (`but`): how many go on by themselves (working, starting, queued, or sent on by
+ * Friday), and a line for each that waits on one that doesn't. The parent's agent was told threads were "still going" with nothing
+ * running: they waited on one that had stopped (Arun, 2026-12-22).
+ */
+export function whatIsLeft(g: Group, facts: (sid: string) => ChildFacts | undefined, but: ReadonlySet<string> = new Set()): { going: number; held: string[] } {
+  const stateOf = (sid: string) => facts(sid)?.state;
+  /** Why this one doesn't go on by itself, or null when it does. */
+  const why = (t: GroupTask, seen: readonly GroupTask[] = []): string | null => {
+    const f = t.sid ? facts(t.sid) : undefined;
+    if (t.handed) return "is yours to finish";
+    if (f?.stopped) return HELD_WORD.stopped;
+    if (f?.limited) return HELD_WORD.limit;
+    if (f?.state === "blocked") return "is waiting on the person";
+    if (t.sid || seen.includes(t)) return null;
+    for (const on of waitsStill(g, t, stateOf)) {
+      const w = why(on, [...seen, t]);
+      if (w) return `waits on "${on.title}", which ${w}`;
+    }
+    return null;
+  };
+  const open = g.tasks.filter((t) => !settled(t, stateOf) && !(t.sid && (but.has(t.sid) || facts(t.sid)?.blank)));
+  const held = open.flatMap((t) => ((w) => (w ? [`"${t.title}" ${w}`] : []))(why(t)));
+  return { going: open.length - held.length, held };
+}
+
 /** What the parent's driver is told when children end, batched: one line each, their last words capped (F6). */
 /**
  * Whether a batch of ends is worth a turn of the parent's agent. A thread finishing is said by its Update card, and the last one by the
@@ -407,17 +520,23 @@ export function wakeNeeded(ends: readonly { state: TaskState; files?: number; sa
 export const isReport = (e: { state: TaskState; files?: number; said?: string }): boolean => finishedState(e.state) && e.files === 0 && !!e.said?.trim();
 /** How much of one report the parent's agent is given. */
 export const REPORT_MAX = 20_000;
+/** What each other thread said, in the one note: these characters between them, never less than SAID_LEAST each. */
+const SAID_MAX = 1500;
+const SAID_LEAST = 300;
+/** Where the rest of it is, for an agent, which doesn't see the chat's cards. */
+const REST_IN = "in the thread: manage_threads check";
 
 /**
  * `changes`: whether any of the group's threads has changes of its own to bring in. Friday brings them together itself since 2026-12-15;
  * "the person brings their work together from the end check" was said to a parent whose threads changed nothing (2026-12-16 01:05).
  */
-export function wakeText(ends: readonly { title: string; state: TaskState; files: number; said: string; check: string }[], left: number, changes = true): string {
+export function wakeText(ends: readonly { sid?: string; title: string; state: TaskState; files: number; said: string; check: string; /** Why it stopped short, when Friday leaves it so. */ why?: "stopped" | "limit" }[], left: number, changes = true, held: readonly string[] = []): string {
   const WORD: Partial<Record<TaskState, string>> = { done: "finished", "done-unchecked": "finished (nothing ran to check it)", "failed-check": "finished, but its checks failed", blocked: "is waiting on the person", cut: "stopped short" };
-  const each = ends.map((e) => (isReport(e) ? `- "${e.title}" ${WORD[e.state] ?? "ended"} with a report and no file changes. Its report, whole:\n\n${capBack(e.said, REPORT_MAX)}\n` : `- "${e.title}" ${WORD[e.state] ?? "ended"}${e.files ? `, ${e.files} file${e.files === 1 ? "" : "s"}` : ""}${e.check ? `, ${e.check}` : ""}: ${capBack(e.said || "(it said nothing)", Math.floor(1500 / Math.max(1, ends.length)))}`)).join("\n");
-  const rest = left ? `${left} other linked thread${left === 1 ? " is" : "s are"} still going; you're woken again when ${left === 1 ? "it ends" : "they end"}.` : changes ? "Every linked thread has ended: Friday brings their changes together into this thread and runs the checks once on the result." : "Every linked thread has ended. None changed a file, so there is nothing to bring together.";
+  const word = (e: (typeof ends)[number]) => (e.why ? HELD_WORD[e.why] : (WORD[e.state] ?? "ended"));
+  const each = ends.map((e) => (isReport(e) ? `- "${e.title}" ${word(e)} with a report and no file changes. Its report, whole:\n\n${capBack(e.said, REPORT_MAX, REST_IN)}\n` : `- "${e.title}" ${word(e)}${e.files ? `, ${e.files} file${e.files === 1 ? "" : "s"}` : ""}${e.check ? `, ${e.check}` : ""}: ${capBack(e.said || "(it said nothing)", Math.max(SAID_LEAST, Math.floor(SAID_MAX / Math.max(1, ends.length))), REST_IN)}`)).join("\n");
+  const rest = left ? `${left} other linked thread${left === 1 ? " is" : "s are"} still going; you're woken again when ${left === 1 ? "it ends" : "they end"}.` : held.length || ends.some((e) => !finishedState(e.state)) ? "No other linked thread is running now. Friday brings them together once each has finished." : changes ? "Every linked thread has ended: Friday brings their changes together into this thread and runs the checks once on the result." : "Every linked thread has ended. None changed a file, so there is nothing to bring together.";
   const act = ends.some(isReport) ? " Act on each report: what it found that is worth fixing becomes follow-up threads (start_session, one per area, with what to change and where), or say in one line why not." : "";
-  return `[Friday] Linked thread${ends.length === 1 ? "" : "s"} ended:\n${each}\n\n${rest}${act} Don't redo their work or message them to check in. If one needs a hint, say it in one line for the person. End your turn with one short line.`;
+  return `[Friday] Linked thread${ends.length === 1 ? "" : "s"} ended:\n${each}\n\n${rest}${held.length ? ` Not going on yet: ${held.join("; ")}.` : ""}${act} Don't redo their work or message them to check in. If one needs a hint, say it in one line for the person. End your turn with one short line.`;
 }
 
 /**

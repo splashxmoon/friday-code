@@ -29,7 +29,7 @@ export interface OwnModel {
   /** It can see pictures, as its owner set it. Unset: guessed from its name (see seesImages). */
   vision?: boolean;
   /**
-   * What its owner set for its context (Settings › Your models › Context, runner/own-context.ts): what happens when it fills, the
+   * What its owner set for its context (Models › Context, runner/own-context.ts): what happens when it fills, the
    * room kept for its reply, and which of their models writes its summaries ("" or absent: the same one).
    */
   ctx?: { whenFull?: "compact" | "ask" | "drop"; reply?: number; summarizer?: string; /** The window Friday fits it to, set by its owner: over what its server says, and for one that says nothing. */ window?: number };
@@ -38,9 +38,21 @@ export interface OwnModel {
    * address follows the port it was last started on, and a step sent to it while it is stopped starts it first.
    */
   launch?: string;
+  /** Switched off on the Models page: kept with its key and choices, and not offered by the model pickers. */
+  off?: boolean;
 }
 /** What leaves this computer about a model: everything but the key. `sees`: whether it is sent pictures, set or guessed. */
-export type OwnModelView = Omit<OwnModel, "apiKey"> & { hasKey: boolean; local: boolean; sees: boolean };
+export type OwnModelView = Omit<OwnModel, "apiKey"> & { hasKey: boolean; /** Its key's kind and last four characters, "sk-…4f2a", to tell one key from another. */ keyEnd?: string; local: boolean; sees: boolean };
+
+/**
+ * How a key is shown: the letters its provider starts every key with, and its last four. A short one (a server people run
+ * themselves takes any word) shows nothing of itself: four characters would be most of it.
+ */
+export function keyEnd(key: string | undefined): string | undefined {
+  if (!key || key.length < 16) return undefined;
+  const kind = /^(sk-ant-|sk-|gsk_|xai-)/.exec(key)?.[0] ?? "";
+  return `${kind}…${key.slice(-4)}`;
+}
 
 /** Whether an own model is sent pictures (Arun, 2026-10-18: your own models as capable as the tools behind them). */
 export const seesImages = (m: Pick<OwnModel, "model" | "vision">): boolean => m.vision ?? seesByName(m.model);
@@ -81,7 +93,7 @@ function redacted(e: unknown, ...keys: (string | undefined)[]): Error {
   return Object.assign(new Error(msg), e instanceof Error && "status" in e ? { status: (e as { status: unknown }).status } : {});
 }
 const MOVED = "Enter the key again: a saved key only goes to the address it was saved for.";
-const view = (m: OwnModel): OwnModelView => ({ id: m.id, name: m.name, baseUrl: m.baseUrl, model: m.model, ...(m.provider ? { provider: m.provider } : {}), ...(m.vision !== undefined ? { vision: m.vision } : {}), ...(m.launch ? { launch: m.launch } : {}), hasKey: !!m.apiKey, local: isLocalUrl(m.baseUrl), sees: seesImages(m) });
+const view = (m: OwnModel): OwnModelView => ({ id: m.id, name: m.name, baseUrl: m.baseUrl, model: m.model, ...(m.provider ? { provider: m.provider } : {}), ...(m.vision !== undefined ? { vision: m.vision } : {}), ...(m.launch ? { launch: m.launch } : {}), ...(m.off ? { off: true } : {}), hasKey: !!m.apiKey, ...(keyEnd(m.apiKey) ? { keyEnd: keyEnd(m.apiKey) } : {}), local: isLocalUrl(m.baseUrl), sees: seesImages(m) });
 
 /**
  * Sealed now, as Friday starts with a vault, if any secret in the file is still plain (kept by an earlier version). Otherwise it
@@ -196,6 +208,9 @@ export async function saveOwnModel(p: { id?: string; name?: string; baseUrl?: st
     ...((p.vision ?? had?.vision) !== undefined ? { vision: (p.vision ?? had?.vision)! } : {}),
     // A model Friday starts stays one when it is renamed.
     ...(had?.launch ? { launch: had.launch } : {}),
+    // Its context choices stay with it while it is the same model at the same server: a rename threw them away.
+    ...(had?.ctx && had.model === model && had.baseUrl === baseUrl ? { ctx: had.ctx } : {}),
+    ...(had?.off ? { off: true } : {}),
   };
   // Full: said, as adding several says it. The 41st pushed the oldest model out with its key, without a word, and the sessions on
   // it then failed with "isn't set up on this computer any more" (the 2026-12-10 sweep).
@@ -263,6 +278,8 @@ export async function upsertLaunched(p: { launch: string; name: string; baseUrl:
     model: p.model.slice(0, 200),
     provider: p.provider ?? "llamacpp",
     launch: p.launch,
+    // The window Friday planned for it, for a server that says none (mlx_lm.server): never over one its owner set.
+    ...(p.window && !had?.ctx?.window ? { ctx: { ...had?.ctx, window: p.window } } : {}),
   };
   if (!had && models.length >= MAX_OWN_MODELS) throw new Error(FULL);
   await store(had ? models.map((m) => (m === had ? next : m)) : [...models, next]);
@@ -290,6 +307,49 @@ export async function removeLaunched(launch: string): Promise<void> {
 export async function removeOwnModel(p: { id: string }): Promise<{ ok: true }> {
   await store((await load()).filter((m) => m.id !== p.id));
   return { ok: true };
+}
+
+/** The saved models on the same server as `id`: what one key on the Models page stands for. */
+const onServerOf = (models: OwnModel[], id: string): OwnModel[] => {
+  const at = models.find((m) => m.id === id);
+  if (!at) throw new Error("That model isn't on this computer any more.");
+  return models.filter((m) => m.baseUrl === at.baseUrl);
+};
+
+/** Offered by the model pickers, or not: kept either way, with its key and its choices. */
+export async function switchOwnModel(p: { id: string; on: boolean }): Promise<{ model: OwnModelView }> {
+  const models = await load();
+  const m = models.find((x) => x.id === p.id);
+  if (!m) throw new Error("That model isn't on this computer any more.");
+  if (p.on) delete m.off;
+  else m.off = true;
+  await store(models);
+  return { model: view(m) };
+}
+
+/** Another key for a server: asked of the server first, and put on every model saved there only once it takes it. */
+export async function replaceOwnKey(p: { id: string; apiKey: string }): Promise<{ keyEnd?: string }> {
+  const apiKey = p.apiKey.trim();
+  if (!apiKey) throw new Error("Paste the new key first.");
+  checkKey(apiKey);
+  const base = onServerOf(await load(), p.id)[0]!.baseUrl;
+  // Only a refusal stops it: a server that has no model list, or isn't up now, can't say the key is wrong.
+  await discoverModels({ baseUrl: base, apiKey }).catch((e: Error) => {
+    if (/didn't accept the key/.test(e.message)) throw e;
+  });
+  // Read again: the server took its time, and a model may have been added or renamed meanwhile.
+  const models = await load();
+  for (const m of models) if (m.baseUrl === base && !m.launch) m.apiKey = apiKey;
+  await store(models);
+  return keyEnd(apiKey) ? { keyEnd: keyEnd(apiKey)! } : {};
+}
+
+/** A key taken off this computer, with the models saved on it. */
+export async function removeOwnServer(p: { id: string }): Promise<{ removed: string[] }> {
+  const models = await load();
+  const gone = new Set(onServerOf(models, p.id).map((m) => m.id));
+  await store(models.filter((m) => !gone.has(m.id)));
+  return { removed: [...gone] };
 }
 
 /** The models a server offers, from its /models list: what to pick from instead of typing a name. */
@@ -381,11 +441,12 @@ export async function detectLocal(): Promise<{ servers: { provider: string; name
  * way wherever Friday runs. Ollama is asked to keep the model loaded between steps: unloaded after its default five minutes, the
  * next step waited for the whole model to load again.
  */
-const clientFor = (m: OwnModel, quick = false) => new CompatibleLLM({ baseUrl: m.baseUrl, model: m.model, ...(m.apiKey ? { apiKey: m.apiKey } : {}), ...(isOllama(m) ? { keepAlive: "30m" } : {}), ...(quick ? { unreachableRetries: 0 } : {}) });
+// An MLX model is told how long its reply may be: mlx_lm.server's own default is 512 tokens, a reply cut off mid-step.
+const clientFor = (m: OwnModel, quick = false) => new CompatibleLLM({ baseUrl: m.baseUrl, model: m.model, ...(m.apiKey ? { apiKey: m.apiKey } : {}), ...(isOllama(m) ? { keepAlive: "30m" } : {}), ...(quick ? { unreachableRetries: 0 } : {}), ...(m.provider === "mlx" ? { maxTokens: m.ctx?.reply ?? 16_384 } : {}) });
 const isOllama = (m: OwnModel) => m.provider === "ollama" || (isLocalUrl(m.baseUrl) && /:11434(\/|$)/.test(m.baseUrl));
 async function find(id: string): Promise<OwnModel> {
   const m = (await load()).find((x) => x.id === id);
-  if (!m) throw new Error("That model isn't set up on this computer any more. Pick another, or add it again in Settings › Your models.");
+  if (!m) throw new Error("That model isn't set up on this computer any more. Pick another, or add it again on the Models page.");
   return m;
 }
 

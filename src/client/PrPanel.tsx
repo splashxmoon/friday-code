@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { ChevronLeftIcon } from "lucide-react";
 import { driverOf, sessionPr, sessionPrs, type SessionState } from "../session/projection.js";
@@ -26,10 +26,12 @@ const commitLink = (prUrl: string, sha: string) => {
   const r = parseChangeUrl(prUrl);
   return r ? commitUrl(r, sha) : prUrl;
 };
-import { IdeLink } from "./ide/IdeLink.js";
 import { Badge, type BadgeTone } from "@/components/affect/badge";
 import { Button } from "@/components/affect/button";
 import { Switch } from "@/components/affect/switch";
+import { useNotRepo } from "./Branches.js";
+import { GitHubConnect, useGithub } from "./GitHubConnect.js";
+import { useFlowDir, useRepo } from "./git-flow.js";
 
 /**
  * The session's pull request, a panel of its own beside the chat (Arun, 2026-11-16: "let's add these", after the other tools' side
@@ -128,6 +130,15 @@ export function PrPanel({ state, events, sid, invite, send, me, shown, onTab }: 
 
   const engine = state.engines[lane] ?? state.engines[MAIN_LANE];
   const may = me.role !== "viewer" && !!engine?.online;
+  // A folder without git can't have a pull request (thread-13, panels-15): said so, with no button that can never work.
+  const noGit = useNotRepo(sid, invite, lane);
+  // With none yet on a GitHub repo and GitHub not signed in here, the way on is signing in, not a button that fails (panels-26b).
+  const [dir] = useFlowDir(sid, lane);
+  const repoSnap = useRepo(!prUrl && isLocal() && engine?.online && engine.cwd ? { sid, invite, lane, dir } : null);
+  const onGithub = !!repoSnap.status?.github;
+  const identity = useMemo(() => ({ id: me.id, name: me.name }), [me.id, me.name]);
+  const gh = useGithub(identity, !prUrl && isLocal() && onGithub);
+  const signedOut = !prUrl && isLocal() && onGithub && !!gh.status && !gh.status.connected;
   const act = async (key: string, cmd: Record<string, unknown>, ok: string) => {
     setBusy(key);
     setNote("");
@@ -145,8 +156,9 @@ export function PrPanel({ state, events, sid, invite, send, me, shown, onTab }: 
           <Icon name="gitPullRequest" size={20} />
         </span>
         <h3>No pull request yet</h3>
-        <p>{changed ? `The agents have changed ${changed} file${changed === 1 ? "" : "s"}. Commit them and open one, and its checks and reviews show here.` : "When the agents' work is ready, commit it and open one. Its checks and reviews show here, and Friday can see it through to merge."}</p>
-        {may && changed > 0 && (
+        {noGit ? <p>This folder isn't a git repository, so there's nothing to open one from. Ask the agent to run git init here, or start the thread in a repository.</p> : signedOut ? <p>Sign in to GitHub to open the pull request.</p> : <p>{changed ? `The agents have changed ${changed} file${changed === 1 ? "" : "s"}. Commit them and open one, and its checks and reviews show here.` : "When the agents' work is ready, commit it and open one. Its checks and reviews show here, and Friday can see it through to merge."}</p>}
+        {signedOut && !noGit && <GitHubConnect identity={identity} compact why="Pull requests from this computer use it." onChange={() => void gh.read()} />}
+        {may && changed > 0 && !noGit && !signedOut && (
           <button type="button" className="prp-btn primary" onClick={() => setShipping(true)}>
             <Icon name="gitPullRequest" size={13} /> Open a pull request
           </button>
@@ -339,8 +351,6 @@ export function PrPanel({ state, events, sid, invite, send, me, shown, onTab }: 
           <button type="button" className="prx-icon" aria-label="Copy its link" title="Copy its link" onClick={() => void navigator.clipboard?.writeText(prUrl).then(() => setNote("Link copied."))}>
             <Icon name="copy" size={13} />
           </button>
-          {/* Its branch is the session's folder: the whole pull request as a diff in the IDE (Arun, 2026-11-20: "Review in the IDE from anywhere"). */}
-          {open && isLocal() && <IdeLink className="prx-icon" pr={{ folder: engine?.cwd, base, head, url: prUrl, compact: true }} />}
           <a className="prx-gh" href={prUrl} target="_blank" rel="noreferrer" title={`Open on ${W.name}`}>
             {W.name} <Icon name="arrowUpRight" size={12} />
           </a>

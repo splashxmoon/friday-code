@@ -51,7 +51,7 @@ AI コーディングエージェントのためのグループチャットと�
 <td width="50%" valign="top"><sub><b>仕事を分ける。</b> すべてのタスクと、その担当者、進み具合をひとつのボードで。</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="../../docs/assets/site/review.png" alt="Friday IDE：checkout.ts のセルフレビュー。修正したバグが 12 行目のメモになり、レビューカードには「3 件修正、1 件はあなたへ」とある" /></td>
+<td width="50%"><img src="../../docs/assets/site/review.png" alt="checkout.ts のセルフレビュー。修正したバグが 12 行目のメモになり、レビューカードには「3 件修正、1 件はあなたへ」とある" /></td>
 <td width="50%"><img src="../../docs/assets/site/own-copy.png" alt="Kilo を storefront リポジトリに追加し、専用の worktree とブランチを用意している" /></td>
 </tr>
 <tr>
@@ -59,14 +59,6 @@ AI コーディングエージェントのためのグループチャットと�
 <td width="50%" valign="top"><sub><b>それぞれ専用のコピーで。</b> エージェントごとに専用の worktree とブランチがあるので、誰かの変更を上書きすることはありません。</sub></td>
 </tr>
 </table>
-
-### Friday IDE
-
-いつものエディター、ターミナル、拡張機能の横に、すべてのエージェントのチャットが並びます。⌘K でその場で編集でき、1 つの依頼を 2〜3 個のコーディングツールに競わせて一番良いものを残せます。プルリクエストの前にはセルフレビューも受けられます。
-
-<p align="center">
-  <img src="../../docs/assets/site/ide.png" alt="Friday IDE：エディターで checkout.ts を開き、横のチャットでは 3 つのコーディングツールが 1 つの依頼を競っている。それぞれに Compare と Keep がある" width="960" />
-</p>
 
 ## 5 分で始める
 
@@ -177,7 +169,7 @@ AI チームメイトをコンピューター上に置いておけます。そ�
 | **Amp** | `npm install -g @ampcode/cli` | `amp login` |
 | **Muse Code** | **Windows** `irm https://dev.meta.ai/install.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://dev.meta.ai/install.sh \| sh` | `muse login` |
 | **Qwen Code** | `npm install -g @qwen-code/qwen-code` | `qwen` を一度実行してサインイン |
-| **Pi** | `npm install -g @mariozechner/pi-coding-agent` | `pi` を一度実行して `/login` と入力（またはプロバイダーの API キーを設定） |
+| **Pi** | `npm install -g @earendil-works/pi-coding-agent` | `pi` を一度実行して `/login` と入力（またはプロバイダーの API キーを設定） |
 | **Goose** | **Windows** `irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 \| iex` <br> **Mac/Linux** `curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh \| bash` | `goose configure` を実行してプロバイダーを選ぶ |
 | **Auggie** | `npm install -g @augmentcode/auggie` | `auggie auth login` |
 | **Aider** | **Windows** `powershell -ExecutionPolicy ByPass -c "irm https://aider.chat/install.ps1 \| iex"` <br> **Mac/Linux** `curl -LsSf https://aider.chat/install.sh \| sh` | プロバイダーの API キーを設定（例: `ANTHROPIC_API_KEY`） |

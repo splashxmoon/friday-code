@@ -352,7 +352,7 @@ export function FormDialog({
 }) {
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={cn("max-h-[min(860px,calc(100vh-48px))] overflow-y-auto sm:max-w-[560px]", className)}>
+      <DialogContent className={cn("max-h-[min(860px,calc(100vh/var(--ui-zoom,1)-48px))] overflow-y-auto sm:max-w-[560px]", className)}>
         <form
           className="flex flex-col gap-4"
           onSubmit={(e) => {

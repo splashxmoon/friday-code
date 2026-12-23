@@ -51,7 +51,7 @@ html.reduce-motion .stm-dot { animation: none; }
    stick to one design"): what each drew for itself (a bordered arc in --live, --ink, --amber or a teammate's colour, at 0.7s to
    1.1s) gives way to the working mark's comet, its 1s turn and its colour, at the set's two sizes. style.css's "One spinner
    everywhere" already covers .spinner, .ring-spin and the rest; these came later or kept their own. */
-:is(.ap-ring, .skl-dots, .wf-pill-spin, .team-ring.is-work, .plc-spin, .dd-spin, .mgr-st-ring, .btl-spin, .tc-ring.is-work, .prp-spin, .ix-spin, .aq-spin, .hd-spin, .ui-awc__spin),
+:is(.ap-ring, .skl-dots, .wf-pill-spin, .team-ring.is-work, .plc-spin, .dd-spin, .mgr-st-ring, .btl-spin, .tc-ring.is-work, .prp-spin, .aq-spin, .hd-spin, .ui-awc__spin),
 .ms-line.is-now .ms-k::after, .art-badge.live::before, .gl-badge.live::before, .plc-st.run .plc-ring::after {
   --spin-w: 2px;
   box-sizing: border-box !important; border: 0 !important; border-radius: 50% !important;
@@ -63,12 +63,12 @@ html.reduce-motion .stm-dot { animation: none; }
   animation: pr-turn 1s linear infinite !important;
 }
 /* Small (10px) where they were 11px or less; 14px where they were 12px or more. */
-:is(.ap-ring, .wf-pill-spin, .mgr-st-ring, .btl-spin, .tc-ring.is-work, .prp-spin, .ix-spin, .aq-spin),
+:is(.ap-ring, .wf-pill-spin, .mgr-st-ring, .btl-spin, .tc-ring.is-work, .prp-spin, .aq-spin),
 .ms-line.is-now .ms-k::after, .art-badge.live::before, .gl-badge.live::before { --spin-w: 1.75px; width: 10px !important; height: 10px !important; }
 :is(.skl-dots, .team-ring.is-work, .plc-spin, .dd-spin) { width: 14px !important; height: 14px !important; }
 /* On a filled button the comet takes the label's ink. */
 .dd-send .dd-spin { --spin-c: currentColor; }
 @media (prefers-reduced-motion: reduce) {
-  :is(.ap-ring, .skl-dots, .wf-pill-spin, .team-ring.is-work, .plc-spin, .dd-spin, .mgr-st-ring, .btl-spin, .tc-ring.is-work, .prp-spin, .ix-spin, .aq-spin, .hd-spin, .ui-awc__spin),
+  :is(.ap-ring, .skl-dots, .wf-pill-spin, .team-ring.is-work, .plc-spin, .dd-spin, .mgr-st-ring, .btl-spin, .tc-ring.is-work, .prp-spin, .aq-spin, .hd-spin, .ui-awc__spin),
   .ms-line.is-now .ms-k::after, .art-badge.live::before, .gl-badge.live::before, .plc-st.run .plc-ring::after { animation-duration: 2.4s !important; }
 }

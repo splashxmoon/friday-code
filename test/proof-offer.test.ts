@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { askedToRecord, changeKey, recordDecision, recordModeOf, trivialChange, walkVideo, type RecordAsk } from "../src/proof-offer.js";
 
-const base: RecordAsk = { surface: "ide", mode: "offer", project: null, phase: "verified", ui: true, server: true, trivial: false, asked: false, seen: false };
+const base: RecordAsk = { surface: "agents", mode: "offer", project: null, phase: "verified", ui: true, server: true, trivial: false, asked: false, seen: false };
 
 test("old settings move into the one model: clips on and pre-approved records without asking; anything else offers", () => {
   assert.equal(recordModeOf({}), "offer");
@@ -19,7 +19,7 @@ test("old settings move into the one model: clips on and pre-approved records wi
   assert.equal(recordModeOf({ record: "bogus" }), "offer");
 });
 
-test("an IDE chat offers one after green checks on a visible change", () => {
+test("a coding session offers one after green checks on a visible change", () => {
   assert.deepEqual(recordDecision(base), { action: "offer", why: "The change is on screen" });
 });
 

@@ -77,9 +77,10 @@ test("a waiting task starts once what it waits on is done, four at once, never w
   assert.equal(startable(two, none).length, 4, "the old four by default");
   assert.equal(startable(two, none, 9).length, 8, "both splits at once with room for nine");
   assert.match(waitingWord(two, two.tasks[5]!, none), /^Queued · \d+ of 4 running$/);
-  assert.equal(runningRoom(36, 18), 9);
+  assert.equal(runningRoom(36, 18), 18, "a coding tool takes a few hundred MB, so 2 GB a thread is plenty");
+  assert.equal(runningRoom(16, 10), 8);
   assert.equal(runningRoom(8, 8), 4, "never fewer than a whole split");
-  assert.equal(runningRoom(128, 32), 12, "twelve at most");
+  assert.equal(runningRoom(128, 32), 32, "no fixed number on top of the computer's own");
   assert.equal(runningRoom(64, 6), 6, "no more than the cores");
   // Idle after a turn ended (it ended on "want me to…?") runs nothing: it holds no room, so the queue moves (Arun, 2026-12-14:
   // "start the other threads get them out of queue"). Idle before its first turn (just opened) still holds one.
@@ -523,7 +524,7 @@ test("a failed check reaches the thread with what failed, from a repo check or a
 });
 
 test("the parent hears that Friday brings the threads together, and that there is nothing to bring when none changed a file", () => {
-  const end = [{ title: "Pi monitor", state: "cut" as TaskState, files: 0, said: "Stopped.", check: "" }];
+  const end = [{ title: "Pi monitor", state: "done-unchecked" as TaskState, files: 0, said: "Nothing wrong on the Pi.", check: "" }];
   assert.match(wakeText(end, 0), /Friday brings their changes together/);
   assert.doesNotMatch(wakeText(end, 0), /the person brings/);
   assert.match(wakeText(end, 0, false), /None changed a file, so there is nothing to bring together/);
@@ -600,4 +601,16 @@ test("runs_on as an agent said it: a linked computer, a found machine, this one,
   assert.equal(resolveRunsOn("ubuntu@pt-attacker", k), "ssh:ubuntu@pt-attacker");
   assert.equal(resolveRunsOn("-oProxyCommand=x", k), "", "never an ssh option");
   assert.equal(resolveRunsOn("my boat VM somewhere", k), "", "words, not a host");
+});
+
+test("a split keeps every thread asked for, however many (Arun, 2026-12-22: \"WHY ARE WE CAPPING\")", () => {
+  const eleven = cleanSplit(Array.from({ length: 11 }, (_, i) => ({ title: `Part ${i + 1}`, task: `Do part ${i + 1}`, ...(i === 10 ? { after: ["Part 9"] } : {}) })))!;
+  assert.equal(eleven.length, 11);
+  assert.deepEqual(eleven[10]!.after, ["Part 9"], "a wait on a thread past the fourth is kept too");
+  const last = cleanSplit([...eleven, { title: "Test it all", task: "Test it", after: eleven.map((t) => t.title).concat("Part 12") }, ...[12, 13, 14].map((i) => ({ title: `Part ${i}`, task: "x" }))])!;
+  assert.equal(last.find((t) => t.title === "Test it all")!.after!.length, 12, "it waits on all twelve it named");
+  const g = groupOf(evs([{ type: "split.proposed", id: "s", fromLane: "main", fromName: "C", threads: eleven }, { type: "split.answered", id: "s", answer: "start" }]));
+  assert.equal(g.tasks.length, 11);
+  assert.equal(startable(g, () => undefined, runningRoom(36, 18)).length, 10, "all that wait on nothing start together");
+  assert.equal(startable(g, () => undefined, runningRoom(8, 8)).length, 4, "a small computer starts what it has room for");
 });

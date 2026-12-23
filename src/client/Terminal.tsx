@@ -1,6 +1,5 @@
 // xterm styles the grid it draws; the panel styles everything around it.
-import { computerTerminalApi, hereTerminalApi, laneTerminalApi, onTermDrop, terminalApi } from "./remoteTerminal.js";
-import { StateRing } from "./presence.js";
+import { computerTerminalApi, hereTerminalApi, onTermDrop, terminalApi } from "./remoteTerminal.js";
 import { onWoke } from "./wake.js";
 
 /**
@@ -10,15 +9,14 @@ import { onWoke } from "./wake.js";
 type ShellApi = NonNullable<Window["fridayDesktop"]>["terminal"];
 // The hosted Friday's always-on machines, and in the open-source edition your other computers (local/computers.ts): a session
 // running on one of them has its terminal there, not in the desktop app's own shell (2026-11-04 linking test).
-const shells: { api: () => ShellApi | undefined; onDrop: (fn: () => void) => () => void; lane: (machine?: string) => Promise<ShellApi | undefined> } = { api: terminalApi, onDrop: onTermDrop, lane: laneTerminalApi };
-/** Each coding agent's screen, by its id (toolShellId): drawn, written to and closed where it was started, on the agent's computer. */
+const shells: { api: () => ShellApi | undefined; onDrop: (fn: () => void) => () => void } = { api: terminalApi, onDrop: onTermDrop };
+/** A sign-in's shell, by its id: drawn, written to and closed where it was started. */
 const laneShells = new Map<string, ShellApi>();
 const shellFor = (id: string) => laneShells.get(id) ?? shells.api();
 import "@xterm/xterm/css/xterm.css";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ToolResult, ToolResultOutput } from "@/components/agents/tool-result";
-import { engineName, MAIN_LANE, TOOL_INFO, type EngineTool, type SessionEvent } from "../types.js";
-import { EngineMark } from "./BrandMarks.js";
+import { MAIN_LANE, type SessionEvent } from "../types.js";
 import type { Send } from "./useSession.js";
 import { Icon } from "./icons.js";
 import { joinPath, openIn, preferredEditor } from "./openIn.js";
@@ -51,6 +49,8 @@ export interface CommandRow {
   output?: string;
   isError?: boolean;
   interrupted?: boolean;
+  /** Cut short by a person's message (Send now): neither done nor failed. */
+  cut?: boolean;
 }
 
 /**
@@ -89,7 +89,7 @@ export function commandsIn(events: SessionEvent[]): CommandRow[] {
       const row = byId.get(b.callId);
       if (!row) continue;
       // A command that never ran (waiting on a person, told no) is not a row; the yes runs it again as a new call.
-      if (commandFailed(b) === null) {
+      if (commandFailed(b) === null && !b.cut) {
         rows.splice(rows.indexOf(row), 1);
         byId.delete(b.callId);
         continue;
@@ -98,6 +98,7 @@ export function commandsIn(events: SessionEvent[]): CommandRow[] {
       row.endTs = e.ts;
       row.isError = b.isError;
       row.interrupted = b.interrupted;
+      if (b.cut) row.cut = true;
     }
   }
   return rows;
@@ -145,11 +146,12 @@ function CommandLog({ rows, focus }: { rows: CommandRow[]; focus?: { id: string;
             className={`cmd ${state} ${c.id === focus?.id ? "focus" : ""}`}
           >
             <button type="button" className="cmd-head" aria-expanded={shown} onClick={() => setOpen((o) => (o.has(c.id) ? new Set([...o].filter((x) => x !== c.id)) : new Set([...o, c.id])))}>
-              <span className="cmd-mark">{running ? <span className="spinner tiny" /> : <Icon name={c.isError ? "x" : "check"} size={12} />}</span>
+              <span className="cmd-mark">{running ? <span className="spinner tiny" /> : <Icon name={c.isError ? "x" : c.cut ? "stop" : "check"} size={12} />}</span>
               <span className="cmd-line">{c.command}</span>
               <span className="cmd-meta">
                 {c.by} · {relTime(c.ts)}
                 {c.endTs ? ` · ${took(c.endTs - c.ts)}` : ""}
+                {c.cut ? " · cut short" : ""}
               </span>
             </button>
             {shown && (
@@ -586,7 +588,7 @@ function forgetScreen(id: string): void {
  * xterm arrives on its own chunk, because the browser build has no shell to
  * draw and shouldn't carry the code for one.
  */
-/** `run`: a line typed into a new shell once it starts (a coding tool on its conversation, laneTerminal); not into one it finds still running. */
+/** `run`: a line typed into a new shell once it starts (a sign-in's command); not into one it finds still running. */
 function LocalShell({ id, cwd, run, afterPrompt = false, onOutput, onOpenFile }: { id: string; cwd?: string; run?: string; /** `run` typed once the shell has printed its prompt (or after two seconds), not ahead of it: typed ahead, the shell echoed the line twice, before its prompt and after. */ afterPrompt?: boolean; onOutput: (text: string) => void; onOpenFile?: (path: string, line?: number) => void }) {
   const host = useRef<HTMLDivElement>(null);
   const [err, setErr] = useState("");
@@ -606,7 +608,6 @@ function LocalShell({ id, cwd, run, afterPrompt = false, onOutput, onOpenFile }:
     const api = shellFor(id);
     const el = host.current;
     if (!api || !el) return;
-    hear(api);
     let dead = false;
     const stop: (() => void)[] = [];
 
@@ -705,7 +706,7 @@ function LocalShell({ id, cwd, run, afterPrompt = false, onOutput, onOpenFile }:
         storeScreen(id);
       }, 1200);
       stop.push(() => (clearInterval(beat), storeScreen(id)));
-      term.onData((d) => (typedAt.set(id, Date.now()), api.write(id, d)));
+      term.onData((d) => api.write(id, d));
 
       // The shell's idea of the window has to follow the panel's, which moves
       // whenever the workbench is resized or a tab changes what is beside it.
@@ -847,7 +848,7 @@ function matchesIn(term: import("@xterm/xterm").Terminal, query: string): { row:
   return out;
 }
 
-function FindBar({ term, onClose }: { term: { current: import("@xterm/xterm").Terminal | null }; onClose: () => void }) {
+export function FindBar({ term, onClose }: { term: { current: import("@xterm/xterm").Terminal | null }; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<{ row: number; col: number }[]>([]);
   const [at, setAt] = useState(-1);
@@ -1033,7 +1034,7 @@ function asRgba(colour: string): string | null {
   }
 }
 
-function themeFrom(el: HTMLElement): { background: string; foreground: string; cursor: string; selectionBackground: string; [colour: string]: string } {
+export function themeFrom(el: HTMLElement, ground = "var(--code-bg)"): { background: string; foreground: string; cursor: string; selectionBackground: string; [colour: string]: string } {
   const probe = document.createElement("span");
   probe.style.display = "none";
   el.appendChild(probe);
@@ -1046,7 +1047,7 @@ function themeFrom(el: HTMLElement): { background: string; foreground: string; c
     return /^rgba?\(/.test(out) ? out : (asRgba(out) ?? fallback);
   };
   const theme = {
-    background: read("var(--code-bg)", "#181818"),
+    background: read(ground, "#181818"),
     foreground: read("var(--ink)", "#ededed"),
     cursor: read("var(--violet)", "#ededed"),
     selectionBackground: read("var(--hover-strong)", "#3a3a5c"),
@@ -1061,251 +1062,8 @@ function themeFrom(el: HTMLElement): { background: string; foreground: string; c
   return theme;
 }
 
-// ── The lane's own coding tool in a terminal (runner/terminal-line.ts) ──────────
-
-/** The tools whose own screen can carry on a lane's conversation (terminal-line.ts TERMINAL_TOOLS). */
-export const TERMINAL_TOOLS = new Set<string>(["claude", "codex"]);
-
-/** One screen per lane, the same across reloads, so the desktop app's shell is found again rather than started twice. */
-export const toolShellId = (sid: string, lane: string) => `tool-${sid}-${lane}`;
-
 /** Whether this window can draw a real shell: the desktop app's own, or (in the hosted Friday) one on a connected computer. */
 export const hasShells = () => !!shells.api();
-
-/** The line each lane's screen was opened with, kept for the screen to start with, however it comes to be drawn. */
-const opened = new Map<string, { line: string; cwd: string }>();
-
-/**
- * When each tool's screen last printed, and when its person last typed in it: a tool at work in its own screen is never taken
- * from it (Arun, 2026-10-30: "dont make the thing stop when witching from GUI to TUI or TUI to GUI"). Claude Code and Codex
- * print all the while they work (their spinners) and nothing while they wait for you.
- */
-const printedAt = new Map<string, number>();
-const typedAt = new Map<string, number>();
-const heard = new WeakSet<object>();
-function hear(api: ShellApi | undefined): void {
-  if (!api || heard.has(api)) return;
-  heard.add(api);
-  api.onData((which) => printedAt.set(which, Date.now()));
-}
-/** Nothing printed for a few seconds, and nothing typed for `typedFor`: the tool is waiting, not working. */
-const screenQuiet = (sid: string, lane: string, typedFor: number) => {
-  const id = toolShellId(sid, lane);
-  return Date.now() - (printedAt.get(id) ?? 0) > 3_000 && Date.now() - (typedAt.get(id) ?? 0) > typedFor;
-};
-
-/**
- * A lane's screen handed back to Friday once its tool has finished what it is doing there, never in the middle of it: on the
- * way back to chat, sent back to Friday's view, or because something for it is waiting to run. `unless`: what calls it off
- * meanwhile (the terminal view switched on again).
- */
-const leaving = new Map<string, ReturnType<typeof setInterval>>();
-export const handingBack = (sid: string, lane: string) => leaving.has(`${sid}|${lane}`);
-export function handBackWhenDone(sid: string, invite: string, lane: string, o: { typedFor?: number; unless?: () => boolean } = {}): void {
-  const key = `${sid}|${lane}`;
-  if (leaving.has(key)) return;
-  hear(shellFor(toolShellId(sid, lane)));
-  const stop = () => (clearInterval(leaving.get(key)), leaving.delete(key));
-  const go = () => {
-    if (o.unless?.()) return void stop();
-    if (!screenQuiet(sid, lane, o.typedFor ?? 0)) return;
-    stop();
-    void handBack(sid, invite, lane);
-  };
-  leaving.set(key, setInterval(go, 1_000));
-  go();
-}
-
-/**
- * Takes the lane to a terminal: its turns held, and the line that carries its conversation on (POST /api/sessions/:sid/terminal).
- * `busy`: its agent is in the middle of a turn, left to finish; asked again once it has.
- */
-export async function openLaneTerminal(sid: string, invite: string, lane: string): Promise<{ line: string; cwd: string } | { error: string; busy?: boolean }> {
-  try {
-    // Given up on after half a minute: a view waiting on an answer that never comes said "Opening…" for ever.
-    const r = await fetch(`/api/sessions/${sid}/terminal?invite=${encodeURIComponent(invite)}`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lane, open: true }), signal: AbortSignal.timeout(30_000) });
-    const b = (await r.json().catch(() => ({}))) as { line?: string; cwd?: string; error?: string; busy?: boolean };
-    if (b.busy) return { error: b.error ?? "It's in the middle of a turn.", busy: true };
-    if (!r.ok || !b.line) return { error: b.error ?? "That agent's computer didn't answer. Try again." };
-    const got = { line: b.line, cwd: b.cwd ?? "" };
-    opened.set(`${sid}|${lane}`, got);
-    return got;
-  } catch {
-    return { error: "Couldn't reach Friday. Try again." };
-  }
-}
-
-/**
- * A lane's own screen started ahead, before anyone looks at it (Arun, 2026-10-30: "fast loading of the native terminal… should
- * be already auto loaded for instant feedback"): taken to the terminal, its shell started and its tool typed into it, so that
- * by the time its tab is opened the tool is up and the view only draws what it already said. Nothing twice: a lane on its
- * way, or with its screen running already, is left as it is.
- */
-/** Screens on their way, by `sid|lane`: a second ask for one waits on the first and hears how it went, rather than nothing. */
-const warming = new Map<string, Promise<{ error: string; busy?: boolean } | null>>();
-export function warmLaneTerminal(sid: string, invite: string, lane: string, machine?: string): Promise<{ error: string; busy?: boolean } | null> {
-  const key = `${sid}|${lane}`;
-  if (!shells.api()) return Promise.resolve({ error: "This window has no terminal: open Friday's desktop app." });
-  const going = warming.get(key);
-  if (going) return going;
-  const run = (async () => {
-    try {
-      // On the computer the agent runs on, which needn't be the one the Terminal panel has picked.
-      const api = await bindLaneShell(sid, lane, machine);
-      if (!api) return { error: "That agent's computer has no terminal Friday can reach." };
-      // Always asked, never taken from what an earlier open left: handed back since, the lane would run its screen without its
-      // turns held, and the view would wait for an open the server never heard of (Arun's screenshot: "Opening Claude Code…").
-      const r = await openLaneTerminal(sid, invite, lane);
-      if ("error" in r) return r;
-      const id = toolShellId(sid, lane);
-      const s = await api.start({ id, cols: 120, rows: 36, ...(r.cwd ? { cwd: r.cwd } : {}) });
-      if (s.ok && !s.resumed) api.write(id, `${r.line}\r`);
-      return s.ok ? null : { error: s.error ?? "Couldn't start a shell." };
-    } catch (e) {
-      return { error: (e as Error).message || "Couldn't open it." };
-    } finally {
-      warming.delete(key);
-    }
-  })();
-  warming.set(key, run);
-  return run;
-}
-
-/** Where the agent's screen is drawn and typed into from now on: the agent's own computer's shells. */
-async function bindLaneShell(sid: string, lane: string, machine?: string): Promise<ShellApi | undefined> {
-  const api = await shells.lane(machine);
-  if (api) laneShells.set(toolShellId(sid, lane), api);
-  hear(api);
-  return api;
-}
-
-/** Back to Friday: the tool's screen closed, and the lane takes its turns again, from where the terminal left its conversation. */
-export async function handBack(sid: string, invite: string, lane: string): Promise<void> {
-  clearInterval(leaving.get(`${sid}|${lane}`));
-  leaving.delete(`${sid}|${lane}`);
-  opened.delete(`${sid}|${lane}`);
-  shellFor(toolShellId(sid, lane))?.kill(toolShellId(sid, lane));
-  laneShells.delete(toolShellId(sid, lane));
-  forgetScreen(toolShellId(sid, lane));
-  await fetch(`/api/sessions/${sid}/terminal?invite=${encodeURIComponent(invite)}`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lane, open: false }) }).catch(() => {});
-}
-
-/** Over the chat's box while the lane is out in a terminal: why nothing it is sent runs yet, and the one press that gives it back. */
-export function InTerminalNote({ sid, invite, lane, tool, mine }: { sid: string; invite: string; lane: string; tool: EngineTool | undefined; mine: boolean }) {
-  const [busy, setBusy] = useState(false);
-  const name = engineName(tool);
-  return (
-    <div className="in-terminal-note" role="status">
-      <Icon name="terminalSquare" size={14} />
-      <span className="small">{mine && handingBack(sid, lane) ? `${name} is finishing in your terminal. Friday takes it back as soon as it's done.` : mine ? `${name} is open in your terminal. What you send here waits until you hand it back.` : `${name} is open in its host's terminal. What's sent here waits until they hand it back.`}</span>
-      {mine && (
-        <button type="button" className="link-btn small" disabled={busy} onClick={() => (setBusy(true), void handBack(sid, invite, lane).finally(() => setBusy(false)))}>
-          {handingBack(sid, lane) ? "Hand back now" : "Hand back to Friday"}
-        </button>
-      )}
-    </div>
-  );
-}
-
-/**
- * Chat or terminal: one switch for every agent, in every session, until it is switched back (Arun, 2026-10-30: "make sure the
- * terminal view toggle works as a on off switch for all of the coding tabs"). Shared by every chat on screen (split columns
- * included) and kept in this browser.
- */
-const TUI_KEY = "friday.tui";
-let tuiOn = (() => {
-  try {
-    return localStorage.getItem(TUI_KEY) === "1";
-  } catch {
-    return false;
-  }
-})();
-const tuiWatchers = new Set<() => void>();
-export const tuiIsOn = () => tuiOn;
-/**
- * Agents shown in Friday's own TUI rather than their tool's, by `sid|lane`: sent back to it by their person (for good), or their
- * tool's screen couldn't open just now (its computer reconnecting), for half a minute before it is tried again.
- */
-const fridayView = new Map<string, number>();
-export const friday = (sid: string, lane: string) => {
-  const until = fridayView.get(`${sid}|${lane}`);
-  return until !== undefined && until > Date.now();
-};
-/** The view switched on: every agent goes to its tool's own screen again, whatever was chosen before (Arun, 2026-10-30: "switching
- * between GUI coding tool lane to terminal it should always load on native"). */
-export const nativeAgain = () => fridayView.clear();
-export const preferFriday = (sid: string, lane: string, on: boolean | "briefly") =>
-  void (on ? fridayView.set(`${sid}|${lane}`, on === "briefly" ? Date.now() + 30_000 : Infinity) : fridayView.delete(`${sid}|${lane}`));
-export function setTuiOn(on: boolean): void {
-  if (on) nativeAgain();
-  tuiOn = on;
-  try {
-    on ? localStorage.setItem(TUI_KEY, "1") : localStorage.removeItem(TUI_KEY);
-  } catch {
-    // Private browsing: kept for as long as the page is open.
-  }
-  tuiWatchers.forEach((f) => f());
-}
-export function useTuiView(): [boolean, (on: boolean) => void] {
-  const on = useSyncExternalStore(
-    (f) => (tuiWatchers.add(f), () => void tuiWatchers.delete(f)),
-    () => tuiOn,
-  );
-  return [on, setTuiOn];
-}
-
-/**
- * Chat or terminal for every agent: one small mark beside the agent tabs, lit while the terminal view is on (Arun, 2026-10-30:
- * "DESIGN THIS VERY SUBTLE AND SHOULDNT TAKE UP SO MUCH SPACE").
- */
-export function ViewToggle({ on, name, onToggle, size = 14, className = "" }: { on: boolean; name: string; onToggle: () => void; size?: number; className?: string }) {
-  return (
-    <button type="button" className={`view-toggle${on ? " on" : ""}${className ? ` ${className}` : ""}`} aria-pressed={on} aria-label={on ? "Terminal view on: back to chat" : name === "every agent" ? "Terminal view, for every agent" : `Terminal view, for ${name} and every agent`} data-tip={on ? "Terminal view on · back to chat" : "Terminal view"} onClick={onToggle}>
-      <Icon name="terminalSquare" size={size} />
-    </button>
-  );
-}
-
-/** The agent's coding tool in its own screen, in place of the chat: a real shell in the agent's folder, its tool on the conversation. */
-export function LaneTui({ sid, invite, lane, tool, title, machine, live, onBack }: { sid: string; invite: string; lane: string; tool: EngineTool; /** The agent's own name, when it isn't its tool's ("Reviewer"). */ title?: string; /** The computer the agent runs on (EngineInfo.machine), where its screen is. */ machine?: string; /** What its tool is doing in there, from its hooks (runner/tool-hooks.ts); absent until they say. */ live?: { state: "working" | "waiting" | "ready"; step?: string; at: number } | undefined; /** Back to Friday's own view of it, handed back. */ onBack: () => void }) {
-  const key = `${sid}|${lane}`;
-  // Its own agent's line only: kept from another agent, it started that agent's tool in this one's screen.
-  const [had, setRun] = useState(() => ({ key, run: opened.get(key) ?? null }));
-  const run = had.key === key ? had.run : (opened.get(key) ?? null);
-  const [err, setErr] = useState("");
-  // Drawn without having been opened here (a reload, another window): asked again, which holds nothing twice and starts no
-  // second tool, since a screen still running is found again by its id.
-  useEffect(() => {
-    if (run) return;
-    let gone = false;
-    void Promise.all([openLaneTerminal(sid, invite, lane), bindLaneShell(sid, lane, machine)]).then(([r]) => !gone && ("error" in r ? setErr(r.error) : setRun({ key, run: r })));
-    return () => void (gone = true);
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const name = engineName(tool);
-  const where = run?.cwd.replace(/^\/(Users|home)\/[^/]+/, "~") ?? "";
-  return (
-    <div className="lane-tui" style={{ "--ftui-tint": TOOL_INFO[tool]?.tint } as React.CSSProperties}>
-      <div className="lane-tui-head">
-        <EngineMark tool={tool} size={14} />
-        <span className="lane-tui-name">{title && title !== name ? `${title} · ${name}` : name}</span>
-        {where && <span className="lane-tui-where" title={run!.cwd}>{where}</span>}
-        {/* What it is doing in there, from its own hooks (runner/tool-hooks.ts): until they say, the note on sending. */}
-        {live ? (
-          <span className={`lane-tui-live ${live.state}`} role="status">
-            <StateRing state={live.state === "working" ? "working" : live.state === "waiting" ? "needs" : "idle"} />
-            {live.state === "working" ? (live.step ? `Working · ${live.step}` : "Working") : live.state === "waiting" ? "Waiting for you" : "Ready"}
-          </span>
-        ) : (
-          <span className="lane-tui-note">What's sent to it runs once it's waiting</span>
-        )}
-        <button type="button" className="ftui-link" onClick={onBack} title="Hand it back to Friday, in Friday's terminal view">
-          Friday's view
-        </button>
-      </div>
-      {err ? <p className="error small lane-tui-err">{err}</p> : run ? <LocalShell id={toolShellId(sid, lane)} cwd={run.cwd} run={run.line} onOutput={() => {}} /> : <p className="muted small lane-tui-err">Opening {name}…</p>}
-    </div>
-  );
-}
 
 /** A terminal that can't be drawn says so in its own place; the session goes on (guard.tsx). */
 export function TerminalPanel(props: Parameters<typeof TerminalPanelDrawn>[0]) {

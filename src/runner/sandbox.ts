@@ -19,6 +19,7 @@ import { chmod, copyFile, cp, mkdir, readdir, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { TOOL_INFO, type EngineTool } from "../types.js";
+import { OPENCODE_VARS } from "./opencode-mode.js";
 import { dockerBin } from "./sandbox-manage.js";
 
 export const SANDBOX_IMAGE = "friday-sandbox:1";
@@ -96,6 +97,10 @@ export function sandboxLaunch(o: {
   run?: string;
   /** Files mounted read-only at the same path: Friday's MCP shim and its URL file (friday-mcp.ts boxedMcp). */
   readOnly?: string[];
+  /** Files mounted read-only at a path of the image's own: the `friday` command (friday-cli.ts boxedCli). */
+  placed?: [from: string, to: string][];
+  /** Variables set inside, none of them secret (they are on this command line). */
+  vars?: Record<string, string>;
   /** The workspace's port block, published on this computer's loopback only, so its Preview opens like a local copy's (spec 32). */
   ports?: [number, number];
   /** host.docker.internal reaches this computer's loopback (Friday's MCP server): Docker Desktop has it, Colima and Linux need it added. */
@@ -105,6 +110,10 @@ export function sandboxLaunch(o: {
   const mounts = [o.cwd, ...(o.dirs ?? []).filter((d) => d !== o.cwd)].flatMap((d) => ["-v", `${d}:${d}`]);
   const extra = [
     ...(o.readOnly ?? []).flatMap((f) => ["-v", `${f}:${f}:ro`]),
+    ...(o.placed ?? []).flatMap(([from, to]) => ["-v", `${from}:${to}:ro`]),
+    ...Object.entries(o.vars ?? {}).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
+    // By name alone, Docker passes in what each turn sets, and nothing for one that isn't set.
+    ...(o.tool === "opencode" ? OPENCODE_VARS.flatMap((k) => ["-e", k]) : []),
     ...(o.ports && o.network ? ["-p", `127.0.0.1:${o.ports[0]}-${o.ports[1]}:${o.ports[0]}-${o.ports[1]}`] : []),
     ...(o.hostGateway ? ["--add-host", "host.docker.internal:host-gateway"] : []),
   ];

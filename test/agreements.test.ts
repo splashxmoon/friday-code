@@ -134,6 +134,11 @@ test("agreement checks count per group per day, apart from other calls, up to th
   assert.equal(await agreementCheckAllowed(incr, "P", day), false, "the 31st that day is refused");
   assert.equal(await agreementCheckAllowed(incr, "Q", day), true, "another group has its own count");
   assert.equal(await agreementCheckAllowed(incr, "P", new Date("2026-12-20T01:00:00Z")), true, "a new day starts again");
+  // A larger group has six a thread; the first one refused in a day is said, once.
+  const spent: number[] = [];
+  for (let i = 0; i < 15 * 6; i++) assert.equal(await agreementCheckAllowed(incr, "Big", day, 15, (most) => spent.push(most)), true);
+  for (let i = 0; i < 3; i++) assert.equal(await agreementCheckAllowed(incr, "Big", day, 15, (most) => spent.push(most)), false);
+  assert.deepEqual(spent, [90]);
   assert.equal(await agreementCheckAllowed(async () => { throw new Error("down"); }, "P", day), false, "a counter that fails counts as spent");
 });
 

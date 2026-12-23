@@ -204,6 +204,19 @@ function followSystemTheme(): void {
   // And on coming back to the window, for a change the page wasn't told of while it was in the background.
   addEventListener("focus", sync);
   document.addEventListener("visibilitychange", sync);
+  // Another Friday window changed the look (settings-5, pages-34: a second window kept the old theme and text size until it was
+  // reloaded). The storage event comes only to the other windows, so nothing here writes back.
+  addEventListener("storage", (e) => onOtherWindow(e.key));
+}
+
+/** Put on this page what another window saved. Exported for the test; `null` is a cleared storage. */
+export function onOtherWindow(key: string | null): void {
+  if (key !== null && !EXPORTABLE.includes(key)) return;
+  if (key === null || key === KEYS.theme || key === "mpa.theme.custom") {
+    if (!document.documentElement.classList.contains("backdrop")) applyTheme(readTheme(), false);
+  }
+  if (key === null || key === "mpa.fonts") applyFonts(readFonts(), false);
+  applyPrefs();
 }
 
 export interface PrefsFile {
@@ -222,6 +235,23 @@ export function exportPrefs(): PrefsFile {
   return { app: "friday", version: 1, exportedAt: new Date().toISOString(), prefs };
 }
 
+/** What each choice may be: a file's other values are left out, not written as a choice that doesn't exist (settings-25). */
+const ALLOWED: Partial<Record<string, readonly string[]>> = {
+  [KEYS.theme]: ["light", "dark", "glass"],
+  [KEYS.textSize]: ["90", "100", "110", "120"],
+  [KEYS.reduceMotion]: ["0", "1"],
+  [KEYS.notify]: ["0", "1"],
+  [KEYS.chime]: ["0", "1"],
+  [KEYS.doneChime]: ["0", "1"],
+  [KEYS.sessionLayout]: ["focus", "classic"],
+  [KEYS.accent]: ACCENTS,
+  [KEYS.contrast]: ["standard", "more"],
+  [KEYS.glass]: ["0", "1"],
+  [KEYS.oneStepPr]: ["0", "1"],
+};
+/** How many of the last import's settings were left out for a value that isn't one of their choices. */
+export let importLeftOut = 0;
+
 /** Returns how many settings were taken, or throws with a sentence for the person. */
 export function importPrefs(text: string): number {
   let file: Partial<PrefsFile>;
@@ -231,13 +261,16 @@ export function importPrefs(text: string): number {
     throw new Error("That file isn't a Friday settings file.");
   }
   if (file.app !== "friday" || typeof file.prefs !== "object" || !file.prefs) throw new Error("That file isn't a Friday settings file.");
-  let n = 0;
-  for (const [k, v] of Object.entries(file.prefs)) {
-    if (!EXPORTABLE.includes(k) || typeof v !== "string" || v.length > (LOOK_KEYS.includes(k) ? 60_000 : 4000)) continue;
-    write(k, v);
-    n++;
-  }
-  if (!n) throw new Error("That file has no settings Friday recognises.");
+  // An export holds only what differs from the default: what it leaves out goes back to the default, and a file of nothing is
+  // every setting at its default, not a refusal (settings-15).
+  const known = Object.entries(file.prefs).filter(([k, v]) => EXPORTABLE.includes(k) && typeof v === "string" && v.length <= (LOOK_KEYS.includes(k) ? 60_000 : 4000)) as [string, string][];
+  if (!known.length && Object.keys(file.prefs).length) throw new Error("That file has no settings Friday recognises.");
+  const taken = known.filter(([k, v]) => !ALLOWED[k] || ALLOWED[k]!.includes(v));
+  importLeftOut = known.length - taken.length;
+  const has = new Set(taken.map(([k]) => k));
+  for (const k of EXPORTABLE) if (!has.has(k)) write(k, null);
+  for (const [k, v] of taken) write(k, v);
+  const n = taken.length;
   applyPrefs();
   const t = read(KEYS.theme);
   if (t === "light" || t === "dark") setTheme(t);
@@ -257,4 +290,6 @@ export function resetPrefs(): void {
   applyPrefs();
   dispatchEvent(new Event("friday:layout"));
   chooseTheme("system");
+  // Frosted too: it came back at the next load (settings-14).
+  chooseGlass(false);
 }
