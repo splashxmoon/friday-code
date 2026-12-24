@@ -1137,6 +1137,16 @@ export const MCP_CATALOG: CatalogEntry[] = [
     category: "Files and docs",
   },
   {
+    id: "questionpunk",
+    name: "QuestionPunk",
+    domain: "questionpunk.com",
+    mark: "file",
+    blurb: "Surveys, AI interviews and their responses in QuestionPunk.",
+    url: "https://app.questionpunk.com/api/v1",
+    auth: "oauth",
+    category: "Files and docs",
+  },
+  {
     id: "pandadoc",
     name: "PandaDoc",
     domain: "pandadoc.com",
