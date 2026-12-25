@@ -780,6 +780,17 @@ export const MCP_CATALOG: CatalogEntry[] = [
     category: "Design and content",
   },
   {
+    id: "mint",
+    name: "Mint",
+    domain: "mint.gg",
+    mark: "globe",
+    blurb: "Create and edit 3D models, images, video and audio. Generating uses paid Mint Credits.",
+    url: "https://mcp.mint.gg/mcp",
+    // Checked 2026-12-25: `initialize` succeeds without a sign-in, so Friday finds the sign-in at the well-known address.
+    auth: "oauth",
+    category: "Design and content",
+  },
+  {
     id: "sourcegraph",
     name: "Sourcegraph",
     domain: "sourcegraph.com",
