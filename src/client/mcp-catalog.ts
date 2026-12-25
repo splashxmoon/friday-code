@@ -780,6 +780,18 @@ export const MCP_CATALOG: CatalogEntry[] = [
     category: "Design and content",
   },
   {
+    id: "martllm",
+    name: "MartLLM",
+    domain: "martllm.com",
+    mark: "globe",
+    blurb: "Make videos, pictures, music and speech from one account.",
+    // Checked 2026-12-25: answers 401 with resource_metadata, and its sign-in registers this app on the fly
+    // (PKCE, token_endpoint_auth_method none). Generating spends the account's MartLLM balance.
+    url: "https://api.martllm.com/mcp/connect",
+    auth: "oauth",
+    category: "Design and content",
+  },
+  {
     id: "sourcegraph",
     name: "Sourcegraph",
     domain: "sourcegraph.com",
