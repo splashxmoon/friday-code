@@ -811,6 +811,17 @@ export const MCP_CATALOG: CatalogEntry[] = [
     category: "Code and docs",
   },
   {
+    id: "depot",
+    invertLogo: true,
+    name: "Depot",
+    domain: "depot.dev",
+    mark: "box",
+    blurb: "CI runs, container builds and logs on Depot.",
+    url: "https://mcp.depot.dev/mcp",
+    auth: "oauth",
+    category: "Code and docs",
+  },
+  {
     id: "replicate",
     name: "Replicate",
     domain: "replicate.com",
