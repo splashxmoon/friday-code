@@ -770,6 +770,16 @@ export const MCP_CATALOG: CatalogEntry[] = [
     category: "Sales and support",
   },
   {
+    id: "grades",
+    name: "Grades.com",
+    domain: "www.grades.com",
+    mark: "chart",
+    blurb: "Business reviews from Google and other sites, replies and review requests.",
+    url: "https://mcp.grades.com/mcp",
+    auth: "oauth",
+    category: "Sales and support",
+  },
+  {
     id: "sanity",
     name: "Sanity",
     domain: "sanity.io",
