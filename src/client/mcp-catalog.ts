@@ -1021,6 +1021,17 @@ export const MCP_CATALOG: CatalogEntry[] = [
     category: "Data and money",
   },
   {
+    id: "prefectures-japan-trip",
+    name: "Prefectures Japan Trip",
+    domain: "prefecturestea.com",
+    mark: "globe",
+    blurb: "Check Japan weather, sakura odds, 2027 holidays, visas, customs, rail passes, ATM fees, and food labels.",
+    url: "https://www.prefecturestea.com/mcp/japan-trip",
+    // Checked 2026-12-29: public Streamable HTTP endpoint lists 23 read-only tools without credentials.
+    auth: "none",
+    category: "Data and money",
+  },
+  {
     id: "mapbox",
     name: "Mapbox",
     domain: "mapbox.com",
