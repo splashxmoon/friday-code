@@ -825,6 +825,18 @@ export const MCP_CATALOG: CatalogEntry[] = [
     category: "Design and content",
   },
   {
+    id: "flatkey",
+    name: "Flatkey",
+    domain: "flatkey.ai",
+    mark: "globe",
+    blurb: "Make images and videos with Nano Banana 3, GPT Image, Seedance, Kling and other models.",
+    // Checked 2026-12-28: answers 401 with resource_metadata, and its sign-in registers this app on the fly
+    // (PKCE, token_endpoint_auth_method none). Generating spends the account's prepaid Flatkey balance.
+    url: "https://console.flatkey.ai/mcp",
+    auth: "oauth",
+    category: "Design and content",
+  },
+  {
     id: "sourcegraph",
     name: "Sourcegraph",
     domain: "sourcegraph.com",
